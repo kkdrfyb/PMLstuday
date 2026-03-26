@@ -1,0 +1,166 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    MdsAbaOrthDir.pmlfnc
+--   Type:    Form
+--   Group:    Multi Discipline Supports Application
+--     Keyword:    MDS
+--   Module:    Draft MDS using ABA
+--   Replaces:
+--
+-- Author:    Wayne Dodwell
+-- Created:    Thursday 23rd May 2002
+--
+--
+-- Description:
+-- Function to Get the ORTHOGONAL Direction of a Piping Component
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        DBREF         DBREF of the datum ANCI or TRANCI
+--
+-- Return:
+--    [Data Type]   [Description]
+--     ARRAY         [1] ORTHOGONAL Pleave Direction Object of the Piping Component
+--                   [2] ORTHOGONAL Opposite Direction Object to [1] of the Piping Component
+--
+--------------------------------------------------------------------------------
+-- Define Function
+define function !!mdsabaorthdir(!element is DBREF) is ARRAY
+
+  -- Initialise Variables
+  !direction = object DIRECTION()
+  !typeOfSupport = !!mdsabatype(!element)
+
+  -- first check if it is lighting supports
+  --revisit : when have lighting supports to test - does object suppObj below get set correctly?
+  if (!typeOfSupport.eq('LSUPP')) then
+    !struName = !element.name.before('.1') & '/STRU'
+    !stru = !struName.dbref()
+    handle any
+      return error 1 'Lighting support structure $!struName not found'
+    endhandle
+    if (!stru.:mdssupptype.eq(!!mdslsuppdefs.type)) then
+      !suppObj = object MDSLSUPPORT(!element)
+      !result[1] = !suppObj.ydir
+      !result[2] = !result[1].opposite()
+      return !result
+    endif
+  endif
+
+  -- Check that element is referring to a Piping Component or branch
+  !compRef = !element.compRef
+  if (!compRef.type eq 'BRAN') then
+    !compRef = !element
+  elseif (!compRef.owner.type.neq('BRAN') and !compRef.owner.type.neq('CTRAY')) then
+    !!alert.error('The passed element must be a piping component or branch')
+    return ARRAY()
+  endif
+
+  -- Generate the Orthogonal Direction of the Piping Component
+  !pvector          = object POINTVECTOR()
+  !pvector.position = !element.pos.wrt(world)
+
+  -- Determine the Correct Viewing Direction to Utilise on the
+  -- MDS ABA Drawing being created for the passed '!element'
+
+  -- Check if '!element' is on a MDS HANGER Support
+  if (!typeOfSupport eq 'HANGER') then
+
+    -- ANCI element on a MDS Fixed or Variable Hanger
+    if ( !element.styp inset $!!mdsallhangertypes.weldedElbowTrunnion ) then
+      !pvector.direction = !compRef.pdir[9].wrt(world)
+    elseif ( !element.styp inset ('VH68', 'VH70')) then
+      --revisit Variable hangars for risers use P9 dir of ANCI (list may need extending)
+      !pvector.direction = !element.pdir[9].wrt(world)
+    else
+      !pvector.direction = !compRef.ldir.wrt(world)
+    endif
+
+  else
+    --  Check the Support Type of the passed "!element"
+    if (!typeOfSupport.eq('ANCILL')) then
+      !pvector.direction = !element.ldir.wrt(world)
+
+    elseif (!typeOfSupport.eq('FRAME')) then
+      -- ANCI on a MDS Framework
+      !!ce = !element
+      --revisit : mdsCheckTrun fails because no DATUM element
+      -- if (!!mdsCheckTrun(!!mdsAbaSelSupp,'DATUMONLY').not()) then
+      !checkTrun = !!mdsCheckTrun(!!mdsAbaSelSupp,'DATUMONLY').not()
+      handle any
+        !checkTrun = FALSE
+      endhandle
+      if (!checkTrun) then
+        !pvector.direction = !compRef.ldir.wrt(world)
+        handle any
+          !pvector.direction = !compRef.owner.pdir[2].wrt(world)
+        endhandle
+      else
+        !stru = !!mdsGetSuppName(!element) & '/STRU'
+        !pvector.direction = !stru.dbref().:MdsFrameDir.wrt(world)
+        handle ANY
+          !pvector.direction = !element.ldir.wrt(world)
+        endhandle
+      endif
+    endif
+  endif
+
+  -- For Inline REST ATTAS Only that are not the DATUM Atta
+  --revisit : How do we get the other inline restraints to make it work with ANCI and TRANCI instead of ATTA
+  if (!element.type.eq('TRANCI')) then
+    var !atta coll all atta for $!compRef.owner
+    do !stypes values !atta
+      if (!stypes.dbref().spref.name.match('PIPE-REST-INLINE').gt(0)) then
+        !ori = ori wrt world
+        !diry = !ori.string().after('Y is ').before('and')
+        !pvector.direction = !diry.direction()
+        break
+      endif
+      if (!stypes.dbref().name.match('DATUM').gt(0)) then
+        -- For double supported trunnions
+        -- it was navigating to the stru on certain specials and needed to be the DATUM atta
+        $!stypes
+        !ori = ori wrt world
+        !diry = !ori.string().after('Y is ').before('and')
+        !pvector.direction = !diry.direction()
+        break
+      endif
+    enddo
+  endif
+
+  -- Create a LINE Object
+  !line = !pvector.line(100)
+
+  -- Create a PLANE Object
+  !plane          = object PLANE()
+  !plane.position = !element.pos.wrt(world)
+
+  -- Determine if Pipe is either predominantly VERTICAL or HORIZONTAL
+  --!elementDir = !element.ldir.wrt(world)
+  !elementDir = !pvector.direction
+
+  if (!elementDir.up.abs().eq(1)) then
+    -- Vertical Pipe
+    !plane.orientation = Y is U wrt /* and Z is N wrt /*
+  else
+    !plane.orientation = Y is N wrt /* and Z is U wrt /*
+  endif
+
+  -- Create a NEW LINE Object Projected onto the PLANE Object
+  !projline  = !line.projected(!plane)
+  !direction = !projline.direction()
+  !opposite  = !direction.opposite()
+
+  -- Return the ORTHOGONAL Pleave Direction Object and the Opposite Direction of the Piping Component
+  !dirArray = ARRAY()
+  !dirArray.append(!direction)
+  !dirArray.append(!opposite)
+  return !dirArray
+
+endfunction

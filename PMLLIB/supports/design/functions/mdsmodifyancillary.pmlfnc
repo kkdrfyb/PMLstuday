@@ -1,0 +1,148 @@
+--    Type:          Function Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:  mdsmodifyancillary.pmlfnc
+--
+-- Author:  YoungMan.Choi
+-- Created:  17-03-2014
+--
+--
+-- Description: Modify standard AT ancillary.
+-- mdsmodifyancillary
+--
+------------------------------------------------------------------------
+------------------------------------------------------------------------
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Task to modify ancillary.
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define function !!mdsmodifyancillary(!task is STRING)
+
+  !contDbrefArr = !!mdsSupportEditor.dimContDbRef
+  !currentTab = !!mdsSupportEditor.getTab()
+  !elementToEdit = !contDbrefArr[!currentTab]
+
+  --Set height to steel/bedplate.
+  if (!task.eq('SET HEIGHT')) then
+
+    !!mdsModShoe(!!mdsSupportEditor, 'STEEL', !elementToEdit)
+
+    -- when modified ancillary has a guide  also reset supporteditor dimension control values to new ones (modified by ancillary reset)
+    if (!!mdsSoftTypeList(!elementToEdit.styp).substring(1,2).eq('GT').not() and !elementToEdit.:mdsLinkRef.set()) then
+      do !linkRef values !elementToEdit.:mdsLinkRef
+        !index = !!mdsSupportEditor.dimContDbRef.findFirst(!linkRef)
+        if (set(!index)) then
+          !!mdsgetsupportdims(!linkRef, !!mdsSupportEditor.dimCont$!<index>)
+        endif
+      enddo
+    endif
+
+    --Set to default.
+  elseif (!task.eq('SET DEFAULT')) then
+
+    !softType = !elementToEdit.stype
+
+    --reset the support dims to default
+    !!mdsSetDef(!softType, !elementToEdit, 'CONFIRM')
+
+    --reset the supporteditor dimension control values to the new values
+    !!mdsgetsupportdims(!elementToEdit, !!mdsSupportEditor.dimCont$!<currentTab>)
+
+
+    --when modified ancillary is a plat and have guide ref get plate width
+    if(!elementToEdit.type.eq('PLAT') AND !elementToEdit.:mdsLinkRef.set()) then
+      do !linkRef values !elementToEdit.:mdsLinkRef
+        skip if (!linkRef.badRef() or !linkRef.styp inset ('ST14','ST15','ST16'))
+        --run mdscreateancillary to select ancillary/plate/guide and run validation
+        !ancillaryActionsObject = object MDSANCILLARYACTIONS()
+        !valid = !ancillaryActionsObject.mdsAncillaryActions(!linkRef.styp, !linkRef, !elementToEdit)
+      enddo
+    endif
+
+    --when modified ancillary is a trunnion guide and have plate ref get plate width
+    if(!elementToEdit.type.eq('TRANCI') AND !elementToEdit.:mdsLinkRef.set()) then
+      if (!elementToEdit.:mdsLinkRef.first().badRef().not()) then
+        if (not((!elementToEdit.styp inset ('ST14','ST15','ST16','AT100A','AT100B','AT101A','AT101B')))) then
+          --run mdscreateancillary to select ancillary/plate/guide and run validation
+          !ancillaryActionsObject = object MDSANCILLARYACTIONS()
+          !valid = !ancillaryActionsObject.mdsAncillaryActions(!elementToEdit.styp, !elementToEdit, !elementToEdit.:mdsLinkRef.first())
+        endif
+      endif
+    endif
+
+    -- when modified ancillary has a guide also reset supporteditor dimension control values to new ones (modified by ancillary reset)
+    if (!!mdsSoftTypeList(!elementToEdit.styp).substring(1,2).eq('GT').not() and !elementToEdit.:mdsLinkRef.set()) then
+      do !linkRef values !elementToEdit.:mdsLinkRef
+        !index = !!mdsSupportEditor.dimContDbRef.findFirst(!linkRef)
+        if (set(!index)) then
+          !!mdsgetsupportdims(!linkRef, !!mdsSupportEditor.dimCont$!<index>)
+        endif
+      enddo
+    endif
+
+    if (!softType.substring(1,2).eq('ST')) then
+      -- if STOP is created with framework align it to it
+      if(!!mdsSupportEditor.support.type.substring(1,2).eq('FT')) then
+        !barIndex = 0
+        do !index indices !!mdsSupportEditor.support.bars
+          do !anci values !!mdsSupportEditor.support.bars[!index]
+            if (!anci.eq(!elementToEdit)) then
+              !barIndex = !index
+              break
+            endif
+          enddo
+        enddo
+
+        !picked = object DBREF()
+        if (!barIndex neq 0) then
+          !picked = $!!mdsSupportEditor.support.stru.name-BAR-$!barIndex
+        endif
+
+        if (unset(!picked) eq FALSE) then
+          !!mdsAlignStop(!elementToEdit, !picked)
+        endif
+      endif
+    endif
+    --Reselect ancillary.
+  elseif (!task.eq('RESELECT ANCILLARY')) then
+
+    !softType = !!mdsSupportEditor.support.softType
+    !stdType = !!mdsSupportEditor.support.type.substring(1, 2)
+
+    if (!softType inset ('PIPE','HVAC','RACK')) then
+      !stdType = 'SPECIAL'
+    endif
+
+    !!ce = !elementToEdit
+    !!mdsAncill.suppElement = !elementToEdit
+
+    --Change ancillary mode.
+    !!mdsSupportEditor.ancillaryMode = 'RESELECT'
+
+    !elementsToSupport = object ARRAY()
+    !elementsToSupport[1] = !elementToEdit.compRef
+
+    --Reselect ANCI.
+    !!mdsSelectAncillary(!softType, !elementsToSupport, !stdType)
+
+    --Align Shoe\Slip Unit.
+  elseif (!task.eq('ALIGN SHOE')) then
+
+    !!mdsAlignAGuide(!!mdsSupportEditor)
+
+    --Modify ancillary.
+  elseif (!task.eq('MODIFY ANCILLARY')) then
+
+  endif
+
+endfunction

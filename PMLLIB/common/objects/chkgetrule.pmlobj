@@ -1,0 +1,1305 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkGetRule.pmlobj
+--    Type:          Object Definition
+--    Group:         DC
+--      Keyword:     DC
+--    Module:        PIPE
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:     common object for get rule and reference data
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  collectSourceElements(DBREF,STRING,ARRAY,ARRAY,ARRAY) ARRAY               collect source element
+--  compareCondition(DBREF,STRING,STRING) BOOLEAN             compare condition
+--  compareCondition(STRING,STRING)  BOOLEAN             compareCondition
+--  convertToDbRef(STRING)           BOOLEAN             convertToDbRef
+--  elementHasProperBoreRange(DBREF,STRING,STRING) BOOLEAN             element has proper bore range
+--  elementHasProperFluid(DBREF,STRING) BOOLEAN             element has proper fluid
+--  elementHasProperPipeName(DBREF,STRING) BOOLEAN             elementHasProperPipeName
+--  elementHasProperWeightRange(DBREF,STRING) BOOLEAN             element has proper weight range
+--  evaluateAdjacentSupports(DBREF,DBREF) ARRAY               evaluateAdjacentSupports
+--  evaluateBoreListInSpec(DBREF)    ARRAY               evaluateBoreListInSpec
+--  evaluateFluidReference(DBREF)    DBREF               evaluateFluidReference
+--  evaluateHorizontalAreaOnBranch(DBREF,REAL,BOOLEAN,BOOLEAN) ARRAY               evaluate horizontal area on branch
+--  evaluateMinLength(DBREF,STRING)  REAL                evaluate min length
+--  evaluateSupportRef(DBREF,BOOLEAN) DBREF               evaluate support reference near by element
+--  extractAttribute(DBREF,STRING)   STRING              extract attribute
+--  getEntireRuleContents(DBREF)     ARRAY               getEntireRuleContents
+--  getExtractionExpression(ARRAY,ARRAY,ARRAY) ARRAY               getExtractionExpression
+--  getExtractionExpression(STRING,STRING,STRING) STRING              getExtractionExpression
+--  getRuleContents(DBREF)           ARRAY               getRuleContents
+--  getRuleDataSet(STRING,STRING,DBREF) ARRAY               get rule data set
+--  getRuleRef(STRING)               DBREF               getRuleRef
+--  getValidBore(STRING)             BORE                getValidBore
+--  inputErrorMessage(STRING)        -                   inputErrorMessage
+--  isValidDistanceRange(STRING,STRING) BOOLEAN             isValidDistanceRange
+--  isValidInputVariables(STRING)    BOOLEAN             isValidInputVariables
+--  isValidMinLength(STRING)         BOOLEAN             isValidMinLength
+--  isValidToleranceRange(STRING,STRING) BOOLEAN             isValidToleranceRange
+--  parseToRealValue(STRING)         REAL                parseToRealValue
+--  tidyArrayList(ARRAY,ARRAY,ARRAY) -                   tidyArrayList
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKGETRULE
+  member .result is CHKRETURN
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      getRuleRef
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      rule function
+-- Return:
+--   [Data Type] [Description]
+--    DBREF      return to rule reference
+--
+------------------------------------------------------------------------
+define method .getRuleRef(!ruleFunction is STRING) is DBREF
+  !this.result.passed = true
+  !this.result.messages.clear()
+
+  !ruleRef = object DBREF()
+  if (!ruleFunction.empty()) then
+    !this.inputErrorMessage('Failed to get rule reference')
+    return !ruleRef
+  endif
+
+  !ruleOwnerRef = !!collectAllFor('APPLDW', |upcase(func) eq 'DESIGNCHECKER'|, WORLD)[1]
+  handle (2,752)
+    -- array is unset
+    !this.inputErrorMessage('Pipe Checker Application Data World not found')
+    --!this.inputErrorMessage('Failed to get rule data world for design checker')
+    return !ruleRef
+  endhandle
+
+  !ruleRef = !!collectAllFor('APPLDA', |upcase(func) eq upcase('$!ruleFunction')|, !ruleOwnerRef)[1]
+  handle (2,752)
+    -- array is unset
+    !this.inputErrorMessage('Pipe Checker Application Data World not found')
+    --!this.inputErrorMessage('Failed to get rule data')
+    return !ruleRef
+  endhandle
+
+  return !ruleRef
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getRuleDataSet
+-- Description: get rule data set
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      element type
+--    2    R     STRING      condition
+--    3    R     DBREF       scan level
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      return to rule data set
+--
+------------------------------------------------------------------------
+define method .getRuleDataSet(!elementType is STRING, !condition is STRING, !scanLevel is DBREF) is ARRAY
+  !this.result.passed = true
+  !this.result.messages.clear()
+
+  !result = !!collectAllFor(!elementType, !condition, !scanLevel)
+
+  if (!result.unset()) then
+    !this.inputErrorMessage('Failed to get checking parameters')
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getEntireRuleContents
+-- Description: get entire rule contents
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       rule reference
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      return to rule contents
+--
+------------------------------------------------------------------------
+define method .getEntireRuleContents(!ruleRef is DBREF) is ARRAY
+  !ruleSetList = !!collectAllFor('DDSE', '', !ruleRef)
+
+  !result = object ARRAY()
+  if (!ruleSetList.unset()) then
+    !this.inputErrorMessage('Empty checking parameters')
+    return !result
+  endif
+
+  !tempArray = object ARRAY()
+  do !ruleSetRef values !ruleSetList
+    !table = !this.getRuleContents(!ruleSetRef)
+    skip if (!table.unset())
+
+    -- check whether there is overlapped.
+    !this.tidyArrayList(!table, !tempArray, !result)
+  enddo
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      tidyArrayList
+-- Description: tidy array list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       source array
+--    2    R     ARRAY       temp array
+--    3    R     ARRAY       store array
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .tidyArrayList(!sourceArray is ARRAY, !tempArray is ARRAY, !storeArray is ARRAY)
+  -- check whether there is overlapped.
+  do !subArray values !sourceArray
+    !tempString = ''
+    do !value values !subArray
+      !tempString = !tempString & ',' & !value
+    enddo
+
+    if (!tempArray.findFirst(!tempString).unset()) then
+      !tempArray.append(!tempString)
+      !storeArray.append(!subArray)
+    endif
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getRuleContents
+-- Description: get rule contents
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       rule reference
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      return to rule contents
+--
+------------------------------------------------------------------------
+define method .getRuleContents(!ruleRef is DBREF) is ARRAY
+  !result = object ARRAY()
+
+  if (!ruleRef.mCount eq 0) then
+    !this.inputErrorMessage('Empty checking parameters')
+    return !result
+  endif
+
+  !designData =  !ruleRef.members
+
+  !tempArray = object ARRAY()
+
+  -- evaluate contents
+  !columnData = object ARRAY()
+  !columnCount = 0
+  do !i index !designData
+    !columnData[!i] = object ARRAY()
+    !entries  = !designData[!i].members
+    !contents = !entries.evaluate(object BLOCK('!entries[!evalIndex].validValue.substring(4).substring(-4)'))
+    skip if (!contents.unset())
+    !columnData[!i].appendArray(!contents)
+    !columnCount = !columnCount + 1
+  enddo
+
+  if (!columnCount ne !ruleRef.mCount) then
+    !this.inputErrorMessage('One of rule data is empty.')
+    return !result
+  endif
+
+  do !columnIndex index !columnData[!i]
+    !rowData = object ARRAY()
+    do !rowIndex index !columnData
+      !rowData.append(!columnData[!rowIndex][!columnIndex])
+      handle (2,752)
+        skip
+      endhandle
+    enddo
+
+    skip if (!rowData.unset())
+    !result.append(!rowData)
+  enddo
+
+  if (!result.unset()) then
+    !this.inputErrorMessage('Empty checking parameters')
+  endif
+
+  return !result
+endmethod
+-- End of function definition
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      error description
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!errorDesc is STRING)
+  !this.result.passed = false
+  !this.result.messages.append('')
+  !this.result.messages.append(!errorDesc)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      extractAttribute
+-- Description: extract attribute
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      attribute name
+-- Return:
+--   [Data Type] [Description]
+--    STRING     return to extracted attribute value
+--
+------------------------------------------------------------------------
+define method .extractAttribute(!element is DBREF, !attributeName is STRING) is STRING
+  !extractValue = !element.$!<attributeName>
+  handle (2,805)
+    -- invalid attribute name
+    return ''
+  endhandle
+
+  !checkValue = ''
+
+  if (!extractValue.objectType() eq 'DBREF') then
+    if (!extractValue.badRef()) then
+      return ''
+    endif
+    !checkValue = !extractValue.flnm
+  elseif (!extractValue.objectType() eq 'STRING') then
+    !checkValue = !extractValue
+  elseif (!extractValue.objectType() inset ('REAL', 'BOOLEAN')) then
+    !checkValue = !extractValue.string()
+  endif
+
+  return !checkValue
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      compareCondition
+-- Description: compare condition
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      attribute name
+--    3    R     STRING      condition
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to compare result
+--
+------------------------------------------------------------------------
+define method .compareCondition(!element is DBREF, !attributeName is STRING, !condition is STRING) is BOOLEAN
+  !result = false
+
+  if (!this.isValidInputVariables(!condition).not()) then
+    return true
+  endif
+
+  !condition = !condition.trim()
+
+--  if (!condition.trim().upcase() inset ('*', |(UNSET)|) or !condition.empty()) then
+--    return true
+--  endif
+  !checkValue = !this.extractAttribute(!element, !attributeName)
+
+  if (!condition.occurs(',') gt 0) then
+    !conditionList = !condition.split(',')
+    do !limit values !conditionList
+      !result = !this.compareCondition(!checkValue, !limit)
+      break if (!result)
+    enddo
+  else
+    !result = !this.compareCondition(!checkValue, !condition)
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      compareCondition
+-- Description: compare condition
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      check value
+--    2    R     STRING      condition
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to compare result
+--
+------------------------------------------------------------------------
+define method .compareCondition(!checkValue is STRING, !condition is STRING) is BOOLEAN
+
+  if (!condition.occurs('*') gt 0 or !condition.occurs('?') gt 0) then
+    !result = matchWild(!checkValue,!condition)
+  else
+    !result = !checkValue eq !condition
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      convertToDbRef
+-- Description: convert to db ref
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      elementName
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to convert result
+--
+------------------------------------------------------------------------
+define method .convertToDbRef(!elementName is STRING) is BOOLEAN
+  !result = false
+  !unusedRef = !elementName.dbRef()
+  handle any
+    !this.inputErrorMessage('Failed to convert from element name ' & !elementName & ' to db reference')
+  endhandle
+
+  !result = true
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getExtractionExpression
+-- Description: get expression for extracting value
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      attributeName
+--    2    R     STRING      operator
+--    3    R     STRING      condition
+-- Return:
+--   [Data Type] [Description]
+--    STRING     return to extracted expression
+--
+------------------------------------------------------------------------
+define method .getExtractionExpression(!attributeName is STRING, !operator is STRING, !condition is STRING) is STRING
+  !checkCondition  = !condition.upcase()
+
+  --if (!checkCondition.empty() or !checkCondition.trim() eq '*') then
+  if (!this.isValidInputVariables(!checkCondition).not()) then
+    !expression = ''
+  elseif (!checkCondition.occurs('*') gt 0 or !checkCondition.occurs('?') gt 0) then
+    !expression = |matchWild($!attributeName, '$!condition')|
+  else
+    if (!operator.empty() or !checkCondition.empty()) then
+      !expression = ''
+    else
+      !expression = |$!attributeName $!operator '$!condition'|
+    endif
+  endif
+
+  return !expression
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getExtractionExpression
+-- Description: get expression for extracting value
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       attribute list
+--    2    R     ARRAY       operator list
+--    3    R     ARRAY       condition group
+-- Return:
+--   [Data Type] [Description]
+--    STRING     return to extracted expression
+--
+------------------------------------------------------------------------
+define method .getExtractionExpression(!attributeList is ARRAY, !operatorList is ARRAY, !conditionGroup is ARRAY) is ARRAY
+  !result = object ARRAY()
+
+  if (!attributeList.size() ne !operatorList.size() or !attributeList.size() ne !conditionGroup.size()) then
+    return !result
+  endif
+
+  !extractCondition = object ARRAY()
+  !extractSentence  = ''
+
+  do !i index !attributeList
+    !attributeName = !attributeList[!i]
+    !operator      = !operatorList[!i]
+    !limitValue    = !conditionGroup[!i]
+
+    !condition = !this.getExtractionExpression(!attributeName, !operator, !limitValue)
+    if (!i eq 1) then
+      !extractSentence = !condition
+    else
+      skip if (!condition.empty())
+
+      if (!extractCondition[!i - 1].empty()) then
+        --!connector = ' WITH '
+        !connector = ''
+      else
+        !connector = ' AND '
+      endif
+      !extractSentence = !extractSentence & !connector & !condition
+    endif
+
+    !extractCondition.append(!condition)
+--    skip if (!condition.empty())
+
+    --!result.append(!condition)
+  enddo
+
+  !result.append(!extractSentence)
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      collectSourceElements
+-- Description: collect source element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      collect type
+--    3    R     ARRAY       attribute list
+--    4    R     ARRAY       operator list
+--    5    R     ARRAY       parameter
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY     return to collection result
+--
+------------------------------------------------------------------------
+define method .collectSourceElements(!element is DBREF, !collectType is STRING, !attributeList is ARRAY, !operatorList is ARRAY, !parameter is ARRAY) is ARRAY
+  !result = object ARRAY()
+
+  -- check input variables
+  if (!element.badRef() or !this.isValidInputVariables(!collectType).not()) then
+    return !result
+  endif
+
+  if (!attributeList.unset() or !operatorList.unset() or !parameter.unset()) then
+    return !result
+  endif
+
+  -- get extract conditions
+  !extractCondition = !this.getExtractionExpression(!attributeList, !operatorList, !parameter)
+
+  -- evaluate source list with extracted condition
+  do !condition values !extractCondition
+    !collection = object COLLECTION()
+    !collection.scope(!element)
+    !collection.addType(!collectType)
+
+    if (!condition.empty().not()) then
+      !expression = object EXPRESSION(|$!condition|)
+      handle (2,849)
+        skip
+      endhandle
+      !collection.filter(!expression)
+    endif
+
+    !extractResult = !collection.results()
+
+    skip if (!extractResult.unset())
+    !result.appendArray(!extractResult)
+  enddo
+
+  !result.unique()
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getValidBore
+-- Description: get valid bore
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      input bore
+-- Return:
+--   [Data Type] [Description]
+--    BORE       return to converted bore size
+--
+------------------------------------------------------------------------
+define method .getValidBore(!inputBore is STRING) is BORE
+  !bore = object BORE(!inputBore)
+  handle (2,808)(2,813)
+    -- invalid bore
+    return object BORE()
+  endhandle
+
+  return !bore
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      elementHasProperBoreRange
+-- Description: element has proper bore range
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      min Bore Size
+--    3    R     STRING      max Bore Size
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .elementHasProperBoreRange(!element is DBREF, !minBoreSize is STRING, !maxBoreSize is STRING) is BOOLEAN
+  if (!element.badRef() or !this.isValidInputVariables(!minBoreSize).not() and !this.isValidInputVariables(!maxBoreSize).not()) then
+    return true
+  endif
+
+  -- evaluate min bore
+  if (!this.isValidInputVariables(!minBoreSize).not()) then
+    !minBore = object BORE(0)
+  else
+    !minBore = !this.getValidBore(!minBoreSize)
+    if (!minBore.unset()) then
+      !this.inputErrorMessage('Invalid Min Bore Size : ' & !minBoreSize)
+      return false
+    endif
+  endif
+
+  -- evaluate max bore
+  if (!this.isValidInputVariables(!maxBoreSize).not()) then
+    !maxBore = object BORE(999999999)
+  else
+    !maxBore = !this.getValidBore(!maxBoreSize)
+    if (!maxBore.unset()) then
+      !this.inputErrorMessage('Invalid Max Bore Size : ' & !maxBoreSize)
+      return false
+    endif
+  endif
+
+  if (!minBore.gt(!maxBore)) then
+    !this.inputErrorMessage('Min. Bore must be less than Max Bore : Min. Bore ' & !minBore.real() & ' Max. Bore ' & !maxBore.real())
+    return false
+  endif
+
+  -- evaluate element min, max bore
+  if (!element.hardType eq 'BRAN') then
+--    !fromBoreAtt = 'hBore'
+--    !toBoreAtt   = 'tBore'
+
+    if (!element.hBore.unset() and !element.tBore.unset()) then
+      return false
+    elseif (!element.hBore.set() and !element.tBore.unset()) then
+      !elementMinBore = !element.hBore
+      !elementMaxBore = !element.hBore
+    elseif (!element.hBore.unset() and !element.tBore.set()) then
+      !elementMinBore = !element.tBore
+      !elementMaxBore = !element.tBore
+    else
+      !elementMinBore = object BORE(min(!element.hBore.real(), !element.tBore.real()))
+      !elementMaxBore = object BORE(max(!element.hBore.real(), !element.tBore.real()))
+    endif
+  elseif (!element.ahlist.findFirst('BRAN').set()) then
+    !elementMinBore = object BORE(min(!element.aBore.real(), !element.lBore.real()))
+    !elementMaxBore = object BORE(max(!element.aBore.real(), !element.lBore.real()))
+  else
+    !this.inputErrorMessage('Cannot get bore size on ' & !element.flnm)
+    return false
+  endif
+
+  -- valid element bore range with rule bore
+  !isValid = !elementMinBore.real().between(!minBore.real(), !maxBore.real()) and $
+             !elementMaxBore.real().between(!minBore.real(), !maxBore.real())
+
+  return !isValid
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      elementHasProperWeightRange
+-- Description: element has proper weight range
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      weight value on rule
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN   return to check result
+--
+------------------------------------------------------------------------
+define method .elementHasProperWeightRange(!element is DBREF, !ruleWeightVal is STRING) is BOOLEAN
+  if (!this.isValidInputVariables(!ruleWeightVal).not()) then
+    !this.inputErrorMessage('Invalid Weight ' & !ruleWeightVal)
+    return false
+  endif
+
+  !ruleWeight = !ruleWeightVal.real()
+  handle (2,441)
+    !this.inputErrorMessage('Invalid Weight ' & !ruleWeightVal)
+    return false
+  endhandle
+
+  -- check weight range
+  !elementWeight = !element.nWeight
+  handle (2,244)
+    -- cannot calculated
+    !this.inputErrorMessage('Failed to calculated weight from element : ' & !element.flnm)
+    return false
+  endhandle
+
+  !validWeight = !elementWeight ge !ruleWeight
+  return !validWeight
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      elementHasProperFluid
+-- Description: element has proper fluid
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      fluid code
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .elementHasProperFluid(!element is DBREF, !fluidCode is STRING) is BOOLEAN
+  if (!element.badRef() or !this.isValidInputVariables(!fluidCode).not()) then
+    return true
+  endif
+
+  -- check fluid reference
+  !ruleFluidRef = !fluidCode.dbRef()
+  handle any
+    !this.inputErrorMessage('Invalid Fluid Code : ' & !fluidCode)
+    return false
+  endhandle
+
+  if (!ruleFluidRef.hardType ne 'FLUI') then
+    !this.inputErrorMessage('It not Fluid Type(FLUI) : ' & !fluidCode)
+    return false
+  endif
+
+  !elementFluidRef = !this.evaluateFluidReference(!element)
+  if (!elementFluidRef.badRef()) then
+    return false
+  endif
+
+  !result = !ruleFluidRef eq !elementFluidRef
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateFluidReference
+-- Description: evaluate fluid reference
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+-- Return:
+--   [Data Type] [Description]
+--    DBREF      return to fluid reference
+--
+------------------------------------------------------------------------
+define method .evaluateFluidReference(!element is DBREF) is DBREF
+  !result = object DBREF()
+
+  if (!element.hardType eq 'BRAN') then
+    !branchRef = !element
+  elseif (!element.ahlist.findFirst('BRAN').set()) then
+    !branchRef = !element.owner
+  else
+    !this.inputErrorMessage('Cannot get fluid reference on ' & !element.flnm)
+    return !result
+  endif
+
+  -- get fluid reference
+  !table = object ARRAY()
+  !table.append(!branchRef.fluRef)
+  !table.append(!branchRef.owner.fluRef)
+  !table.append(!branchRef.pspec.fluRef)
+
+
+  do !entry values !table
+    skip if (!entry.badRef())
+
+    !result = !entry
+    break
+  enddo
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      elementHasProperPipeName
+-- Description: elementHasProperPipeName
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      pipeName
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .elementHasProperPipeName(!element is DBREF, !pipeName is STRING) is BOOLEAN
+  if (!element.hardType eq 'PIPE') then
+    !pipeRef = !element
+  elseif (!element.ahlist.findFirst('PIPE').set()) then
+    !pipeRef = pipe of $!element
+  else
+    !this.inputErrorMessage('Cannot get pipe reference on ' & !element.flnm)
+    return false
+  endif
+
+  if (!pipeRef.badRef() or !this.isValidInputVariables(!pipeName).not()) then
+    return true
+  endif
+
+  if (!pipeRef.isNamed.not()) then
+    return false
+  endif
+
+  if (!this.compareCondition(!pipeRef, 'name', !pipeName).not()) then
+    return false
+  endif
+
+  return true
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      isValidToleranceRange
+-- Description: is valid toleranceRange
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      minToleranceValue
+--    2    R     STRING      maxToleranceValue
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .isValidToleranceRange(!minToleranceValue is STRING, !maxToleranceValue is STRING) is BOOLEAN
+  -- evaluate min tolerance
+  if (!this.isValidInputVariables(!minToleranceValue).not()) then
+    !minTolerance = 0
+  else
+    !minTolerance = !this.parseToRealValue(!minToleranceValue)
+    if (!minTolerance.unset()) then
+      !this.inputErrorMessage('Invalid Min Tolerance : ' & !minToleranceValue)
+      return false
+    endif
+  endif
+
+  -- evaluate max tolerance
+  if (!this.isValidInputVariables(!maxToleranceValue).not()) then
+    !maxTolerance = 90 Deg
+  else
+    !maxTolerance = !this.parseToRealValue(!maxToleranceValue)
+    if (!minTolerance.unset()) then
+      !this.inputErrorMessage('Invalid Max Tolerance : ' & !maxToleranceValue)
+      return false
+    endif
+  endif
+
+  if (!minTolerance.gt(!maxTolerance)) then
+    !this.inputErrorMessage('Min. Tolerance must be less than Max Tolerance : Min. Tolerance ' & !maxTolerance & ' Max. Tolerance ' & !maxTolerance)
+    return false
+  endif
+
+  return true
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      isValidDistanceRange
+-- Description: is valid distance range
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      minDistanceVal
+--    2    R     STRING      maxDistanceVal
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .isValidDistanceRange(!minDistanceVal is STRING, !maxDistanceVal is STRING) is BOOLEAN
+  !result = false
+
+  -- check invalid input
+  !invalidInput = false
+  if (!this.isValidInputVariables(!minDistanceVal).not()) then
+    !this.inputErrorMessage('Invalid Min. Distance : ' & !minDistanceVal)
+    !invalidInput = true
+  endif
+
+  if (!this.isValidInputVariables(!maxDistanceVal).not()) then
+    !this.inputErrorMessage('Invalid Max. Distance : ' & !maxDistanceVal)
+    !invalidInput = true
+  endif
+
+  if (!invalidInput) then
+    return !result
+  endif
+
+  -- check invalid value
+  !invalidValue = false
+  !minDistance = !this.parseToRealValue(!minDistanceVal)
+  !maxDistance = !this.parseToRealValue(!maxDistanceVal)
+
+  if (!minDistance.unset()) then
+    !this.inputErrorMessage('Invalid Min. Distance : ' & !minDistanceVal)
+    !invalidValue = true
+  endif
+
+  if (!maxDistance.unset()) then
+    !this.inputErrorMessage('Invalid Min. Distance : ' & !maxDistanceVal)
+    !invalidValue = true
+  endif
+
+  if (!invalidValue) then
+    return !result
+  endif
+
+  -- check range
+  if (!minDistance gt !maxDistance) then
+    !this.inputErrorMessage('Min. Distance must be less than Max Distance : Min.Distance ' & !minDistanceVal & ' Max.Distance ' & !maxDistanceVal)
+  else
+    !result = true
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      parseToRealValue
+-- Description: parse to real value from string
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      value
+-- Return:
+--   [Data Type] [Description]
+--    REAL
+--
+------------------------------------------------------------------------
+define method .parseToRealValue(!value is STRING) is REAL
+  -- Check Tolerance
+  !result = !value.real()
+  handle (2,441)
+  -- failed to convert
+    return object REAL()
+  endhandle
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      isValidInputVariables
+-- Description: is valid input variables
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      check parameter
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .isValidInputVariables(!parameter is STRING) is BOOLEAN
+  if (!parameter.empty() or !parameter.trim().upcase() inset ('*', 'UNSET')) then
+    return false
+  else
+    return true
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateSupportRef
+-- Description: evaluate support reference near by element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     BOOLEAN     flag to getting support on previous dir
+-- Return:
+--   [Data Type] [Description]
+--    DBREF      return to related support
+--
+------------------------------------------------------------------------
+define method .evaluateSupportRef(!element is DBREF, !isPreviousDir is BOOLEAN) is DBREF
+  !branchMembers = !element.owner.members
+
+  if (!isPreviousDir) then
+    if (!element.sequ gt 1) then
+      !fromIndex = !element.sequ - 1
+    else
+      !fromIndex = !element.sequ
+    endif
+
+    !toIndex   = 1
+    !step      = -1
+  else
+    if (!element.sequ lt !branchMembers.size()) then
+      !fromIndex = !element.sequ + 1
+    else
+      !fromIndex = !element.sequ
+    endif
+
+    !toIndex   = !branchMembers.size()
+    !step      = 1
+  endif
+
+  !result = object DBREF()
+  do !i from !fromIndex to !toIndex by $!<step>
+    !entry = !branchMembers[!i]
+
+    skip if (!entry.hardType ne 'ATTA' or !entry.:MDSCp1.unset() OR !entry.sText.empty())
+--    skip if (!entry.hardType ne 'ATTA' or !entry.flnm.occurs('DATUM') eq 0 or !entry.:MDSCp1.unset())
+    !result = !entry
+
+    break
+  enddo
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateAdjacentSupports
+-- Description: evaluate adjacent supports
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       fromElement
+--    2    R     DBREF       toElement
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      return to adjacent supports
+--
+------------------------------------------------------------------------
+define method .evaluateAdjacentSupports(!fromElement is DBREF, !toElement is DBREF) is ARRAY
+  !result = object ARRAY()
+
+  !branchMembers = !fromElement.owner.members
+
+  !fromIndex = !fromElement.sequ
+  !toIndex   = !toElement.sequ
+
+  if (!fromIndex gt !toIndex) then
+    !step = -1
+  else
+    !step = 1
+  endif
+
+  do !i from !fromIndex to !toIndex by $!<step>
+    !entry = !branchMembers[!i]
+    skip if (!entry.hardType ne 'ATTA' or !entry.:MDSCp1.unset() OR !entry.sText.empty())
+
+    skip if (!entry.:MDSCp1.empty())
+    !result.append(!entry)
+  enddo
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateHorizontalAreaOnBranch
+-- Description: evaluate horizontal area on branch
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     REAL        tolerance
+--    3    R     BOOLEAN     include connected members
+--    4    R     BOOLEAN     flag for including extracted index on result
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      return to evaluated horizontal area on branch
+--
+------------------------------------------------------------------------
+define method .evaluateHorizontalAreaOnBranch(!element is DBREF, !tolerance is REAL, !includeConnectedMembers is BOOLEAN, !extractIndex is BOOLEAN) is ARRAY
+  !result = object ARRAY()
+
+  if (!element.hardType eq 'BRAN') then
+    !branchRef = !element
+  elseif (!element.ahlist.findFirst('BRAN').set()) then
+    !branchRef = !element.owner
+  else
+    return !result
+  endif
+
+  !members  = !!chkPipeGetBranchMembers(!element, !includeConnectedMembers)
+  do !i index !members
+    !entry = !members[!i]
+
+    if (!entry.hardType eq 'TUBI') then
+      !leaveDir = !entry.aPos.direction(!entry.lPos).opposite()
+    else
+      !leaveDir = !entry.lDir
+    endif
+
+    if (!i eq 1) then
+      !previousRef = !entry
+      !previousDir = !leaveDir
+      skip
+    endif
+
+    if (!i eq !members.size()) then
+      skip if (!previousRef.aDir eq !leaveDir)
+    else
+      skip if (!previousDir eq !leaveDir)
+    endif
+
+    if (!previousRef.hardType eq 'TUBI') then
+      !from = !previousRef.aPos
+    else
+      !from = !previousRef.pos
+    endif
+
+    if (!entry.hardType eq 'TUBI') then
+      !to   = !entry.lPos
+    else
+      !to   = !entry.pos
+    endif
+
+    !pathDir = !from.direction(!to)
+    handle (2,891)
+      skip
+    endhandle
+
+    !fromIndex = !previousRef.sequ
+    !toIndex   = !entry.sequ
+
+    !previousRef = !entry
+    !previousDir = !leaveDir
+
+    !isHorizontalDir = !pathDir.up.asin().abs() leq !tolerance
+    skip if (!isHorizontalDir.not())
+
+--    skip if (!members[!fromIndex].hardType inset ('FLAN', 'COUP','ATTA','WELD'))
+
+    if (!extractIndex) then
+      !table[1] = !fromIndex
+      !table[2] = !toIndex
+    else
+      !table[1] = !members[!fromIndex]
+      !table[2] = !members[!toIndex]
+    endif
+
+    !result.append(!table)
+  enddo
+
+  return !result
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateBoreListInSpec
+-- Description: evaluate bore list in a spec
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      return to bore size in a spec
+--
+------------------------------------------------------------------------
+define method .evaluateBoreListInSpec(!element is DBREF) is ARRAY
+  !boreList = object ARRAY()
+
+  if (!element.hardType eq 'BRAN') then
+    !branchRef = !element
+  elseif (!element.ahlist.findFirst('BRAN').set()) then
+    !branchRef = !element.owner
+  else
+    return !boreList
+  endif
+
+  -- evaluate bore size
+  !pipeDataRef = !branchRef.pspec.pdaRef
+  handle (2,754)
+    -- attribute is unset
+    return !boreList
+  endhandle
+
+  !collect = object COLLECTION()
+  !collect.scope(!pipeDataRef)
+  !collect.addType('PDAELE')
+  !pipeDataElements = !collect.results()
+  !boreList = !pipeDataElements.evaluate(object BLOCK('!pipeDataElements[!evalIndex].nBore'))
+
+  return !boreList
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      isValidMinLength
+-- Description: is valid min length
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      min length
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .isValidMinLength(!minLengthValue is STRING) is BOOLEAN
+  !result = false
+  if (!minLengthValue.occurs('D') gt 0) then
+    !ratio = !minLengthValue.substring(1, !minLengthValue.length() - 1).real()
+    handle (2,441)
+      return !result
+    endhandle
+
+    !result = true
+  else
+    !unusedValue = !minLengthValue.real()
+    handle (2,441)
+      return !result
+    endhandle
+
+    !result = true
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateMinLength
+-- Description: evaluate min length
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      min length
+-- Return:
+--   [Data Type] [Description]
+--    REAL       return to min length
+--
+------------------------------------------------------------------------
+define method .evaluateMinLength(!element is DBREF, !minLengthValue is STRING) is REAL
+  !result = object REAL()
+
+  if (!minLengthValue.occurs('D') gt 0) then
+    !ratio = !minLengthValue.substring(1, !minLengthValue.length() - 1).real()
+    handle (2,441)
+      return !result
+    endhandle
+
+    !result = !ratio * !element.aOd
+  else
+    !result = !minLengthValue.real()
+    handle (2,441)
+      return !result
+    endhandle
+  endif
+
+  return !result
+endmethod
+-- End of method

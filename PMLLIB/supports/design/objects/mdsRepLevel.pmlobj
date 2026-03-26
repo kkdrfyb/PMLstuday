@@ -1,0 +1,318 @@
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+-------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdsRepLevel.pmlobj
+--  Author:          Richard Martin
+--  Created:         29 September 2015
+--
+--  Description:  <object to store the session default representation level for pipe so that we can swap in between levels for the display of rests during creation/modification>
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  mdsRepLevel()                    -                   <constructor method to initialise the object with the current session default rep level for pipe>
+--  resetSessionDefaultLevel(STRING) -                   <reset the named session default>
+--  resetSessionLevels()             -                   <reset the session defaults after someone has changed representation levels i.e. via graphics appware>
+--  restoreRepLevels(ARRAY,BOOLEAN)  -                   <restore the level of the supplied rep name back to that stored in the default rep levels members>
+--  setCurrentRepLevel(STRING)       -                   <set the current representation level i.e. after we have set the rep level manually for pipe rests>
+--  setRepresentationLevel(STRING,REAL) -                   <set a named representation with a supplied level and update flag>
+--  setRestRepLevelOff(BOOLEAN)      -                   <explicitly specify that the pipe representation level is set as !this.sessionDefaultRepLevelPipe>
+--  setRestRepLevelOn(BOOLEAN)       -
+--  setRibbonBarStatus()             -                   <set the checked attribute of the ribbon pml command associated with pipe rest. This will give us feedback about when the rest case is active>
+--  setStartRepLevels(ARRAY,BOOLEAN) -                   <set the rep levels of a string array of repNames>
+--  toggleRestRepLevel()             -                   <toggle the representation level as required for the supports app. if we have rest elements in the drawlist and are not already at rep level 10 for pipe then set it to 10>
+--
+define object MDSREPLEVEL
+
+  --members to store the representation level defaults for the session
+  member .sessionDefaultRepLevelPipe is REAL
+  member .sessionDefaultRepLevelCable is REAL
+  member .sessionDefaultRepLevelStru is REAL
+  member .sessionDefaultRepLevelNozz is REAL
+
+  --members to store the current levels (which will at times differ from the session defaults)
+  member .currentRepLevelPipe is REAL
+  member .currentRepLevelCable is REAL
+  member .currentRepLevelStru is REAL
+  member .currentRepLevelNozz is REAL
+
+  --member to store current state of the display of supports rests. This is used to keep track of the ribbon bar button status
+  member .restSupportsShown is BOOLEAN
+
+endobject
+
+----------------------------------------------------------------------
+--
+-- Method:      mdsRepLevel
+--
+-- Description: <constructor method to initialise the object with the current session default rep level for pipe>
+--
+----------------------------------------------------------------------
+define method .mdsRepLevel()
+
+  --capture the rep levels of the current session
+  var !repPipe REPRESENTATION LEVEL PIPE
+  var !repCable REPRESENTATION LEVEL CABLE
+  var !repStru REPRESENTATION LEVEL STRU
+  var !repNozz REPRESENTATION LEVEL NOZZ
+
+  --set the session defaults
+  !this.sessionDefaultRepLevelPipe = !repPipe.real()
+  !this.sessionDefaultRepLevelCable = !repCable.real()
+  !this.sessionDefaultRepLevelStru = !repStru.real()
+  !this.sessionDefaultRepLevelNozz = !repNozz.real()
+
+  --set the current defaults
+  !this.currentRepLevelPipe = !repPipe.real()
+  !this.currentRepLevelCable = !repCable.real()
+  !this.currentRepLevelStru = !repStru.real()
+  !this.currentRepLevelNozz = !repNozz.real()
+
+  --set the restSupportsShown flag as false which is the initial state of the ribbon bar button for rests
+  !this.restSupportsShown = FALSE
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      resetSessionLevels
+--
+-- Description: <reset the session defaults after someone has changed representation levels i.e. via graphics appware>
+--
+----------------------------------------------------------------------
+define method .resetSessionLevels()
+
+  --reset all of the default levels we are interested in
+  !levelsString = 'PIPE,CABLE,STRU,NOZZ'
+  !levelsStringArray = !levelsString.split(',')
+  do !levelName values !levelsStringArray
+    !this.resetSessionDefaultLevel(!levelName)
+  enddo
+
+  !this.setRestRepLevelOff(FALSE)
+
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      resetSessionDefaultLevel
+--
+-- Description: <reset the named session default>
+--
+----------------------------------------------------------------------
+define method .resetSessionDefaultLevel(!repName is STRING)
+
+  var !rep REPRESENTATION LEVEL $!repName
+  !this.sessionDefaultRepLevel$!repName = !rep.real()
+  !this.currentRepLevel$!repName = !rep.real()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setCurrentRepLevel
+--
+-- Description: <set the current representation level i.e. after we have set the rep level manually for pipe rests>
+--
+----------------------------------------------------------------------
+define method .setCurrentRepLevel(!repName is STRING)
+
+  var !rep REPRESENTATION LEVEL $!repName
+  !this.currentRepLevel$!repName = !rep.real()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      .toggleRestRepLevel
+--
+-- Description: <toggle the representation level as required for the supports app. if we have rest elements in the drawlist and are not already at rep level 10 for pipe then set it to 10>
+--               if it is already at 10 then set it back to the session default value
+--
+----------------------------------------------------------------------
+define method .toggleRestRepLevel()
+
+  !drawlist = !!gphDrawlists.drawlist(!!fmSys.currentDocument().view)
+  !members = !drawlist.members()
+
+  if (!members.size().eq(0)) then
+    return
+  endif
+
+  !ce = !!ce
+  !anci = ARRAY()
+  do !x values !members
+    skip if (!x.badRef())
+    if (!x.type eq 'SUPC') then
+      !!ce = !x
+      anci 1
+      handle ANY
+      elsehandle NONE
+        if (!!ce.:MDSSuppType inset ('PIPE-REST','RACK-REST','HVAC-REST')) then
+          !anci.append(!!ce)
+        endif
+      endhandle
+    endif
+  enddo
+  !!ce = !ce
+
+  if (!anci.size().eq(0)) then
+    !this.setRestRepLevelOff(TRUE)
+    return
+  endif
+
+  --turn the rest support on or off based upon the current .restSupportsShown status
+  if (!this.restSupportsShown) then
+    !this.setRestRepLevelOff(TRUE)
+  else
+    !this.setRestRepLevelOn(TRUE)
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setSupportsRepLevelOn
+--
+-- Description: <explicitly specify that the pipe representation level is 10 for support rests>
+--
+----------------------------------------------------------------------
+define method .setRestRepLevelOn(!updateAll is BOOLEAN)
+
+  --set the rest representation level and update representation only if !updateAll is true
+  !levelsString = 'PIPE,CABLE,STRU,NOZZ'
+  !levelsStringArray = !levelsString.split(',')
+  !this.setStartRepLevels(!levelsStringArray, !updateAll)
+  !this.restSupportsShown = TRUE
+
+  --set the ribbon bar active display
+  !this.setRibbonBarStatus()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setRestRepLevelOff
+--
+-- Description: <explicitly specify that the pipe representation level is set as !this.sessionDefaultRepLevelPipe>
+--
+----------------------------------------------------------------------
+define method .setRestRepLevelOff(!updateAll is BOOLEAN)
+
+  --set the rest representation level and update representation only if !updateAll is true
+  !levelsString = 'PIPE,CABLE,STRU,NOZZ'
+  !levelsStringArray = !levelsString.split(',')
+  !this.restSupportsShown = FALSE
+  !this.restoreRepLevels(!levelsStringArray, !updateAll)
+
+  --set the ribbon bar active display
+  !this.setRibbonBarStatus()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setRibbonBarStatus
+--
+-- Description: <set the checked attribute of the ribbon pml command associated with pipe rest. This will give us feedback about when the rest case is active>
+--
+----------------------------------------------------------------------
+define method .setRibbonBarStatus()
+
+  !!mdsShowPipeRests.executeOnChecked(FALSE)
+  !!mdsShowPipeRests.checked(!this.restSupportsShown)
+  !!mdsShowPipeRests.executeOnChecked(TRUE)
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setStartRepLevels
+--
+-- Description: <set the rep levels of a string array of repNames>
+--               assumptions:
+--               we are going to set the rep values to !!mdsOptions.levChange unless we are changing PIPE which is hard coded as 10 so that we can see rests
+--               we are going to set the updateAll flag as false because we don't want to update the entire drawlist
+--
+----------------------------------------------------------------------
+define method .setStartRepLevels(!repNames is ARRAY, !updateAll is BOOLEAN)
+
+  --no need to refresh if rests are already shown
+  if (!this.restSupportsShown) then
+    return
+  endif
+
+  --loop through the repNames array and set the rep level
+  do !repName values !repNames
+
+    --set the rep levels as required for the supports app
+    if (!repName.eq('PIPE')) then
+      !level = 10
+    else
+      !level = !!mdsOptions.levChange
+    endif
+
+    --set the current rep level as required
+    !this.setRepresentationLevel(!repName, !level)
+
+  enddo
+
+  --update if required
+  if (!updateAll) then
+    representation update
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      restoreRepLevels
+--
+-- Description: <restore the level of the supplied rep name back to that stored in the default rep levels members>
+--
+----------------------------------------------------------------------
+define method .restoreRepLevels(!repNames is ARRAY, !updateAll is BOOLEAN)
+
+  if (!this.restSupportsShown) then
+    return
+  endif
+
+  --loop through the repNames array and set the rep level
+  do !repName values !repNames
+
+    --get the default level value to set the representation back to
+    !level = !this.sessionDefaultRepLevel$!repName
+
+    --set the current rep level as required
+    !this.setRepresentationLevel(!repName, !level)
+
+  enddo
+
+  --update if required
+  if (!updateAll) then
+    representation update
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setRepresentationLevel
+--
+-- Description: <set a named representation with a supplied level and update flag>
+--
+----------------------------------------------------------------------
+define method .setRepresentationLevel(!repName is STRING, !level is REAL)
+
+  representation level $!repName $!level
+
+endmethod

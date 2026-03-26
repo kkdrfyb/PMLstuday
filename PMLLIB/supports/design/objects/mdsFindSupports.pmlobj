@@ -1,0 +1,1650 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            mdsFindSupports.pmlobj
+-- Type:            Object Definition
+-- Group:
+-- Keyword:
+-- Module:
+-- Replaces:
+--
+-- Author:          Neale Morris
+-- Created:         Fri 24th Jan 2014
+--
+--
+-- Description:
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addPickedElement(EDGPICKDATA,BOOLEAN) -                   Return method from EDG pick
+--  addSupport(DBREF)                -                   Add support or ancillary to the found collection and enhance
+--  addSupport(DBREF,BOOLEAN)        -                   Add support or ancillary to the found collection and enhance, optionally hide errors
+--  buildData()                      -                   test method
+--  dacLockCheck(DBREF,STRING,STRING,STRING) BOOLEAN             method for DAC\LOCK check
+--  enhance(DBREF)                   -
+--  escapeEDG()                      -                   escape edg
+--  exitFindSupport()                -                   run when support is found
+--  find()                           -                   find supports
+--  find(BOOLEAN,STRING,ARRAY)       -                   find supports
+--  find(BOOLEAN,STRING,ARRAY,STRING) -                   find supports
+--  findAncillaries()                -                   find ancillaries
+--  findAncillaries(BOOLEAN,STRING,ARRAY,STRING) -                   find ancillaries
+--  findAncillaryByName(STRING,STRING,BOOLEAN) DBREF               Find ancillary by name. This method is designed to be used with ancillary name text input validation.
+--  findByName(STRING,STRING,BOOLEAN) DBREF               Find support by name. The method checks only hierarchy, ignores connections by SUPRFA or SUPALL.
+--  findtest(BOOLEAN,ARRAY)          ARRAY               test method
+--  getAnci(DBREF)                   ARRAY               Gets all ancillary elements by hierarchy or by connection
+--  getConnectedAnci(DBREF)          ARRAY               Gets ancillary elements connected by reference with given element.
+--  getConnectedSupport(DBREF)       ARRAY               Gets SUPPORT elements connected by reference with given element.
+--  getSuppo(DBREF)                  ARRAY               Gets all support elements by hierarchy or by connection
+--  getZoneSupports(DBREF)           ARRAY               Gets support elements from support zone given by reference.
+--  initialiseFind()                 -                   Initialises the find method, clearing down all previous search results
+--  isValidAncillary(DBREF,BOOLEAN)  BOOLEAN             method for check valid ancillary
+--  isValidSupport(DBREF,BOOLEAN,DBREF) BOOLEAN             method for check valid support
+--  isValidSupport(DBREF,DBREF)      BOOLEAN             method for check valid support used at picking
+--  pickSupports(STRING,BOOLEAN)     -
+--  runtests()                       -                   test method
+--  unEnhance(ARRAY)                 -
+--
+
+--
+define object MDSFINDSUPPORTS
+
+  member .enhancedSupports    is ARRAY
+  member .unDeletableSupports is ARRAY
+  member .selectedSupports    is ARRAY
+  member .singleSelection     is BOOLEAN
+  member .access              is STRING
+  member .ce                  is DBREF
+  member .edgCallbackObject   is ARRAY
+  -- List of errors found when checking the access mode of the supports/ancillaries
+  member .errorTexts          is ARRAY
+
+  -- Function name, which is used for applying filter on support
+  -- Example of use:
+  -- It should be set by:
+  --      !!findSupports.filterFunction = = '!!object.filter'
+  --   Method has to be defined like:
+  --      define method .filter(!elem is DBREF) is BOOLEAN
+  --    where elem is support DBREF
+  --    RESULT: TRUE if valid support
+  member .filterFunction      is STRING
+  -- Exclude trunnions from selection, used for Special Supports
+  member .excludeTrunnions is BOOLEAN
+
+endobject
+
+----------------------------------------------------------------------
+--
+-- Method:      initialiseFind
+--
+-- Description: Initialises the find method, clearing down all previous search results
+--
+----------------------------------------------------------------------
+define method .initialiseFind()
+  !this.enhancedSupports.clear()
+  !this.unDeletableSupports.clear()
+  !this.selectedSupports.clear()
+  !this.errorTexts.clear()
+  !this.ce = !!ce
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getConnectedSupport
+--
+-- Description: Gets SUPPORT elements connected by reference with given element..
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Element to analyse for support connection
+-- Return:
+--   [Data Type] [Description]
+--
+----------------------------------------------------------------------
+define method .getConnectedSupport(!checkedElement is DBREF) is ARRAY
+
+  !foundSupports = ARRAY()
+
+  !!ce = !checkedElement
+
+  if (!checkedElement.owner.unset().not() and !checkedElement.owner.type inset('BRAN','CWBRAN')) then
+
+    -- Find support for the start of the branch - ileave tube of /BRANCH in the selection -
+    --  in this case SUPRFA of the branch must be used
+    --revisit Check the branch tubi pick result once TUBI bug is fixed
+    if (!checkedElement.type.eq('TUBI') and !checkedElement.refno.type inset('BRAN','CWBRAN')) then
+      !suprfa = SUPRFA of BRAN
+    else
+      !suprfa = SUPRFA
+      handle ANY
+        -- error observed for ATTA
+        !suprfa = object DBREF()
+      endhandle
+    endif
+
+    if (!suprfa.unset().not()) then
+      do !add values !suprfa
+        !support = SUPPO of $!<add>
+        !foundSupports.append(!support)
+      enddo
+    endif
+
+  elseif (!checkedElement.type inset('BRAN','CWBRAN','CWAY','PIPE','HVAC','ZONE','SITE'))then
+    !allBranSupports = SUPALL
+    do !findSupport values !allBranSupports
+      !supportNameOfAncillary = SUPPORT of $!<findSupport>
+      !foundSupports.append(!supportNameOfAncillary)
+    enddo
+
+  endif
+
+  return !foundSupports
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      .getAnci
+--
+-- Description: Gets all ancillary elements by hierarchy or by connection
+--              based on one reference
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Element to analyse for ancillary
+-- Return:
+--   [Data Type] [Description]
+--
+----------------------------------------------------------------------
+define method .getAnci(!checkedElement is DBREF) is ARRAY
+
+  !foundAncillaries = ARRAY()
+  if (!checkedElement.type inset('ANCI','TRANCI','LUANCI')) then
+    !foundAncillaries.append(!checkedElement)
+  elseif (!checkedElement.type inset('TRUNNI','SUPC','LUG')) then
+    !anci = !!collectAllFor('ANCI TRANCI LUANCI', '', !checkedElement)
+    !foundAncillaries.appendarray(!anci)
+  else
+
+    -- first find all supports, next get ancillaries from it
+    !foundSupports = ARRAY()
+
+    -- Check the hierarchy ancestors for SUPPORT
+    !support = SUPPO of $!<checkedElement>
+    handle none
+      !foundSupports.append(!support)
+    elsehandle any
+      -- Should be run only if we want to analyse selection deep and connections
+      !foundAncillaries.appendarray(!this.getConnectedAnci(!checkedElement))
+    endhandle
+
+    -- Check the hierarchy descendants for SUPPORT
+    !foundSupports.appendarray(!this.getZoneSupports(!checkedElement))
+
+    do !support values !foundSupports
+      !anci = !!collectAllFor('ANCI TRANCI LUANCI', '', !support)
+      !foundAncillaries.appendarray(!anci)
+    enddo
+
+  endif
+
+  return !foundAncillaries
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      .getSuppo
+--
+-- Description: Gets all support elements by hierarchy or by connection
+--              based on one reference
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Element to analyse for support
+-- Return:
+--   [Data Type] [Description]
+--
+----------------------------------------------------------------------
+define method .getSuppo(!checkedElement is DBREF) is ARRAY
+
+  !foundSupports = ARRAY()
+
+  -- Check the hierarchy ancestors for SUPPORT
+  !support = SUPPO of $!<checkedElement>
+  handle none
+    if !this.excludeTrunnions.set() AND !this.excludeTrunnions then
+      if !support.mem[1].type.neq('TRUNNI') then
+        !foundSupports.append(!support)
+      else
+        return !foundSupports
+      endif
+    else
+      !foundSupports.append(!support)
+    endif
+
+  elsehandle any
+    -- Should be run only if we want to analyse selection deep and connections
+    !foundSupports.appendarray(!this.getConnectedSupport(!checkedElement))
+  endhandle
+
+  -- Check the hierarchy descendants for SUPPORT
+  !foundSupports.appendarray(!this.getZoneSupports(!checkedElement))
+
+  -- Remove duplicates
+  !foundSupports.unique()
+
+  return !foundSupports
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      .getZoneSupports
+--
+-- Description: Gets support elements from support zone given by reference.
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Support zone or site or world to analyse for supports
+-- Return:
+--   [Data Type] [Description]
+--
+----------------------------------------------------------------------
+define method .getZoneSupports(!checkedElement is DBREF) is ARRAY
+
+  !foundSupports = ARRAY()
+  if (!checkedElement.type inset('ZONE', 'SITE', 'APPLDA')) then
+
+    !col = object COLLECTION()
+
+    -- Do ZONE test by attribute value
+    -- The sval may be delimited by a coma for multiple support zones identifications
+    !sVal = !!mdsIdSVal.split(',')
+    !testAttr = '$!!mdsidsatt of zone'
+    !testExpr = ''
+    do !testForSupport values !sVal
+      if (!testExpr.empty().not()) then
+        !testExpr = !testExpr & ' or '
+      endif
+      !testExpr = !testExpr & '(' & !testAttr & ' eq |$!testForSupport|)'
+    enddo
+
+    !exp = object EXPRESSION(!testExpr)
+    !col.filter(!exp)
+    !col.type('SUPPORT')
+
+    !scope[1] = !checkedElement
+    !col.scope(!scope)
+
+    !foundSupports.appendarray(!col.results())
+
+  endif
+
+
+  return !foundSupports
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      .getConnectedAnci
+--
+-- Description: Gets ancillary elements connected by reference with given element.
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Element to analyse for ancillary connection
+-- Return:
+--   [Data Type] [Description]
+--
+----------------------------------------------------------------------
+define method .getConnectedAnci(!checkedElement is DBREF) is ARRAY
+
+  !foundAncillaries = ARRAY()
+
+  !!ce = !checkedElement
+
+  if (!checkedElement.owner.unset().not() and !checkedElement.owner.type inset('BRAN','CWBRAN')) then
+
+    -- Find support for the start of the branch - ileave tube of /BRANCH in the selection -
+    --  in this case SUPRFA of the branch must be used
+    --revisit Check the branch tubi pick result once TUBI bug is fixed
+    if (!checkedElement.type.eq('TUBI') and !checkedElement.refno.type inset('BRAN','CWBRAN')) then
+      !suprfa = SUPRFA of BRAN
+    else
+      !suprfa = SUPRFA
+      handle ANY
+        -- error observed for ATTA
+        !suprfa = object DBREF()
+      endhandle
+    endif
+
+    if (!suprfa.unset().not()) then
+      !foundAncillaries.appendarray(!suprfa)
+    endif
+
+  elseif (!checkedElement.type inset('BRAN','CWBRAN','CWAY','PIPE','HVAC','ZONE','SITE'))then
+    !allBranSupports = SUPALL
+    !foundAncillaries.appendarray(!allBranSupports)
+  endif
+
+  return !foundAncillaries
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      findAncillaries
+--
+-- Description: find ancillaries
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Single selection/multiple selection
+--                           true will return one support, false will return multiple if found
+--    2    R     STRING      Type of access MODIFY/DELETE/QUERY/QUERY_EDITORCHECK
+--    3    R     ARRAY       Single Element Array containing an object that has an edgCallback method defined
+--    4    R     BOOLEAN     Skip selection check
+--    5    R     BOOLEAN     Skip current element check
+--    6    R     BOOLEAN     Skip pick element from view
+--    7    R     STRING      Prompt message text
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .findAncillaries(!singleSelection is BOOLEAN, !access is STRING, !edgCallbackObject is ARRAY, !skipSelectionChange is BOOLEAN, $
+  !skipCECheck is BOOLEAN, !skipPick is BOOLEAN, !promptMessage is STRING)
+
+  !this.initialiseFind()
+
+  !this.singleSelection = !singleSelection
+  !this.access = !access
+  !this.edgCallbackObject = !edgCallbackObject
+  !foundAncillaries = ARRAY()
+
+  if (!skipSelectionChange.neq(true)) then
+    !selectedElements = !!mdsGetSelected()
+
+    -- 1st step of search - search for ancillary or support in the current selection
+
+    do !elem values !selectedElements
+      !foundAncillaries.appendarray(!this.getAnci(!elem))
+    enddo
+
+    -- Remove duplicates
+    !foundAncillaries.unique()
+
+    -- Note: In single mode, if more than one ancillary found, none is used - pick is run
+    if (!foundAncillaries.size().eq(1)) then
+      !this.addSupport(!foundAncillaries[1])
+      -- multiple ancillaries found
+    elseif (!foundAncillaries.size().gt(1)) then
+      if (!this.singleSelection.not()) then
+        do !add values !foundAncillaries
+          !this.addSupport(!add,TRUE)
+        enddo
+      endif
+    endif
+  endif
+
+  if (!skipCECheck.neq(TRUE)) then
+    -- no supports found in selection - check hierarchy
+    if (!foundAncillaries.size().eq(0)) then
+      !foundAncillaries = !this.getAnci(!this.ce)
+      -- in single mode do not accept if more than one found
+      if (!foundAncillaries.size().gt(0)) then
+        if (!this.singleSelection.not()) then
+          do !add values !foundAncillaries
+            !this.addSupport(!add,TRUE)
+          enddo
+        endif
+      endif
+    endif
+  endif
+
+  -- the above did not result in any supports being added to the list, make the user pick
+  if (!this.selectedSupports.size().eq(0) and !skipPick.neq(TRUE)) then
+    !this.pickSupports(!promptMessage, true)
+  elseif (!skipPick.eq(TRUE) and !this.edgCallbackObject.size().eq(0)) then
+    -- just exit, no escape from edg (used by tests)
+    return
+  else
+    !this.exitFindSupport()
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      findAncillaries
+--
+-- Description: find ancillaries
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Single selection/multiple selection
+--                           true will return one support, false will return multiple if found
+--    2    R     STRING      Type of access MODIFY/DELETE/QUERY/QUERY_EDITORCHECK
+--    3    R     ARRAY       Single Element Array containing an object that has an edgCallback method defined
+--    4    R     STRING      Prompt message text
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .findAncillaries(!singleSelection is BOOLEAN, !access is STRING, !edgCallbackObject is ARRAY, !promptMessage is STRING)
+
+  !this.findAncillaries(!singleSelection, !access, !edgCallbackObject, false, false, false, !promptMessage)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      find
+--
+-- Description: find supports
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Single selection/multiple selection
+--                           true will return one support, false will return multiple if found
+--    2    R     STRING      Type of access MODIFY/DELETE/QUERY/QUERY_EDITORCHECK
+--    3    R     ARRAY       Single Element Array containing an object that has an edgCallback method defined
+--    4    R     BOOLEAN     Skip selection check
+--    5    R     BOOLEAN     Skip current element check
+--    6    R     BOOLEAN     Skip pick element from view
+--    7    R     STRING      Prompt message text
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .find(!singleSelection is BOOLEAN, !access is STRING, !edgCallbackObject is ARRAY, $
+  !skipSelectionCheck is BOOLEAN, !skipCECheck is BOOLEAN, !skipPick is BOOLEAN, !promptMessage is STRING)
+
+  !this.initialiseFind()
+
+  !this.singleSelection = !singleSelection
+  !this.access = !access
+  !this.edgCallbackObject = !edgCallbackObject
+  !foundSupports = ARRAY()
+
+  if (!skipSelectionCheck.neq(TRUE)) then
+
+    !selectedElements = !!mdsGetSelected()
+
+    do !elem values !selectedElements
+      !foundSupports.appendarray(!this.getSuppo(!elem))
+    enddo
+
+    -- Remove duplicates
+    !foundSupports.unique()
+
+    -- Note: In single mode, if more than one support found, none is used - pick is run
+    if (!foundSupports.size().eq(1)) then
+      !this.addSupport(!foundSupports[1])
+      -- multiple supports found
+    elseif (!foundSupports.size().gt(1)) then
+      if (!this.singleSelection.not()) then
+        do !add values !foundSupports
+          !this.addSupport(!add,TRUE)
+        enddo
+      endif
+    endif
+
+  endif
+
+  if (!skipCECheck.neq(TRUE)) then
+
+    -- no supports found in selection - check hierarchy
+    if (!foundSupports.size().eq(0)) then
+      !foundSupports = !this.getSuppo(!this.ce)
+
+      -- in single mode now accept first found
+      if (!foundSupports.size().eq(1)) then
+        !this.addSupport(!foundSupports[1])
+      elseif (!foundSupports.size().gt(1)) then
+        if (!this.singleSelection.not()) then
+          do !add values !foundSupports
+            !this.addSupport(!add,TRUE)
+          enddo
+        else
+          !this.addSupport(!foundSupports[1])
+        endif
+
+      endif
+    endif
+
+  endif
+
+
+  -- the above didn't result in any supports being added to the list, make the user pick
+  if (!this.selectedSupports.size().eq(0) and !skipPick.neq(TRUE)) then
+    !this.pickSupports(!promptMessage, false)
+  elseif (!skipPick.eq(TRUE) and !this.edgCallbackObject.size().eq(0)) then
+    -- just exit, no escape from edg (used by tests)
+    return
+  else
+    !this.exitFindSupport()
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      find
+--
+-- Description: find supports
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Single selection/multiple selection
+--                           true will return one support, false will return multiple if found
+--    2    R     STRING      Type of access MODIFY/DELETE/QUERY/QUERY_EDITORCHECK
+--    3    R     ARRAY       Single Element Array containing an object that has an edgCallback method defined
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .find(!singleSelection is BOOLEAN, !access is STRING, !edgCallbackObject is ARRAY)
+
+  !this.find(!singleSelection, !access, !edgCallbackObject, false, false, false, '')
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      find
+--
+-- Description: find supports
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Single selection/multiple selection
+--                           true will return one support, false will return multiple if found
+--    2    R     STRING      Type of access MODIFY/DELETE/QUERY/QUERY_EDITORCHECK
+--    3    R     ARRAY       Single Element Array containing an object that has an edgCallback method defined
+--    4    R     STRING      Prompt message text
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .find(!singleSelection is BOOLEAN, !access is STRING, !edgCallbackObject is ARRAY, !promptMessage is STRING)
+
+  !this.find(!singleSelection, !access, !edgCallbackObject, false, false, false, !promptMessage)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      findByName
+--
+-- Description: Find support by name. The method checks only hierarchy, ignores connections by SUPRFA or SUPALL.
+--              This method is designed to be used with support name text input validation.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Name to check
+--    2    R     STRING      Type of access MODIFY/DELETE/QUERY/QUERY_EDITORCHECK
+--    3    R     STRING      TRUE if error message should not be displayed.
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       Accessible support element or unset.
+--
+------------------------------------------------------------------------
+define method .findByName(!name is STRING, !access is STRING, !silentMode is BOOLEAN) is DBREF
+
+  !this.initialiseFind()
+  !this.singleSelection = true
+  !this.access = !access
+
+  !nameRef = !name.dbRef()
+  handle ANY
+    !nameRef = object DBREF('/' & !name)
+    handle ANY
+    endhandle
+  endhandle
+
+  if (undefined(!nameRef) or !nameRef.unset()) then
+
+    !message = |The element $!<name> does not exist.|
+    !this.errorTexts.append(!message)
+    if (!silentMode.not()) then
+      !!alert.error(!message)
+    endif
+    !nameRef = object DBREF()
+    return !nameRef
+
+  else
+
+    !resRef = object DBREF()
+    !this.isValidSupport(!nameRef, !silentMode, !resRef)
+    return !resRef
+
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      findAncillaryByName
+--
+-- Description: Find ancillary by name.
+--              This method is designed to be used with ancillary name text input validation.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Name to check
+--    2    R     STRING      Type of access MODIFY/DELETE/QUERY/QUERY_EDITORCHECK
+--    3    R     STRING      TRUE if error message should not be displayed.
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       Accessible ancillary element or unset.
+--
+------------------------------------------------------------------------
+define method .findAncillaryByName(!name is STRING, !access is STRING, !silentMode is BOOLEAN) is DBREF
+
+  !this.initialiseFind()
+  !this.singleSelection = true
+  !this.access = !access
+
+  !nameRef = !name.dbRef()
+  handle ANY
+    !nameRef = object DBREF('/' & !name)
+    handle ANY
+    endhandle
+  endhandle
+
+  if (undefined(!nameRef) or !nameRef.unset()) then
+
+    !message = |The element $!<name> does not exist.|
+    !this.errorTexts.append(!message)
+    if (!silentMode.not()) then
+      !!alert.error(!message)
+    endif
+    !nameRef = object DBREF()
+    return !nameRef
+  else
+    if (!nameRef.badref().not() and !nameRef.type inset('ANCI','LUANCI')) then
+
+      if !this.isValidAncillary(!nameRef, !silentMode).not() then
+        !nameRef = object DBREF()
+      endif
+
+    else
+      if !silentMode.not() then
+        !!alert.error('Selected element is not an ancillary!')
+      endif
+      !nameRef = object DBREF()
+    endif
+    return !nameRef
+  endif
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      pickSupports
+--
+-- Description: <DESCRIPTION>
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Prompt message
+--    2    R     BOOLEAN     True if adding ancillary, false if adding a support
+----------------------------------------------------------------------
+define method .pickSupports(!promptMessage is STRING, !isAddingAncillary is BOOLEAN)
+  unenhance all
+  -- define packet for group elements
+  !packet             = object EDGPACKET()
+  if (!isAddingAncillary) then
+    !description = 'Pick Ancillary'
+  else
+    !description = 'Pick Support'
+  endif
+  !packet.description = !description
+  !packet.priority    = 1
+  !packet.action      = '!!findSupports.addPickedElement(!this.return[1], $!isAddingAncillary)'
+  !packet.remove      = false
+
+  if (!promptMessage.neq('')) then
+    !packet.pickPacket.stdElement(!promptMessage)
+  elseif (!this.singleSelection) then
+    !packet.pickPacket.stdElement(!description)
+  else
+    !packet.pickPacket.stdElement(!description & ' or <ESC> to finish')
+  endif
+
+  -- Element filter
+  !packet.pickPacket.picks[1].pick.input[3] = '((type of owner) eq |BRAN|)'
+  -- Tubing filter
+  if (!isAddingAncillary and !this.singleSelection.not()) then
+    --revisit Check the branch tubi pick result once TUBI bug is fixed
+    !tubingOwners = '|STRU|,|BRAN|,|TRUNNI|'
+  else
+    !tubingOwners = '|STRU|,|TRUNNI|'
+  endif
+  !packet.pickPacket.picks[1].pick.input[5] = '((type of owner) inset($!tubingOwners))'
+
+
+  if (!this.singleSelection.not()) then
+    !packet.escape = |!!findSupports.escapeEDG()|
+  endif
+
+  -- Add event to system
+  !!edgCntrl.add(!packet)
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      addPickedElement
+--
+-- Description: Return method from EDG pick
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]    [Description]
+--    1    R     EDGPICKDATA   Pick data
+--    2    R     BOOLEAN       True if adding ancillary, false if adding a support
+--
+----------------------------------------------------------------------
+define method .addPickedElement(!pickData is EDGPICKDATA, !isAddingAncillary is BOOLEAN)
+
+  !element = !pickData.item
+  !supportRef = object DBREF()
+
+  !validElements = ARRAY()
+
+  if (!isAddingAncillary) then
+    !pickedAncillaries = !this.getAnci(!element)
+    do !anci values !pickedAncillaries
+      if (!this.isValidAncillary(!anci, false)) then
+        !validElements.append(!anci)
+      endif
+    enddo
+  else
+    if (!this.isValidSupport(!element, !supportRef)) then
+      !validElements.append(!supportRef)
+    else
+      !pickedSupport = !this.getConnectedSupport(!element)
+      do !suppo values !pickedSupport
+        if (!this.isValidSupport(!suppo, !supportRef)) then
+          !validElements.append(!supportRef)
+        endif
+      enddo
+    endif
+  endif
+
+  !validElements.unique()
+
+  !validNum = !validElements.size()
+  if ((!this.singleSelection and !validNum.neq(1)) or !validNum.eq(0)) then
+    !!ce = !this.ce
+    return
+  endif
+
+  -- define !findSupportInArray unset
+  !findSupportInArray = REAL()
+
+  -- Check to see if we have already added this support if so deselect it from the list
+  do !validElement values !validElements
+    if (!this.selectedSupports.unset().not()) then
+      !this.selectedSupports.unique()
+      !findSupportInArray = !this.selectedSupports.findFirst(!validElement)
+    endif
+    if (!findSupportInArray.set()) then
+      unenhance $!this.selectedSupports[$!findSupportInArray]
+      !this.selectedSupports.remove(!findSupportInArray)
+    else
+      !this.addSupport(!validElement)
+    endif
+  enddo
+
+  if (!this.singleSelection) then
+    !this.escapeEDG()
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      isValidAncillary
+-- Description: method for check valid ancillary
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     BOOLEAN     TRUE if error messages should not be displayed
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .isValidAncillary(!anciElement is DBREF, !silentMode is BOOLEAN) is BOOLEAN
+
+  !!mdssilent = TRUE
+  !supportType = !!mdsGetSupportType(!anciElement)
+  if (!supportType.empty()) then
+    !this.errorTexts.append('Support type is empty')
+    return false
+  endif
+
+  --DAC/Lock check on the element to support is required
+  if (!this.access.upcase() inset ('MODIFY', 'LOCK')) then
+    !errorMessage = STRING()
+    if (!this.dacLockCheck(!anciElement, 'DACMOD', 'POS', !errorMessage).eq(FALSE)) then
+      --If element has failed lock/DAC check then return
+      !this.errorTexts.append(!errorMessage)
+      if (!silentMode.not()) then
+        !!alert.error(!errorMessage)
+      endif
+      return false
+    endif
+  endif
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      isValidSupport
+-- Description: method for check valid support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     BOOLEAN     TRUE if error messages should not be displayed
+--    3    W     DBREF       support element reference returned if valid, else unset
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .isValidSupport(!element is DBREF, !silentMode is BOOLEAN, !supportRef is DBREF) is BOOLEAN
+
+  !supportRef  = object DBREF()
+  !!mdssilent = TRUE
+
+  !supportName = !!mdsGetSuppName(!element)
+  if (defined(!!mdssilent)) then
+    !!mdssilent.delete()
+  endif
+
+  if (!supportName eq 'ABORT') then
+    return false
+  endif
+
+  !restElement = SUPPORT of $!<element>
+
+  if !this.excludeTrunnions.set() AND !this.excludeTrunnions AND !restElement.mem[1].type.eq('TRUNNI') then
+    return false
+  endif
+
+  !supportType = !!mdsGetSupportType(!restElement)
+  if (!supportType.empty()) then
+    return false
+  endif
+
+  --DAC/Lock check on the element to support is required
+  if (!this.access.upcase() inset ('MODIFY', 'LOCK')) then
+    !errorMessage = STRING()
+    if (!this.dacLockCheck(!restElement, 'DACMOD', 'POS', !errorMessage).eq(FALSE)) then
+      --If element has failed lock/DAC check then return
+      !this.errorTexts.append(!errorMessage)
+      if (!silentMode.not()) then
+        !!alert.error(!errorMessage)
+      endif
+      return false
+    endif
+  endif
+
+  !supportRef  = !restElement
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      isValidSupport
+-- Description: method for check valid support used at picking
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    W     DBREF       support element reference returned if valid, else unset
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .isValidSupport(!element is DBREF, !supportRef is DBREF) is BOOLEAN
+  return !this.isValidSupport(!element, FALSE, !supportRef)
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      dacLockCheck
+--
+-- Description: method for DAC\LOCK check
+
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      attribute
+--    3    R     STRING      type
+--    4    RW    STRING      errorMessage
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    FALSE if DAC\LOCK not passed
+--
+----------------------------------------------------------------------
+define method .dacLockCheck(!element is DBREF, !type is STRING, !attribute is STRING, !errorMessage is STRING) is BOOLEAN
+
+  !checkLockFlag = TRUE
+  if(!this.access.upcase().eq('LOCK')) then
+    !checkLockFlag = FALSE
+  endif
+
+  !dacCheck = object MDSDAC(!element, !type, !attribute, !checkLockFlag)
+  if !dacCheck.result.not() then
+    --If element has failed lock/DAC check then return
+    !errorMessage = !dacCheck.errorText
+    return false
+  endif
+
+  return true
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      addSupport
+--
+-- Description: Add support or ancillary to the found collection and enhance
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Element to check access and add to the selected collection
+--    2    R     BOOLEAN     TRUE if error messages should not be displayed
+--
+----------------------------------------------------------------------
+define method .addSupport(!supportNameToAdd is DBREF, !silentMode is BOOLEAN)
+
+  !isAddingAncillary =!supportNameToAdd.type.neq('SUPPO')
+
+  -- Only add it if its not being edited by the mdssupporteditor form
+  if ( (!this.access.upcase().eq('DELETE') or !this.access.upcase().eq('QUERY_EDITORCHECK')) and (defined(!!mdsSupportEditor)) and !supportNameToAdd.namn.eq(!!mdsSupportEditor.name.val)) then
+    if (!!mdsSupportEditor.shown()) then
+      !errorMessage = 'Unable to select support ' + !supportNameToAdd.namn + ' as it is being used by the support editor form'
+      if (!silentMode.not()) then
+        !!alert.error(!errorMessage)
+      endif
+      !this.errorTexts.append(!errorMessage)
+      return
+    endif
+  endif
+
+  if (!this.access.upcase() inset ('MODIFY', 'LOCK')) then
+
+    --DAC/Locked check on the element to support is required
+    !errorMessage = STRING()
+
+    if (!this.dacLockCheck(!supportNameToAdd, 'DACMOD', 'POS', !errorMessage).eq(FALSE)) then
+      --If element has failed locked/DAC check then return
+      if (!silentMode.not()) then
+        !!alert.error(!errorMessage)
+      endif
+      !this.errorTexts.append(!errorMessage)
+      return
+    endif
+
+  elseif (!this.access.upcase().eq('DELETE')) then
+
+    --DAC/Lock check on the element to support is required
+    !errorMessage = STRING()
+    if (!this.dacLockCheck(!supportNameToAdd,'DACDEL', '', !errorMessage).eq(FALSE)) then
+
+      !foundInTable = false
+      if (!isAddingAncillary) then
+        !supportToCheck = SUPPO of $!<supportNameToAdd>
+      else
+        !supportToCheck = !supportNameToAdd
+      endif
+
+      do !findSupportsInTable values !this.unDeletableSupports
+        !testInTable = !findSupportsInTable.findFirst(!supportToCheck.name)
+        if (!testInTable.unset().not()) then
+          !foundInTable = true
+        endif
+      enddo
+      if (!foundInTable) then
+        return
+      endif
+      !table = object ARRAY()
+      !table.append(!supportToCheck.name)
+      !table.append(!errorMessage)
+      !this.unDeletableSupports.append(!table)
+      return
+
+    endif
+  endif
+
+  if (set(!this.filterFunction) and !this.filterFunction.neq('')) then
+    !call = !this.filterFunction & '(' & !supportNameToAdd.refno.string() & ')'
+    !isValid = $!call
+    handle any
+      !isValid = true
+    endhandle
+    if (!isValid.not()) then
+      !this.errorTexts.append('Custom filter validation failed.')
+      return
+    endif
+  endif
+
+  !this.selectedSupports.append(!supportNameToAdd)
+
+  if (!this.enhancedSupports.size().eq(0)) then
+    -- first enhance - unenhance previous elements
+    unenhance all
+  endif
+
+  !this.enhance(!supportNameToAdd)
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      addSupport
+--
+-- Description: Add support or ancillary to the found collection and enhance
+--
+----------------------------------------------------------------------
+define method .addSupport(!supportNameToAdd is DBREF)
+  !this.addSupport(!supportNameToAdd, FALSE)
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      escapeEDG
+-- Description: escape edg
+--
+------------------------------------------------------------------------
+define method .escapeEDG()
+
+  !!edgCntrl.escape()
+  !this.exitFindSupport()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      exitFindSupport
+-- Description: run when support is found
+--
+------------------------------------------------------------------------
+define method .exitFindSupport()
+
+  if (!this.edgCallbackObject.size().eq(0)) then
+    !!alert.message('Need to define EDG Escape object with edgCallback() method')
+    return
+  endif
+
+  !this.selectedSupports.unique()
+  !!ce = !this.ce
+
+  if (!this.unDeletableSupports.empty().not()) then
+    if (undefined(!!mdsUndeletableSupport)) then
+      pml load form !!mdsUndeletableSupport
+    endif
+    !!mdsUndeletableSupport.populateList(!this.unDeletableSupports)
+    show !!mdsUndeletableSupport at xr0.5 yr0.3
+  endif
+
+  !this.edgCallbackObject[1].edgCallback()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      enhance
+--
+-- Description: <DESCRIPTION>
+--
+----------------------------------------------------------------------
+define method .enhance(!supportToEnhance is DBREF)
+  enhance $!supportToEnhance colour $!!<gphColOpt.highlight.code>
+  !this.enhancedSupports.append($!supportToEnhance)
+  refresh
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      unEnhance
+--
+-- Description: <DESCRIPTION>
+--
+----------------------------------------------------------------------
+define method .unEnhance(!dbrefs is ARRAY)
+
+  do !unEnhance values !dbrefs
+    unenhance $!unEnhance
+  enddo
+
+endmethod
+
+----------------------------------------------------------------------
+define method .runtests()
+
+  !noOfTests = 8
+
+  REM ALL
+
+  -- Load test data
+  !this.buildData()
+
+  AUTO CE
+  AUTO SITE
+  REFRESH
+
+  -- Test single selection with one support selected
+
+  site
+
+  write '--------------------------------------------------'
+  write 'Test 1 of $!noOfTests'
+  write 'Running - Single selection single support selected'
+  !testObject1 = object MDSFINDSUPPORTS()
+  !selectionObject1 = object SELECTION()
+  !selectionObject1.add(/SUPPORT1/STRU-V2 )
+  !selectionObject1.setCurrent()
+  !testFindSupportsSingleSelected = !testObject1.findtest(true, ARRAY())
+  if (!testFindSupportsSingleSelected.size().eq(1)) then
+    if (!testFindSupportsSingleSelected[1].name.string().eq('/SUPPORT1')) then
+      !success = true
+    else
+      !success = false
+    endif
+  else
+    !success = false
+  endif
+  if (!success) then
+    write 'Passed  - Single selection single support selected'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  else
+    write 'Failed  - Single selection single support selected'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name returned'
+    enddo
+  endif
+
+  -- Test single selection with two support selected
+
+  site
+
+  write '--------------------------------------------------'
+  write 'Test 2 of $!noOfTests'
+  write 'Running  - Single selection multiple support selected'
+  write 'Note     - Please identify /SUPPORT2'
+  !testObject2 = object MDSFINDSUPPORTS()
+  !selectionObject2 = object SELECTION()
+  !selectionObject2.add(/SUPPORT1/STRU-V2 )
+  !selectionObject2.add(/SUPPORT2/STRU-V2 )
+  !selectionObject2.setCurrent()
+  !pickSimulation[1] = /SUPPORT2
+  !testFindSupportsSingleSelected = !testObject2.findtest(true, !pickSimulation)
+  if (!testFindSupportsSingleSelected.size().eq(1)) then
+    if (!testFindSupportsSingleSelected[1].name.string().eq('/SUPPORT2')) then
+      !success = true
+    else
+      !success = false
+    endif
+  else
+    !success = false
+  endif
+  if (!success) then
+    write 'Passed  - Single selection multiple support selected'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  else
+    write 'Failed  - Single selection multiple support selected'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  endif
+
+  -- Test single selection with no supports selected with a support as ce
+  site
+
+  write '--------------------------------------------------'
+  write 'Test 3 of $!noOfTests'
+  write 'Running  - Single selection with no support selected with a support as ce'
+
+  !testObject3 = object MDSFINDSUPPORTS()
+  !selectionObject3 = object SELECTION()
+  !selectionObject3.setCurrent()
+  /SUPPORT1
+  !testFindSupportsSingleSelected = !testObject3.findtest(true, ARRAY())
+  if (!testFindSupportsSingleSelected.size().eq(1)) then
+    !success = true
+  else
+    !success = false
+  endif
+  if (!success) then
+    write 'Passed  - Single selection with no support selected with a support as ce'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  else
+    write 'Failed  - Single selection with no support selected with a support as ce'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  endif
+
+  -- Test single selection with no supports selected with a bran as ce
+
+  write '--------------------------------------------------'
+  write 'Test 4 of $!noOfTests'
+  write 'Running  - Single selection with no support selected with a branch as ce'
+
+  !testObject4 = object MDSFINDSUPPORTS()
+  !selectionObject4 = object SELECTION()
+  !selectionObject4.setCurrent()
+  /SUPPORT1.1
+  GOTO COMPREF
+  BRAN
+  !testFindSupportsSingleSelected = !testObject4.findtest(true, ARRAY())
+
+  if (!testFindSupportsSingleSelected.size().eq(1) and !testFindSupportsSingleSelected[1].name.string().eq('/SUPPORT1')) then
+    !success = true
+  else
+    !success = false
+  endif
+  if (!success) then
+    write 'Passed  - Single selection no support selected with a branch as ce'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  else
+    write 'Failed  - Single selection no support selected with a branch as ce'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  endif
+
+  -- Test single selection with no supports selected with a pipe as ce
+
+  write '--------------------------------------------------'
+  write 'Test 5 of $!noOfTests'
+  write 'Running  - Single selection with no support selected with a pipe as ce'
+
+  !testObject5 = object MDSFINDSUPPORTS()
+  !selectionObject5 = object SELECTION()
+  !selectionObject5.setCurrent()
+  /SUPPORT1.1
+  GOTO COMPREF
+  PIPE
+  !testFindSupportsSingleSelected = !testObject5.findtest(true, ARRAY())
+
+  if (!testFindSupportsSingleSelected.size().eq(1) and !testFindSupportsSingleSelected[1].name.string().eq('/SUPPORT1')) then
+    !success = true
+  else
+    !success = false
+  endif
+  if (!success) then
+    write 'Passed  - Single selection no support selected with a pipe as ce'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  else
+    write 'Failed  - Single selection no support selected with a pipe as ce'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  endif
+
+  write '--------------------------------------------------'
+  write 'Test 6 of $!noOfTests'
+  write 'Running  - Single selection with no support selected with a zone as ce'
+  write 'Note     - Two supports found and only first one is returned'
+
+  !testObject6 = object MDSFINDSUPPORTS()
+  !selectionObject6 = object SELECTION()
+  !selectionObject6.setCurrent()
+  /SUPPORT1.1
+  GOTO COMPREF
+  ZONE
+  !pickSimulation[1] = /SUPPORT2
+  !testFindSupportsSingleSelected = !testObject6.findtest(true, !pickSimulation)
+
+  if (!testFindSupportsSingleSelected.size().eq(1)) then
+    if (!testFindSupportsSingleSelected[1].name.string().eq('/SUPPORT1')) then
+      !success = true
+    else
+      !success = false
+    endif
+  else
+    !success = false
+  endif
+  if (!success) then
+    write 'Passed  - Single selection no support selected with a zone as ce'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  else
+    write 'Failed  - Single selection no support selected with a zone as ce'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  endif
+
+  write '--------------------------------------------------'
+  write 'Test 7 of $!noOfTests'
+  write 'Running  - Single selection with no support selected with a site as ce'
+  write 'Note     - Two supports found and only first one is returned'
+
+  !testObject7 = object MDSFINDSUPPORTS()
+  !selectionObject7 = object SELECTION()
+  !selectionObject7.setCurrent()
+  /SUPPORT1.1
+  GOTO COMPREF
+  SITE
+  !testFindSupportsSingleSelected = !testObject7.findtest(true, ARRAY())
+
+  if (!testFindSupportsSingleSelected.size().eq(1)) then
+    if (!testFindSupportsSingleSelected[1].name.string().eq('/SUPPORT1')) then
+      !success = true
+    else
+      !success = false
+    endif
+  else
+    !success = false
+  endif
+  if (!success) then
+    write 'Passed  - Single selection no support selected with a site as ce'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  else
+    write 'Failed  - Single selection no support selected with a site as ce'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  endif
+
+  write '--------------------------------------------------'
+  write 'Test 8 of $!noOfTests'
+  write 'Running  - Multiple selection with no support selected with a zone as ce'
+
+  !testObject8 = object MDSFINDSUPPORTS()
+  !selectionObject8 = object SELECTION()
+  !selectionObject8.setCurrent()
+  /SUPPORT1.1
+  GOTO COMPREF
+  ZONE
+  !testFindSupportsSingleSelected = !testObject8.findtest(false, ARRAY())
+
+  if (!testFindSupportsSingleSelected.size().eq(2)) then
+    if (!testFindSupportsSingleSelected[1].name.string().eq('/SUPPORT1') and !testFindSupportsSingleSelected[2].name.string().eq('/SUPPORT2')) then
+      !success = true
+    else
+      !success = false
+    endif
+  else
+    !success = false
+  endif
+  if (!success) then
+    write 'Passed  - Multiple selection no support selected with a zone as ce'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  else
+    write 'Failed  - Multiple selection no support selected with a zone as ce'
+    do !list values !testFindSupportsSingleSelected
+      write '$!list.name'
+    enddo
+  endif
+
+  UNENHANCE ALL
+
+endmethod
+
+----------------------------------------------------------------------
+define method .findtest(!singleSelection is BOOLEAN, !pickSimulation is ARRAY) is ARRAY
+
+  !this.find(!singleSelection, 'QUERY', false, ARRAY(), false, false, true, '')
+  if (!this.selectedSupports.size().eq(0)) then
+    -- simulate pick
+    return !pickSimulation
+  else
+    return !this.selectedSupports
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+define method .buildData()
+
+  /SITE-FIND-SUPPORTS-TEST
+  handle none
+    delete site
+  elsehandle any
+  endhandle
+
+  NEW SITE /SITE-FIND-SUPPORTS-TEST
+  NEW ZONE /ZONE-FIND-SUPPORTS-TEST-PIPES
+  NEW PIPE /PIPE1
+  BUIL false
+  SHOP false
+  BORE 100mm
+  TEMP 50degC
+  PRES 0pascal
+  TPRESS 0pascal
+  PSPE SPECIFICATION /A3B
+  CCEN 0
+  CCLA 0
+  LNTP B
+  DUTY unset
+  DSCO unset
+  PTSP unset
+  INSC unset
+  DELDSG FALS
+  PLANU unset
+  NEW BRANCH /PIPE1/B1
+  BUIL false
+  SHOP false
+  HPOS W 309814.8mm N 304713.1mm U 103444.138mm
+  TPOS W 309814.8mm N 307349.6mm U 103444.138mm
+  HDIR N
+  TDIR S
+  LHEA true
+  LTAI true
+  HBOR 100mm
+  TBOR 100mm
+  HCON FBD
+  TCON BWD
+  LNTP unset
+  TEMP 50degC
+  PRES 0pascal
+  TPRESS 0pascal
+  HSTU SPCOMPONENT /A3B/PA100
+  CCEN 0
+  CCLA 0
+  PSPE SPECIFICATION /A3B
+  DUTY unset
+  DSCO unset
+  PTSP unset
+  INSC unset
+  PLANU unset
+  DELDSG FALS
+  INPRTR TABITEM /MAS-IPSP-PSPE-A3B
+  OUPRTR TABITEM /MAS-OPSP-PSPE-A3B
+
+  NEW PIPE /PIPE2 COPY PREV RENAME /PIPE1 /PIPE2
+  BY E 5000
+  NEW ZONE /ZONE-FIND-SUPPORTS-TEST-SUPPORTS
+  NEW SUPPORT /SUPPORT1
+  NEW SUPCOMP /SUPPORT1/B1
+  LHEA true
+  LTAI true
+  HPOS W 309814.8mm N 304913.1mm U 103444.138mm
+  TPOS W 309814.8mm N 304913.1mm U 103444.138mm
+  HDIR N
+  TDIR S
+  HBOR 100mm
+  TBOR 100mm
+  BUIL false
+  NEW ANCILLARY /SUPPORT1.1
+  POS W 309814.8mm N 304913.1mm U 103444.138mm
+  DESP 0 0 0 0 0
+  BUIL false
+  SHOP false
+  SPRE SPCOMPONENT /MDS-Ancillaries/ANCI/PIPE-REST-100mm
+  ORIF true
+  POSF true
+  MTOC OFF
+  DELDSG FALSE
+  SPKBRK true
+  :MDSCp1 'F;F;0;F'
+  :MDSSuppFunc 'PIPE-REST'
+  :MDSSuppType 'PIPE-REST'
+  NEW STRUCTURE /SUPPORT1/STRU
+  DESC '60x60x8 Angle, Internally Welded'
+  POS W 309814.8mm N 304913.1mm U 103386.638mm
+  DESP 1000 500 500 500
+  BUIL false
+  :MDSFrameDir N
+  :MDSSuppType 'FT08'
+  NEW FRMWORK /SUPPORT1/STRU/MAIN
+  BUIL false
+  SHOP false
+  GRADE 0
+  FIRE 0
+  PTSP unset
+  INSC unset
+  PDNAME unset
+  NEW GENSEC /SUPPORT1/STRU-BAR-1
+  GTYP ANG
+  DESP 1140
+  BUIL false
+  SHOP false
+  BANG -90degree
+  JLNS NA
+  JLNE NA
+  JUSL NA
+  CTYS NULL
+  CTYE NULL
+  GRADE 0
+  FIRE 0
+  SPRE SPCOMPONENT /BS-SPEC/60x60x8.0
+  MEML NA
+  NEW SPINE
+  DRNS E
+  DRNE W
+  NEW POINSP
+  POS W 570mm N 17mm D 17.7mm
+  NEW POINSP
+  POS E 570mm N 17mm D 17.7mm
+  NEW GENSEC /SUPPORT1/STRU-V1
+  GTYP ANG
+  DESP 990
+  BUIL false
+  SHOP false
+  BANG 90degree
+  JLNS NA
+  JLNE NA
+  JUSL NA
+  CTYS NULL
+  CTYE NULL
+  GRADE 0
+  FIRE 0
+  SPRE SPCOMPONENT /BS-SPEC/60x60x8.0
+  MEML NA
+  POS E 500mm N 0mm U 0mm
+  NEW SPINE
+  DRNS U
+  DRNE D
+  YDIR N
+  NEW POINSP
+  POS E 17.7mm N 52.4mm D 500mm
+  NEW POINSP
+  POS E 17.7mm N 52.4mm D 10mm
+  NEW GENSEC /SUPPORT1/STRU-V2
+  GTYP ANG
+  DESP 1000 500 500 500
+  BUIL false
+  SHOP false
+  BANG 180degree
+  JLNS NA
+  JLNE NA
+  JUSL NA
+  CTYS NULL
+  CTYE NULL
+  GRADE 0
+  FIRE 0
+  SPRE SPCOMPONENT /BS-SPEC/60x60x8.0
+  MEML NA
+  POS W 500mm N 0mm U 0mm
+  NEW SPINE
+  DRNS U
+  DRNE D
+  YDIR N
+  NEW POINSP
+  POS W 17.7mm N 52.4mm D 500mm
+  NEW POINSP
+  POS W 17.7mm N 52.4mm D 10mm
+  OLD GENSEC /SUPPORT1/STRU-BAR-1
+  MATR SOLID /CARBON/STEEL
+  :MdsAttaRef ANCILLARY /SUPPORT1.1
+
+  OLD GENSEC /SUPPORT1/STRU-V1
+  MATR SOLID /CARBON/STEEL
+
+  OLD GENSEC /SUPPORT1/STRU-V2
+  MATR SOLID /CARBON/STEEL
+
+  OLD ANCILLARY /SUPPORT1.1
+  COMPREF /PIPE1/B1
+
+  NEW SUPPORT /SUPPORT2 COPY /SUPPORT1 RENAME /SUPPORT1 /SUPPORT2
+  SUPC1 BY E 5000
+  STRU1 BY E 5000
+
+  OLD GENSEC /SUPPORT2/STRU-BAR-1
+  MATR SOLID /CARBON/STEEL
+  :MdsAttaRef ANCILLARY /SUPPORT2.1
+
+  OLD GENSEC /SUPPORT2/STRU-V1
+  MATR SOLID /CARBON/STEEL
+
+  OLD GENSEC /SUPPORT2/STRU-V2
+  MATR SOLID /CARBON/STEEL
+
+  OLD ANCILLARY /SUPPORT2.1
+  COMPREF /PIPE2/B1
+
+
+endmethod

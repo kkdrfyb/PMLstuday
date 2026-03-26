@@ -1,0 +1,166 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:      Mdscheckjntpos.pmlfnc
+-- Type:      Function Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    design
+-- Replaces:
+--
+-- Author:    Andrew Kirkland
+-- Created:   Wed 22nd July 98
+--
+--
+-- Description:
+-- Function to check the joint is on the owning sctn
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        Array        [joints]
+-- Return:
+--    [Data Type]   [Description]
+--     Boolean      [true if joints are ok]
+--     ARRAY        [1] Boolean - TRUE if Joints are OK
+--                  [2] real    - DISTANCE of Actual Offset
+--                  [3] real    - DISTANCE of Maximum Allowable Offset
+--
+--------------------------------------------------------------------------------
+
+define function !!mdsCheckJntPos(!joints is ARRAY, !jdesc is ARRAY) is ARRAY
+
+  !refe = !!ce
+
+  -- Find current units and set the distance unit to metric
+  !currentUnits = !!kGetSetUnits()
+
+  -- Reindex joints as array may not start indexed at 1
+  !joints = !joints.compress()
+
+  -- Initialise Variables
+  !ok = ARRAY()
+  !count = 1
+  !jnum  = 0
+
+  do !joint values !joints
+
+    !ok[!count] = true
+    !jnum = !jnum + 1
+    if !joint.type.eq('HANCI') then
+      !ref = !!ce
+      !!ce = !joint
+      var !sec compref
+      !section = !sec.dbref()
+      !!ce = !ref
+    else
+      !section = !joint.owner.ownRef
+    endif
+
+    if (!section.badRef()) then
+      !ok[!count] = FALSE
+      !ok[!count + 1] = 'OWNREF'
+      return !ok
+    endif
+
+    --check hstiff connections
+    if !section.type.eq('HSTIFF') then
+      --check if lnkvfa[4] true, if so definitely ok so no need to check, if false then do check similar to gensec/fixing tolerance check
+
+      if !joint.lnkvfa[4] then
+        --nothing further required, positioned on hstiff pline
+      else
+        --position check based on value from mdsoptions
+
+        !pos = !joint.position.wrt(worl)
+
+        -- Use the eccentricity value from the application defaults form
+        !width = !!mdsOptions.offset.val
+        if (!width.eq(0)) then
+          -- to avoid a zero divide error - make !width = 1
+          !width = 1
+        endif
+
+        !posl = !joint.posl
+
+        pin 1 at $!<joint>
+        var !posStr pos pin 1 wrt /*
+        !hanciPos = object POSITION(!posStr)
+        !line = object LINE(!section.poss,!section.pose)
+        !sectionDir = !line.direction()
+        var !plane const plane $!sectionDir thro $!hanciPos
+        !!ce = !section
+        var !plinS const pos ppline $!posl start
+        var !pline const pos ppline $!posl end
+        var !pline const line join $!plinS to $!pline
+        var !roundAbout const pos inter $!pline $!plane
+        !dist = !!kStrReal('const dist $!roundAbout to  $!pos').int()
+        !ok[!count + 1] = !dist
+        !ok[!count + 2] = !!mdsOptions.offset.val
+
+        !check = !dist / !width
+
+        if (!check.gt(1)) then
+          !ok[!count] = FALSE
+        endif
+        -- Add the Joint Name to the !jdesc variable
+        !jdesc[!jnum] = '"' & !joints[!jnum].name & '"'
+
+        -- Set up !count variable for Next Joint in the Loop
+        !count = !count + 3
+
+      endif
+
+    else
+
+      !pos = !joint.position.wrt(worl)
+
+      -- Use the eccentricity value from the application defaults form
+      !width = !!mdsOptions.offset.val
+      if (!width.eq(0)) then
+        -- to avoid a zero divide error - make !width = 1
+        !width = 1
+      endif
+
+      !posl = !joint.owner.posl
+
+      pin 1 at $!<joint.owner>
+      var !posStr pos pin 1 wrt /*
+      !endatuPos = object POSITION(!posStr)
+      !sectionDir = !section.drns.wrt(worl)
+      var !plane const plane $!sectionDir thro $!endatuPos
+      !!ce = !section
+      var !plinS const pos ppline $!posl start
+      var !pline const pos ppline $!posl end
+      var !pline const line join $!plinS to $!pline
+      var !roundAbout const pos inter $!pline $!plane
+      !dist = !!kStrReal('const dist $!roundAbout to  $!pos').int()
+      !ok[!count + 1] = !dist
+      !ok[!count + 2] = !!mdsOptions.offset.val
+
+      !check = !dist / !width
+
+      if (!check.gt(1)) then
+        !ok[!count] = FALSE
+      endif
+      -- Add the Joint Name to the !jdesc variable
+      !jdesc[!jnum] = '"' & !joints[!jnum].name & '"'
+
+      -- Set up !count variable for Next Joint in the Loop
+      !count = !count + 3
+    endif
+  enddo
+
+  !!ce = !refe
+
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+
+  -- Return the ARRAY
+  return !ok
+
+endfunction

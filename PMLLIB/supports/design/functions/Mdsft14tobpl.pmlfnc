@@ -1,0 +1,217 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           Mdsft14tobpl.pmlfnc
+--  Type:           Function Definition
+--  Group:          Multi Discipline Supports Application
+--  Keyword:        MDS
+--  Module:         Design
+--  Replaces:
+--  Author:         Wayne Dodwell
+--  Created:        Wednesday 21st December 1999
+--
+--
+-- Description: Function to Determine if the selected FT22 bedPlate is
+--              Suitable for the Current FT14 Support Configuration
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1      R
+--
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!Mdsft14tobpl(!form is FORM, !datum is DBREF, !bedPlate is DBREF, !dir is DIRECTION, !tol is REAL) is ARRAY
+
+  -- Initialise Variables
+  !returnValueList = object ARRAY()
+  !returnValueList[1] = ||
+  !returnValueList[2] = |UNSET|
+  !pLDir = PL DIR OF $!<datum>
+  !p9Dir = P9 DIR OF $!<datum>
+  !currentUnits = !!kGetSetUnits()
+
+  -- Get configuration support is to be built to.
+  --revisit - It will be fixed after make to be changed slide and config
+--  !config = !form.slide.val.real()
+  !config = 1
+  handle any
+    !!kRestoreUnits(!currentUnits)
+    !!mdsResetPins(9, 10)
+    return !returnValueList
+
+  endhandle
+
+  -- Determine if Selected bedPlate is Suitable for the FT14 Configuration
+  PROMPT OFF
+  PROMPT LOAD ESCAPE |Identify Ppoint on FACE of Selected Bed Plate|
+  var !point PICK PPOINT
+  handle (61, 528)
+    PROMPT DISMISS
+    PROMPT ON
+    !returnValueList[1] = ||
+    !!kRestoreUnits(!currentUnits)
+    return !returnValueList
+
+  endhandle
+
+  PROMPT DISMISS
+  PROMPT ON
+
+  var !pDir DIR $!<point[1]> WRT WORLD
+  var !pPos POS $!<point[1]> WRT WORLD
+
+  -- Create Plane on surface
+  !planePos = !pPos.position()
+  !surfaceDir = !pDir.direction()
+  var !plane CONST PLANE $!<surfaceDir> THRO $!<planePos>
+
+  -- FT 14 - Config '6' and '8' ONLY
+  if !config.eq(6) or !config.eq(8) then
+    PIN 9 COPY P0 OF $!<datum>
+    PIN 9 DIR $!<dir>
+    var !inter CONST POS INTER PIN 9 $!<plane>
+
+    if !inter.trim().empty() then
+      -- Plane and Direction are PARALLEL
+      if !config.eq(8) then
+        -- Check ORI of the Selected bedPlate
+        if !surfaceDir.up.abs().neq(1) then
+          !!kRestoreUnits(!currentUnits)
+          !!mdsResetPins(9, 10)
+          return !returnValueList
+
+        endif
+
+      elseif !config.eq(6) then
+        if !surfaceDir.up.abs().eq(1) then
+          !!kRestoreUnits(!currentUnits)
+          !!mdsResetPins(9, 10)
+          return !returnValueList
+
+        endif
+      endif
+
+      !returnValueList[1] = |PARALLEL|
+      !returnValueList[3] = !plane
+
+      var !lineA CONS LINE $!<pLDir> THRO P0 OF $!<bedPlate>
+      var !lineB CONS LINE $!<dir> THRO P10 OF $!<datum>
+      var !inter1 CONS POS INTER $!<lineA> $!<lineB>
+
+      PIN 10 AT $!<inter1> WRT WORLD
+
+      var !rlDir CONS DIR PIN 10 TO P0 OF $!<datum>
+
+      !distance = !!kStrReal(|CONST DIST PIN 10 TO P0 OF $!<datum>|)
+
+      if !distance.leq(!tol) then
+        !!kRestoreUnits(!currentUnits)
+        !!mdsResetPins(9, 10)
+        return !returnValueList
+
+      endif
+
+      -- Set object definition
+      !direction = object KEQUALDIR()
+      !direction.directiona = !rlDir.direction()
+      !direction.directionb = !dir
+      !direction.tolerance = 0.05
+
+      if !!kDirEqualDir(!direction) then
+        !returnValueList[2] = |LEFT|
+        !!kRestoreUnits(!currentUnits)
+        !!mdsResetPins(9, 10)
+        return !returnValueList
+
+      else
+        !returnValueList[2] = |RIGHT|
+        !!kRestoreUnits(!currentUnits)
+        !!mdsResetPins(9, 10)
+        return !returnValueList
+
+      endif
+
+    else
+      -- Selected bedPlate is NOT PARALLEL to Support GENSEC
+      !!kRestoreUnits(!currentUnits)
+      !!mdsResetPins(9, 10)
+      return !returnValueList
+
+    endif
+
+  elseif !config.eq(7) then
+    PIN 9 COPY P9 OF $!<datum>
+    PIN 10 AT $!<pPos> WRT WORLD
+
+    var !lineA CONS LINE $!<p9Dir> THRO PIN 9
+    var !lineB CONS LINE $!<surfaceDir> THRO PIN 10
+    var !inter CONST POS INTER $!<lineA> $!<lineB>
+
+    if !inter.trim().empty().not() then
+      -- Check ORI of the Selected bedPlate
+      if !surfaceDir.up.abs(1) then
+        -- Selected bedPlate is PARALLEL to Support GENSEC
+        !!kRestoreUnits(!currentUnits)
+        !!mdsResetPins(9, 10)
+        return !returnValueList
+
+      else
+        !returnValueList[1] = |RIGHTANGLE|
+        !returnValueList[3] = !plane
+
+        var !lineA CONS LINE $!<pLDir> THRO P0 OF $!<bedPlate>
+        var !lineB CONS LINE $!<p9Dir> THRO P9 OF $!<datum>
+        var !inter1 CONS POS INTER $!<lineA> $!<lineB>
+
+        PINT 10 AT $!<inter1> WRT WORLD
+
+        var !rlDir CONS DIR PIN 10 TO P0 OF $!<datum>
+
+        !distance = !!kStrReal(|CONST DIST PIN 10 TO P0 OF $!<datum>|)
+
+        if !distance.leq(!tol) then
+          !!kRestoreUnits(!currentUnits)
+          !!mdsResetPins(9, 10)
+          return !returnValueList
+
+        endif
+
+        -- Set object definition
+        !direction = object KEQUALDIR()
+        !direction.directiona = !rlDir.direction()
+        !direction.directionb = !dir
+        !direction.tolerance = 0.05
+
+        if !!kDirEqualDir(!direction) then
+          !returnValueList[2] = |LEFT|
+          !!kRestoreUnits(!currentUnits)
+          !!mdsResetPins(9, 10)
+          return !returnValueList
+
+        else
+          !returnValueList[2] = |RIGHT|
+          !!kRestoreUnits(!currentUnits)
+          !!mdsResetPins(9, 10)
+          return !returnValueList
+
+        endif
+      endif
+
+    else
+      -- Selected bedPlate is PARALLEL to Support GENSEC
+      !!kRestoreUnits(!currentUnits)
+      !!mdsResetPins(9, 10)
+      return !returnValueList
+
+    endif
+  endif
+
+endfunction

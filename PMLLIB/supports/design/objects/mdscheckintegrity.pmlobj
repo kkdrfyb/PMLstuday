@@ -1,0 +1,1291 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdscheckintegrity.pmlobj
+--  Type:            Object Definition
+--  Group:           Multi Discipline Supports Application
+--  Keyword:         MDS
+--  Module:          DESIGN
+--  Author:          Michael Board
+--  Last Modified:   Jaehun.Choi(Daniel)
+--  Created:         15 November 2013
+--
+--  Description:     Object for Check Integrity in MDS Health Check
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkAssociation()               -                   check association
+--  checkConnectionAndJoints()       -                   check connection and joints
+--  checkCradleAndReinForcingPad(DBREF,DBREF,ARRAY) BOOLEAN             check cradle and rein forcing pad
+--  checkHANCI()                     -                   Checks the HANCI LNKVFA attribute of ancillaries
+--  checkMdsGuide(DBREF,DBREF)       BOOLEAN             check mds guide
+--  checkOverlengthSize()            -                   check overlength size
+--  checkProperties(DBREF,MDSREADPARSDATA,STRING) -                   check properties
+--  checkSUPVFA()                    -                   Checks the SUPVFA attribute of ancillaries
+--  checkTrunnions()                 -                   check trunnions
+--  cleanBadReferences(DBREF,ARRAY)  -                   clean bad references
+--  evaluateProfiles(BOOLEAN)        -                   evaluate profiles
+--  initialise(MDSSUPPORT)           BOOLEAN             initialise
+--  runCheck(ANY)                    -                   run check
+--  setCradleAndReinForcingPadErrors(DBREF,DBREF,MDSHEALTHCHECKRESULT,STRING,STRING) -                   set cradle and rein forcing pad errors
+--
+------------------------------------------------------------------------
+define object MDSCHECKINTEGRITY
+  member .isForHealthCheck is BOOLEAN
+  member .errorMessages    is ARRAY
+  member .warningMessages  is ARRAY
+
+  member .support           is MDSSUPPORT
+  member .errorFlag         is STRING
+  member .isForNewVersion   is BOOLEAN
+  member .supportRef        is DBREF
+  member .supportType       is STRING
+  member .profileType       is STRING
+
+  member .profiles          is ARRAY
+  member .crossProfiles     is ARRAY
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      initialise
+-- Description: initialise
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     MDSSUPPORT  support object
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return to initialise result
+--
+------------------------------------------------------------------------
+define method .initialise(!supportObject is MDSSUPPORT) is BOOLEAN
+  !this.isForHealthCheck = false
+  !this.errorMessages.clear()
+  !this.warningMessages.clear()
+  !this.profiles.clear()
+  !this.crossProfiles.clear()
+  !this.errorFlag = ''
+
+  !this.support = !supportObject
+  !this.support.compensation = !!mdsCompplateDflts.compensatingPlates(!supportObject)
+
+  if (!this.support.stru.unset()) then
+    return false
+  endif
+
+  if (!this.support.stru.type eq 'STRU') then
+    if (!supportObject.stru.:mdsCheck) then
+      !this.errorFlag = 'Error'
+    else
+      !this.errorFlag = 'Warning'
+    endif
+  endif
+
+  !this.isForNewVersion = !!module().product.upcase().occurs('EVERYTHING3D') gt 0
+
+  if (!this.isForNewVersion) then
+    !this.supportRef   = SUPPORT of $!<this.support.stru>
+    !this.supportType = !!mdsGetSupportType(!this.supportRef)
+    !this.profileType = 'GENSEC'
+  else
+    !this.supportRef   = !!mdsGetSuppName(!this.support.stru).dbref()
+    !this.supportType = !this.supportRef.:MDSSuppType
+    !this.profileType = 'SCTN'
+  endif
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      runCheck
+-- Description: run check
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ANY         form
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .runCheck(!form is ANY)
+
+  !this.isForHealthCheck = !form.objectType() ne 'FORM'
+
+  if (!this.initialise(!form.support).not()) then
+    return
+  endif
+
+  !this.checkOverlengthSize()
+  !this.checkAssociation()
+  --  !this.checkTrunnions()
+  !this.checkConnectionAndJoints()
+  !this.checkSUPVFA()
+  !this.checkHANCI()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateProfiles
+-- Description: evaluate profiles
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     is for cross profile
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .evaluateProfiles(!isForCrossProfile is BOOLEAN)
+  if (!this.profiles.set() and !this.crossProfiles.set()) then
+    return
+  endif
+
+  !collect = object COLLECTION()
+  !collect.type(!this.profileType)
+  if (!isForCrossProfile) then
+    !collect.filter(object EXPRESSION(|MATCHWILD(NAME, '*-BAR-*')|))
+  else
+    !collect.filter(object EXPRESSION(|MATCHWILD(NAME, '*-V*')|))
+  endif
+  !collect.scope(!this.support.stru)
+
+  !this.profiles.appendArray(!collect.results())
+
+  if (!isForCrossProfile) then
+    !this.crossProfiles.appendArray(!collect.results())
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkOverlengthSize
+-- Description: check overlength size
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkOverlengthSize()
+  !this.evaluateProfiles(false)  $* get none cross profiles
+  !this.evaluateProfiles(true)   $* get none cross profiles
+
+  -- Check to see if any of the cross bars exceed the maximum length
+  -- as defined by the template design parameters which are stored in mm
+  -- but want displaying in the project units
+
+  -- Also if the design parameter 2 exists this is the minimum length if so check it
+  if (!this.support.type eq 'SPECIAL' or !this.supportType eq 'FT25') then
+    return
+  endif
+
+  if (!this.errorFlag eq 'Error') then
+    !destArrayName = 'errorMessages'
+  else
+    !destArrayName = 'warningMessages'
+  endif
+
+  !currentUnits = !!kGetSetUnits()
+
+  !errorFoundFlag = false
+
+  if (!this.supportType eq 'FT61') then
+
+    !name      = !this.support.stru.name
+    !datumName= !name.before('/STRU') & '.1'
+    !datum = !datumName.dbref()
+
+    !v1Ref = object DBREF()
+    !v2Ref = object DBREF()
+    --look in profiles list, store !v1Ref and !v2Ref if found
+
+    do !profile values !this.profiles
+      if (!profile.name.match('-V1').neq(0)) then
+        !v1Ref = !profile
+      endif
+      if (!profile.name.match('-V2').neq(0)) then
+        !v2Ref = !profile
+      endif
+    enddo
+
+    -- put in a special check to test the despars for the ft61 type <RM> 30/05/07
+    -- now check that the constructed items are within the required min and max lengths
+    $!name-V2
+    handle any
+      !l1 = 0
+
+      -- v2 doesn't exist so we have a situation where we just have the trunnion or olet connected to the plate and supporting tube
+      $!name-PJOI1
+      handle any
+      elsehandle NONE
+        var !temp desp[3]
+        !l1 = !l1 + !temp.real()
+      endhandle
+
+      $!name-V1
+      handle any
+      elsehandle NONE
+        var !temp1 deri len
+        !l1 = !l1 + !temp1.real()
+      endhandle
+
+      !l = 0
+      var !startPos ppli na start of ce wrt world
+
+      --var !temp2 const dist p0 of $!datum to ppli na start of $!name-V1
+      var !temp2 const dist p0 of $!datum to $!startPos
+      handle ANY
+      elsehandle NONE
+        !l = !l + !temp2.real()
+      endhandle
+
+    elsehandle NONE
+      !l1 = 0
+
+      -- v2 doesn't exist so we have a situation where we just have the trunnion or olet connected to the plate and supporting tube
+      $!name-PJOI1
+      handle any
+      elsehandle NONE
+        var !temp desp[3]
+        !l1 = !l1 + !temp.real()
+      endhandle
+
+      $!name-V2
+      handle any
+      elsehandle NONE
+        var !temp1 deri len
+        !l1 = !l1 + !temp1.real()
+      endhandle
+
+      !l = 0
+
+      var !startPos ppli na start of ce wrt world
+
+      var !temp2 const dist p0 of $!datum to $!startPos
+      handle ANY
+      elsehandle NONE
+        !l = !l + !temp2.real()
+      endhandle
+    endhandle
+
+    !selection = !!mdsSetSteel.size.selection('Rtext')
+    !templatesName = !!mdsOptions.templates.val
+    !mdstemp = $!templatesName/$!this.supportType/$!selection-V1
+
+    $!mdstemp
+    var !minL1 desp[5]
+    var !maxL1 desp[6]
+    var !minL desp[7]
+    var !maxL desp[8]
+
+    if (!minL1.neq('unset') and !maxL1.neq('unset')) then
+      if (!l1 gt !maxL1.real()) then
+
+        !actuallen = !l1.string(!!distanceFMT)
+        !maxtmplenl = !maxL1.string(!!distanceFMT)
+
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !v1Ref, 'Profile')
+        !checkResult.title('Section + plate height greater than template default')
+
+        !checkResult.details('- Max Length : ' &  !maxtmplenl)
+        !checkResult.details('- Actual Length1 : ' & !actuallen)
+
+        !this.$!<destArrayName>.append(!checkResult)
+        !errorFoundFlag = true
+
+      elseif (!l1 lt !minL1.real()) then
+
+        !actuallen = !l1.string(!!distanceFMT)
+        !mintmplenl = !minL1.string(!!distanceFMT)
+
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !v1Ref, 'Profile')
+        !checkResult.title('Section + plate height less than template default')
+        !checkResult.details('- Min Length : ' &  !mintmplenl)
+        !checkResult.details('- Actual Length2 : ' & !actuallen)
+
+        !this.$!<destArrayName>.append(!checkResult)
+        !errorFoundFlag = true
+
+      endif
+    else
+
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !v1Ref, 'Profile')
+      !checkResult.title('Section + plate does not have a minimum or maximum length')
+      !checkResult.details('Section + plate does not have a minimum or maximum length set in the MDS template')
+      !checkResult.details('- Profile name : ' & !v1Ref.name)
+
+      !this.warningMessages.append(!checkResult)
+
+    endif
+
+    if (!minL.neq('unset') and !maxL.neq('unset')) then
+      if (!l gt !maxL.real()) then
+
+
+
+        !actuallen = !l.string(!!distanceFMT)
+        !maxtmplen = !maxL.string(!!distanceFMT)
+
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !v1Ref, 'Profile')
+        !checkResult.title('Support height greater than template default')
+        !checkResult.details('- Max Length : ' &  !maxtmplen)
+        !checkResult.details('- Actual Length3 : ' & !actuallen)
+
+        !this.$!<destArrayName>.append(!checkResult)
+        !errorFoundFlag = true
+
+      elseif (!l lt !minL.real()) then
+
+        !actuallen = !l.string(!!distanceFMT)
+        !mintmplen = !minL.string(!!distanceFMT)
+
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !v1Ref, 'Profile')
+        !checkResult.title('Support height less than template default')
+        !checkResult.details('- Min Length : ' &  !mintmplen)
+        !checkResult.details('- Actual Length4 : ' & !actuallen)
+
+        !this.$!<destArrayName>.append(!checkResult)
+        !errorFoundFlag = true
+
+      endif
+    else
+
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !v1Ref, 'Profile')
+      !checkResult.title('Section does not have a minimum or maximum length')
+      !checkResult.details('Section does not have a minimum or maximum length set in the MDS template')
+      !checkResult.details('- Profile name : ' & !v1Ref.name)
+
+      !this.warningMessages.append(!checkResult)
+
+    endif
+
+  else
+    --not an FT61
+
+    do !profileRef values !this.profiles
+
+      !designParam   = !profileRef.desp
+      !currentLength = !profileRef.cutlength
+      handle (2,220)
+        !currentLength = 0
+      endhandle
+
+      if (!this.supportType.eq(|FT47|)) then
+        !collection = object COLLECTION()
+        !collection.scope(!profileRef)
+        !collection.type(|FIXING|)
+        !fixingRef = !collection.results().first()
+
+        !currentLength = !currentLength - ((!fixingRef.desp[1] / 2) + !fixingRef.desp[2])
+
+      endif
+
+      -- Check for maximum length if set in members design parameter 1
+      if (defined(!designParam[1])) then
+        !maxLength = !designParam[1].real()
+        if (int(!currentLength) gt int(!maxLength)) then
+          !difference = abs(!maxLength - !currentLength)
+          !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !profileRef, 'Profile')
+          !checkResult.title('Section longer than template default')
+          !checkResult.details('Profile name : ' & !profileRef.name)
+          !checkResult.details('- Max Length : ' & !maxLength.string(!!distanceFMT))
+          !checkResult.details('- Actual Length : ' & !currentLength.real().string(!!distanceFMT))
+          !checkResult.details('- Difference : ' & !difference.string(!!distanceFMT))
+
+          !this.$!<destArrayName>.append(!checkResult)
+          !errorFoundFlag = true
+        endif
+      else
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !profileRef, 'Profile')
+        !checkResult.title('Section does not have a maximum length')
+        !checkResult.details('Section does not have a maximum length set in the MDS template')
+        !checkResult.details('- Profile name : ' & !profileRef.name)
+
+        !this.warningMessages.append(!checkResult)
+      endif
+
+      -- Check for minimum length
+      if (defined(!designParam[2])) then
+        !minLength = !designParam[2].real()
+        if (int(!currentLength) lt int(!minLength)) then
+          !difference = abs(!minLength - !currentLength)
+          !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !profileRef, 'Profile')
+          !checkResult.title('Section shorter than template default')
+          !checkResult.details('Profile name : ' & !profileRef.name)
+          !checkResult.details('- Min Length : ' & !minLength.string(!!distanceFMT))
+          !checkResult.details('- Actual Length : ' & !currentLength.real().string(!!distanceFMT))
+          !checkResult.details('- Difference : ' & !difference.string(!!distanceFMT))
+
+          !this.$!<destArrayName>.append(!checkResult)
+          !errorFoundFlag = true
+        endif
+      endif
+    enddo
+
+  endif
+
+  !!kRestoreUnits(!currentUnits)
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkAssociation
+-- Description: check association
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkAssociation()
+
+  !this.evaluateProfiles(TRUE)
+  -- Is the atta sitting on it's associated cross bar
+  -- If it is not block the ok gadget out so that the user
+  -- cannot finish the support
+  if (!this.support.type inset ('FT16','FT50')) then
+    return
+  endif
+
+  do !profileRef values !this.crossProfiles
+    -- cannot check if support type is vessel or trunnions
+    skip if (!this.support.type inset ('VT01','VT02','VT03','VT04','TT01', 'TT02', 'TT03'))
+
+    !refAncillaries = !profileRef.:MdsAttaRef
+
+    do !ancillaryRef values !refAncillaries
+
+      skip if (!ancillaryRef.badRef())
+      skip if (!ancillaryRef.sType.occurs('-REST') gt 0)
+      skip if (!ancillaryRef.sType inset ('AT62','AT69', 'AT70', 'AT71'))
+
+      -- ONLY Determine the mdsreadparsdata OBJECT when the ATTA is NOT a "REST" type ATTA
+      !mdsAncillaryObject = object MDSREADPARSDATA()
+      !isValidCondition   = !mdsAncillaryObject.mdsDefsData(!ancillaryRef.sType, !ancillaryRef.lBore.real())
+
+      -- skip when the MDS ANCILLARY is NOT ACTIVE for MDS DEFAULTS CATALOGUE in
+      -- the CURRENT PROJECT or it does NOT exist in the MDS DEFAULTS CATALOGUE
+      if (!isValidCondition.not()) then
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'Catalogue')
+        !checkResult.title('Ancillary has invalid catalogue')
+        !checkResult.details('NO CHECK has been PERFORMED for this Ancillary. The MDS STANDARD is not ACTIVE in the MDS')
+        !checkResult.details('- DEFAULTS CATALOGUE or it DOES not EXIST in the MDS DEFAULTS CATALOGUE.')
+        !checkResult.details('- Ancillary Name : ' & !ancillaryRef.name)
+        !checkResult.details('- Profile Name : ' & !profileRef.name)
+        !this.warningMessages.append(!checkResult)
+
+        skip
+      endif
+
+      -- Check if Atta is a valid Cradle/Reinforcing Pad ('AT05', 'AT09', 'AT23', 'AT65'))
+      -- or a valid Shoe, Welded to the Pipe ('AT01', 'AT02', 'AT12', 'AT13','AT14', 'AT15', 'AT18', 'AT19', 'AT96')
+      -- Clamp-On Shoes are NOT suitable for Cradle/Reinforcing Pads
+      skip if (!this.checkCradleAndReinForcingPad(!profileRef, !ancillaryRef, !refAncillaries).not())
+
+      -- Check associated atta for valid guide reference and add to output
+      skip if (!this.checkMdsGuide(!ancillaryRef, !profileRef).not())
+
+      -- Check to see if an atta is bigger than the defaults allow
+      skip if (!ancillaryRef.sType inset ('ST09A','ST09B','ST10A','ST10B','ST11A','ST11B','ST12','ST13A','ST13B','ST14'))
+
+      -- Check height stored in dataset with a dkey of HEI
+      !this.checkProperties(!ancillaryRef, !mdsAncillaryObject, 'HEI')
+
+      -- Check length stored in dataset with a dkey of LEN
+      !this.checkProperties(!ancillaryRef, !mdsAncillaryObject, 'LEN')
+
+      -- Check thickness stored in dataset with a dkey of THK
+      !this.checkProperties(!ancillaryRef, !mdsAncillaryObject, 'THK')
+
+      -- Check support centres stored in dataset with a dkey of SCEN
+      !this.checkProperties(!ancillaryRef, !mdsAncillaryObject, 'SCEN')
+    enddo
+
+    -- Clean any bad reference from the attaref attribute
+    !this.cleanBadReferences(!profileRef, !refAncillaries)
+
+  enddo
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkCradleAndReinForcingPad
+-- Description: check cradle and rein forcing pad
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       profile ref
+--    2    R     DBREF       ancillary ref
+--    3    R     ARRAY       ref ancillaries
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return to check result
+--
+------------------------------------------------------------------------
+define method .checkCradleAndReinForcingPad(!profileRef is DBREF, !ancillaryRef is DBREF, !refAncillaries is ARRAY) is BOOLEAN
+  !checkCondition = !ancillaryRef.sType inset ('AT05', 'AT09', 'AT23', 'AT01', 'AT02', 'AT12', 'AT13','AT14', 'AT15', 'AT18', 'AT19', 'AT65', 'AT96' ) and $
+  !ancillaryRef.:MDSSref.badRef().not()
+
+  if (!checkCondition.not()) then
+    return true
+  endif
+
+  -- Check if Atta is a valid Cradle/Reinforcing Pad ('AT05', 'AT09', 'AT23', 'AT65'))
+  -- or a valid Shoe, Welded to the Pipe ('AT01', 'AT02', 'AT12', 'AT13','AT14', 'AT15', 'AT18', 'AT19', 'AT96')
+  -- Clamp-On Shoes are NOT suitable for Cradle/Reinforcing Pads
+  if (!ancillaryRef.sType inset ('AT05', 'AT09', 'AT23', 'AT65')) then
+    !aType = 'PAD'
+    !bType = 'SHOE'
+  else
+    !aType = 'SHOE'
+    !bType = 'PAD'
+  endif
+
+  !sRef = !ancillaryRef.:MDSSref
+
+  --need to check the sRef value against all members on the framework (including reference members)
+  !members = object MDSSUPPORTMEMBERS(!this.support.datum)
+  !ancilArray = !members.anci
+  !ancilArray.appendArray(!members.refSupp)
+
+  -- Check if the Shoe and Pad Attas are on this MDS Framework
+  !findSref = !ancilArray.find(!sRef)
+  if (!findSref.unset()) then
+
+    !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'SHOE/PAD')
+    !checkResult.title('The Associated SHOE/PAD has a problem')
+    !checkResult.details('The Associated SHOE/PAD is not a member of this MDS Support')
+    !this.setCradleAndReinForcingPadErrors(!ancillaryRef, !sRef, !checkResult, !aType, !bType)
+    !this.errorMessages.append(!checkResult)
+
+    return false
+  endif
+
+  !findSref = !refAncillaries.find(!sRef)
+  if (!findSref.unset()) then
+    !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'SHOE/PAD')
+    !checkResult.title('The Associated Ancillary has a problem')
+    !checkResult.details('The Associated Ancillary does not belong to')
+    !checkResult.details('the same Framework Cross Bar Section as the SHOE/PAD')
+    !checkResult.details('- Section Cross Bar Name : ' & !profileRef.name)
+    !this.setCradleAndReinForcingPadErrors(!ancillaryRef, !sRef, !checkResult, !aType, !bType)
+    !this.errorMessages.append(!checkResult)
+
+    return false
+  endif
+
+  if (!sRef.compref.owner ne !ancillaryRef.compref.owner) then
+    !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'SHOE/PAD')
+    !checkResult.title('The Associated Ancillary has a problem')
+    !checkResult.details('The Associated Ancillary is not a member of the same pipe branch as')
+    !checkResult.details('the associated SHOE/PAD ancillary')
+    !this.setCradleAndReinForcingPadErrors(!ancillaryRef, !sRef, !checkResult, !aType, !bType)
+    !this.errorMessages.append(!checkResult)
+
+    --    return false
+  endif
+
+  -- For the AT65 - a FULL ENCIRCLEMENT WRAPPER PLATE - The ORIENTATION CHECK is NOT REQUIRED when
+  -- EITHER the Current ATTA is an AT65
+  -- OR the :MDSSREF attribute of a Pipe Shoe(Current ATTA) is set to an AT65 ATTA
+  if ((not !ancillaryRef.sType inset('AT65')) and (not !sRef.sType inset ('AT65'))) then
+    !sRefP9Dir = !sRef.pDir[9].wrt(world)
+    !checkP9Dir = !ancillaryRef.pDir[9].wrt(world)
+
+    !direction = object KEQUALDIR()
+    !direction.directionA = !sRefP9Dir
+    !direction.directionB = !checkP9Dir
+    !direction.tolerance  = 0.05
+
+    if (!!kDirEqualDir(!direction).not()) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'SHOE/PAD')
+      !checkResult.title('The Associated Ancillary has a problem')
+      !checkResult.details('The Associated Ancillary is not the same orientation')
+      !checkResult.details('as the associated SHOE/PAD ancillary')
+      !this.setCradleAndReinForcingPadErrors(!ancillaryRef, !sRef, !checkResult, !aType, !bType)
+      !this.errorMessages.append(!checkResult)
+
+      return false
+    endif
+  endif
+
+  !distance = !sRef.pos.wrt(world).distance(!ancillaryRef.pos.wrt(world)).convertunits('mm')
+  if (!distance gt 1mm) then
+    !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'SHOE/PAD')
+    !checkResult.title('The associated Ancillary has a problem')
+    !checkResult.details('The associated Ancillary is not in the same position')
+    !checkResult.details('as the associated SHOE/PAD ancillary')
+    !this.setCradleAndReinForcingPadErrors(!ancillaryRef, !sRef, !checkResult, !aType, !bType)
+    !this.errorMessages.append(!checkResult)
+
+    return false
+  endif
+
+  -- All the Above Conditions have been successfully passed so skip if the current Atta is the PAD Atta referencing the SHOE Atta
+  -- skip if ATTA is a Valid CRADLE/REINFORCING PAD and it is ASSOCIATED with a Valid SHOE ATTA
+  if (!ancillaryRef.:mdscp3.eq('SHOE')) then
+    return false
+  endif
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setCradleAndReinForcingPadErrors
+-- Description: set cradle and rein forcing pad errors
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       ancillary ref
+--    2    R     DBREF       s ref
+--    3    R     MDSHEALTHCHECKRESULTcheck result
+--    4    R     STRING      a type
+--    5    R     STRING      b type
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setCradleAndReinForcingPadErrors(!ancillaryRef is DBREF, !sRef is DBREF, !checkResult is MDSHEALTHCHECKRESULT, !aType is STRING, !bType is STRING)
+  !checkResult.details(!aType & ' Ancillary(ANCI) name ' & !ancillaryRef.name)
+  !checkResult.details(!bType & ' Ancillary(ANCI) name ' & !sRef.name)
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkMdsGuide
+-- Description: check mds guide
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       ancillary ref
+--    2    R     DBREF       profile ref
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return to check result
+--
+------------------------------------------------------------------------
+define method .checkMdsGuide(!ancillaryRef is DBREF, !profileRef is DBREF) is BOOLEAN
+
+  if (!this.support.type inset ('FT16','FT50')) then
+    return true
+  endif
+
+  --revisit - FT54/55 have been removed from guide health check as they are not suitable - defect has been created (jww)
+  if (!this.support.type inset ('FT54','FT55')) then
+    return true
+  endif
+
+  if (not !this.support.type inset ('VT07','VT08','VT09')) then
+    --skip if Ancillary has been Nudged away from the STRU position
+    if (!ancillaryRef.:MDSNudgeDist ne 0) then
+      return false
+    endif
+  endif
+
+  !currentUnits = !!kGetSetUnits()
+
+  -- Check associated atta for valid guide reference and add to output
+  !errorMessageAArray = ARRAY()
+  !linkRefError = FALSE
+
+  --get a list of linked ancillaries to the ancillaryRef
+  !initArray = object ARRAY()
+  !anciList = !!mdsGetAllLinkedAncills(!ancillaryRef, !initArray)
+  !linkRefs = object ARRAY()
+  do !anci values !anciList
+    if (!anci.eq(!ancillaryRef)) then
+      skip
+    elseif (!anci.compref.eq(!ancillaryRef.compref)) then
+      !linkRefs.append(!anci)
+    endif
+  enddo
+
+  if (!linkRefs.unset()) then
+    !errorMessageAArray.append('- Unset')
+  else
+    do !linkRef values !linkRefs
+      if (!linkRef.badRef()) then
+        !errorMessageAArray.append('- Unknown ANCI Link Ref : $!linkRef')
+        !linkRefError = TRUE
+      else
+        !errorMessageAArray.append('- ANCI Link Ref. Name : $!linkRef.name')
+      endif
+    enddo
+  endif
+
+  !packRefError = FALSE
+  !mdsPackRef = !ancillaryRef.:MDSPackRef
+  if (!mdsPackRef.unset()) then
+    !errorMessageB = '- Unset'
+  elseif (!mdsPackRef.badRef()) then
+    !errorMessageB = '- Unknown ANCI PackerRef : ' & !mdsPackRef
+    !packRefError = TRUE
+  else
+    !errorMessageB = '- ANCI Packing Name : ' & !mdsPackRef.name
+  endif
+
+  !startPos     = !profileRef.poss.wrt(world)
+  !endPos       = !profileRef.pose.wrt(world)
+
+  !profileLine  = object LINE(!startPos, !endPos)
+
+  !bottomAncill = !!mdsGetBottomAncill(!ancillaryRef)
+  !ancillaryPos = !bottomAncill.pPos[9]
+  !centrePos    = !profileLine.near(!ancillaryPos)
+
+  !checkDist   = !profileLine.length()
+  !dist1        = !startPos.distance(!centrePos)
+  !dist2        = !endPos.distance(!centrePos)
+
+  if (!dist1 gt !checkDist or !dist2 gt !checkDist) then
+    !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'Guide/Pack')
+    !checkResult.title('Ancillary is not on the Associated Bar')
+    !checkResult.details('Ancillary Name :' & !ancillaryRef.name)
+    !checkResult.details('Profile Name : ' & !profileRef.name)
+    do !errorMessageA values !errorMessageAArray
+      !checkResult.details(!errorMessageA)
+    enddo
+    !checkResult.details(!errorMessageB)
+    !this.errorMessages.append(!checkResult)
+  endif
+
+  !saveCe = !!ce
+  !!ce = !bottomAncill
+
+  !zDir = !this.support.stru.ori.zDir().wrt(world).opposite()
+  pin 7 copy p9
+  pin 7 plane $!<zDir> clear 0 inf $!<profileRef>
+  pin 9 at $!<ancillaryPos>
+
+  -- For the 'NEW' HVAC Designer Only
+  if (!this.support.softType inset ('DT01','DT02','DT03','DT04') or !ancillaryRef.owner.owner.type eq 'HVAC') then
+    !pPlist = pplst of prev of $!ancillaryRef
+    !checkHVAC = false
+    do !val values !pPlist
+      skip if (!val ne 61)
+      !checkHVAC = true
+      break
+    enddo
+
+    if (!checkHVAC) then
+      pin 7 copy p9
+      !distance = !!kStrReal('const dist pin 9 to pin 7')
+      pin 7 dir from pin 9 to pin 7
+      handle (2,357)
+      endhandle
+    else
+      !distance = !!kStrReal('const dist pin 9 to pin 7')
+      pin7 dir from p9 to p7
+      handle (2,357)
+      endhandle
+    endif
+
+  else
+    -- Original Code for ALL OTHER Supported PIPES/HVAC/CABLETRAYS
+    !distance = !!kStrReal('CONST DIST P9 TO PIN 7')
+    pin 7 dir from p9 to pin 7
+    handle (2,357)
+    endhandle
+  endif
+
+  var !pin7Dir pin 7 dir wrt world
+  var !p9Dir p9 dir wrt world
+
+  -- Set object definition
+  !direction = object KEQUALDIR()
+  !direction.directionA = !pin7Dir.direction()
+  !direction.directionB = !p9Dir.direction()
+  !direction.tolerance  = 0.05
+
+  !!ce = !saveCe
+  handle any
+  endhandle
+
+  !!kRestoreUnits(!currentUnits)
+
+  !errorFoundFlag = false
+  if (!!kDirEqualDir(!direction).not()) then
+    !distReal = !distance - !distance - !distance
+    if (!distReal lt -2 ) then
+      if ((not (!this.support.type inset ('GT05','GT09','VT07','VT08','VT09')) and (not !ancillaryRef.owner.owner.type eq 'HVAC'))) then
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'Guide/Pack')
+        !checkResult.title('Packing distance is a negative value')
+        !checkResult.details('Packing distance between pipe and steelwork is a negative value')
+        !checkResult.details('The pipe is not supported correctly or the ancillary is not')
+        !checkResult.details('associated with the correct cross-bar')
+        !checkResult.details('- Ancillary Name : ' & !ancillaryRef.name)
+        !checkResult.details('- Profile Name : ' & !profileRef.name)
+        !checkResult.details('- Actual Distance : '& !distReal.string(!!distanceFMT))
+        do !errorMessageA values !errorMessageAArray
+          !checkResult.details(!errorMessageA)
+        enddo
+        !checkResult.details(!errorMessageB)
+        !this.errorMessages.append(!checkResult)
+
+        !errorFoundFlag = true
+      endif
+    endif
+  else
+    !distReal = !distance
+    if (!distReal gt !!mdsOptions.packing.val) then
+      -- This Message has been Changed from a Warning to an Error
+      -- If a Flying SHOE is required then the DEFAULT MAXIMUM PACKING DISTANCE should CATER for the DISTANCE REQUIRED
+      -- between the UnderSide of the SHOE & the TOP FACE of the Associated Cross Bar on the MDS Support
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'Guide/Pack')
+      !checkResult.title('Invalid packing distance')
+      !checkResult.details('Packing distance between pipe and steelwork exceeds the')
+      !checkResult.details('allowable maximum distance or the ANCI is not associated')
+      !checkResult.details('with the correct cross-bar')
+      !checkResult.details('- Ancillary Name : ' & !ancillaryRef.name)
+      !checkResult.details('- Profile name : ' & !profileRef.name)
+      !checkResult.details('- Actual Distance : ' & !distReal.string(!!distanceFMT))
+      !checkResult.details('- Maximum Distance : ' & !!mdsOptions.packing.val.string(!!distanceFMT))
+      do !errorMessageA values !errorMessageAArray
+        !checkResult.details(!errorMessageA)
+      enddo
+      !checkResult.details(!errorMessageB)
+
+      !this.errorMessages.append(!checkResult)
+
+      !errorFoundFlag = true
+    endif
+  endif
+
+  if (!errorFoundFlag.not()) then
+    if (!linkRefError) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'Guide/Pack')
+      !checkResult.title('Linked ANCI Reference Problem')
+      !checkResult.details('Ancillary Name : ' & !ancillaryRef.name)
+      !checkResult.details('Profile name : ' & !profileRef.name)
+      do !errorMessageA values !errorMessageAArray
+        !checkResult.details(!errorMessageA)
+      enddo
+      !this.warningMessages.append(!checkResult)
+    endif
+
+    if (!packRefError) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'Guide/Pack')
+      !checkResult.title('Packing Piece ANCI Problem')
+      !checkResult.details('Ancillary Name : ' & !ancillaryRef.name)
+      !checkResult.details('Profile name : ' & !profileRef.name)
+      !checkResult.details(!errorMessageB)
+      !this.warningMessages.append(!checkResult)
+    endif
+  endif
+
+  !!mdsResetPins(7,9)
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkProperties
+-- Description: check properties
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       ancillary ref
+--    2    R     MDSREADPARSDATAmds ancillary object
+--    3    R     STRING      check type
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkProperties(!ancillaryRef is DBREF, !mdsAncillaryObject is MDSREADPARSDATA, !checkType is STRING)
+  if (!checkType eq 'HEI') then
+    !checkTypeDesc  = 'height'
+  elseif (!checkType eq 'LEN') then
+    !checkTypeDesc  = 'length'
+  elseif (!checkType eq 'THK') then
+    !checkTypeDesc  = 'thickness length'
+  elseif (!checkType eq 'SCEN') then
+    !checkTypeDesc  = 'support centres'
+  endif
+
+  !currentUnits = !!kGetSetUnits()
+
+  var !unusedCheck (prop $!checkType of $!ancillaryRef)
+  handle any
+    return
+  endhandle
+
+  !saveCe = !!ce
+
+  !!ce = !ancillaryRef
+  !despNumber   = !!mdsGetDesp(!checkType)
+  !currentValue = !ancillaryRef.desp[!despNumber]
+
+  !!ce = !saveCe
+  handle any
+  endhandle
+
+  -- Some Ancillaries are NOT consistent, e.g. GT21 has a PROPERTY of 'HEI' at DESPAR[1.
+  -- This is actually the SHOE HEIGHT to which the GT21 Guide is attached. (Should really be 'SHEI')
+  -- The CODE below has been modified so that it will now skip the ATTA if the
+  -- USERDPS[DESPAR NUMBER] doesn't exist in the OBJECT i.e. $!parVar[$!bore].userDps[$!dpNum] is undefined
+
+  if (undefined(!mdsAncillaryObject.userDps[!despNumber])) then
+    return
+  endif
+
+  -- Determine the MDS ANCILLARY OBJECT USER DESPARS DATA for the BORE SIZE
+  !min = !mdsAncillaryObject.userDps[!despNumber].min
+  handle any
+    return
+  endhandle
+
+  !max = !mdsAncillaryObject.userDps[!despNumber].max
+
+  !!kRestoreUnits(!currentUnits)
+
+  if (!currentValue.real() ge !min and !currentValue.real() le !max) then
+    return
+  endif
+
+  if (!currentValue.real() lt !min) then
+    !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'Property')
+    !checkResult.title('ANCI exceeds the minimum ' & !checkTypeDesc & ' allowed')
+    !checkResult.details('Ancillary Name : ' & !ancillaryRef.name)
+    !checkResult.details('Actual Value : ' & !currentValue.string(!!distanceFMT))
+    !checkResult.details('Minimum Allowed : ' & !min.string(!!distanceFMT))
+    !this.errorMessages.append(!checkResult)
+
+  elseif (!currentValue.real() gt !max) then
+    !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'Property')
+    !checkResult.title('ANCI exceeds the maximum ' & !checkTypeDesc & ' allowed')
+    !checkResult.details('Ancillary Name : ' & !ancillaryRef.name)
+    !checkResult.details('Actual Value : ' & !currentValue.string(!!distanceFMT))
+    !checkResult.details('Maximum Allowed : ' & !max.string(!!distanceFMT))
+    !this.errorMessages.append(!checkResult)
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      cleanBadReferences
+-- Description: clean bad references
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       profile ref
+--    2    R     ARRAY       associated ancillaries
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .cleanBadReferences(!profileRef is DBREF, !associatedAncillaries is ARRAY)
+  !insertArray = object ARRAY()
+  do !ancillaryRef values !associatedAncillaries
+    skip if (!ancillaryRef.badRef())
+    !insertArray.append(!ancillaryRef)
+  enddo
+
+  if (!insertArray.set()) then
+    !profileRef.:MdsAttaRef = !insertArray
+    handle any
+    endhandle
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkTrunnions
+-- Description: check trunnions
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkTrunnions()
+  -- Check Length of Trunnion against the Project Default Maximum Allowable Length
+  !maxTrunnionLength = !!mdsOptions.trunnlen.val
+
+  !checkSupportType = !this.support.type inset ('VT01','VT02','TT01','TT02','TT03')
+  if (!checkSupportType.not()) then
+    return
+  endif
+
+  if (!this.support.type inset ('VT01','VT02')) then
+    !calcLengthQuery = '!ancillaryRef.desp[1] - ( !ancillaryRef.lod / 2 )'
+  elseif (!this.supportType inset ('TT01','TT02','TT03')) then
+    !calcLengthQuery = '!ancillaryRef.desp[4]'
+  endif
+
+  do !ancillaryRef values !this.support.atta
+
+    skip if (!ancillaryRef.sType.matchw('TT0*').not())
+
+    !calcLeng = $!<calcLengthQuery>
+
+    if (!calcLeng.int() gt !maxTrunnionLength.int()) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef,  'Trunnion')
+      !checkResult.title('Trunnion exceeds the DEFAULT maximum allowable length')
+      !checkResult.details('Trunnion name : ' & !ancillaryRef.name)
+      !checkResult.details('Actual length : ' & !calcLeng.string(!!distanceFMT))
+      !checkResult.details('Maximum Allows : ' & !maxTrunnionLength.string(!!distanceFMT))
+      !this.errorMessages.append(!checkResult)
+
+    endif
+  enddo
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkConnectionAndJoints
+-- Description: check connection and joints
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkConnectionAndJoints()
+  !oDesc = object ARRAY()
+  !aDesc = object ARRAY()
+  !fixings = object ARRAY()
+
+  !supportMem = object MDSSUPPORTMEMBERS(!this.supportRef)
+
+  do !joint values !supportMem.connections
+    if !joint.fixing.unset().not() then
+      !fixings.append(!joint.fixing)
+      handle ANY
+      endhandle
+    elseif !joint.hanci.unset().not() then
+      !fixings.append(!joint.hanci)
+      handle ANY
+      endhandle
+    endif
+  enddo
+
+  -- run function to check joints are valid against the spec.
+  !jointTest = !!mdsJointInvalid(!fixings, !oDesc, !aDesc)
+  !aDesc.compress()
+  !oDesc.compress()
+
+  if (!jointTest.set()) then
+    !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef,  'Joint')
+    !checkResult.title('Joint has a problem')
+    !checkResult.details(!oDesc)
+    !checkResult.details(!aDesc)
+    !this.errorMessages.append(!checkResult)
+  endif
+
+  !ce = !!ce
+  !found = FALSE
+  -- Check that the ENDATU is positioned on the connecting steelwork P-Line
+  do !joint values !supportMem.connections
+    skip if !joint.hanci.unset().not()
+    !!ce = !joint.connectedElement
+    handle any
+      --If the joint is not connected then this will is picked up by another check
+      skip
+    endhandle
+    !posl = !joint.jointPosLine
+    var !start pos ppli $!posl start wrt /*
+    var !end pos ppli $!posl end wrt /*
+    !line = object LINE(!start.position(), !end.position())
+    !!ce = !joint.endatu
+    pin 1 at ce
+    var !pos pos pin 1 wrt /*
+    pin 1 off
+
+    if !line.distance(!pos.position()).gt(0.1mm) then
+      !found = TRUE
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !joint.fixing, 'Joint')
+      !checkResult.title('Joint ENDATU is not positioned on the connected steelwork')
+      !checkResult.details('Steelwork may have been moved therefore the joint')
+      !checkResult.details('may need reconnecting.')
+      !checkResult.details('- Joint name : ' & !joint.endatu.name)
+      !checkResult.details('- Connected Steelwork : ' & !joint.connectedElement.name)
+      !checkResult.details('- Member ID : ' & !joint.memberId)
+      !this.errorMessages.append(!checkResult)
+    endif
+  enddo
+  !!ce = !ce
+
+  if (!found) then
+    return
+  endif
+
+  -- Skip the position check if it is an FT03 or FT04 (config 4) or FT15 as these are usually just welded
+  !positionCheck = TRUE
+  if (!!mdsSoftTypeList(!this.supportType) inset('FT03', 'FT04') AND !this.support.config.eq(4)) then
+    !positionCheck = FALSE
+  elseif (!!mdsSoftTypeList(!this.supportType) inset('FT13') AND (!this.support.config.eq(4) OR !this.support.config.eq(5))) then
+    !positionCheck = FALSE
+  elseif (!!mdsSoftTypeList(!this.supportType) inset('FT15')) then
+    !positionCheck = FALSE
+  endif
+
+  -- run function to check whether joint is over (or under) connecting sctn..
+  if (!positionCheck) then
+
+    !jDesc = object ARRAY()
+    !jointPos = !!mdsCheckJntPos(!fixings, !jDesc)
+
+    -- If the !jointPos[2] = 'OWNREF' then the ownref is unset and we need to return a warning as a connection has been tried but cannot be completed due to DACS
+    if (defined(!jointPos[2]) AND !jointPos[2].string() eq 'OWNREF') then
+      -- Just return as a warning will already have been shown for no connecting element from the framework checks
+      return
+    endif
+
+    -- Check if the Connected EXTERNAL joints offset does not EXCEED the Default value of the
+    -- ALLOWABLE Joint Offset set in the !!mdsOptions.offset gadget on the MDS default settings form.
+
+    !joints    = !jDesc.size()
+
+    !index     = 1
+
+    !jDesc.compress()
+
+    do !i from 1 to !joints
+      if (!i eq 1) then
+        !index = 1
+      else
+        !index = !index + 3
+      endif
+
+      skip if (!jointPos[!index])
+
+      !jointName    = !jDesc[!i].after('"').before('"')
+      !actualOffset = !jointPos[!index + 1]
+      !allowOffset  = !jointPos[!index + 2]
+      !fixing = object DBREF(!jointName)
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !fixing, 'Joint')
+      !checkResult.title('Joint is not within the allowable offset for connected steelwork')
+      !checkResult.details('Joint(s) not within the allowable offset')
+      !checkResult.details('with the attached support steel section.')
+      !checkResult.details('- Joint name : ' & !jointName)
+      !checkResult.details('- Actual offset : ' & !actualOffset)
+      !checkResult.details('- Maximum Allowed Offset : ' & !allowOffset)
+      !this.errorMessages.append(!checkResult)
+    enddo
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkSUPVFA
+-- Description: Checks the SUPVFA attribute of ancillaries
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkSUPVFA()
+
+  !error[1] = 'The COMPRE of the support has not been assigned'
+  !error[2] = 'The COMPRE of the support points to an invalid or un-linked element'
+  !error[3] = 'The SPREF of the support is unassigned or invalid'
+  !error[4] = 'Invalid position. Support is not positioned on the centre line of the supported element'
+  !error[5] = 'Invalid orientation'
+  !error[6] = 'Invalid bore size'
+
+  do !ancillaryRef values !this.support.atta
+
+    if (!ancillaryRef.type inset('ANCI','TRANCI')) then
+      --if TRANCI has been set to Loff TRUE then do not check SUPVFA
+      --revisit It would be preferable to do this with an attribute e.g. Linline on TRANCI which sets SUPVFA to all TRUE
+      if (!ancillaryRef.type.eq('TRANCI') AND !ancillaryRef.loff) then
+        skip
+      endif
+      do !index from 1 to 6
+
+        if (!ancillaryRef.supvfa[!index].not()) then
+          !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'Ancillary Integrity')
+          !checkResult.title(!error[!index])
+          !checkResult.details(!error[!index])
+          !checkResult.details('Ancillary name : ' & !ancillaryRef.name)
+          if ((!ancillaryRef.sType eq 'HVAC-REST') and (!index eq 4)) then
+            !checkResult.details('HVAC-REST is either positioned incorrectly or the HVAC branch has not been filled')
+          endif
+          !this.errorMessages.append(!checkResult)
+          --If there is a problem with the compref (checks 1 and 2) then only return this error
+          if (!index.leq(2)) then
+            break
+          endif
+        endif
+      enddo
+    endif
+  enddo
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkHANCI
+-- Description: Checks the HANCI LNKVFA attribute of ancillaries
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkHANCI()
+
+  !error[1] = 'The hanger is not connected'
+  !error[2] = 'The Hanger points to an invalid or un-linked element'
+  !error[3] = 'The SPREF of the Hanci is unassigned or invalid'
+  !error[4] = 'Invalid position. Hanger is not in contact with the supporting steel'
+  !error[5] = 'Invalid orientation'
+  !error[6] = 'Invalid bore size'
+
+  !members = object MDSSUPPORTMEMBERS(!this.support.datum)
+
+  do !ancillaryRef values !members.hanci
+
+    if (!ancillaryRef.type inset('HANCI')) then
+       --if HANCI has been set to Loff TRUE then do not check LNKVFA
+       if (!ancillaryRef.loff OR !ancillaryRef.owner.type.eq('GENSEC')) then
+        skip
+      endif
+      do !index from 1 to 6
+
+        if (!ancillaryRef.lnkvfa[!index].not()) then
+          !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !ancillaryRef, 'LNKVFA')
+          !checkResult.title(!error[!index])
+          !checkResult.details(!error[!index])
+          !checkResult.details('Ancillary name : ' & !ancillaryRef.flnn)
+          !this.errorMessages.append(!checkResult)
+          --If there is a problem with the compref (checks 1 and 2) then only return this error
+          if (!index.leq(2)) then
+            break
+          endif
+        endif
+      enddo
+    endif
+  enddo
+endmethod

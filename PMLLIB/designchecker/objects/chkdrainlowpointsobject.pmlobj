@@ -1,0 +1,313 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkDrainLowPointsObject.pmlobj
+--    Type:          Object Definition
+--    Group:         DC
+--      Keyword:     DC
+--    Module:        design
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:     object for checking drain low points in line
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkDrainAssemblyExistOnArea(ARRAY,ARRAY,REAL,REAL) -                   check drain assembly exist on area
+--  checkDrainPoint(DBREF,ARRAY,REAL) -                   check drain point
+--  chkDrainLowPointsObject(DBREF,ARRAY,CHKGETRULE) -                   constructor
+--  evaluateDrainAssemblyList(STRING) ARRAY               evaluate drain assembly list
+--  inputErrorMessage(DBREF,DBREF)   -                   input error message
+--  inputErrorMessage(STRING,STRING) -                   input error message
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKDRAINLOWPOINTSOBJECT
+    member .checkResult   is CHKRETURN
+    member .getRuleObject is CHKGETRULE
+    member .aidNumber     is REAL
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkDrainLowPointsObject
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     ARRAY       check param
+--    3    R     CHKGETRULE  get rule object
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkDrainLowPointsObject(!element is DBREF, !checkParam is ARRAY, !getRuleObject is CHKGETRULE)
+  -- initialise check result
+  !this.checkResult.passed = true
+  !this.checkResult.messages.clear()
+
+  !this.aidNumber = !!comGetAidNumber('DrainLowPoint')
+  !this.getRuleObject = !getRuleObject
+
+  -- check whether element is connected with given equipment
+  do !param values !checkParam
+    !minBoreSize     = !param[1]
+    !maxBoreSize     = !param[2]
+    !fluidCode       = !param[3]
+    !pipeName        = !param[4]
+    !drainAssemblyKey = !param[5]
+    !toleranceValue  = !param[6]
+
+    -- check conditions
+    !drainAssemblyList = !this.evaluateDrainAssemblyList(!drainAssemblyKey)
+    skip if (!drainAssemblyList.unset())
+
+    !isValidBoreRange = !this.getRuleObject.elementHasProperBoreRange(!element, !minBoreSize, !maxBoreSize)
+    if (!isValidBoreRange.not()) then
+      if (!this.getRuleObject.result.messages.set()) then
+        !tipMessage = trim(substring(!!error.text, 8), 'LTRM')
+        !this.inputErrorMessage(!this.getRuleObject.result.messages.last(),!tipMessage)
+      endif
+      skip
+    endif
+
+    !isValidFluidRef = !this.getRuleObject.elementHasProperFluid(!element, !fluidCode)
+    if (!isValidFluidRef.not()) then
+      if (!this.getRuleObject.result.messages.set()) then
+        !this.inputErrorMessage('Invalid Fluid Reference On Rule : ' & !fluidCode ,'Check Fluid Reference on Rule')
+      endif
+      skip
+    endif
+
+    !isValidPipeName  = !this.getRuleObject.elementHasProperPipeName(!element, !pipeName)
+    skip if (!isValidFluidRef.not() and !isValidPipeName.not())
+
+    -- check tolerance
+    !tolerance = !toleranceValue.real()
+    handle (2,441)
+    -- failed to convert
+      !this.inputErrorMessage('Invalid Tolerance : ' & !toleranceValue, 'Input Tolerance as Numeric')
+      skip
+    endhandle
+
+    !this.checkDrainPoint(!element, !drainAssemblyList,!tolerance)
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateDrainAssemblyList
+-- Description: evaluate drain assembly list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      drain assembly key
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      return to evaluated drain assembly list
+--
+------------------------------------------------------------------------
+define method .evaluateDrainAssemblyList(!drainAssemblyKey is STRING) is ARRAY
+  !drainAssemblyList = object ARRAY()
+  if (!this.getRuleObject.isValidInputVariables(!drainAssemblyKey).not()) then
+    return !drainAssemblyList
+  endif
+
+  if (!drainAssemblyKey.occurs(',') gt 0) then
+    !drainAssemblyGroup = !drainAssemblyKey.split(',')
+    do !entry values !drainAssemblyGroup
+      skip if (!entry.empty())
+
+      !table = object ARRAY()
+
+      if (!entry.occurs('+') gt 0) then
+        !table = !entry.trim().split('+')
+        skip if (!table.unset())
+
+        !drainAssemblyList.append(!table)
+      else
+        !table[1] = !entry
+        !drainAssemblyList.append(!table)
+      endif
+    enddo
+  else
+    if (!drainAssemblyKey.occurs('+') gt 0) then
+      !table = !drainAssemblyKey.trim().split('+')
+      !drainAssemblyList.append(!table)
+    else
+      !table[1] = !drainAssemblyKey
+      !drainAssemblyList.append(!table)
+    endif
+  endif
+
+  return !drainAssemblyList
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkDrainPoint
+-- Description: check drain point
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     ARRAY       drain assembly list
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkDrainPoint(!element is DBREF,!drainAssemblyList is ARRAY, !tolerance is REAL)
+  !members = !element.members
+
+  do !i index !members
+    !entry = !members[!i]
+
+    if (!i eq 1) then
+      !previousRef = !entry
+      !previousDir = !entry.lDir
+      skip
+    endif
+
+    -- find straight line
+    if (!i eq !members.size()) then
+      skip if (!previousRef.aDir.isParallel(!entry.lDir))
+    else
+      skip if (!previousDir.isParallel(!entry.lDir))
+    endif
+
+    !from    = !previousRef.pos
+    !to      = !entry.pos
+    !pathDir = !from.direction(!to)
+
+    !fromIndex = !previousRef.sequ
+    !toIndex   = !entry.sequ
+
+    !previousRef = !entry
+    !previousDir = !entry.lDir
+
+    !isVerticalDir = !pathDir.up.asin().abs() gt 45
+    skip if (!isVerticalDir)
+
+    !validDir =  !entry.lDir.up.asin().between(1,90)
+
+    -- check low point
+    --!validDir = !entry.aDir eq U or !entry.lDir eq U
+    skip if (!validDir.not())
+    skip if (!members[!fromIndex].hardType inset ('FLAN', 'COUP'))
+
+      -- check vent point at all high area
+    !this.checkDrainAssemblyExistOnArea(!members, !drainAssemblyList,!fromIndex,!toIndex)
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkDrainAssemblyExistOnArea
+-- Description: check drain assembly exist on area
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       members
+--    2    R     ARRAY       drain assembly list
+--    3    R     REAL        from index
+--    4    R     REAL        to index
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkDrainAssemblyExistOnArea(!members is ARRAY, !drainAssemblyList is ARRAY, !fromIndex is REAL, !toIndex is REAL)
+  -- check vent assembly exist
+-- --  q var !members
+  !isValidCondition = false
+
+  do !drainAssembly values !drainAssemblyList
+    !isValidCondition = !!chkPipeElementsInArea(!members, !drainAssembly, !fromIndex, !toIndex)
+    skip if (!isValidCondition.not())
+
+    !isValidCondition= true
+    break
+  enddo
+
+  if (!isValidCondition) then
+    return
+  endif
+
+  !this.inputErrorMessage(!members[!fromIndex], !members[!toIndex])
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      error message
+--    2    R     STRING      tip message
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!errorMessage is STRING, !tipMessage is STRING)
+  !this.checkResult.passed = false
+
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('')
+  endif
+
+  !this.checkResult.messages.append(!errorMessage)
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('-.Tip : ' & !tipMessage)
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       from element
+--    2    R     DBREF       to element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!fromElement is DBREF, !toElement is DBREF)
+  !fromEntryName = !fromElement.flnm
+  !toEntryName   = !toElement.flnm
+
+  -- draw error tip on 3d view
+  !midPoint = !fromElement.pos.wrt( /* ).midPoint(!toElement.pos.wrt( /* ))
+  AID TEXT NUMBER $!<this.aidNumber> '[DRAIN]' at $!<midPoint>
+
+  !aidDiameter = max(!fromElement.aOd, !toElement.aOd) + 10mm
+  AID SPHERE NUMBER $!<this.aidNumber> $!<midPoint> DIAM $!<aidDiameter>
+
+  !this.checkResult.passed = false
+  !this.checkResult.messages.append('')
+  !this.checkResult.messages.append('This line should be drained at low point')
+  !this.checkResult.messages.append('-. Tip : Need to consider drain on below area')
+  !this.checkResult.messages.append('-. From element : ' & !fromEntryName )
+  !this.checkResult.messages.append('-. To element : ' & !toEntryName )
+endmethod
+-- End of method

@@ -1,0 +1,696 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            slopeList.pmlobj
+--    Type:          Object Definition
+--    Group:         Piping
+--    Keyword:       Piping
+--    Module:        Design
+--  Author:          Tony Martin
+--  Created:         26/09/2013 15:51:22
+
+--
+--  Description:     list and deal with slope elements
+-- member descriptions
+-- .slopes is an array of slope element dbrefs
+-- .names  is an array of name texts such as 1in100
+-- .minSlope .maxSlope and .defSlope are arrays of the min, max and default slopes
+-- .gradients is an array of the appropriate gradients for each slope 50, 100, 150...
+-- .slopelistgadget  is the associated list gadget which gets populated by this object
+-- .currentSlope is a dbref to store the currently set slope
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  alignNoOffset(REAL)              -
+--  alignOrthogonal(REAL,DIRECTION)  -
+--  angleToGradient(REAL)            REAL
+--  combineSlope(DIRECTION,REAL,REAL) DIRECTION
+--  getElementSlopes(DBREF)          STRING
+--  getNearestSlope(REAL)            REAL
+--  getRealPPoints()                 ARRAY
+--  getSingleSlope(DBREF,REAL)       STRING
+--  getSlope()                       REAL
+--  getSlopeFromGradient(REAL)       STRING
+--  getwobblyPPoints()               ARRAY               checks all of the ppoints for offtol
+--  gradientToAngle(REAL)            REAL
+--  modifyDtext(REAL)                -
+--  oriAndPActualdir(REAL,REAL,DIRECTION) -                   This is used by the callback in the orthogonal slope mode
+--  setBranchSlope(DBREF)            -                   simply sets the branch slope to the current element
+--  setComponent(DBREF)              -
+--  setDText()                       -
+--  setGadget(GADGET)                -
+--  slopeList()                      -                   Constructor method which collects all of the available
+--  summary()                        ARRAY
+--  summary(DBREF)                   STRING
+--
+
+define object SLOPELIST
+
+  member .slopes is ARRAY
+  member .names is ARRAY
+  member .defSlope is ARRAY
+  member .maxSlope is ARRAY
+  member .minSlope is ARRAY
+  member .minVertical is ARRAY
+  member .gradients is ARRAY
+  member .currentSlope is DBREF
+  member .slopelistgadget  is GADGET
+  member .sloRef is DBREF
+
+  -- component alignment members
+  member .component is DBREF
+  member .nonwobbly is ARRAY
+  member .wobblyPPoints  is ARRAY
+  member .wobbly is BOOLEAN
+  member .ppoints is ARRAY
+  member .slope is REAL
+  member .pointgadget is GADGET
+  member .directionGadget is GADGET
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      .slopeList()
+--
+-- Description: Constructor method which collects all of the available
+-- slope elements. This is run as when the component editor is loaded so
+-- that there is a list of slopes available when it is shown
+--
+------------------------------------------------------------------------
+define method .slopeList()
+  !this.wobbly = FALSE
+
+  var !slopes coll all sloele
+
+  if (!slopes.unset()) then
+    !this.slopes = ARRAY()
+    !this.names = ARRAY()
+  else
+    var !names eval namn for all from !slopes
+    var !grads eval defSlope for all from !slopes
+    !defaults = ARRAY()
+    do !b values !grads
+      !defaults.append(!b.real())
+    enddo
+    !index       = !defaults.sortedIndices()
+    !this.slopes = !slopes.reindex(!index)
+    !this.names  = !names.reindex(!index)
+  endif
+
+  do !a values !this.slopes
+    !this.defSlope.append(!a.dbref().defSlope)
+    !this.gradients.append(!this.angleToGradient((!a.dbref().defSlope)))
+    handle ANY
+      !this.gradients.append(0)
+    endhandle
+    !this.maxSlope.append(!a.dbref().maxSlope)
+    !this.minSlope.append(!a.dbref().minSlope)
+    !this.minVertical.append(!a.dbref().minVertical)
+  enddo
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .getNearestSlope(!gradient is REAL)is REAL
+--
+-- Description: tries to find an appropriate slope element based on
+-- the passed gradient
+-- (so far in testing this has not been called so a better test is required to make sure it does something when asked)
+------------------------------------------------------------------------
+define method .getNearestSlope(!gradient is REAL)is REAL
+
+  !tan = 1 / !gradient
+  !angle = atan(!tan)
+  !angle = !angle.abs()
+
+  !potential = ARRAY()
+
+  do !a index !this.slopes
+    -- how to compare a gradient with and angle
+    -- q var !angle !this.maxSlope[!a] !this.minSlope[!a] !this.defSlope[!a]
+    if (!angle.between(!this.minSlope[!a],!this.maxSlope[!a])) then
+      !potential.append(!a)
+    endif
+
+  enddo
+
+  --do !d values !potential
+  --  $p $!this.slopes[$!d].name
+  --enddo
+
+  return !potential[1]
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:     .getOptionText(!gadget is GADGET )
+--
+-- Description: sets the dtext and replacement texts of the current gadgets
+--
+------------------------------------------------------------------------
+-- set the appropriate list gadget texts
+define method .setGadget(!gadget is GADGET )
+
+  !this.slopelistgadget  = !gadget
+
+  !dtext = !this.names
+  !dtext.insert(1,'none')
+  !rtext = !this.slopes
+  !rtext.insert(1,'none')
+  !gadget.dtext = !dtext
+  !gadget.rtext = !rtext
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:     .modifyDtext(!val is real)
+--
+-- Description: appends the current branch text to the item whose index
+-- is the passed val if index is 1 the text is not set.
+--
+------------------------------------------------------------------------
+define method .modifyDtext(!val is REAL)
+
+  !dtext = !this.slopelistgadget .dtext
+  !rtext = !this.slopelistgadget .rtext
+  -- unset the current branch text
+  do !a index !dtext
+    !dtext[!a] = !dtext[!a].replace(|(Branch)|,||)
+  enddo
+
+  !this.slopelistgadget .dtext = !dtext
+  !this.slopelistgadget .rtext = !rtext
+
+  if (!val.eq(1)) then
+    return
+  endif
+
+  -- set the new branch text
+  !dtext[!val] = !dtext[!val] & '(Branch)'
+  !this.slopelistgadget .dtext = !dtext
+  !this.slopelistgadget .rtext = !rtext
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .setBranchSlope(!!ce)
+--
+-- Description: simply sets the branch slope to the current element
+--
+--
+------------------------------------------------------------------------
+
+define method .setBranchSlope(!element is DBREF)
+
+  -- clear out the branch text saying (Branch)
+  !selection = !this.slopelistgadget .val
+  !this.modifyDtext(1)
+
+  if (!element.type.eq('BRAN')) then
+    !sloRef = !element.sloRef
+  elseif (!element.owner.type.eq('BRAN')) then
+    !sloRef = !element.owner.sloRef
+  else
+    -- do nothing
+    return
+  endif
+
+  if (!sloRef.badref().not()) then
+    !index = !this.slopelistgadget .rtext.findfirst(!sloRef.string())
+    if (!index.gt(0)) then
+      !this.modifyDtext(!index)
+    endif
+  endif
+
+  -- set the gadget back after setting the branch text
+  !this.slopelistgadget .val = !selection
+
+  return
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .getElementSlopes(!element is DBREF)is STRING
+--
+-- Description: looks at the arrive/leave direction of the passed element
+-- and tries to match it to one of the slopes in the list.
+-- returns a text matching the slope
+--
+--
+------------------------------------------------------------------------
+define method .getElementSlopes(!element is DBREF)is STRING
+
+  if (!element.owner.type.neq('BRAN')) then
+    return ''
+  endif
+
+  if (!element.spref.badref()) then
+    return ''
+  endif
+
+  !string1 = !this.getSingleSlope(!element,10 )
+  !string2 = !this.getSingleSlope(!element,20 )
+
+  !return = 'Slopes (Arrive ' & !string1 & ' : Leave '  & !string2
+  if (!element.type inset('TEE','OLET','VTWA')) then
+    !spare = 6 - (!element.arrive + !element.leave)
+    !string3 = !this.getSingleSlope(!element, !spare )
+    !return = !return & ' : Branch ' & !string3
+  endif
+
+  -- elements with crfa attributes only show arrive al leave slopes
+
+  return !return & ')'
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .getSingleSlope(!element is DBREF,!end is REAL )is STRING
+--
+-- Description: looks at the arrive/leave direction of the passed element
+-- and tries to match it to one of the slopes in the list.
+-- returns a text matching the slope
+--
+--
+------------------------------------------------------------------------
+define method .getSingleSlope(!element is DBREF,!end is REAL )is STRING
+
+  if (!end.eq(10)) then
+    !grad = !element.agrad.abs()
+    handle ANY
+      !grad = 0
+    endhandle
+  elseif (!end.eq(20)) then
+    !grad = !element.lgrad.abs()
+    handle ANY
+      --q var !error
+      !grad = 0
+    endhandle
+  else
+    !grad = !element.pgrad[!end].abs()
+    handle ANY
+      !grad = 0
+    endhandle
+  endif
+
+  if (!grad.eq(0)) then
+    return 'None '
+  endif
+
+  return !this.getSlopeFromGradient(!grad)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      getSlopeFromGradient(!gradient is REAL)is STRING
+--
+-- Description: finds the nearest available slope to match those in
+-- the list
+--
+--
+--
+------------------------------------------------------------------------
+define method .getSlopeFromGradient(!gradient is REAL)is STRING
+
+  if (!gradient.eq(0)) then
+    return 'None '
+  endif
+
+  !val = 0
+
+  do !a index !this.gradients
+    if (!gradient.between(!this.gradients[!a] - 1,!this.gradients[!a] + 1)) then
+      !val = !a
+      break
+    endif
+  enddo
+  if (!val.eq(0)) then
+    return 'None '
+  endif
+
+  if (!val.eq(0)) then
+    !slope = 'None '
+  else
+    !slope = !this.names[!val]
+  endif
+
+  return !slope
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      .summary() is ARRAY
+--
+-- Description: method to provide a summary of min/max angle
+-- planned to be used to populate a list if required in future
+--
+------------------------------------------------------------------------
+define method .summary() is ARRAY
+
+  !return = ARRAY()
+
+  do !a values !this.slopes
+    !return.append(!this.summary(!a.dbref()))
+  enddo
+
+  return !return
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .summary() is STRING
+--
+-- Description: method to provide a summary of min/max angles for a
+-- single slope
+--
+--
+------------------------------------------------------------------------
+define method .summary(!slope is DBREF )is STRING
+
+  !grad = nint(1 / tan(!slope.defSlope))
+  !lineSummary = !slope.namn & ' '
+  !lineSummary = !lineSummary & !slope.defSlope  & ' '
+  !lineSummary = !lineSummary & !slope.minSlope & ' '
+  !lineSummary = !lineSummary & !slope.maxSlope & ' '
+  !lineSummary = !lineSummary & !slope.minVertical & ' '
+  !lineSummary = !lineSummary & !grad
+
+  return !lineSummary
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .gradientToAngle(!grad is REAL ) is REAL
+--
+-- Description: turns a passed gradient into an angle
+-- single slope
+--
+--
+------------------------------------------------------------------------
+define method .gradientToAngle(!grad is REAL ) is REAL
+
+  !angle = (atan(1 / !grad))
+  return !angle
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .gradientToAngle(!grad is REAL ) is REAL
+--
+-- Description: turns a passed angle into a gradient
+-- single slope
+--
+--
+------------------------------------------------------------------------
+define method .angleToGradient(!angle is REAL) is REAL
+
+  !gradient = nint(1 / tan(!angle))
+  return !gradient
+
+endmethod
+
+---------------------------------------------------------------------------
+-- Method:  .getSlope() is REAL
+--
+-- Description: get the current slope angle setting
+-- slope is 0 1 an 2 0 for None 1 for Up, 2 for Down
+--
+---------------------------------------------------------------------------
+define method .getSlope() is REAL
+
+  if (!this.slopelistgadget .val.gt(1)) then
+    return !this.defSlope[!this.slopelistgadget .val - 1]
+  else
+    return 0
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:     combineSlope
+--
+-- Description: add the current slope angle the current direction
+--
+--
+------------------------------------------------------------------------
+define method .combineSlope(!direction is DIRECTION, !slope is REAL,!slopeAngle is REAL  ) is DIRECTION
+
+  !bits = !direction.string().before('WRT').split()
+  if (!slope.eq(1)) then
+    -- its slope d
+    !dir = 'D'
+  elseif (!slope.eq(2)) then
+    -- its slope U
+    !dir = 'U'
+  else
+    -- its no slope so return an empty direction
+    return object DIRECTION()
+  endif
+
+  if (!bits[1] inset ('U','D','Z','-Z')) then
+    --- !!alert.error('This form cannot be used to slope Vertical lines')
+    return !direction
+    --return object DIRECTION(!bits[1])
+  endif
+  if (!bits.size().eq(5)) then
+    -- its in the form e 45 s 1.5 u or -X 0.0981 Y 14.979 -Z
+    if (!bits[4].real().lt(!slopeAngle)) then
+      !bits[4] = !slopeAngle.value().string()
+      !bits[5] = !dir
+    else
+      return object DIRECTION()
+    endif
+  elseif (!bits.size().eq(3)) then
+    if (!bits[3] inset ('U','D','Z','-Z')) then
+      -- just replace the angular bit
+      if (!bits[2].real().lt(!slopeAngle)) then
+        !bits[2] = !slopeAngle.value().string()
+        !bits[3] = !dir
+      else
+        return object DIRECTION()
+      endif
+    else
+      -- its something like n45E
+      !bits[4] = !slopeAngle.value().string()
+      !bits[5] = !dir
+    endif
+  else
+    -- its a single value
+    !bits[2] = !slopeAngle.value().string()
+    !bits[3] = !dir
+  endif
+
+  !dirString = ''
+  do !a from 1 to !bits.size()
+    !dirString = !dirString & !bits[!a]
+  enddo
+
+  !dirString = !dirString & ' WRT /* '
+  !return =  object DIRECTION(!dirString)
+  return !return
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .setComponent(!component is DBREF )
+--
+-- Description: assign the current element to this object
+--
+--
+------------------------------------------------------------------------
+define method .setComponent(!component is DBREF )
+
+  !this.component = !component
+  !this.ppoints   = !this.getRealPPoints()
+  !this.wobblyPPoints = !this.getwobblyPPoints()
+  if (!this.ppoints.size().gt(!this.wobblyPPoints.size())) then
+    -- there are fixed points and wobbly points
+    !this.nonwobbly = !this.ppoints.difference(!this.wobblyPPoints)
+  endif
+
+  !this.setDText()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setDText()
+--
+-- Description: set the detail text of the point gadget
+--
+--
+------------------------------------------------------------------------
+define method .setDText()
+
+  !dtext = ARRAY()
+  !rtext = ARRAY()
+
+  do !a values !this.nonwobbly
+    !dtext.append( '(Fixed) P' & !a )
+    !rtext.append( !a.string() )
+  enddo
+
+  if (!this.wobblyPPoints.size().gt(0)) then
+    do !a values !this.wobblyPPoints
+      !dtext.append( 'P' & !a)
+      !rtext.append( !a.string() )
+    enddo
+  endif
+
+  do !a index !rtext
+    if (!rtext[!a].real().eq(!this.component.arrive)) then
+      !dtext[!a] = !dtext[!a] & ' Arrive'
+    elseif (!rtext[!a].real().eq(!this.component.leave)) then
+      !dtext[!a] = !dtext[!a] & ' Leave'
+    endif
+  enddo
+  !this.pointgadget.dtext = !dtext
+  !this.pointgadget.rtext = !rtext
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      .getwobblyPPoints
+--
+-- Description: checks all of the ppoints for offtol
+--
+------------------------------------------------------------------------
+define method .getwobblyPPoints() is ARRAY
+
+  !this.wobbly = FALSE
+  !return = ARRAY()
+
+  do !a values !this.ppoints
+    if (!this.component.ppofft[!a].value().gt(0)) then
+      -- its wobbly
+      !this.wobbly = TRUE
+      !return.append(!a)
+    endif
+  enddo
+
+  return !return
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .oriAndPActualdir(!actualPPoint is REAL, !oriPPoint is REAL, !direction is DIRECTION)
+--
+-- Description: orientate about a ppoint like ori and p3 is u on a tee. We cannot use ori with slopes
+-- so we use the ppoint axis
+--
+------------------------------------------------------------------------
+define method .oriAndPActualdir(!actualPPoint is REAL, !oriPPoint is REAL, !direction is DIRECTION)
+
+  !pPointAxis = !!ce.pactdir[!actualPPoint].wrt( ce )
+  handle any
+    -- element does not have pactdir
+    !pPointAxis = !!ce.pdir[!actualPPoint].wrt( ce )
+    !pdirection = !!ce.pdir[!actualPPoint].wrt( /* )
+  elsehandle none
+    !pdirection = !!ce.pactdir[!actualPPoint].wrt( /* )
+  endhandle
+
+  -- save the orientation ppoint position
+  --!oldPosition= !!ce.pPosition[!actualPPoint].wrt(/* )
+  !oldPosition= !!ce.pPosition.wrt(/* )
+  --$p ppos[$!actualpoint] is $!oldPosition
+
+  ori $!pPointAxis is $!pdirection and P$!oriPPoint is $!direction
+  handle any
+
+    !!alert.error('Unable to orientate  P$!actualPPoint $!direction')
+    return
+  endhandle
+
+  --- Reposition the ppoint
+
+  at $!oldPosition
+  --position P$!actualPPoint at $!oldPosition
+
+  --$p q var $!!ce.pPosition[$!actualPPoint].wrt(/* )
+  --q var !!ce.pPosition[!actualPPoint].wrt(/* )
+
+endmethod
+
+-----------------------------------------------------------------------------------------------
+-- Method .alignOrthogonal(!pPoint is REAL, !direction is DIRECTION)
+-- Description: This is used by the callback in the orthogonal slope mode
+-- it points the passed ppoint in the direction passed.
+-----------------------------------------------------------------------------------------------
+define method .alignOrthogonal(!pPoint is REAL, !direction is DIRECTION)
+
+  !!ce = !this.component
+  !this.alignNoOffset(!pPoint)
+
+  -- save the orientation ppoint position
+  !oldPosition= !!ce.pPosition[!pPoint].wrt(/* )
+
+  ori P$!pPoint is $!direction
+
+  --- Reposition the ppoint
+  position P$!pPoint at $!oldPosition
+
+endmethod
+
+-----------------------------------------------------------------------------------------------
+-- Method .getRealPPoints
+-- return all of the valid ppoints for the current component
+-----------------------------------------------------------------------------------------------
+define method .getRealPPoints() is ARRAY
+
+  -- clear out the old ppoints
+  !this.nonwobbly = ARRAY()
+  !this.wobblyPPoints = ARRAY()
+  !return = ARRAY()
+
+  !pointList = !this.component.ppls
+  handle ANY
+    return !return
+  endhandle
+  if (!pointList.unset()) then
+    return !return
+  endif
+
+  -- loop through the available points and isolate those with bore
+  do !a values !pointList
+    if (!this.component.ppbore[!a].set()) then
+      !return.append(!a)
+    endif
+  enddo
+  !return.sort()
+  return !return
+
+endmethod
+-- End of method definition
+-----------------------------------------------------------------------------------------------
+-- Method .alignNoOffset(!pPoint is REAL)
+-- reset the slodir and orientate the component in line with the constrained centreline
+--
+-----------------------------------------------------------------------------------------------
+-- Method .alignNoOffset(!pPoint is REAL)
+define method .alignNoOffset(!pPoint is REAL)
+
+  !!ce = !this.component
+  psldir $!pPoint  unset
+  ori
+
+endmethod
+-- End of Code
+--end of code.

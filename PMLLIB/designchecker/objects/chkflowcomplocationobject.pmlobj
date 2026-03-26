@@ -1,0 +1,825 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkFlowCompLocationObject.pmlobj
+--    Type:          Object Definition
+--    Group:         DC
+--      Keyword:     DC
+--    Module:        DESIGN
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:     object for checking flow component location
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkAuxCondition(CHKFLOWCOMPLOCATIONRULE,ARRAY) BOOLEAN             check aux condition
+--  checkFlowComponentLocationWithArrageRef(DBREF,STRING,STRING,STRING,ARRAY,STRING,ARRAY) -
+--  checkFlowComponentLocationWithoutArrageRef(ARRAY,ARRAY) -
+--  chkFlowCompLocationObject(DBREF,ARRAY,CHKGETRULE) -                   constructor
+--  drawAidDimenstion(DBREF,REAL,REAL,CHKFLOWCOMPLOCATIONRULE,REAL) -
+--  evaluateAdjacentElement(ARRAY,DBREF,BOOLEAN) DBREF               evaluate adjacent element
+--  evaluateFlowCompList(DBREF,STRING,STRING,STRING) ARRAY               evaluate flow comp list
+--  evaluateRatio(STRING)            REAL                evaluate ratio
+--  inputErrorMessage(DBREF,CHKFLOWCOMPLOCATIONRULE,CHKFLOWCOMPLOCATIONRULE,REAL,REAL) -                   input error message
+--  inputErrorMessage(DBREF,REAL,REAL,REAL,REAL) -                   input error message
+--  inputErrorMessage(STRING,STRING) -                   input error message
+--  reBuildFlowCompProperty(CHKFLOWCOMPLOCATIONRULE,DBREF,REAL) -                   re build flow comp property
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKFLOWCOMPLOCATIONOBJECT
+    member .checkResult   is CHKRETURN
+    member .getRuleObject is CHKGETRULE
+    member .aidNumber     is REAL
+
+    member .compType        is STRING
+    member .arriveLengthVal is STRING
+    member .leaveLengthVal  is STRING
+    member .prevComp        is DBREF
+    member .nextComp        is DBREF
+    member .minPrevDistance is REAL
+    member .minNextDistance is REAL
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkFlowCompLocationObject
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     ARRAY       check param
+--    3    R     CHKGETRULE  get rule object
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkFlowCompLocationObject(!element is DBREF, !checkParam is ARRAY, !getRuleObject is CHKGETRULE)
+  -- initialise check result
+  !this.checkResult.passed = true
+  !this.checkResult.messages.clear()
+
+  !this.aidNumber = !!comGetAidNumber('FlowComp')
+  !this.getRuleObject = !getRuleObject
+
+  !branchMembers = !element.members
+
+  -- check whether element is connected with given equipment
+  do !param values !checkParam
+    !this.compType     = !param[1].upcase().trim()
+    !spcoName     = !param[2]
+    !gType        = !param[3].upcase().trim()
+    !sTypeKey     = !param[4].upcase().trim()
+    !this.arriveLengthVal = !param[5].upcase().trim()
+    !this.leaveLengthVal  = !param[6].upcase().trim()
+    !arrangeRefName = !param[7]
+
+    -- Check Input Parameter
+    !isValidCondition = !this.getRuleObject.isValidInputVariables(!gType) and $
+                        !this.getRuleObject.isValidInputVariables(!this.arriveLengthVal) and $
+                        !this.getRuleObject.isValidInputVariables(!this.leaveLengthVal)
+
+    skip if (!isValidCondition.not())
+
+    -- check arrive length
+    if (!this.getRuleObject.isValidMinLength(!this.arriveLengthVal).not()) then
+      !this.inputErrorMessage(!this.getRuleObject.result.messages.last(),!tipMessage)
+    endif
+
+    -- check leave length
+    if (!this.getRuleObject.isValidMinLength(!this.leaveLengthVal).not()) then
+      !this.inputErrorMessage(!this.getRuleObject.result.messages.last(),!tipMessage)
+    endif
+
+    if (!sTypeKey.occurs(',') gt 0) then
+      !sTypeList = !sTypeKey.split(',')
+
+      do !sType values !sTypeList
+        skip if (!sType.empty())
+
+        !flowComponentsOnDesign = !this.evaluateFlowCompList(!element, !gType, !spcoName, !sType)
+        skip if (!flowComponentsOnDesign.unset())
+
+        -- get design pattern
+        if (!this.getRuleObject.isValidInputVariables(!arrangeRefName)) then
+          !this.checkFlowComponentLocationWithArrageRef(!element, !gType, !spcoName, !sType, !branchMembers, !arrangeRefName, !flowComponentsOnDesign)
+        else
+          !this.checkFlowComponentLocationWithoutArrageRef(!flowComponentsOnDesign, !branchMembers)
+        endif
+      enddo
+    else
+      !sType = !sTypeKey
+
+      !flowComponentsOnDesign = !this.evaluateFlowCompList(!element, !gType, !spcoName, !sType)
+      skip if (!flowComponentsOnDesign.unset())
+
+      -- get design pattern
+      if (!this.getRuleObject.isValidInputVariables(!arrangeRefName)) then
+        !this.checkFlowComponentLocationWithArrageRef(!element, !gType, !spcoName, !sType, !branchMembers, !arrangeRefName, !flowComponentsOnDesign)
+      else
+        !this.checkFlowComponentLocationWithoutArrageRef(!flowComponentsOnDesign, !branchMembers)
+      endif
+    endif
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateFlowCompList
+-- Description: evaluate flow comp list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      gType
+--    3    R     STRING      spco name
+--    4    R     STRING      sType
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY
+--
+------------------------------------------------------------------------
+define method .evaluateFlowCompList(!element is DBREF, !gType is STRING, !spcoName is STRING, !sType is STRING) is ARRAY
+  -- get source element (e.g. orifice.. )
+  !attributeList = split('Name of spco,Stype', ',')
+  !operatorList  = split('eq,eq', ',')
+  !valueList[1] = !spcoName
+  !valueList[2] = !sType
+
+  !result = !this.getRuleObject.collectSourceElements(!element, !gType, !attributeList, !operatorList, !valueList)
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkFlowComponentLocationWithArrangeRef
+-- Description: check flow component location with arrange ref
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      gType
+--    3    R     STRING      spco name
+--    4    R     ARRAY       sType
+--    5    R     ARRAY       branch members
+--    6    R     STRING      arrangement reference name
+--    7    R     ARRAY       flow component on design
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkFlowComponentLocationWithArrageRef(!element is DBREF, !gType is STRING, !spcoName is STRING, !sType is STRING,!branchMembers is ARRAY, !arrangeRefName is STRING, !flowComponentsOnDesign is ARRAY)
+  !arrangeRef = !arrangeRefName.dbRef()
+  handle (2,813)
+    -- cannot convert to DBREF
+    !this.inputErrorMessage('Invalid Arrangement Reference : ','Check Rule')
+    return
+  endhandle
+
+  -- evaluate flow components in design rule
+  !flowCompOnRule = !this.evaluateFlowCompList(!arrangeRef, !gType, !spcoName, !sType)
+  if (!flowCompOnRule.unset()) then
+    !this.inputErrorMessage('Failed to find flow component in Rule', 'Check Rule')
+    return
+  endif
+
+  -- evaluate design pattern with arrange ref
+  !ruleData = object CHKFLOWCOMPLOCATIONRULE(!arrangeRef, !this.arriveLengthVal, !this.leaveLengthVal, !flowCompOnRule)
+  if (!ruleData.componentSeq.unset()) then
+    return
+  endif
+
+  -- evaluate design pattern with deign element
+  !modelData = object CHKFLOWCOMPLOCATIONRULE()
+  !elementBranchSeq = !modelData.evaluateBranchMemberProperties(!element, !flowComponentsOnDesign)
+  if (!elementBranchSeq.unset()) then
+    return
+  endif
+
+  -- split branch by flow component
+  !flowCompIndices = !elementBranchSeq.find('FLOWCOMP')
+  if (!flowCompIndices.unset()) then
+    return
+  endif
+
+  -- check elements with rule data
+  !ruleCompSeq   = !ruleData.componentSeq
+  !ruleConnSeq   = !ruleData.connectionSeq
+  !ruleFromIndex = !ruleData.offsetFromIndex
+  !ruleToIndex   = !ruleData.offsetToIndex
+
+  do !flowCompIndex values !flowCompIndices
+    !splitFrom = !flowCompIndex - !ruleFromIndex
+    !splitTo   = !flowCompIndex + !ruleToIndex
+
+    skip if (!splitFrom lt 1 or !splitTo gt !elementBranchSeq.size())
+
+    -- get flow component
+    !flowCompRef = !modelData.components[!flowCompIndex]
+
+    -- check whether flow component assembly on design is match with one of rule pattern
+    !modelCompSeq = !elementBranchSeq.from(!splitFrom, !splitTo - !splitFrom + 1)
+
+    !isValidConnect = !ruleConnSeq.set() eq !modelData.connectionSeq.set()
+    skip if (!ruleCompSeq ne !modelCompSeq or !isValidConnect.not())
+
+    -- rebuild flow comp's property if there's one more orifice on a branch
+    if (!flowCompIndices.size() gt 1) then
+      !this.reBuildFlowCompProperty(!modelData, !flowCompRef, !flowCompIndex)
+    endif
+
+    if (!ruleData.connectionSeq.set() and !modelData.connectionSeq.set()) then
+      !connSplitFrom = !modelData.connectionSeq.findFirst(!ruleData.connectionSeq[1])
+      !connSplitTo   = !ruleData.connectionSeq.size()
+
+      skip if (!connSplitFrom.unset())
+
+      skip if (!ruleData.connectionSeq ne !modelData.connectionSeq)
+
+      !connRefList = !modelData.connectionComponents.from(!connSplitFrom, !connSplitTo - !connSplitFrom)
+      if (!ruleData.connectionCondition.set()) then
+        skip if (!this.checkAuxCondition(!ruleData, !connRefList).not())
+      endif
+    endif
+
+    if (!ruleData.limitCondition.set()) then
+      !flowCompAssemblyRefList = !modelData.components.from(!splitFrom, !splitTo)
+      skip if (!this.checkAuxCondition(!ruleData, !flowCompAssemblyRefList).not())
+    endif
+
+    if (!modelData.prevMinLength lt 0 or !modelData.nextMinLength lt 0) then
+      !prevDistance = 0
+      !nextDistance = 0
+
+      !isValid = false
+    else
+
+      !prevDistance = !modelData.prevMinLength - !ruleData.prevMinLength
+      !nextDistance = !modelData.nextMinLength - !ruleData.nextMinLength
+
+      !isValid = !prevDistance ge 0 and !nextDistance ge 0
+    endif
+
+    skip if (!isValid)
+    !prevRatio = !this.evaluateRatio(!this.arriveLengthVal)
+    !nextRatio = !this.evaluateRatio(!this.leaveLengthVal)
+
+    !this.inputErrorMessage(!flowCompRef, !ruleData, !modelData, !prevRatio, !nextRatio)
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      reBuildFlowCompProperty
+-- Description: re build flow comp property
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]               [Description]
+--    1    R     CHKFLOWCOMPLOCATIONRULE  check model data
+--    2    R     DBREF                    flow comp ref
+--    3    R     REAL                     flow comp index
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .reBuildFlowCompProperty(!dummyCheckModelData is CHKFLOWCOMPLOCATIONRULE, !flowCompRef is DBREF, !flowCompIndex is REAL)
+  if (!modelData.components[!flowCompIndex - 3] gt 0) then
+    !prevRef      = !modelData.components[!flowCompIndex - 3]
+    !prevDistance = !modelData.calculateDistanceFromOrifice(!flowCompRef, !prevRef, true)
+  else
+    !prevRef = object DBREF()
+    !prevDistance = -1
+  endif
+
+  if (!modelData.components[!flowCompIndex + 3] le !modelData.components.size()) then
+    !nextRef  = !modelData.components[!flowCompIndex + 3]
+    !nextDistance = !modelData.calculateDistanceFromOrifice(!flowCompRef, !nextRef, false)
+  else
+    !nextRef = object DBREF()
+    !nextDistance = -1
+  endif
+
+  !modelData.prevMinLength = !prevDistance
+  !modelData.nextMinLength = !nextDistance
+  !modelData.prevEntry     = !prevRef
+  !modelData.nextEntry     = !nextRef
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkAuxCondition
+-- Description: check aux condition
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]               [Description]
+--    1    R     CHKFLOWCOMPLOCATIONRULE   rule data
+--    2    R     ARRAY                     flow assembly ref list
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN
+--
+------------------------------------------------------------------------
+define method .checkAuxCondition(!ruleData is CHKFLOWCOMPLOCATIONRULE, !flowAssemblyRefList is ARRAY) is BOOLEAN
+  !result = true
+
+  var !mode mode
+  FORWARD
+
+  !limitType = 1
+
+  if (!ruleData.limitCondition.set()) then
+    !limitCondition = !ruleData.limitCondition
+  elseif (!ruleData.connectionCondition.set()) then
+    !limitType = 2
+    !limitCondition = !ruleData.connectionCondition
+  else
+    return !result
+  endif
+
+  !validCheckPart = split('ARR,LEA,BOTH,ARRIVE,LEAVE,ACO', ',')
+
+  do !limit values !limitCondition
+    !condition = !limit.part(1, '@')
+    !index     = !limit.part(2, '@').real()
+
+    !conditionData = !condition.split(' ')
+    skip if (!conditionData.size() lt 3)
+
+    !checkPart  = !conditionData[1]
+    !operator   = !conditionData[2]
+    !checkRatio = !conditionData[3]
+
+    !connector     = ''
+    !extOperator   = ''
+
+    if (!conditionData.size() eq 6) then
+      !connector     = !conditionData[4]
+      !extOperator   = !conditionData[5]
+      !extRatio      = !conditionData[6].real()
+      handle (2,441)
+        skip
+      endhandle
+    endif
+
+    skip if (!checkPart.unset() or !operator.unset() or !checkRatio.unset())
+
+    -- validate check part
+    skip if (!validCheckPart.findFirst(!checkPart).unset())
+
+    -- validate check ratio
+    !ratio = !checkRatio.substring(1, !checkRatio.length() - 1).real()
+    handle (2,813)
+      skip
+    endhandle
+
+    !element = !flowAssemblyRefList[!index]
+    if (!checkPart eq 'BOTH' and !element.hardType eq 'TEE') then
+      if (!limitType eq 1) then
+        !prevTubeRef = prev tubi of $!element
+        !nextTubeRef = il tube of $!element.cRef
+
+        !prevMinLength = nint(!prevTubeRef.para[2] * !ratio)
+        !nextMinLength = nint(!nextTubeRef.para[2] * !ratio)
+
+        !isValid = int(!prevTubeRef.ltlen) $!operator int(!prevMinLength) and int(!nextTubeRef.ltlen) $!operator int(!nextMinLength)
+      else
+        !prevTubeRef = prev tubi of $!element
+        !nextTubeRef = next tubi of $!element
+
+        !prevMinLength = nint(!prevTubeRef.para[2] * !ratio)
+        !nextMinLength = nint(!nextTubeRef.para[2] * !ratio)
+
+        !isValid = int(!prevTubeRef.ltlen) $!operator int(!prevMinLength) and int(!nextTubeRef.ltlen) $!operator int(!nextMinLength)
+      endif
+    elseif (!checkPart eq 'BOTH' and !element.hardType ne 'TEE') then
+      !isValid = false
+    elseif (!checkPart eq 'ACO' and !element.hardType eq 'TEE') then
+      skip if (!element.cRef.badRef())
+
+      !connectBranchRef = !element.cRef
+      skip if (!connectBranchRef.tGeom.not())
+
+      !tubeRef = il tube of $!connectBranchRef
+      !connectPartLength = nint(!tubeRef.para[2] * !ratio)
+
+      !isValidConnect = int(!tubeRef.ltlen) $!operator int(!connectPartLength)
+      !prevEntry = prev of $!element
+      handle (2,113)
+        skip
+      endhandle
+
+      !arriveTubeRef = il tube of $!prevEntry
+      !arrivePartLength = nint(!prevEntry.aOd * !ratio)
+      !isValidArrive = int(!arriveTubeRef.ltlen) $!operator int(!arrivePartLength)
+
+      !isValid = !isValidConnect and !isValidArrive
+    else
+      !tubeRef = prev tubi of $!element
+      handle (2,113)
+        if (!element.type eq 'TEE' and !element.seq eq 1 and !element.cRef.badRef().not()) then
+          !connectedBranchMem = !element.cRef.members
+          if (!element.cEnd eq 'TAIL') then
+            !referenceRelement =  !connectedBranchMem.last()
+          else
+            !referenceRelement =  !connectedBranchMem.first()
+          endif
+
+          if (!referenceRelement.tGeom) then
+            !tubeRef = il tube of $!referenceRelement
+          else
+            skip
+          endif
+        else
+          skip
+        endif
+      endhandle
+
+      if (!connector.empty()) then
+        skip if (!ratio.unset())
+        !minLength = nint(!element.aOd * !ratio)
+        !isValid = int(!tubeRef.ltlen) $!operator int(!minLength)
+
+      else
+        skip if (!ratio.unset() or !extRatio.unset())
+        !minLength = nint(!element.aOd * !ratio)
+        !maxLength = nint(!element.aOd * !extRatio)
+
+        !isValid = int(!tubeRef.ltlen) $!operator int(!minLength) $!connector int(!tubeRef.ltlen) $!extOperator int(!maxLength)
+      endif
+    endif
+
+    skip if (!isValid)
+
+    !result = false
+    break
+  enddo
+
+  $!mode
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkFlowComponentLocationWithoutArrangeRef
+-- Description: check flow component location without arrange ref
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       flow components
+--    2    R     ARRAY       branch members
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkFlowComponentLocationWithoutArrageRef(!flowComponents is ARRAY, !branchMembers is ARRAY)
+  do !flowComp values !flowComponents
+    !index = !flowComp.sequ
+
+    -- evaluate min length
+    !this.minPrevDistance = !this.getRuleObject.evaluateMinLength(!flowComp, !this.arriveLengthVal)
+    !this.minNextDistance = !this.getRuleObject.evaluateMinLength(!flowComp, !this.leaveLengthVal)
+
+    -- get adjacent element
+    !this.prevComp = !this.evaluateAdjacentElement(!branchMembers, !flowComp, true)
+    !this.nextComp = !this.evaluateAdjacentElement(!branchMembers, !flowComp, false)
+
+    skip if (!this.prevComp.badRef() or !this.nextComp.badRef())
+
+    -- calculate prev / next length
+    !prevLength = !flowComp.pos.distance(!this.prevComp.aPos)
+    !nextLength = !flowComp.pos.distance(!this.nextComp.lPos)
+
+    skip if (!prevLength ge !this.minPrevDistance and !nextLength ge !this.minNextDistance)
+
+    -- get ratio
+    !prevRatio = !this.evaluateRatio(!this.arriveLengthVal)
+    !nextRatio = !this.evaluateRatio(!this.leaveLengthVal)
+
+    !this.inputErrorMessage(!flowComp, !prevLength, !nextLength, !prevRatio, !nextRatio)
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateAdjacentElement
+-- Description: evaluate adjacent element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       branch members
+--    2    R     DBREF       element
+--    3    R     BOOLEAN     is previous dir
+-- Return:
+--   [Data Type] [Description]
+--    DBREF
+--
+------------------------------------------------------------------------
+define method .evaluateAdjacentElement(!branchMembers is ARRAY, !element is DBREF, !isPreviousDir is BOOLEAN) is DBREF
+  !result = object DBREF()
+
+  if (!isPreviousDir) then
+    !result = !branchMembers[!element.seq - 3]
+    handle (2,752)
+    endhandle
+  else
+    !result = !branchMembers[!element.seq + 3]
+    handle (2,752)
+    endhandle
+  endif
+
+  if (!result.badRef().not()) then
+    if (not (!element.aDir.wrt( /* ).isParallel(!result.lDir.wrt( /* )))) then
+      !result = object DBREF()
+    endif
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateRatio
+-- Description: evaluate ratio
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      min distance
+-- Return:
+--   [Data Type] [Description]
+--    REAL
+--
+------------------------------------------------------------------------
+define method .evaluateRatio(!minDistance is STRING) is REAL
+  !ratio = object REAL()
+
+  if (!minDistance.occurs('D') gt 0) then
+    !ratio = !minDistance.substring(1, !minDistance.length() - 1).real()
+  endif
+
+  return !ratio
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      error message
+--    2    R     STRING      tip message
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!errorMessage is STRING, !tipMessage is STRING)
+  !this.checkResult.passed = false
+
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('')
+  endif
+
+  !this.checkResult.messages.append(!errorMessage)
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('-.Tip : ' & !tipMessage)
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       flow comp ref
+--    2    R     REAL        prev length
+--    3    R     REAL        next length
+--    4    R     REAL        prev ratio
+--    5    R     REAL        next ratio
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!flowCompRef is DBREF, !prevLength is REAL, !nextLength is REAL, !prevRatio is REAL, !nextRatio is REAL)
+  !this.checkResult.passed = false
+  !this.checkResult.messages.append('')
+  !this.checkResult.messages.append('Flow Component (' & !this.compType & ') must be placed at a certain distance from the adjacent component')
+
+  !prevGap = abs(!prevLength - !this.minPrevDistance)
+  !nextGap = abs(!nextLength - !this.minNextDistance)
+
+  if (!prevRatio.set()) then
+    !prevRatioVal = ' (' & !prevRatio.string() & ' x Pipe O.D' & ')'
+  else
+    !prevRatioVal = ''
+  endif
+
+  if (!nextRatio.set()) then
+    !nextRatioVal = ' (' & !nextRatio.string() & ' x Pipe O.D' & ')'
+  else
+    !nextRatioVal = ''
+  endif
+
+  if (!prevLength lt !this.minPrevDistance and !nextLength lt !this.minNextDistance) then
+    !this.checkResult.messages.append('-.Tip : Needs to check distance to previous / next component')
+    !this.checkResult.messages.append('-.Previous Distance in Rule : ' & !this.minPrevDistance.string(!!distanceFMT) & !prevRatioVal)
+    !this.checkResult.messages.append('-.Previous Distance on Design : ' & !prevLength.string(!!distanceFMT) & ',Difference : ' & !prevGap.string(!!distanceFMT))
+    !this.checkResult.messages.append('-.Next Distance in Rule : ' & !this.minNextDistance.string(!!distanceFMT) & !nextRatioVal)
+    !this.checkResult.messages.append('-.Next Distance on Design : ' & !nextLength.string(!!distanceFMT) & ',Difference : ' & !nextGap.string(!!distanceFMT))
+    !this.checkResult.messages.append('-.Arrive Component : ' & !this.prevComp.flnm)
+    !this.checkResult.messages.append('-.Leave Component : ' & !this.nextComp.flnm)
+
+    !baseCompRef = !this.prevComp
+    !drawDimType = 1
+  elseif (!prevLength ge !this.minPrevDistance and !nextLength lt !this.minNextDistance) then
+    !this.checkResult.messages.append('-.Tip : Needs to check distance to next component')
+    !this.checkResult.messages.append('-.Next Distance in Rule : ' & !this.minNextDistance.string(!!distanceFMT) & !nextRatioVal)
+    !this.checkResult.messages.append('-.Next Distance on Design : ' & !nextLength.string(!!distanceFMT) & ',Difference : ' & !nextGap.string(!!distanceFMT))
+    !this.checkResult.messages.append('-.Leave Component : ' & !this.nextComp.flnm)
+
+    !baseCompRef = !this.nextComp
+    !drawDimType = 2
+  else
+    !this.checkResult.messages.append('-.Tip : Needs to check distance to previous component')
+    !this.checkResult.messages.append('-.Previous Distance in Rule : ' & !this.minPrevDistance.string(!!distanceFMT) & !prevRatioVal)
+    !this.checkResult.messages.append('-.Previous Distance on Design : ' & !prevLength.string(!!distanceFMT) & ',Difference : ' & !prevGap.string(!!distanceFMT))
+    !this.checkResult.messages.append('-.Arrive Component : ' & !this.prevComp.flnm)
+
+    !baseCompRef = !this.prevComp
+    !drawDimType = 3
+  endif
+
+  !this.checkResult.messages.append('-.Flow Component : ' & !flowCompRef.flnm)
+
+  -- draw current dimension
+  !plane = object PLANE(!baseCompRef.pos.wrt( /* ), !baseCompRef.ori.wrt( /* ))
+  !orthDir = !plane.direction()
+  !localVolume = object LOCALVOLUME(!baseCompRef, !baseCompRef)
+  !projectionLineLength = !localVolume.box().zLength
+
+  if (!drawDimType eq 1) then
+    !!comDrawPartDimension(!flowCompRef.pos.wrt( /* ), !this.prevComp.pos.wrt( /* ), !orthDir, !projectionLineLength, true, !this.aidNumber)
+    !!comDrawPartDimension(!flowCompRef.pos.wrt( /* ), !this.nextComp.pos.wrt( /* ), !orthDir, !projectionLineLength, true, !this.aidNumber)
+  elseif (!drawDimType eq 2) then
+    !!comDrawPartDimension(!flowCompRef.pos.wrt( /* ), !this.nextComp.pos.wrt( /* ), !orthDir, !projectionLineLength, true, !this.aidNumber)
+  else
+    !!comDrawPartDimension(!flowCompRef.pos.wrt( /* ), !this.prevComp.pos.wrt( /* ), !orthDir, !projectionLineLength, true, !this.aidNumber)
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]               [Description]
+--    1    R     DBREF                     flow comp ref
+--    2    R     chkFlowCompLocationRule   standard rule data
+--    3    R     chkFlowCompLocationRule   model data
+--    4    R     REAL                      prev ratio
+--    5    R     REAL                      next ratio
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!flowCompRef is DBREF, !standardRuleData is CHKFLOWCOMPLOCATIONRULE, !modelData is CHKFLOWCOMPLOCATIONRULE, !prevRatio is REAL, !nextRatio is REAL)
+  !this.checkResult.passed = false
+  !this.checkResult.messages.append('')
+  !this.checkResult.messages.append(|Flow component must be placed at a certain distance from the adjacent component.|)
+  !this.checkResult.messages.append(|-.Applied Case :| & !standardRuleData.designRef.flnm)
+
+  if (!prevRatio.set()) then
+    !prevRatioVal = ' (' & !prevRatio.string() & ' x Pipe O.D' & ')'
+  else
+    !prevRatioVal = ''
+  endif
+
+  if (!nextRatio.set()) then
+    !nextRatioVal = ' (' & !nextRatio.string() & ' x Pipe O.D' & ')'
+  else
+    !nextRatioVal = ''
+  endif
+
+  if (!modelData.prevMinLength lt 0 or !modelData.nextMinLength lt 0) then
+    if (!modelData.prevMinLength lt 0) then
+      !this.checkResult.messages.append('-.Tip : Needs to check previous component')
+    endif
+
+    if (!modelData.nextMinLength lt 0) then
+      !this.checkResult.messages.append('-.Tip : Needs to check previous component')
+    endif
+    return
+  endif
+
+  !prevDistance = !modelData.prevMinLength - !standardRuleData.prevMinLength
+  !nextDistance = !modelData.nextMinLength - !standardRuleData.nextMinLength
+
+  !this.checkResult.messages.append('-.Tip : Needs to move flow component or adjacent component')
+  !this.checkResult.messages.append('-.Flow Component : ' & !flowCompRef.flnm)
+
+  !prevCheckResult = 0
+  !nextCheckResult = 0
+
+  if (!prevDistance lt 0) then
+    !prevCheckResult = 1
+    !this.checkResult.messages.append('-.Previous Distance in Rule : ' & !standardRuleData.prevMinLength.string(!!distanceFMT) & !prevRatioVal)
+    !this.checkResult.messages.append('-.Previous Distance on Design : ' & !modelData.prevMinLength.string(!!distanceFMT) & ',Difference : ' & !prevDistance.abs().string(!!distanceFMT))
+  endif
+
+  if (!nextDistance lt 0) then
+    if (!prevDistance lt 0) then
+      !this.checkResult.messages.append('')
+    endif
+    !nextCheckResult = 2
+
+    !this.checkResult.messages.append('-.Next Distance in Rule : ' & !standardRuleData.nextMinLength.string(!!distanceFMT) & !nextRatioVal)
+    !this.checkResult.messages.append('-.Next Distance on Design : ' & !modelData.nextMinLength.string(!!distanceFMT) & ',Difference : ' & !nextDistance.abs().string(!!distanceFMT))
+  endif
+
+  if (!modelData.prevEntry.badRef() or !modelData.nextEntry.badRef()) then
+    return
+  endif
+
+  !checkFlag = !prevCheckResult + !nextCheckResult
+  !this.drawAidDimenstion(!flowCompRef, !modelData.prevMinLength, !modelData.nextMinLength, !standardRuleData, !checkFlag)
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      drawAidDimension
+-- Description: draw aid dimension
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]             [Description]
+--    1    R     DBREF                   flow comp ref
+--    2    R     REAL                    prev distance
+--    3    R     REAL                    next distance
+--    4    R     CHKFLOWCOMPLOCATIONRULE standard rule
+--    5    R     REAL                    check flag
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .drawAidDimenstion(!flowCompRef is DBREF, !prevDistance is REAL,!nextDistance is REAL, !dummyStandardRule is CHKFLOWCOMPLOCATIONRULE, !checkFlag is REAL)
+  !plane = object PLANE(!flowCompRef.pos.wrt( /* ), !flowCompRef.ori.wrt( /* ))
+  !orthDir = !plane.direction().opposite()
+  !projectionLineLength     = !flowCompRef.aOd * 2.5
+--  !overallProjectLineLength = !projectionLineLength * 1.8
+
+  !prevDir = !flowCompRef.aDir.wrt( /* )
+
+  !fromPos = !flowCompRef.pos.wrt( /* )
+  !prevPos = !fromPos.offset(!prevDir, !prevDistance)
+  !nextPos = !fromPos.offset(!prevDir.opposite(), !nextDistance)
+
+--  !standardPrevPos = !fromPos.offset(!prevDir, !standardRule.prevMinLength)
+--  !standardNextPos = !fromPos.offset(!prevDir.opposite(), !standardRule.nextMinLength)
+
+  if (!checkFlag eq 1) then
+--    !!comDrawPartDimension(!standardPrevPos, !fromPos, !orthDir, !overallProjectLineLength, false, !this.aidNumber)
+    !!comDrawPartDimension(!prevPos, !fromPos, !orthDir, !projectionLineLength, true,!this.aidNumber)
+  elseif (!checkFlag eq 2) then
+--    !!comDrawPartDimension(!fromPos, !standardNextPos, !orthDir, !overallProjectLineLength, false,!this.aidNumber)
+    !!comDrawPartDimension(!fromPos, !nextPos, !orthDir, !projectionLineLength, true, !this.aidNumber)
+  else
+--    !!comDrawPartDimension(!standardNextPos, !fromPos, !orthDir, !overallProjectLineLength, false, !this.aidNumber)
+    !!comDrawPartDimension(!prevPos, !fromPos, !orthDir, !projectionLineLength, true, !this.aidNumber)
+    !!comDrawPartDimension(!fromPos, !nextPos, !orthDir, !projectionLineLength, true, !this.aidNumber)
+  endif
+endmethod
+-- End of method

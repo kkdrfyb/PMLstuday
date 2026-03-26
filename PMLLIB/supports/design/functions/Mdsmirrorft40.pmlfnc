@@ -1,0 +1,215 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdsmirrorft40.pmlfnc
+--   Type:    Function Definition
+--   Group:    Multi Discipline Supports Application
+--     Keyword:    MDS
+--   Module:    design
+--   Replaces:
+--
+-- Author:    Wayne Dodwell
+-- Created:    Friday 27 March 1998
+--
+--
+-- Description:
+-- function to reverse steelwork in support frame 'ft40'
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+define function !!mdsMirrorFt40()
+
+  -- Initialise variables
+  !support = !!mdsSupportEditor.support
+  !stru    = !support.stru
+  !name    = !stru.name
+  !frame   = !name & '/MAIN'
+  !origin  = !!ce
+  !bars    = !!kCollectAllFor('GENSEC', '((match(name, |-BAR-|) gt 0) and type of owner eq |FRMW|)', !support.stru)
+
+  -- Check that support structure has been created
+  VAR !supportFrame EXISTS $!frame
+  if (!supportFrame eq 'FALSEA')then
+    !!alert.message('Support structure has not been created')
+    return
+  endif
+
+  !!ce = $!<name>-V1
+  !gensec = object MDSGENSEC(!!ce)
+  if (!support.mirror) then
+    !uDir = !gensec.drns.wrt( WORLD )
+  else
+    !uDir = !gensec.drne.wrt( WORLD )
+  endif
+
+  if (!support.pldir neq U and !support.pldir neq D) then
+  else
+    if (!gensec.drns.eq( U ) or !gensec.drne.eq( U )) then
+      !!alert.error('Cannot mirror this arrangement. Rotate atta and rebuild it')
+      return
+    endif
+  endif
+
+  -- Cross-Bars
+  do !v values !bars
+
+    !!ce = !v
+
+    -- Remove the cut back on the joints so that the section can be flipped correctly
+    if (!!ce.jois.badref().not()) then
+      !joisCutb = !!ce.jois.cutb
+      !!ce.jois.cutb = 0
+      reconn
+    endif
+
+    if (!!ce.joie.badref().not()) then
+      !joieCutb = !!ce.joie.cutb
+      !!ce.joie.cutb = 0
+      reconn
+    endif
+
+    !joie = !!ce.joie
+    !jois = !!ce.jois
+    !!mdsMirrorPads(!v,'PREPROCESS')
+    PIN 9 AT STRU
+    PIN 9 DIR $!support.p11dir
+    VAR !midp DERI MIDP
+    PIN 8 AT $!midp
+    PIN 9 PLANE PIN 9 THRO PIN 8
+    PIN 9 DIR $!uDir
+    ROTATE THRO PIN 9 ABOUT $!uDir BY 180
+    JOIS $!joie
+    JOIE $!jois
+
+    -- Flip snipes
+    !!mdsMirrorSnipes(ce)
+
+    -- <K.Pleschner>  June2005  PADs of angle profiles
+    !!mdsMirrorPads(!v,'EXECUTE')
+
+    -- Re-instate the cut back
+    if (defined(!joisCutb)) then
+      !v.joie.cutb = !joisCutb
+      !joisCutb.delete()
+    endif
+    if (defined(!joieCutb)) then
+      !v.jois.cutb = !joieCutb
+      !joieCutb.delete()
+    endif
+  enddo
+
+  -- Vertical member
+  !!ce = $!<name>-V1
+  !v1 = !!ce
+
+  -- Remove the cut back on the joints so that the section can be flipped correctly
+  if (!!ce.jois.badref().not()) then
+    !joisCutb2 = !!ce.jois.cutb
+    !!ce.jois.cutb = 0
+    reconn
+  endif
+
+  if (!!ce.joie.badref().not()) then
+    !joieCutb2 = !!ce.joie.cutb
+    !!ce.joie.cutb = 0
+    reconn
+  endif
+
+  !joie = !!ce.joie
+  !jois = !!ce.jois
+
+  -- temporarily remove joint ref
+  -- handle pads of angle profiles
+  !!mdsMirrorPads(!v1,'PREPROCESS')
+
+  PIN 9 AT STRU
+  PIN 9 DIR $!support.p11dir
+  VAR !midp DERI MIDP
+  PIN 8 AT $!midp
+  PIN 9 PLANE PIN 9 THRO PIN 8
+  PIN 9 DIR $!uDir
+
+  --------------------------------------***** connexions ***** ------------------------------
+  -- for some reason the rotate command rotates the joints as well as the attached,
+  -- and I'm not sure it should do that. To get around this :-
+  -------------------------------------------------------------------------------------------
+  !gensec = object MDSGENSEC(!v1)
+  !sctnDrne = !gensec.drne
+  !sctnDrns = !gensec.drns
+  ROTATE THRO PIN 9 ABOUT $!uDir BY 180
+
+  --------------------------------------***** connexions ***** ------------------------------
+  JOIS $!jois
+  JOIE $!joie
+  !!mdsFrigConns(!v1)
+
+  --FLIP
+  !gensec.flip()
+
+  DRNE $!sctnDrns
+  DRNS $!sctnDrne
+
+  -- Flip snipes
+  !!mdsMirrorSnipes(!v1)
+
+  -- PADs of angle profiles
+  !!mdsMirrorPads(!v1,'EXECUTE')
+
+  -- Re-instate the cut back
+  if (defined(!joisCutb2)) then
+    !v1.joie.cutb = !joisCutb2
+  endif
+  if (defined(!joieCutb2)) then
+    !v1.jois.cutb = !joieCutb2
+  endif
+
+  !!ce = !support.stru
+
+  -- Mirror Packing Pieces if any Associated with the Framework
+  !!mdsMirrorFt25(!!mdsSupportEditor, 'FRAME')
+
+  -- Reset pins
+  !!mdsResetPins(7,9)
+
+  !!ce = !origin
+
+  -- Reset Form Gadget
+  if (!support.mirror) then
+    !support.mirror = false
+  else
+    !support.mirror = true
+  endif
+
+  -- If the cross bar has a joint then reset its zdist
+
+  sjoi 1 of snod 1 of $!<name>-BAR-1
+  handle none
+    !cref = cref
+    end
+    zdist through $!cref
+  elsehandle any
+  endhandle
+
+  -- Reconnect all connections for the support
+  do !conn values !support.connections
+    !conn.reconnect()
+  enddo
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !support
+
+  -- Modify weld positions if needed
+  !!mdsWeldPositions(!!mdsSupportEditor,!support.stru,!support.mirror)
+
+endfunction

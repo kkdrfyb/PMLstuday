@@ -1,0 +1,539 @@
+  ------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            gphdrawlistrep.pmlfrm
+--   Type:          Form Definition
+--   Group:         General Application
+--     Keyword:     GEN
+--   Module:        common
+--   Replaces:
+--
+-- Author:          M.lewis
+-- Created:         Tue Dec 19 11:35:15 BST 2006
+--
+-- Description:
+-- Manage drawlist
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  apply()                          -                   Apply display changes to selected elements
+--  attachToView(BOOLEAN)            -
+--  close()                          -                   Close form
+--  getNearest(REAL)                 STRING              Find nearest selection to translucency value
+--  gphDrawlistRep()                 -                   Constructor
+--  initialise()                     -                   Initialise form
+--  setAfterApplyCallback(STRING)    -                   Sets a callback to be evaluated after apply is called
+--  setColour()                      -                   Set colour of background colour button
+--  setGradient()                    -                   Set the view background gradient
+--  setShadows()                     -                   Set the view shadows
+--  setup(GADGET)                    -                   Setup form
+--
+------------------------------------------------------------------------
+
+-- Define form
+layout form !!gphDrawlistRep
+
+  path down
+
+  frame .allControls
+
+    -- Basic representations
+    toggle .tubeG          |Tube|
+    toggle .centrelineG    |Centreline|    at xmin ymax
+    toggle .holesG         |Holes Drawn|   at xmin ymax
+    option .insulationG    |Insulation|    at xmin ymax+0.2 tagwidth 10 width 7
+    option .obstructionG   |Obstruction|   at xmin ymax+0.2 tagwidth 10 width 7
+
+    -- Drawing levels
+    frame .level |Level| at xmax+2.15 ymin.tubeG heigh 6.6
+      text .pipeLevelG     |Pipe     | tagwidth 7 width 3 is REAL
+      text .nozzLevelG     |Nozzle   | tagwidth 7 width 3 is REAL
+      text .struLevelG     |Structure| tagwidth 7 width 3 is REAL
+      text .generalLevelG  |Others   | tagwidth 7 width 3 is REAL
+    exit
+
+    text .arcToleranceG |Arc Tolerance| at xmin.tubeG ymax.obstructionG+0.2 tagwidth 10 width 9.45 is REAL format !!distanceFmt
+
+    -- Nodes, Plines and Ppoints
+    frame .nodes |Nodes| at xmin.tubeG ymax.arcToleranceG+0.3
+      toggle .pNodesG |Primary|   tagwidth 7
+      toggle .sNodesG |Secondary| tagwidth 7 at xmin ymax
+    exit
+
+    frame .plines |Plines| at xmax+1 ymin
+      toggle .pLinesG     |Display| tagwidth 7
+      toggle .pLinesPkeyG |Pkey|    tagwidth 7 at xmin ymax
+    exit
+
+    frame .ppoints |Ppoints| at xmax+1 ymin
+      toggle .pPointsG        |Display| tagwidth 7
+      toggle .pPointsNumbersG |Numbers| tagwidth 7 at xmin ymax
+    exit
+
+
+    frame .backgroundFrame 'Background' at xmin.nodes ymax + 0.2 width 35
+
+      -- Colours
+      paragraph .bgText      at xmin.pNodesG  ymin  text      'Colour' width 6.5
+      button    .bgColButton at xmax          ymin.bgText-0.1 ' '      width 2
+      toggle    .gradient    at xmin.pPointsG ymin.bgText-0.1 'Graduated'
+
+    exit
+
+    -- World Axes
+    toggle .showAxes at xmin.pNodesG ymax+0.2 'Show World Axes'
+
+    -- Shadows
+    toggle .shadows  at xmin.pPointsG ymin 'Shadows'  tagwidth 7
+
+  exit
+
+  -- Buttons
+  button .apply |Apply| at xmax form - 18.5 ymax+0.5 width 8
+  button .dismiss |Dismiss| at xmax form-size ymin width 8 ok
+
+  -- View from which form was invoked
+  member .view            is GADGET
+
+  -- Drawlist to which this view is attached
+  member .drawlist        is DRAWLIST
+
+  -- member mm format used for conversion to/from mm stored values
+  member .fmm             is FORMAT
+
+  -- Function to call after an apply
+  member .afterApply      is STRING
+
+  -- Background Colour
+  member .backgroundCol   is COLOUR
+
+exit
+-- End of form definition for !!drawlist
+
+------------------------------------------------------------------------
+--
+-- Method:      gphDrawlistRep
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .gphDrawlistRep()
+
+  !this.formTitle     = 'Graphics Representation'
+  !this.iconTitle     = 'Representation'
+  !this.initcall      = '!this.initialise()'
+
+  -- Transparency menus
+  !dtext = ARRAY()
+  !rtext = ARRAY()
+  !dtext.append('Off')
+  !dtext.append('Solid')
+  !dtext.append('12%')
+  !dtext.append('25%')
+  !dtext.append('50%')
+  !dtext.append('75%')
+  !dtext.append('87%')
+  !rtext.append('-1')
+  !rtext.append('0')
+  !rtext.append('12')
+  !rtext.append('25')
+  !rtext.append('50')
+  !rtext.append('75')
+  !rtext.append('87')
+  !this.insulationG.dtext  = !dtext
+  !this.insulationG.rtext  = !rtext
+  !this.obstructionG.dtext = !dtext
+  !this.obstructionG.rtext = !rtext
+
+  -- Tooltips
+  !this.insulationG.setToolTip(|Insulation visibility/translucency|)
+  !this.obstructionG.setToolTip(|Obstruction visibility/translucency|)
+
+  -- Callbacks
+  !this.apply.callback    = |!this.apply()|
+  !this.cancelCall        = |!this.close()|
+  !this.okCall            = !this.cancelCall
+  !this.afterApply        = ''
+  !this.gradient.callback = '!this.setGradient()'
+  !this.shadows.callback  = '!this.setShadows()'
+  !this.tubeG.val         = true
+
+endmethod
+-- End of method definition for .gphDrawlistRep()
+
+------------------------------------------------------------------------
+--
+-- Method:      initialise
+--
+-- Description: Initialise form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .initialise()
+
+  if( !this.view.unset() ) then
+    !!alert.warning('There is no active view')
+    return
+  endif
+
+  !this.attachToView(true)
+
+  -- Set title
+  !this.formTitle = 'View: ' & !this.view.owner().formTitle
+
+  -- Get drawlist that has this view attached
+  !this.drawlist = !!gphdrawlists.drawlist(!this.view)
+
+  -- Basic settings
+  !this.tubeG.val         = !this.drawlist.tube()
+  !this.centrelineG.val   = !this.drawlist.centreline()
+  !this.holesG.val        = !this.drawlist.holes()
+
+  -- Levels
+  !this.pipeLevelG.val    = !this.drawlist.pipeLevel()
+  !this.nozzLevelG.val    = !this.drawlist.nozzLevel()
+  !this.struLevelG.val    = !this.drawlist.struLevel()
+  !this.generalLevelG.val = !this.drawlist.level()
+
+  !this.arcToleranceG.val = !this.drawlist.arcTol().currentUnits('DIST')
+
+  -- Insulation
+  if (!this.drawlist.insulation()) then
+    !this.insulationG.select(|Rtext|, !this.getNearest(!this.drawlist.insulationTrans()))
+  else
+    !this.insulationG.select(|Rtext|, |-1|)
+  endif
+
+  -- Obstruction
+  if (!this.drawlist.obstruction()) then
+    !this.obstructionG.select(|Rtext|, !this.getNearest(!this.drawlist.obstructionTrans()))
+  else
+    !this.obstructionG.select(|Rtext|, |-1|)
+  endif
+
+  -- Nodes, Plines and Ppoints
+  !this.pNodesG.val         = !this.drawlist.pnode()
+  !this.sNodesG.val         = !this.drawlist.snode()
+  !this.pPointsG.val        = !this.drawlist.ppoints()
+  !this.pPointsNumbersG.val = !this.drawlist.ppointNumbers()
+  !this.pLinesG.val         = !this.drawlist.pline()
+  !this.pLinesPkeyG.val     = !this.drawlist.pkey()
+
+  -- World axes
+  !this.showAxes.val = !this.view.showAxes
+
+  -- Shadows
+  !this.shadows.val  = !this.view.shadows
+
+  -- Colour button
+  !this.bgColButton.callback = |!!colourSelectLoad('!!gphDrawlistRep.setColour()', '3D View Background Colour', !this.backgroundCol.code)|
+  !this.backgroundCol.colour(!this.view.background)
+  !this.bgColButton.background = !this.backgroundCol.code
+
+  -- Graduated
+  !this.gradient.val = !this.view.gradient
+
+endmethod
+-- End of method definition for .initialise()
+
+------------------------------------------------------------------------
+--
+-- Method:      setup
+--
+-- Description:
+--   Setup form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      GADGET      View
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .setup(!view is GADGET)
+
+  -- Set view, must be done before form is shown, called from gphViews.pmlobj
+  !this.attachToView(true)
+  !this.view = !view
+
+endmethod
+-- End of method definition for .setup(GADGET)
+
+------------------------------------------------------------------------
+--
+-- Method:      getNearest
+--
+-- Description:
+--   Find nearest selection to translucency value
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      REAL        Translucency
+-- Return:
+--   [Data Type] [Description]
+--    STRING      Translucency selection
+--
+------------------------------------------------------------------------
+
+define method .getNearest(!translucency is REAL) is STRING
+
+  -- Find nearest selection to translucency value
+  if (!translucency lt 1) then
+    !selection = |0|
+  elseif (!translucency lt 19) then
+    !selection = |12|
+  elseif (!translucency lt 38) then
+    !selection = |25|
+  elseif (!translucency lt 63) then
+    !selection = |50|
+  elseif (!translucency lt 82) then
+    !selection = |75|
+  else
+    !selection = |87|
+  endif
+  return !selection
+
+endmethod
+-- End of method definition for .getNearest(GADGET)
+
+------------------------------------------------------------------------
+--
+-- Method:      apply
+--
+-- Description: Apply display changes to selected elements
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .apply()
+
+  -- Basic settings
+  !this.drawlist.tube(!this.tubeG.val)
+  !this.drawlist.centreline(!this.centrelineG.val)
+  !this.drawlist.holes(!this.holesG.val)
+
+  -- Levels
+  !this.drawlist.pipeLevel(!this.pipeLevelG.val.real())
+  !this.drawlist.nozzLevel(!this.nozzLevelG.val.real())
+  !this.drawlist.struLevel(!this.struLevelG.val.real())
+  !this.drawlist.level(!this.generalLevelG.val.real())
+
+  -- convert tolerance to MM
+  !mmArcTol = !!comValueConvert(!this.arcToleranceG.val,'MM')
+  !this.drawlist.arcTol(!mmArcTol)
+
+  -- Insulation
+  !insulation = !this.insulationG.selection()
+  if (!insulation eq |-1|) then
+    !this.drawlist.insulation(FALSE)
+    !this.drawlist.insulationTrans(0)
+  else
+    !this.drawlist.insulation(TRUE)
+    !this.drawlist.insulationTrans(!insulation.real())
+  endif
+
+  -- Obstruction
+  !obstruction = !this.obstructionG.selection()
+  if (!obstruction eq |-1|) then
+    !this.drawlist.obstruction(FALSE)
+    !this.drawlist.obstructionTrans(0)
+  else
+    !this.drawlist.obstruction(TRUE)
+    !this.drawlist.obstructionTrans(!obstruction.real())
+  endif
+
+  -- Nodes, Plines and Ppoints
+  !this.drawlist.pnode(!this.pNodesG.val)
+  !this.drawlist.snode(!this.sNodesG.val)
+  !this.drawlist.ppoints(!this.pPointsG.val)
+  !this.drawlist.ppointNumbers(!this.pPointsNumbersG.val)
+  !this.drawlist.pline(!this.pLinesG.val)
+  !this.drawlist.pkey(!this.pLinesPkeyG.val)
+
+  -- Update
+  !this.drawlist.update()
+
+  -- World Axes
+  !this.view.showAxes = !this.showAxes.val
+  if (defined(!this.view.owner().axesButton)) then
+    !this.view.owner().axesButton.val = !this.showAxes.val
+  endif
+
+  -- Evaluate apply callback
+  if (not !this.afterApply.empty()) then
+    $!<this.afterApply>
+    handle any
+      !!alert.error(!!error.text)
+    endhandle
+  endif
+
+endmethod
+-- End of method definition for .apply()
+
+------------------------------------------------------------------------
+--
+-- Method:      setAfterApplyCallback
+--
+-- Description:
+--   Sets a callback to be evaluated after apply is called
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Callback to invoke
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .setAfterApplyCallback(!callback is STRING)
+
+  !this.afterApply  = !callback
+
+endmethod
+-- End of method definition for .setAfterApplyCallback
+
+------------------------------------------------------------------------
+--
+-- Method:      setColour
+--
+-- Description: Set colour of background colour button
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setColour()
+
+  !colCode = !!colourSelectGet()
+  !this.view.background = !colCode
+  !this.backgroundCol.colour(!colCode)
+  !this.bgColButton.background = !colCode
+  !this.bgColButton.setToolTip(!this.backgroundCol.name)
+
+endmethod
+-- End of method definition for .setColour()
+
+------------------------------------------------------------------------
+--
+-- Method:      setGradient
+--
+-- Description: Set the view background gradient
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setGradient()
+
+  if (!this.gradient.val) then
+  	!this.view.gradient = true
+  else
+  	!this.view.gradient = false
+  endif
+
+endmethod
+-- End of method definition for .setColour()
+
+------------------------------------------------------------------------
+--
+-- Method:      setShadows
+--
+-- Description: Set the view shadows
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setShadows()
+
+  if (!this.shadows.val) then
+  	!this.view.shadows = true
+  else
+  	!this.view.shadows = false
+  endif
+
+endmethod
+-- End of method definition for .setShadows()
+
+------------------------------------------------------------------------
+--
+-- Method:      attachedtoView
+--
+-- Description: Set active state of form gadgets
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .attachToView(!active is BOOLEAN)
+
+  !this.allControls.active = !active
+  !this.apply.active       = !active
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      close
+--
+-- Description: Close form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .close()
+
+  !this.afterApply = ''
+  !!gphColourSelect.hide()
+  handle any
+  endhandle
+
+endmethod

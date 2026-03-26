@@ -1,0 +1,211 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            asloddseassembly.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  asloddseassembly(DBREF,STRING,STRING) -
+--  blankRow(STRING)                 ARRAY
+--  find(STRING)                     ARRAY
+--  save(ARRAY,BOOLEAN)              DBREF
+--  saveDDAT(BOOLEAN)                -
+--  saveDDSE(BOOLEAN)                -
+--
+define object ASLODDSEASSEMBLY
+
+member .mDbref is DBREF
+member .mType is STRING
+member .mCode is STRING
+member .mDDAT is DBREF
+member .mDDSE is DBREF
+
+endobject
+--------------------------------------------------
+define method .asloddseassembly(!vOwner is DBREF, !vType is STRING, !vCode is STRING)
+-- Constructor text gadget
+!this.mDbref = !vOwner
+!this.mType = !vType
+!this.mCode = !vCode
+do !vDDSE values !vOwner.members
+    skip if (!vDDSE.type ne 'DDSE' )
+    skip if (!vDDSE.function ne !vType)
+    !this.mDDSE = !vDDSE
+    do !vDDAT values !vDDSE.members
+        skip if (!vDDAT.type ne 'DDAT' )
+        if (!vDDAT.dkey eq !vCode) then
+            !this.mDDAT = !vDDAT
+            break
+        endif
+    enddo
+    if (not !this.mDDAT.badref() ) then
+        break
+    endif
+enddo
+
+endmethod
+------------------------------------------------------------------------
+define method .blankRow(!vTitle is STRING) is ARRAY
+-- Create Blank Row
+
+!vRow = object ARRAY()
+
+!vRow[1] = !vTitle
+!vRow[2] = ''
+!vRow[3] = ''
+!vRow[4] = ''
+!vRow[5] = ''
+!vRow[6] = ''
+!vRow[7] = ''
+!vRow[8] = ''
+!vRow[9] = ''
+!vRow[10] = ''
+
+return !vRow
+
+endmethod
+------------------------------------------------------------------------
+define method .saveDDSE(!aAutoName is BOOLEAN)
+-- Save DDSE of required type
+!vReference = !!ce
+
+if (!this.mDDSE.badref() ) then
+    !!ce = !this.mDbref
+    NEW DDSE
+    !this.mDDSE = !!ce
+    !this.mDDSE.purpose = 'SLH'
+    !this.mDDSE.function = !this.mType
+    if (!aAutoName and !this.mDbref.isnamed) then
+        !this.mDDSE.name = !this.mDbref.name & '/' & !this.mType
+        handle (41,303)
+-- Too many values specified for attribute NAME - it has been truncated
+        elsehandle (41,12)
+-- Name  already used.
+        endhandle
+    endif
+    !!ce = !vReference
+endif
+
+return
+
+endmethod
+------------------------------------------------------------------------
+define method .saveDDAT(!aAutoName is BOOLEAN)
+-- Save DDSE of required type
+!vReference = !!ce
+
+if (!this.mDDAT.badref() ) then
+    !!ce = !this.mDDSE
+    NEW DDAT
+    !this.mDDAT = !!ce
+    !this.mDDSE.purpose = 'SLH'
+    !this.mDDAT.dkey = !this.mCode
+    if (!aAutoName and !this.mDDSE.isnamed) then
+        !this.mDDAT.name = !this.mDDSE.name & '/' & !this.mCode
+        handle (41,303)
+-- Too many values specified for attribute NAME - it has been truncated
+        elsehandle (41,12)
+-- Name  already used.
+        endhandle
+    endif
+    !!ce = !vReference
+endif
+
+return
+
+endmethod
+------------------------------------------------------------------------
+define method .find(!vTitle is STRING) is ARRAY
+-- Find DDAT and load row
+
+!vRow = !this.blankRow(!vTitle)
+
+if (not !this.mDDAT.badref() ) then
+    if (!this.mDDAT.dddf.set() and not !this.mDDAT.dddf.empty() ) then
+        !vExpression = !this.mDDAT.dddf
+        !vValue = $!vExpression
+-- Add format object for imperial units
+        !vRow[3] = !vValue.string()
+    endif
+    if(!this.mDDAT.maxmin.size() eq 2) then
+        !vRow[2] = !this.mDDAT.maxmin[2].string()
+        !vRow[4] = !this.mDDAT.maxmin[1].string()
+    endif
+    !vIndex = 5
+    do !vVValue values !this.mDDAT.members
+        skip if (!vVValue.type ne 'VVALUE' )
+        !vValueExpression = !vVValue.validvalue
+        !vValue = $!vValueExpression
+        !vRow[!vIndex] = !vValue.string()
+        !vIndex = !vIndex + 1
+        break if (!vIndex gt 10)
+    enddo
+endif
+
+return !vRow
+
+endmethod
+------------------------------------------------------------------------
+define method .save(!vRow is ARRAY, !aAutoName is BOOLEAN ) is DBREF
+-- Save DDAT from row
+!this.saveDDSE(!aAutoName)
+!this.saveDDAT(!aAutoName)
+
+!this.mDDAT.dddf = '( ' & !vRow[3] & ' )'
+-- Imperial units
+!vMaxmin[1] =  !vRow[4].real()
+!vMaxmin[2] =  !vRow[2].real()
+!this.mDDAT.maxmin = !vMaxmin
+
+!vValues =object ARRAY()
+do !vIndex from 5 to 10
+    if (!vRow[!vIndex].set() and not !vRow[!vIndex].trim().empty() ) then
+        !vValues.append( !vRow[!vIndex].real() )
+    endif
+enddo
+!vToBeDeleted = object ARRAY()
+!vSize = !vValues.size()
+!vCount = 1
+
+do !vVValue values !this.mDDAT.members
+    skip if (!vVValue.type ne 'VVALUE' )
+    if (!vCount gt !vSize) then
+        !vToBeDeleted.append(!vVValue)
+    else
+        !vVValue.validvalue = ' ( ' & !vValues[!vCount].string() & ' )'
+        !vCount = !vCount + 1
+    endif
+enddo
+
+if (!vCount lt !vSize) then
+    !vReference = !!ce
+    !!ce = !this.mDDAT
+    do !vIndex from !vCount to !vSize
+        NEW VVALUE
+        !vVValue = !!ce
+        !vVValue.validvalue = ' ( ' & !vValues[!vIndex].string() & ' )'
+    enddo
+    !!ce = !vReference
+else
+    do !vVValue values !vToBeDeleted
+        delete $!vVValue
+    enddo
+endif
+
+return !this.mDDAT
+
+endmethod

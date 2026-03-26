@@ -1,0 +1,685 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-------------------------------------------------------------------------------
+--
+-- File:                mdsancnudge.pmlfrm
+-- Type:                Form Definition
+-- Group:               Multi Discipline Supports Application
+-- Keyword:             MDS
+-- Module:              Design
+-- Replaces:
+--
+-- Author:              Wayne Dodwell
+-- Created:             Thursday 29th November 2001
+--
+--
+-- Description:
+-- Form Definition for the  Ancillary Nudge facility
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  enhance(DBREF)                   -
+--  finish(FORM)                     -
+--  getCE(FORM)                      ARRAY
+--  init(FORM)                       -
+--  move(ARRAY,STRING)               -
+--  pick(FORM)                       ARRAY
+--  reset()                          -
+--  select(FORM)                     -
+--  selectCE(FORM)                   -
+--  thro()                           -
+--  unenhance(DBREF)                 -
+--
+
+-- Kill existing form definition
+kill !!mdsAncNudge
+
+-- Define Form
+setup form !!mdsAncNudge
+
+  !!mdsAncNudge.formTitle    = |Nudge Support Component|
+  !!mdsAncNudge.iconTitle    = ||
+  !!mdsAncNudge.callback     = ||
+  !!mdsAncNudge.formRevision = | $Revision: 1.1.19.1 $ |
+
+  -- Pick Ancillaries button
+  button .choose | Pick |  at x0 ymax+0.2 tooltip 'Select Ancillaries' call |!this.select(!this.form)|
+  path right
+  button .ce | CE |  at x9 call |!this.selectCE(!this.form)|
+  path down
+
+  -- Movement Gadgets
+  frame .frame  || at x0 ymax
+    text .distance at x1 ymax+0.25 |Distance | width 14 is REAL format !!distancefmt
+    button .plus   at xmax+1.5 ymin tooltip 'Nudge Forwards'  pixmap height 16 width 16
+    !this.plus.addPixMap(!!pml.getPathName('leftarrow9x12.png'))
+    button .minus  at xmax+0.5 ymin tooltip 'Nudge Backwards' pixmap height 16 width 16
+    !this.minus.addPixMap(!!pml.getPathName('rightarrow9x12.png'))
+    button .thro   | Through | at x1 ymax+0.5 tooltip 'Plane Selected Ancillaries Through Identified Elements' call |!this.thro()|
+    button .reset   | Reset | at xmax+1 ymin tooltip 'Reset to Default Position' call |!this.reset()|
+  exit
+
+  -- Dismiss BUTTON
+  button .cancel | Dismiss | at xmax form-size ymax form+0.5 call |!this.finish(!this.form)| cancel
+
+  -- Members
+  member .form is FORM
+  member .attas is ARRAY
+
+exit
+
+----------------------------------------------------------------------
+define method .init(!form is FORM)
+  ----------------------------------------------------------------------
+
+  -- Check that Datum has been created
+  !datum = !form.support.datum
+  if (!datum.set().not()) then
+    !!alert.message('Datum has not been created')
+    return
+  endif
+
+  -- Initialise Variables
+  !this.form = !form
+  !this.distance.val = 0
+
+  -- Set the '<' Forwards and '>' Backwards icons to use the correct form
+  !this.plus.callback  = |!this.move(!this.attas, 'plus')|
+  !this.minus.callback = |!this.move(!this.attas, 'minus')|
+
+  -- Clear the previous list of attas if any
+  !this.attas.clear()
+
+  --Show Form
+  !this.show()
+
+endmethod
+
+----------------------------------------------------------------------
+define method .select(!form is FORM)
+  ----------------------------------------------------------------------
+
+  -- Pick Ancillaries to Nudge and Enhance in YELLOW
+  !attas = !this.pick(!form)
+  if (!attas.empty()) then
+    return
+  endif
+  !this.attas = !attas
+
+endmethod
+
+----------------------------------------------------------------------
+define method .pick(!form is FORM) is ARRAY
+  ----------------------------------------------------------------------
+
+  !support = !form.support
+
+  !components = ARRAY()
+
+  if (!this.attas.empty().not()) then
+    do !vala values !this.attas
+      !this.unenhance(!vala)
+    enddo
+    !this.attas.clear()
+  endif
+
+  -- Pick Ancillaries to Nudge and Enhance in YELLOW
+  do
+    prompt off
+    prompt load escape |Identify ancillary to nudge...|
+    id anci luanci @
+    handle (61,528)
+      if (!components.empty()) then
+        prompt dismiss
+        prompt on
+        return !components
+      else
+        break
+      endif
+    endhandle
+    prompt dismiss
+    prompt on
+
+    -- Check to see if the identified component is part of the current support
+    !pick = !!ce
+    if (!!mdsCheckTrun(!this, 'CE')) then
+      !!alert.message('The selected ancillary cannot be nudged it is on a trunnion')
+      skip
+    endif
+
+    if (!support.atta.findfirst(!pick).set().not())then
+      !!alert.message('The selected ancillary does not belong to this support')
+    elseif (!components.find(!pick).size().gt(0)) then
+      !this.unenhance(!pick)
+      !real = !components.find(!pick)
+      !components.remove(!real[1])
+    else
+      --DAC/Lock check on the element to support is required
+      !dacCheck = object MDSDAC(!!ce,'DACMOD','POS')
+      if (!dacCheck.result.not()) then
+        --If element has failed lock/DAC check then skip
+        prompt dismiss
+        prompt on
+        !!alert.error(!dacCheck.errorText)
+        skip
+      endif
+      !components.append(!pick)
+      !this.enhance(!pick)
+    endif
+  enddo
+
+  -- Remove any Empty/Unset Indices
+  !components.compress()
+
+  -- Return Array of the Selected Ancillaries
+  return !components
+
+endmethod
+
+----------------------------------------------------------------------
+-- Added method for CE button HPD0031130 GE 10/04/05
+define method .selectCE(!form is FORM)
+  ----------------------------------------------------------------------
+
+  -- Pick Ancillaries to Nudge and Enhance in YELLOW
+  !components = !this.getCE(!form)
+  if (!components.empty()) then
+    return
+  endif
+  !this.attas = !components
+
+endmethod
+
+
+----------------------------------------------------------------------
+-- Added method for CE button HPD0031130 GE 10/04/05
+define method .getCE(!form is FORM) is ARRAY
+  ----------------------------------------------------------------------
+
+  -- Initialise and Empty Variables
+  !support = !form.support
+
+  !components = ARRAY()
+
+  unenhance all
+
+  -- Check to see if the identified atta is part of the current support and a valid atta
+  !pick = !!ce
+
+  if (!pick.type.neq('ANCI') AND !pick.type.neq('LUANCI')) then
+    unenhance all
+    !!alert.error('The Current Element must be an Ancillary')
+    return !components
+  endif
+
+  if ((matchwild(!pick.spref.name,'/MDS-*')) or (matchwild (!pick.spref.name,'/MDF/*')) or (matchwild (!pick.spref.name,'/MDP/*'))) then
+    if (!!mdsCheckTrun(!this, 'CE')) then
+      !!alert.message('The selected ancillary cannot be nudged it is on a trunnion')
+      return !components
+    endif
+    if (!support.atta.findfirst(!pick).set().not())then
+      !!alert.message('The selected ancillary does not belong to this support')
+      return !components
+    else
+      -- Check to see if you can copy the identified ancillary
+      if (!!mdsComClaimDac(!!ce,'DACMOD','POS').not()) then
+        !!alert.error(!!error.text)
+        return !components
+      endif
+      !components.append(!pick)
+      !this.enhance(!pick)
+    endif
+    -- Return Array of the Selected Ancillary
+    return !components
+  else
+    unenhance all
+    !!alert.error('The Current Element must be an Ancillary')
+    return !components
+  endif
+
+endmethod
+
+--------------------------------------------------------------------
+define method .unenhance(!pick is DBREF)
+  --------------------------------------------------------------------
+
+  -- Unenhance Ancillary
+  unenhance $!pick
+  refresh
+
+  -- Re-Enhance Ancillary in the set Graphical Highlight Colour
+  enhance $!pick col $!!gphcolopt.highlight.code
+  refresh
+
+endmethod
+
+--------------------------------------------------------------------
+define method .enhance(!pick is DBREF)
+  --------------------------------------------------------------------
+
+  -- Enhance Ancillary in the Colour YELLOW
+  unenhance $!pick
+  refresh
+  enhance $!pick col 4
+  refresh
+
+endmethod
+
+--------------------------------------------------------------------
+define method .move(!components is ARRAY, !sign is STRING)
+  --------------------------------------------------------------------
+
+  -- Find out if user has selected any components
+  if (!components.size().eq(0)) then
+    !!alert.error('No elements have been identified to nudge. Please use the pick button to identify the elements to move')
+    return
+  endif
+
+  -- Get Nudge Distance and PLeave Direction of Datum component WRT /*
+  if (!!mdsCheckTrun(!this.form, 'DATUM')) then
+    !pldir = !this.form.support.stru.:MDSFrameDir
+    !dist  = !this.distance.val
+  else
+    !pldir = !this.form.support.pldir
+    !dist  = !this.distance.val
+  endif
+
+  --Set the Direction - Forwards or Backwards along Datum's Pipe
+  if (!sign.eq('plus')) then
+    !mark = ''
+    !revMark = '-'
+  elseif (!sign.eq('minus')) then
+    if (!dist.string().match('-').eq(1)) then
+      !mark = ''
+      !revMark = '-'
+      !dist = !dist.string().after('-').real()
+    else
+      !mark = '-'
+      !revMark = ''
+    endif
+  endif
+
+
+  -- Move the Selected Ancillaries the Set Distance
+  do !val values !components
+
+    !!ce = !val
+    if (!!ce.name.eq(!this.form.support.datum.name)) then
+      !currDistVal = !this.form.distanceValue
+    endif
+
+    !xDist = :MDSNudgeDist
+    move pl dist $!<mark>$!dist
+    if (!!ce.supvfa[4].not()) then
+      !!alert.error('The new position does not lie within the existing tube start and end for $!!ce.name')
+      move pl dist $!<revMark>$!dist
+      skip
+    endif
+    !!ce.:MDSNudgeDist = $!<mark>$!dist + $!xDist
+
+    -- Update Form Distance Gadget for the Datum component Only
+    if (!!ce.name.eq(!this.form.support.datum.name)) then
+      !newDistVal = !currDistVal + $!<mark>$!dist
+      !this.form.updateDistanceValue(!newDistVal)
+    endif
+
+    if (!!ce.owner.mCount eq 1) then
+      -- correction SUPC's position after moving ancillary
+      END
+      pos ph at pa of same
+      pos pt at pl of same
+      SAME
+    endif
+
+    -- Move any Associated Guide Reference
+    -- Asking the user first
+    if (!!ce.:MDSLinkRef.set()) then
+      do !linkRef values !!ce.:MDSLinkRef
+        if (!linkRef.badref().not() and !components.find(!linkRef).unset()) then
+          !linkName = !linkRef.flnn
+          if (!!alert.confirm('Do you want to move the associated support $!linkName as well?').eq('YES')) then
+            !!ce = !linkRef
+            move $!pldir dist $!<mark>$!dist
+            !!ce.:MDSNudgeDist = $!<mark>$!dist + $!xDist
+            if (!!ce.owner.mCount eq 1) then
+              -- correction SUPC's position after moving ancillary
+              END
+              pos ph at pa of same
+              pos pt at pl of same
+              SAME
+            endif
+            !!ce = !val
+          endif
+        endif
+      enddo
+    endif
+  enddo
+
+  -- On supports that are components only reset the distance gadget
+  !!ce = !this.form.support.datum
+  if (!this.form.support.stru.unset()) then
+    !formString = !this.form.string()
+    !!mdsDistance(!!$!formString)
+  endif
+
+  -- Enhance All of the components on the Support
+  !this.finish(!this.form)
+
+  -- Enhance Ancillary in YELLOW
+  do !indx values !components
+    unenhance $!indx
+    enhance $!indx col 4
+  enddo
+
+  -- adjust the weld position for Framatome beams
+  --revisit when we have a way of identifying whether a support is a special
+  if (!this.form.support.stru.set()) then
+    if (!this.form.support.stru.:MDSSuppType.eq('SPECIAL')) then
+      !!mdsSpecialAdjust(!this.form)
+    else
+      !!mdsWeldAdjust(!this.form)
+    endif
+  else
+    !!mdsWeldAdjust(!this.form)
+  endif
+
+  !!mdsDistance(!!mdsSupportEditor)
+
+  -- Update the Graphical Aid Text
+  !!mdsAidText(!!mdsSupportEditor)
+
+endmethod
+
+--------------------------------------------------------------------
+define method .finish(!form is FORM)
+  --------------------------------------------------------------------
+
+  -- Unenhance Ancillary in RED
+  do !indx values !form.support.atta
+    unenhance $!indx
+    refresh
+  enddo
+
+  -- Enhance Ancillary in the set Graphical Highlight Colour
+  do !indx values !form.support.atta
+    enhance $!indx col $!!gphcolopt.highlight.code
+    refresh
+  enddo
+
+  -- Enhance Support STRUCTURE if one Exists or Redoes the Single ATTA support
+  !name = !this.form.name.val
+  if (!name.match('/').neq(1)) then
+    !name = '/' & !name
+  endif
+
+  unenhance $!name
+  refresh
+  enhance $!name col $!!gphcolopt.highlight.code
+  refresh
+
+  !!mdsResetPins(1,9)
+
+endmethod
+--------------------------------------------------------------------
+
+--------------------------------------------------------------------
+define method .thro()
+  --------------------------------------------------------------------
+
+  -- Find out if user has selected any attas
+
+  if (!this.attas.size().eq(0)) then
+    !!alert.error('No elements have been identified to nudge. Please use the pick button to identify the elements to move thro an identified element')
+    return
+  endif
+
+  -- Get Move Direction
+
+  if (!!mdsCheckTrun(!this.form, 'DATUM')) then
+    !pldir = !this.form.support.stru.:MDSFrameDir
+  else
+    !pldir = !this.form.support.pldir
+  endif
+
+  -- Identify the element to move thro
+
+  Prompt off
+  prompt load escape |Identify element to move selected components through...|
+  id @
+  handle (61,528)
+    prompt dismiss
+    prompt on
+    return
+  endhandle
+  prompt dismiss
+  prompt on
+
+  !identifiedElement = !!ce
+
+
+  do !moveComponents values !this.attas
+
+    !!ce = !moveComponents
+    pin 9 copy pl
+    plane $!pldir thro $!identifiedElement
+
+    if (!!ce.supvfa[4].not()) then
+      !!alert.error('The new position does not lie within the existing tube start and end for $!!ce.name')
+      plane $!pldir thro pin 9
+      skip
+    endif
+
+    -- Need to set the :MdsNudgeDist value now it has moved
+    -- Get pl of ce
+    pin 1 copy pl
+    pin 2 copy pl
+
+    !supportStruSet = TRUE
+    pin 1 plane pin 1 thro $!this.form.support.stru
+    handle ANY
+      !supportStruSet = FALSE
+      pin 1 plane pin 1 thro pin 9
+    endhandle
+    pin 2 plane pin 2 thro ce
+    pin 1 dir from pin 1 to pin 2
+    handle (2,357)
+    endhandle
+
+    var !pin1dir pin 1 dir
+    var !pin2dir pin 2 dir
+    var !unusedPin9dir pin 9 dir
+
+    if (!pin1dir.direction().angle(!pin2dir.direction()).gt(0)) then
+      !sign = '-'
+    else
+      !sign = ''
+    endif
+
+    var !dist const dist pin 1 to pin 2
+    if (!supportStruSet) then
+      !newNudgeVal = $!sign$!dist
+    else
+      --get current value of mdsNudgeDist and add the new one
+      !currentNudgeVal = !!ce.:MDSNudgeDist
+      !oldNudgeVal = $!sign$!dist
+      !newNudgeVal = !currentNudgeVal + !oldNudgeVal
+    endif
+    !!ce.:MDSNudgeDist = !newNudgeVal
+
+    if (!!ce.owner.mCount eq 1) then
+      -- correction SUPC's position after moving ancillary
+      END
+      pos ph at pa of same
+      pos pt at pl of same
+      SAME
+    endif
+
+    !!ce = !moveComponents
+    -- Move any Associated Guide Reference and Lug Reference
+    if (!!ce.:MDSLinkRef.set()) then
+      do !linkRef values !!ce.:MDSLinkRef
+        !!ce = !linkRef
+        plane $!pldir thro $!identifiedElement
+        :MDSNudgeDist $!sign$!dist
+        if (!!ce.owner.mCount eq 1) then
+          -- correction SUPC's position after moving ancillary
+          END
+          pos ph at pa of same
+          pos pt at pl of same
+          SAME
+        endif
+      enddo
+    endif
+
+    -- Update the Graphical Aid Text
+    !apos = ppos9 wrt world
+    !aname = after(!!ce.name, '.')
+    var !anum (210 + $!aname)
+    $M/%PMLUI%/DES/CLIB/GAIDTEXT $!anum $!aname $<$!apos$>
+
+  enddo
+
+
+  -- On supports that are attas only reset the distance gadget
+  !!ce = !this.form.support.datum
+  if (!this.form.support.stru.unset()) then
+    !formString = !this.form.string()
+    !!mdsDistance(!!$!formString)
+  endif
+
+  -- Enhance All of the Attas on the Support
+  !this.finish(!this.form)
+
+  -- Enhance Ancillary in YELLOW
+  do !indx values !this.attas
+    unenhance $!indx
+    enhance $!indx col 4
+  enddo
+
+  !!mdsDistance(!!mdsSupportEditor)
+
+  -- Update the Graphical Aid Text
+  !!mdsAidText(!!mdsSupportEditor)
+
+endmethod
+
+--------------------------------------------------------------------
+define method .reset()
+  --------------------------------------------------------------------
+
+  -- Find out if user has selected any attas
+
+  if (!this.attas.size().eq(0)) then
+    !!alert.error('No elements have been identified to nudge. Please use the pick button to identify the elements to move thro an identified element')
+    return
+  endif
+
+  if (!!alert.confirm('Are you sure you want to reset the selected elements to their default position?').eq('NO')) then
+    return
+  endif
+
+  -- Get Move Direction
+  if (!!mdsCheckTrun(!this.form, 'DATUM')) then
+    !pldir = !this.form.support.stru.:MDSFrameDir
+  else
+    !pldir = !this.form.support.pldir
+  endif
+
+  do !moveComponents values !this.attas
+    !!ce = !moveComponents
+
+    plane $!pldir thro $!this.form.support.stru
+    handle (47,15)
+      !dist = :MDSNudgeDist
+      !dist = !dist * -1
+      move $!pldir dist $!dist
+    endhandle
+
+    :MDSNudgeDist 0
+    do !index index !!mdssupporteditor.support.alignNudgeDistance
+      if (!!mdssupporteditor.support.alignNudgeDistance[!index][1].eq(!!ce)) then
+        !!mdssupporteditor.support.alignNudgeDistance[!index][2] = 0
+        break
+      endif
+    enddo
+
+    if (!!ce.owner.mCount eq 1) then
+      -- correction SUPC's position after moving ancillary
+      END
+      pos ph at pa of same
+      pos pt at pl of same
+      SAME
+    endif
+
+    !!ce = !moveComponents
+    -- Move any Associated Guide Reference or Lug Reference
+    if (!!ce.:MDSLinkRef.set()) then
+      do !linkRef values !!ce.:MDSLinkRef
+        if (!linkRef.badref().not() AND !this.attas.find(!linkRef).unset()) then
+          !nudgeDistVal = :MdsNudgeDist
+          !!ce = !linkRef
+          plane $!pldir thro same
+          :MDSNudgeDist $!nudgeDistVal
+          do !index index !!mdssupporteditor.support.alignNudgeDistance
+            if (!!mdssupporteditor.support.alignNudgeDistance[!index][1].eq(!!ce)) then
+              !!mdssupporteditor.support.alignNudgeDistance[!index][2] = 0
+              break
+            endif
+          enddo
+          if (!!ce.owner.mCount eq 1) then
+            -- correction SUPC's position after moving ancillary
+            END
+            pos ph at pa of same
+            pos pt at pl of same
+            SAME
+          endif
+
+        endif
+      enddo
+    endif
+
+    -- Update the Graphical Aid Text
+    !apos = ppos9 wrt world
+    if (!moveComponents.name.eq(!this.form.support.datum.name)) then
+      !aname = '1'
+      var !anum (210)
+    else
+      !aname = after(!moveComponents.name, '.')
+      var !anum (210 + $!aname)
+    endif
+
+    $M/%PMLUI%/DES/CLIB/GAIDTEXT $!anum $!aname $<$!apos$>
+
+  enddo
+
+  !!mdsAlignStopPos(!!mdssupporteditor)
+
+  -- On supports that are attas only reset the distance gadget
+  !!ce = !this.form.support.datum
+  if (!this.form.support.stru.unset()) then
+    !formString = !this.form.string()
+    !!mdsDistance(!!$!formString)
+  endif
+
+  --revisit now that the attas arent on the pipe, is it still necessary to reorder the branches?
+  -- ReOrder All of the Attas on Every Branch on the current MDS Support
+  --!reorder = object MDSCHECKDATUM()
+  --!reorder.branchattas(!this.form)
+
+  !!mdsDistance(!!mdsSupportEditor)
+
+  -- Enhance All of the Attas on the Support
+  !this.finish(!this.form)
+
+  -- Enhance Ancillary in YELLOW
+  do !indx values !this.attas
+    unenhance $!indx
+    enhance $!indx col 4
+  enddo
+
+endmethod

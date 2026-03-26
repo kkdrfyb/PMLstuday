@@ -1,0 +1,218 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            apsgrids.pmlfnc
+--   Type:          Function Definition
+--   Group:
+--     Keyword:     ABA
+--   Module:
+--   Replaces:
+--
+-- Author:          Steve Wilson
+-- Created:         03 June 1999
+--
+--
+-- Description:
+-- Create gridline symbols
+--
+-- METHODOLOGY:
+-- This is only one of many methods to hold gridlines
+--
+-------------------------------------------------------------------------------------
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       Array of STRINGs
+--                            1 = Label style
+--                            2 = Label colour
+--                            3 = Margin from label centre to view limit
+--                            4 = Whether grid lines are to be visible
+--
+-------------------------------------------------------------------------------------
+
+define function !!apsGrids(!arguments is ARRAY)
+
+  -- Get symbol templates from defaults file section 3
+  !file = object FILE(!!abaDefaults.defaultsFile.val)
+   handle (2,751)
+    -- Variable !!ABADEFAULTS does not exist
+    -- In for Batch Mode Operation.
+    !file = object FILE('%AVEVA_DESIGN_DFLTS%/DRA-ABA-DEFAULTS')
+   endhandle
+
+  !defaultText = !file.readfile()
+  !start       = !defaultText.findfirst('-- Section 3') + 1
+  !end         = !defaultText.findfirst('-- End Section 3')
+  !range       = !end - !start
+  !lines       = !defaultText.from(!start,!range)
+  !symbNames   = ARRAY()
+
+  do !string val !lines
+    skip if (!string.match('--').neq(0))
+    !symbNames.append(!string)
+  enddo
+
+  !tempEW  = !symbNames[1]
+  !tempNS  = !symbNames[2]
+  !tempVEW = !symbNames[3]
+  !tempVNS = !symbNames[4]
+
+  -- Initialise variables
+  !viewRefe  = !!ce
+  !rcode     = !viewRefe.rcode.upCase()
+  !llStyle   = !arguments[1]
+  !llColour  = !arguments[2]
+  !margin    = !arguments[3]
+  !gridlnX   = ARRAY()
+  !gridlnY   = ARRAY()
+  !gridlnZ   = ARRAY()
+
+  RCODE U
+
+  if (!arguments[4].upCase().eq('ON')) then
+    !visible = true
+  else
+    !visible = false
+  endif
+
+  -- Get view page up/left directions in 3D world
+  var !paperUp VIEWDIR U
+  var !paperLeft VIEWDIR L
+
+  -- Get all grid  elements by axis
+  var !gridlnX VSCAN FOR GRIDLN WITH GRDAXE OF OWNER EQ 'X'
+  var !gridlnY VSCAN FOR GRIDLN WITH GRDAXE OF OWNER EQ 'Y'
+  var !gridlnZ VSCAN FOR GRIDLN WITH GRDAXE OF OWNER EQ 'Z'
+
+  -- Test for no drawn gridlines in any axes
+  if ((undefined(!gridlnX)) or (undefined(!gridlnX)) or (undefined(!gridlnX))) then
+  	!message[1] = '    Cannot draw the gridlines as it was not possible to find any for one or more axes in the area defined.'
+  	!!abaLogging.addToLog(!message)
+  	return
+  endif
+
+  -- Determine which axis for which side
+  if (!paperUp.eq('N') or !paperUp.eq('Y') or !paperUp.eq('S') or !paperUp.eq('-Y')) then
+
+  	if (!paperLeft.eq('U') or !paperLeft.eq('Z') or !paperLeft.eq('D') or !paperLeft.eq('-Z')) then		
+  	  !gridsTop      = !gridlnX
+  	  !gridsLeft     = !gridlnY
+  	  !topTemplate   = !tempVNS
+  	  !leftTemplate  = !tempNS
+  	else
+  	  !gridsTop      = !gridlnX
+  	  !gridsLeft     = !gridlnY
+  	  !topTemplate   = !tempNS
+  	  !leftTemplate  = !tempEW
+  	endif
+  	
+  elseif (!paperUp.eq('E') or !paperUp.eq('X') or !paperUp.eq('W') or !paperUp.eq('-X')) then
+ 	
+  	if (!paperLeft.eq('U') or !paperLeft.eq('Z') or !paperLeft.eq('D') or !paperLeft.eq('-Z')) then		
+  	  !gridsTop      = !gridlnZ
+  	  !gridsLeft     = !gridlnX
+  	  !topTemplate   = !tempVNS
+  	  !leftTemplate  = !tempNS
+  	else
+  	  !gridsTop      = !gridlnY
+  	  !gridsLeft     = !gridlnX
+  	  !topTemplate   = !tempEW
+  	  !leftTemplate  = !tempNS
+  	endif
+
+  elseif (!paperUp.eq('U') or !paperUp.eq('Z') or !paperUp.eq('D') or !paperUp.eq('-Z')) then
+
+  	if (!paperLeft.eq('W') or !paperLeft.eq('-X') or !paperLeft.eq('E') or !paperLeft.eq('X')) then
+  	  !gridsTop      = !gridlnX
+  	  !gridsLeft     = !gridlnZ
+  	  !topTemplate   = !tempEW
+  	  !leftTemplate  = !tempVEW
+  	else
+  	  !gridsTop      = !gridlnY
+  	  !gridsLeft     = !gridlnZ
+  	  !topTemplate   = !tempNS
+  	  !leftTemplate  = !tempVNS
+  	endif
+
+  endif
+
+  -- Find the correct layer
+  var !gridLaye coll all laye wi SpPURP eq 'GRIDT' for $!viewRefe
+  if (!gridLaye.empty()) then
+
+    -- Create the laye
+    !!ce = !viewRefe
+    !layeName = !viewRefe.flnm & 'TopGridLines'
+    NEW LAYE $!layeName
+    SpPURP GRIDT  PURP ADST
+
+  else
+
+    -- Access the existing laye and delete all existing elements
+    !!ce = !gridLaye[1].dbref()
+    DELETE LAYE MEM
+
+  endif
+
+  -- Set the layer visibility
+  if (not !visible) then
+      LVIS FALSE
+  endif
+
+  -- Create labels for top side
+  do !gridlnString val !gridsTop
+
+    -- Create symbolic label
+    NEW SLAB
+       TXColour TEMP  CHEI TEMP  LLSTYLE $!llStyle LFCOLOUR $!llColour LLCOLOUR $!llColour
+       DDNM $!gridlnString
+       NPPT 1  XYPO 0 0
+
+    -- Determine symbolic template to use
+    TMRF $!topTemplate
+
+    -- Move
+   BY Y $!margin
+
+  enddo
+
+  -- Find the correct layer
+  var !gridLaye coll all laye wi SpPURP eq 'GRIDL' for $!viewRefe
+  if (!gridLaye.empty()) then
+
+    -- Create the laye
+    !!ce = !viewRefe
+    !layeName = !viewRefe.flnm & 'LeftGridLines'
+    NEW LAYE $!layeName
+    SpPURP GRIDL  PURP ADSL
+
+  else
+
+    -- Access the existing laye and delete all existing elements
+    !!ce = !gridLaye[1].dbref()
+    DELETE LAYE MEM
+
+  endif
+
+  -- Create labels for left side
+  do !gridlnString val !gridsLeft
+
+    -- Create symbolic label
+    NEW SLAB
+       TXColour TEMP  CHEI TEMP  LLSTYLE $!llStyle LFCOLOUR $!llColour LLCOLOUR $!llColour
+       DDNM $!gridlnString
+       NPPT 1  XYPO 0 0
+
+    -- Determine symbolic template to use
+     TMRF $!leftTemplate
+
+    -- Move
+    BY X -$!margin
+
+  enddo
+
+  VIEW
+  RCODE $!rcode
+
+endfunction

@@ -1,0 +1,649 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           mdscreateftthirty.pmlobj
+--  Type:           Object Definition
+--  Group:          Multi Discipline Supports Application
+--  Keyword:        MDS
+--  Module:         Design
+--  Replaces:
+--  Author:         I.osborne
+--  Last Modify:    Jaehun.Choi(Daniel)
+--  Created:        10/03/2014
+--
+--  Description:    Object to create FT30 support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createLug()                      BOOLEAN             create lug
+--  createft30(STRING)               BOOLEAN             Create FT30 framework support
+--  mdsCreateFtThirty()              -                   Constructor
+--
+define object MDSCREATEFTTHIRTY
+
+  member .softType is STRING
+
+  member .pick1 is DBREF
+  member .pick2 is DBREF
+
+  member .support is MDSSUPPORT
+  member .overlap is REAL
+  member .selection is STRING
+  member .datum is DBREF
+  member .stru is DBREF
+  member .name is STRING
+
+  member .p10Dir  is DIRECTION
+  member .p11Dir  is DIRECTION
+
+  member .uDir    is DIRECTION
+  member .dDir    is DIRECTION
+
+  member .iDType is STRING
+
+  member .clearance is REAL
+
+  member .atta       is ARRAY
+
+  member .currentUnits is COMUNITS
+
+  member .noEquiv is BOOLEAN
+  member .substitute is STRING
+  member .mdsassoc is MDSASSOC
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsCreateFtThirty
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return FALSE:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsCreateFtThirty()
+
+  --constructor
+  !this.softType = STRING()
+  !this.pick1 = object DBREF()
+  !this.pick2 = object DBREF()
+
+  !this.support = object MDSSUPPORT()
+
+  !this.overlap = REAL()
+  !this.selection = STRING()
+  !this.datum = object DBREF()
+  !this.stru = object DBREF()
+  !this.name = object STRING()
+  !this.p10Dir = object DIRECTION()
+  !this.p11Dir = object DIRECTION()
+
+  !this.uDir = object DIRECTION()
+  !this.dDir = object DIRECTION()
+
+  !this.iDType = STRING()
+  !this.clearance = REAL()
+
+  !this.atta = ARRAY()
+
+  !this.currentUnits = object COMUNITS()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createft30
+--
+-- Description: Create FT30 framework support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return FALSE:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createft30(!tempMethod is STRING) is BOOLEAN
+  -- Find current units and set the distance unit to metric
+  !this.currentUnits = !!kGetSetUnits()
+
+  -- Initialise variables
+  call !!mdsResetPins(1,10)
+
+  !this.support   = !!mdsSupportEditor.support
+  !this.clearance = !!mdsOptions.clear.val
+  !this.overlap   = !!mdsOptions.overlap.val
+  !this.selection = !!mdsSetSteel.size.selection('Rtext')
+
+  !this.datum     = !this.support.datum
+  !this.stru      = !this.support.stru
+  !this.name      = !this.stru.name
+
+  !this.p10dir    = !this.support.p10Dir
+  !this.p11dir    = !this.support.p11Dir
+  !this.softType  = !this.support.softType
+  !ssrefe = !this.datum.members[1]
+  !this.atta = object ARRAY()
+  if (!ssrefe.desp.unset()) then
+    if (!this.createLug().not()) then
+      return FALSE
+    endif
+    !method = 'CURSOR'
+  else
+    !supportName = !this.stru.name.before('/STRU')
+    !this.datum  = object DBREF(!supportName & '.1')
+    !this.atta.append(object DBREF(!supportName & '.2'))
+    if (!!mdsSetSteel.shown().not()) then
+      !this.selection = !ssrefe.desp[2].string()
+    endif
+    !method = !tempMethod
+  endif
+  --  !type           = 'HORI'
+  --  !refe           = !!ce
+  --  !form           = !!mdsSupportEditor
+
+  -------------------------------------------------------------------------------------------------------
+  --Find an appropriate template which is valid for the dimensions of the support and bore of the pipe
+  !continue = !!mdsSelectTemplate(!this.selection, !this.currentUnits)
+  if (!continue[3] eq FALSE) then
+    --If a template could not be found, display the error message and return
+    !!alert.error(!continue[2])
+    !!mdsSupportEditor.restoreDims()
+    return FALSE
+  endif
+  --Set the same template if it is valid, or set the new template if a new valid template was found.
+  !this.selection = !continue[1]
+  -------------------------------------------------------------------------------------------------------
+
+  -- Does the support have attached/Associated supports
+  if (!!mdsgetconnectedsupp(!this.stru)) then
+    !!kRestoreUnits(!this.currentUnits)
+    return
+  endif
+
+  --  !this.atta = !this.support.bars[1][1]
+  !templatesName = !!mdsOptions.templates.val
+  !mdsTemp       = $!templatesName/$!this.softType/$!this.selection
+
+  -- copy the correct structure according to bore size
+  !bore = !this.datum.abore
+  var !strucoll collect all stru for zone of $!mdsTemp
+  handle any
+    !!alert.message(!mdsTemp & ' Does not exist - Aborting Creation')
+    !!mdsSupportEditor.restoreDims()
+    return FALSE
+  endhandle
+
+  -- Generate pin positions for each creation type
+  if (!method eq |CURSOR|)then
+    !selectionIndex = 1
+    !found = false
+    do !st values !strucoll
+      if (!bore.leq(!st.dbref().:mdsmaxbore.bore() ) and !bore.geq(!st.dbref().:mdsminbore.bore() )) then $* its the one
+        !found = true
+        -- Navigate to Stru
+        !!ce = !this.stru
+        -- Pins now in position create Framework
+        delete stru mem
+        handle (41,66) (2,113) (2,113)
+        endhandle
+        :mdscheck $!mdsTemp.:mdscheck
+        :mdsframirror $!mdsTemp.:mdsframirror
+        !this.selection = !selectionIndex.string()
+
+        -- Temporarily Position Structure at Datum Atta
+        at p4 of $!this.datum
+        new frmw $!this.name/MAIN
+        !frmwsupport = !!ce
+
+        -- Copy required template/s
+        !!ce         = !st.dbref()
+        !frmw        = !!kCollectAllFor('FRMW', '', !!ce)
+        !subs        = !!kCollectAllFor('SUBS', '', !!ce)
+        !frameformat = before(!frmw[1].name, '-FRMW')
+        break
+      endif
+      !selectionIndex = !selectionIndex + 1
+    enddo
+    if (!found.not()) then
+      !!alert.message('no valid framework template can be found for this pipe - Aborting Creation')
+      !!mdsSupportEditor.restoreDims()
+      return FALSE
+    else
+      --we now know the correct template index for the SSREFE spref so set accordingly
+      !index = 'FT30-' + !selectionIndex.string()
+      !ssrefeName = !ssrefe.spref.name.replace('FT30-1', !index)
+      !ssrefe.spref = !ssrefeName.dbref()
+    endif
+  else
+    -- check selection is valid for this bore
+    if (!bore.leq(!strucoll[$!this.selection].dbref().:mdsmaxbore.bore() ) and !bore.geq(!strucoll[$!this.selection].dbref().:mdsminbore.bore() )) then
+    else
+      -- bore not in range for selected framework
+      !!alert.error('Selected template is not suitable for this pipe bore')
+      return true
+    endif
+
+    --we now know the correct template index for the SSREFE spref so set accordingly
+    !index = 'FT30-' + !this.selection.string()
+    !ssrefeName = !ssrefe.spref.name.replace('FT30-1', !index)
+    !ssrefe.spref = !ssrefeName.dbref()
+
+    -- Navigate to Stru
+    !!ce = !this.stru
+    -- Pins now in position create Framework
+    delete stru mem
+    handle (41,66) (2,113) (2,113)
+    endhandle
+    :mdscheck $!mdsTemp.:mdscheck
+    :mdsframirror $!mdsTemp.:mdsframirror
+
+    -- Temporarily Position Structure at Datum Atta
+    at p4 of $!this.datum
+
+    new frmw $!this.name/MAIN
+    !frmwsupport = !!ce
+
+    -- Copy required template/s
+    !!ce         = !strucoll[$!this.selection].dbref()
+    !frmw        = !!kCollectAllFor('FRMW', '', !!ce)
+    !subs        = !!kCollectAllFor('SUBS', '', !!ce)
+    !frameformat = before(!frmw[1].name, '-FRMW')
+
+  endif
+
+  --------------------------------------------------------------------------------------
+  -- Navigate back to support and create template elements
+
+  !!ce = !frmwsupport
+  copy attrib of $!frmw[1]
+  copy mem of $!frmw[1] rename $!frameformat $!this.name
+
+  -- Set stru description for template recognition
+
+  !desc = desc of $!<mdsTemp>
+  !mdsBars = :mdsbars of $!<mdsTemp>
+
+  -- Position and Orientate Structure
+  !!ce = !this.stru
+  desc '$!desc'
+  :mdsbars $!mdsBars
+
+  stru
+  -- Orientate stru
+  ori y is p5 of $!this.datum and z is U wrt /*
+  handle (61,7)
+  endhandle
+
+  !dir  = !this.datum.pDir[4].opposite().string()
+  !dist = !this.datum.desparam[2] / 2
+  var !gnsc coll all gensec for ce
+  !!ce = !gnsc[1].dbref()
+  name $!this.name$n-BAR-1
+  handle any
+  endhandle
+
+  --get the leg width parameter. different for different gtypes between new and old spec steel
+  if (!!ce.catref.gtyp.eq('ANGL')) then
+    !param = !!ce.param[5]
+  else
+    !param = !!ce.param[3]
+  endif
+
+  --set parameter values to offset the steelwork by (currently half of the steelwork leg width i.e. para[2] / 2)
+  !ofsetparam  = !!ce.para[2] / 2
+  !extendparam = !!ce.para[2] / 2
+
+  :MdsAttaRef  $!this.atta[1] $!this.datum
+
+  stru
+
+  move along $!dir dist ($!dist + $!param)
+  same
+
+  !offsetDir = !this.datum.pDir[5].wrt(world)
+  !ori = object ORIENTATION('U is ' & !offsetDir)
+  !pos = !this.atta[1].pPos[4].offset(!offsetDir, !extendparam)
+  !plane = object PLANE(!pos, !ori)
+
+  !profileLine  = object LINE(!!ce.poss, !!ce.pose)
+  !intersection = !plane.intersection(!profileLine)
+  if (!intersection.set()) then
+    !!pp1 = !intersection
+    !gensec = object MDSGENSEC(!!ce)
+    !gensec.extend('END',!intersection)
+  endif
+
+  !pos   = !this.datum.pos.offset(!offsetDir.opposite(), !ofsetparam)
+  !plane = object PLANE(!pos, !ori)
+
+  !intersection = !plane.intersection(!profileLine)
+  if (!intersection.set()) then
+    !!pp2 = !intersection
+    !gensec = object MDSGENSEC(!!ce)
+    !gensec.extend('START',!intersection)
+  endif
+
+  -- determine dimension H
+  pin 7 at $!this.atta[1]
+  pin 7 dir d
+  pin 8 copy pin 7
+  pin 8 plan d thr $!this.datum
+  var !dimH construct distance pin 7 to pin 8
+
+  !!ce = $!<this.name>-BAR-1
+
+  -- Store section name and matref for each member
+  -- for resetting later
+
+  !storeMat = object ARRAY()
+  !storeMat = !!mdsStoreMat(!this.name)
+
+  -- Check for framework orientation
+  if (!this.support.rotateCur)then
+    !toVert   = !this.p11dir
+    !fromVert = !this.p10dir
+  else
+    !toVert   = !this.p10dir
+    !fromVert = !this.p11dir
+  endif
+
+
+  -- Select correct spref
+  !!ce = !this.stru
+
+  -- Enhance elements using colour set for highlight
+  !colourList = object ARRAY()
+  !colourList.append(!!ce)
+  !colourList.appendarray(!this.support.atta)
+  !colourList.appendarray(!this.support.joints)
+
+  -- Colour Support
+  call !!kEnhanceList(!colourList)
+
+  -- Reset all pins associated with this support
+  call !!mdsResetPins(1,10)
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !this.support
+
+  -- clear any dimension errors from previous support build and determine
+  -- if any min/max errors exist for this build
+  --  !!mdsSupportEditor.dimerrors.clear()
+
+  -- check if the created framework's H dimension (dim 1) is greater than max
+  -- this cannot be checked as part of consistency report as there is no way
+  -- at present to calculate the dim checks separate from the length checks
+  if (!ssrefe.desp.set() and $!dimH gt 1300mm) then
+    !!kRestoreUnits(!this.currentUnits)
+    prec var 1/16
+    var !dimHD dist(1300mm)
+    units mm bore mm dist
+    !error = |Support dimension 1 is greater than allow maximum of $!dimHD|
+    !!alert.warning(!error)
+    --    !!mdsSupportEditor.dimerrors.append(!error)
+  endif
+
+
+  !!ce = !ssrefe
+  !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+
+  DESP $!dim1 $!this.selection
+
+  !!ce = !this.stru
+
+  if (!!mdsSupportEditor.support.rotateCur) then
+    !rCur = 'T'
+  else
+    !rCur = 'F'
+  endif
+
+  if (!!mdsSupportEditor.support.handedCur) then
+    !hCur = 'T'
+  else
+    !hCur = 'F'
+  endif
+
+  if (!!mdsSupportEditor.support.mirror) then
+    !mirror = 'T'
+  else
+    !mirror = 'F'
+  endif
+
+  !rotated = !!mdsSupportEditor.support.rotated
+  !this.datum.:MDSCP1 = '$!<rCur>;$!<hCur>;$!<rotated>;$!<mirror>'
+
+  --!!ce = !this.datum
+  !!ce = !this.support.getElemForUDA()
+  --  !mdsAdp = :MdsAdp
+  --  !mdsAdp.append(bran of href of bran of $!this.name/DATUM )
+  --  !mdsAdp.append(bran of href of bran of $!this.name$n.1 )
+  --  !mdsAdp.unique()
+  --
+  --  do !add from 1 to !mdsAdp.size()
+  --    :MdsAdp number $!add $!mdsAdp[$!add]
+  --  enddo
+
+  --  $!this.name$n.1
+  --  var !p3Dir const direction p0 to p3
+  --  !namn      = !this.stru.namn
+  --
+  --  stex '$!namn
+  --ORI = $!p3dir'
+
+
+  -- Reset Units
+  !!kRestoreUnits(!this.currentUnits)
+
+  -- set position flag to true (the support has been positioned)
+  !!mdsSupportEditor.support.position = true
+
+  -- Set bar length
+  !!ce = $!<this.name>-BAR-1
+  !!mdsSupportEditor.support.barLen[1] = deri length of CE
+
+  return TRUE
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createLug
+--
+-- Description: create lug
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return FALSE:
+--   [Data Type] [Description]
+--    BOOLEAN     return to creation result
+--
+------------------------------------------------------------------------
+define method .createLug() is BOOLEAN
+
+  !saveCe = !!ce
+
+  --get the existing elbow reference
+  !elbowRef = !this.support.atta[1].compref
+
+  --identify the vertical tube
+  do from 1
+    prompt off
+    prompt load escape 'Identify tube to support'
+    !pickedTube = ref of id tube @
+    handle (61,528)
+      prompt on
+      return FALSE
+    endhandle
+    prompt on
+
+    !isBranchType = !pickedTube.type eq 'BRAN'
+    handle (2,751)
+      skip
+    endhandle
+
+    if (!isBranchType) then
+      !checkDir = !pickedTube.phDir.wrt(world)
+    else
+      !checkDir = !pickedTube.ldir.wrt(world)
+    endif
+
+    !isVerticalTube = !checkDir.wrt(world).dot(D).abs() gt 0.999 or $
+    !checkDir.wrt(world).dot(D).abs() gt 0.999
+
+    if (!isVerticalTube.not()) then
+      !!alert.error('Identified tube must be vertical')
+      skip
+    endif
+
+    if (!pickedTube.hardType eq 'BRAN') then
+      !tubePos = !pickedTube.hpos
+    else
+      !tubePos = !pickedTube.pos
+    endif
+
+    !isInValidLine = !tubePos.direction(!elbowRef.pos).dot(D).abs() gt 0.999
+    handle (2,891)
+      !isInValidLine = true
+    endhandle
+
+    if (!isInValidLine) then
+      !!alert.error('Identified element cannot be in the same line as the selected elbow.')
+      skip
+    endif
+
+    break
+  enddo
+
+  !tubeRef = !pickedTube
+
+  --position and orientate the elbow lug (datum)
+  !elbowLug = !this.datum
+  !datumLugName      = !this.datum.name
+  !elbowLug.name     = !datumLugName
+  !elbowLug.position = !elbowRef.pos
+
+  --set orientation
+  if (!elbowRef.ldir.wrt( /* ).eq( U wrt /* )) then
+    !crossDir = !elbowRef.adir.wrt( /* ).cross(!elbowRef.ldir.wrt( /* ))
+  else
+    !crossDir = !elbowRef.adir.wrt( /* ).cross(!elbowRef.ldir.wrt( /* )).opposite()
+  endif
+  !ori = object ORIENTATION('Y is ' & !crossDir &  '  and Z is D wrt /*')
+  !elbowLug.ori = !ori
+
+  --set lug despars
+  !!ce = !elbowLug
+  !!mdsSetDesPars(!!ce)
+  !elbowLug.desp[9] = 0
+
+  !!ce = !elbowLug.owner
+  conn ph to first mem
+  conn pt to first mem
+
+  --create, position and orientate the tube lug
+  new lug copy attributes of $!<elbowLug.owner>
+  new luanci copy attributes of $!elbowLug
+
+  --create the new tube lug based upon the elbo and then reselect it with the LT08 stype (LT08 being the in-tube equivalent of LT05)
+  !styp = !elbowLug.styp
+  !newStyp = !styp.replace('05', '08')
+  !tubeLug = SELECT SPEC /MDS-Ancillaries WITH TYPE 'ANCI' STYP '$!newStyp'
+  spref $!tubeLug[1]
+  !!mdsSetDesPars(!!ce)
+
+  --name the new hierarchy
+  own
+  !supportName = name of SUPPO of $!this.datum
+  !verticalLugOwnerName = !supportName & '/B2'
+  !verticalLugName      = !supportName & '.2'
+  name $!verticalLugOwnerName
+
+  --set compref
+  !verticalLug = luanci 1 of ce
+  !this.atta.append(!verticalLug)
+  !verticalLug.compref = !tubeRef
+  !verticalLug.name = !verticalLugName
+
+  --position the vertical lug
+  if (!tubeRef.type eq 'BRAN') then
+    if (!elbowRef.ldir.wrt( /* ).eq( U wrt /* )) then
+      !tubePos = !tubeRef.hpos
+      !tubeDir = !tubeRef.hdir
+    else
+      !tubePos = !tubeRef.tpos
+      !tubeDir = !tubeRef.tdir
+    endif
+  else
+    if (!elbowRef.ldir.wrt( /* ).eq( U wrt /* )) then
+      !tubePos = !tubeRef.pos
+      !tubeDir = !tubeRef.ldir
+    else
+      !tubePos = !tubeRef.pos
+      !tubeDir = !tubeRef.adir
+    endif
+  endif
+
+  --connect and orientate the lug
+  !zori =  !elbowLug.orientation.xdir().wrt( /* ).opposite()
+  !verticalLug.owner.hpos = !tubePos
+  !verticalLug.owner.hdir = !zori
+  !!ce = !verticalLug
+  conn and p3 is $!crossDir
+  !!ce = !verticalLug
+
+  --connect the supc head and tail to suit the lug position
+  !!ce = !verticalLug.owner
+  conn ph to first mem
+  conn pt to first mem
+
+  -- adjust the lugs to get 45 degrees based on the positions of p4 of each lug
+  pin 1 at p4 of $!verticalLug
+  var !offsetDir const direction p0 of $!elbowLug to p4 of $!elbowLug
+  pin 1 dir $!offsetDir
+  pin 2 copy pin 1
+  pin 2 throu p4 of $!elbowLug
+  pin 3 at p4 of $!elbowLug
+  pin 4 copy pin 2
+  var !dist const dist pin 3 to pin 2
+  pin 4 dir $!offsetDir
+  pin 4 dist $!dist
+  var !moveDir const direction pin 1 to pin 4
+  var !moveDist const distance pin 1 to pin 4
+  !move = !moveDist.real()
+
+  !!ce = !verticalLug
+  by $!moveDir $!move
+
+  !!ce = !verticalLug.owner
+  conn ph to first mem
+  conn pt to first mem
+
+  !dim = !elbowRef.pos.wrt( /* ).up - !verticalLug.pPos[4].wrt( /* ).up
+  !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension1',!dim.abs())
+  !!mdsSupportEditor.dimCont1.setDimensionActive('dimension1', false)
+
+  !elbowLug.lOff = true
+
+  !!ce = !saveCe
+  handle any
+  endhandle
+
+  --add the second lug to the support editor
+  !this.support.atta.append(!verticalLug)
+  using namespace 'Aveva.Supports.Presentation.DimensionControl'
+  !counter = !this.support.atta.size() + 1
+  !!mdsSupportEditor.addSuppToTab(!verticalLug,'',!!mdsSupportEditor.dimCont$!counter,!!mdsSupportEditor.fDimCont$!counter)
+
+  return true
+
+endmethod

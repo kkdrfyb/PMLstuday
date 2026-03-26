@@ -1,0 +1,644 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkPocketInPipeObject.pmlobj
+--    Type:          Object Definition
+--    Group:         PIPE
+--      Keyword:     DC
+--    Module:        PIPE
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:     object for checking pocket in pipes
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkComponentDirection(STRING,DBREF,STRING,DIRECTION) BOOLEAN             checkComponentDirection
+--  checkConcentricReducerLocation(DBREF,STRING,DBREF,STRING,STRING) BOOLEAN             checkConcentricReducerLocation
+--  checkConnectionBetweenNozzleAndComp(DBREF,DBREF) BOOLEAN             checkConnectionBetweenNozzleAndComp
+--  chkPocketInPipeObject(DBREF,ARRAY,CHKGETRULE) -                   constructor
+--  evaluateComponentList(DBREF,STRING,STRING,STRING) ARRAY               evaluateComponentList
+--  evaluateConnectWithEquipment(DBREF) DBREF               evaluateConnectWithEquipment
+--  evaluatePdir(DBREF,REAL)         DIRECTION           evaluatePdir
+--  evaluatePdirAsNumber(STRING)     REAL                evaluatePdirAsNumber
+--  evaluateProperRuleDir(DBREF,STRING,STRING) STRING              evaluateProperRuleDir
+--  evaluateProperRuleDirAsFlow(DBREF) STRING              evaluateProperRuleDirAsFlow
+--  inputErrorMessage(STRING,DBREF,DIRECTION,REAL,STRING,DBREF) -                   inputErrorMessage
+--  inputErrorMessage(STRING,STRING) -                   inputErrorMessage
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKPOCKETINPIPEOBJECT
+    member .checkResult   is CHKRETURN
+    member .getRuleObject is CHKGETRULE
+    member .aidNumber     is REAL
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkPocketInPipeObject
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     DBREF       check parameters
+--    3    R     DBREF       rule object to store result
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkPocketInPipeObject(!element is DBREF, !checkParam is ARRAY, !getRuleObject is CHKGETRULE)
+  -- initialise check result
+  !this.checkResult.passed = true
+  !this.checkResult.messages.clear()
+
+  !this.aidNumber = !!comGetAidNumber('PocketInPipe')
+  !this.getRuleObject = !getRuleObject
+
+  -- check branch is connected with a nozzle
+  !equipmentRef = !this.evaluateConnectWithEquipment(!element)
+  if (!equipmentRef.badRef()) then
+    return
+  endif
+
+  !nozzleRef = !element.tRef
+
+  -- check bore size & position between nozzle and connected reference
+  if (!this.checkConnectionBetweenNozzleAndComp(!nozzleRef, !element).not()) then
+    return
+  endif
+
+  -- check whether element is connected with given equipment
+  do !param values !checkParam
+    !spcoName      = !param[1]
+    !componentType = !param[2].trim().upcase()
+    !sType         = !param[3]
+    !checkPdir     = !param[4]
+    !checkValue    = !param[5]
+    !flowDirType   = !param[6]
+    !pumpAttName   = !param[7]
+    !pumpAttValue  = !param[8]
+
+    if (!componentType.occurs('REDU') gt 0) then
+      !componentType = 'REDU'
+    else
+      !componentType = 'VALV'
+    endif
+
+    -- Check Input Parameter
+    !isValidCondition = !this.getRuleObject.isValidInputVariables(!componentType) and $
+                        !this.getRuleObject.isValidInputVariables(!checkPdir) and $
+                        !this.getRuleObject.isValidInputVariables(!checkValue)
+
+    skip if (!isValidCondition.not())
+
+    !pDirNumber = !this.evaluatePdirAsNumber(!checkPdir)
+    skip if (!pDirNumber lt 0)
+
+    -- check whether element is connected with given equipment
+    if (!this.getRuleObject.isValidInputVariables(!pumpAttName) and !this.getRuleObject.isValidInputVariables(!pumpAttValue)) then
+      !isValidConnectionWithPump = !this.getRuleObject.compareCondition(!equipmentRef, !pumpAttName, !pumpAttValue)
+    else
+      !isValidConnectionWithPump = true
+    endif
+
+    skip if (!isValidConnectionWithPump.not())
+
+    -- get checking components
+    !components = !this.evaluateComponentList(!element, !componentType, !spcoName, !sType)
+    skip if (!components.unset())
+
+    do !compRef values !components
+      -- check whether component ref's origin is horizontal dir
+      !isHorizontalDir = !compRef.aDir.wrt( /* ).up.asin().abs() le 0.999
+      skip if (!isHorizontalDir.not())
+
+      !checkValue = !this.evaluateProperRuleDir(!compRef, !checkValue, !flowDirType)
+      skip if (!checkValue.empty())
+
+      skip if (!this.checkConcentricReducerLocation(!compRef,!checkValue,!nozzleRef,!spcoName,!sType))
+
+      -- evaluate rulePdir
+      !rulePdir = !this.evaluatePdir(!compRef, !pDirNumber)
+      if (!rulePdir.unset()) then
+        skip
+      endif
+
+      !isValidDir = !this.checkComponentDirection(!componentType,!compRef,!checkValue, !rulePdir)
+      skip if (!isValidDir)
+
+      !this.inputErrorMessage(!componentType, !compRef,!rulePdir, !pDirNumber, !checkValue, !nozzleRef)
+    enddo
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkConnectionBetweenNozzleAndComp
+-- Description: checkConnectionBetweenNozzleAndComp
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       nozzleRef
+--    2    R     DBREF       branchRef
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN   return to check result
+--
+------------------------------------------------------------------------
+define method .checkConnectionBetweenNozzleAndComp(!nozzleRef is DBREF, !branchRef is DBREF) is BOOLEAN
+  !nozzleSize = !nozzleRef.spref.answer
+  handle (2,754)
+    !this.inputErrorMessage('Connected nozzle has bad spref : ' & !nozzleRef.flnm, 'Input Spref')
+--    !!chkDrawElementVolume(!nozzleRef, !this.aidNumber, false)
+    return false
+  endhandle
+
+  var !mode mode
+
+  Forward
+
+  -- check bore size between nozzle and connected component
+  !connectedComponentRef  = last mem of $!<branchRef>
+  handle (2,113)
+    -- no connected fitting
+    return false
+  endhandle
+
+  $!<mode>
+
+  !connectedComponentSize = !connectedComponentRef.abore
+
+  !result = true
+  if (!nozzleSize.eq(!connectedComponentSize).not()) then
+    !this.inputErrorMessage('Size mis-match between nozzle and connected component', 'Check Bore Size')
+    !this.inputErrorMessage('-.Nozzle Size : ' & !nozzleSize & ' ,Connected Component Size : ' & !connectedComponentSize, '')
+    !this.inputErrorMessage('-.Nozzle Ref : ' & !nozzleRef.flnm, '')
+    !this.inputErrorMessage('-.Connected Component Ref :' & !connectedComponentRef.flnm, '')
+
+    !result = false
+  endif
+
+  -- check position between nozzle and connected component
+  !nozzlePos  = !nozzleRef.pos.wrt( /* )
+  !compPos    = !connectedComponentRef.lPos.wrt( /* )
+
+  !distance = !nozzlePos.distance(!compPos)
+  if (!distance ge 1mm) then
+    !this.inputErrorMessage('Position mis-match between nozzle and connected component', 'Check Position')
+    !this.inputErrorMessage('-.Gap : ' & !distance.string(!!distanceFMT), '' )
+    !this.inputErrorMessage('-.Nozzle Ref :' & !nozzleRef.flnm, '')
+    !this.inputErrorMessage('-.Connected Component Ref :' & !connectedComponentRef.flnm, '')
+
+    -- draw current dimension
+    !!comDrawPartDimension(!nozzlePos, !compPos, !connectedComponentRef.lDir.wrt( /* ), 10mm, true, !this.aidNumber)
+    !result = false
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkConcentricReducerLocation
+-- Description: checkConcentricReducerLocation
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       componentRef
+--    2    R     STRING      flatDirType
+--    3    R     DBREF       nozzleRef
+--    4    R     STRING      spcoName
+--    5    R     STRING      sType
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .checkConcentricReducerLocation(!componentRef is DBREF, !flatDirType is STRING, !nozzleRef is DBREF, !spcoName is STRING, !sType is STRING) is BOOLEAN
+  if (!componentRef.hardType ne 'REDU' or !flatDirType eq 'FLAT_BOT') then
+    return false
+  endif
+
+  -- check whether concentric reducer is exist
+  !isEccentricReducer = !this.getRuleObject.compareCondition(!componentRef, 'spref.name', !spcoName) and $
+                        !this.getRuleObject.compareCondition(!componentRef, 'sType', !sType)
+  if (!isEccentricReducer) then
+    return false
+  endif
+
+  !errorMessage = 'Concentric reducer on the horizontal suction line is used.'
+  !tipMessage   = 'Need to change reducer type as eccentric or move to vertical line'
+
+  !this.inputErrorMessage(!errorMessage, !tipMessage)
+  !this.inputErrorMessage('-.Checked element : ' & !componentRef.flnm,'')
+
+  !aidMessage = '[POS]'
+  !!chkAddMessageOnDesignView(!componentRef, !aidMessage, !componentRef.pos.wrt( /* ), !this.aidNumber, false)
+
+  return true
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkComponentDirection
+-- Description: checkComponentDirection
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      componentType
+--    2    R     DBREF       componentRef
+--    3    R     STRING      ruleDirType
+--    4    R     DIRECTION   rulePdir
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .checkComponentDirection(!componentType is STRING, !componentRef is DBREF, !ruleDirType is STRING, !rulePdir is DIRECTION) is BOOLEAN
+  !result = false
+
+  !absFlag = false
+  if (!ruleDirType inset('UP','FLAT_TOP')) then
+    -- rule direction is up
+    !fromRange = 89.01
+    !toRange   = 90.00
+  elseif (!ruleDirType inset ('DOWN','FLAT_BOT')) then
+    -- rule direction is down
+    !fromRange = -90.00
+    !toRange   = -89.01
+  elseif (!ruleDirType eq 'SIDE') then
+    -- rule direction is side
+    !fromRange = 0
+    !toRange   = 0.999
+    !absFlag  = true
+  elseif (!ruleDirType eq 'LOWER_HOR') then
+    -- rule direction lower-horizontal
+    !fromRange = -90
+    !toRange   = 0
+  elseif (!ruleDirType eq 'UPPER_HOR') then
+    -- rule direction upper-horizontal
+    !fromRange = 0
+    !toRange   = 90
+  else
+    return !result
+  endif
+
+  -- check direction
+  if (!absFlag) then
+    !result = !rulePdir.up.asin().abs().between( !fromRange, !toRange )
+  else
+    !result = !rulePdir.up.asin().between( !fromRange, !toRange )
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateProperRuleDir
+-- Description: evaluateProperRuleDir
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      checkValue
+--    3    R     STRING      flowDirType
+-- Return:
+--   [Data Type] [Description]
+--    STRING     return to proper rule dir
+--
+------------------------------------------------------------------------
+define method .evaluateProperRuleDir(!element is DBREF, !checkValue is STRING, !flowDirType is STRING) is STRING
+  !flowDir = ''
+  if (!this.getRuleObject.isValidInputVariables(!checkValue).not()) then
+    return !flowDir
+  endif
+
+  if (!checkValue eq 'FLOW-UPWARD') then
+    if (!flowDirType.trim().upcase() inset ('U','UP')) then
+      !result = 'UP'
+    elseif (!flowDirType.trim().upcase() inset ('D','DOWN')) then
+      !result = 'DOWN'
+    else
+      !result = !flowDirType
+    endif
+  elseif (!checkValue eq 'FLOW-DOWNWARD') then
+    !result = !this.evaluateProperRuleDirAsFlow(!element)
+  else
+    if (!checkValue.trim().upcase() inset ('U','UP')) then
+      !result = 'UP'
+    elseif (!checkValue.trim().upcase() inset ('D','DOWN')) then
+      !result = 'DOWN'
+    else
+      !result = !checkValue
+    endif
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateProperRuleDirAsFlow
+-- Description: evaluateProperRuleDirAsFlow
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+-- Return:
+--   [Data Type] [Description]
+--    STRING     return to evaluated proper rule dir as flow
+--
+------------------------------------------------------------------------
+define method .evaluateProperRuleDirAsFlow(!element is DBREF) is STRING
+  !flowDir = ''
+  var !mode mode
+
+  !lastMember = last mem of bran of $!element
+  handle (2,113)
+  endhandle
+
+  -- get previous bend element
+  !prevBend = prev elbo of $!<lastMember>
+  handle (2,113)
+    !prevBend = prev bend of $!<lastMember>
+    handle (2,113)
+      !flowDir = 'SIDE'
+    endhandle
+  endhandle
+
+  $!<mode>
+
+  if (!flowDir eq 'SIDE') then
+    if (!element.hardType eq 'REDU') then
+      !result = 'FLAT_TOP'
+    else
+      !result = 'LOWER_HOR'
+    endif
+
+    return !result
+  endif
+
+  !upAngle = !prevBend.aDir.wrt( /* ).up.asin()
+  if (!upAngle.between(89.10,90)) then
+    -- flow upper to down
+    if (!element.hardType eq 'REDU') then
+      !result = 'FLAT_BOT'
+    else
+      !result = 'UPPER_HOR'
+    endif
+  elseif (!upAngle.between(-90,-89.10) or !upAngle.abs() le 1) then
+    -- flow down to upper
+    if (!element.hardType eq 'REDU') then
+      !result = 'FLAT_TOP'
+    else
+      !result = 'LOWER_HOR'
+    endif
+  else
+    !result = ''
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateConnectWithEquipment
+-- Description: evaluateConnectWithEquipment
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+-- Return:
+--   [Data Type] [Description]
+--    DBREF      return to connected equipment
+--
+------------------------------------------------------------------------
+define method .evaluateConnectWithEquipment(!element is DBREF) is DBREF
+  !equipmentRef = object DBREF()
+
+  -- check branch is connected with a nozzle
+  if (!element.tRef.unset() or !element.tRef.badRef()) then
+    return !equipmentRef
+  endif
+
+  !unusedConnectWithNozzle = !element.tRef.hardType eq 'NOZZ'
+  handle (2,754)
+    return !equipmentRef
+  endhandle
+
+  !equipmentRef = EQUI of $!element.tRef
+  handle (2,111)
+    -- cannot move to equipment from element
+  endhandle
+
+  return !equipmentRef
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluatePdirAsNumber
+-- Description: evaluatePdirAsNumber
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      checkPdir
+-- Return:
+--   [Data Type] [Description]
+--    REAL       return to p-Dir as number
+--
+------------------------------------------------------------------------
+define method .evaluatePdirAsNumber(!checkPdir is STRING) is REAL
+  !result = -1
+  if (!this.getRuleObject.isValidInputVariables(!checkPdir).not()) then
+    return !result
+  endif
+
+  !rulePdir = !checkPdir.upcase().trim().replace('P','').real()
+  handle (2,441)
+    -- failed to convert
+    !this.inputErrorMessage('Invalid Pdir : ' & !checkPdir, 'Input Pdir correctly')
+    return -1
+  endhandle
+
+  return !rulePdir
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluatePdir
+-- Description: evaluatePdir
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       component
+--    2    R     REAL        pDirNumber
+-- Return:
+--   [Data Type] [Description]
+--    DIRECTION  return to p-Direction
+--
+------------------------------------------------------------------------
+define method .evaluatePdir(!component is DBREF, !pDirNumber is REAL) is DIRECTION
+  !rulePdir = object DIRECTION()
+
+  if (!pDirNumber eq -1) then
+    return !rulePdir
+  endif
+
+  !rulePdir = !component.pDir[!pDirNumber].wrt( /* )
+  handle (2,201)
+   -- does have not pDir on component
+   !this.inputErrorMessage('Invalid Pdir : P' & !pDirNumber, 'Input Pdir correctly')
+  endhandle
+
+  return !rulePdir
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateComponentList
+-- Description: evaluateComponentList
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      componentType
+--    3    R     STRING      spcoName
+--    4    R     STRING      sType
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      return to evaluated component list
+--
+------------------------------------------------------------------------
+define method .evaluateComponentList(!element is DBREF, !componentType is STRING, !spcoName is STRING, !sType is STRING) is ARRAY
+  if (!componentType eq 'REDU') then
+    -- if component type is reducer, it'll get all reducer first, and separate next logic
+    -- because, this rule have to check all reducer from branch
+    !collect = object COLLECTION()
+    !collect.scope(!element)
+    !collect.addType(!componentType)
+    !result = !collect.results()
+  else
+    !attributeList = split('Name of SPCO,sType',',')
+    !operatorList = split('eq,eq',',')
+
+    !parameter[1] = !spcoName
+    !parameter[2] = !sType
+    !result = !this.getRuleObject.collectSourceElements(!element, !componentType, !attributeList, !operatorList, !parameter)
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: inputErrorMessage
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      errorMessage
+--    2    R     STRING      tipMessage
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!errorMessage is STRING, !tipMessage is STRING)
+  !this.checkResult.passed = false
+
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('')
+  endif
+
+  !this.checkResult.messages.append(!errorMessage)
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('-. Tip : ' & !tipMessage)
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: inputErrorMessage
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      componentType
+--    2    R     DBREF       componentRef
+--    3    R     DIRECTION   pDir
+--    4    R     REAL        pDirNumber
+--    5    R     STRING      rulePDirType
+--    6    R     DBREF       nozzleRef
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!componentType is STRING, !componentRef is DBREF, !pDir is DIRECTION, !pDirNumber is REAL, !rulePDirType is STRING, !nozzleRef is DBREF)
+  !rulePDirType = !rulePDirType.replace('_', ' ')
+
+  if (!componentType eq 'REDU') then
+    !errorMessage = |Eccentric reducer must be '$!rulePDirType'|
+    !tipMessage   = 'Need to rotate the flat side of reducer'
+    !ruleDirMessage    = '-. Flat dir of rule : ' & !rulePDirType
+    !currentDirMessage = '-. Flat dir of this component : '
+  else
+    !errorMessage = 'Direction of valve stem is out of a rule'
+    !tipMessage   = 'Need to rotate the reducer'
+    !ruleDirMessage    = '-. Valve stem dir of rule : ' & !rulePDirType
+    !currentDirMessage = '-. Valve stem dir of this component : '
+  endif
+
+  !this.checkResult.passed = false
+  !this.checkResult.messages.append('')
+  !this.checkResult.messages.append(!errorMessage)
+  !this.checkResult.messages.append('-. Tip : ' & !tipMessage)
+  !this.checkResult.messages.append('-. Checked element : ' & !componentRef.flnm )
+
+--  !this.checkResult.messages.append('-.Connected nozzle element : ' & !nozzleRef.flnm )
+
+  if (!pDir.set()) then
+--    !currentPdir = 'P' & !pDirNumber
+    !this.checkResult.messages.append(!ruleDirMessage)
+    !this.checkResult.messages.append(!currentDirMessage & !pDir.string())
+  endif
+
+  !aidMessage = '[$!rulePDirType]'
+  if (!componentRef.hardType eq 'REDU') then
+    !aidPosition = !componentRef.pPos[!pDirNumber].wrt( /* )
+  else
+    !aidPosition = !componentRef.pPos[!pDirNumber].wrt( /* )
+  endif
+  !!chkAddMessageOnDesignView(!componentRef, !aidMessage, !componentRef.pos.wrt( /* ), !this.aidNumber, false)
+endmethod
+-- End of method

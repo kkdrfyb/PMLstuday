@@ -1,0 +1,268 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:          mdsmatl.pmlfrm
+-- Type:          Function Definition
+-- Group:         Multi Discipline Supports Application
+-- Keyword:       MDS
+-- Module:        All
+-- Replaces:
+--
+-- Author:        Neale Morris
+-- Created:
+--
+--
+-- Description:
+-- Ancillary Selection Filtered by Material - Non User Form
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addstd(STRING,STRING,STRING,STRING) -
+--  findmat(STRING)                  GADGET
+--  findmatDescs(STRING)             ARRAY
+--  populate()                       -
+--  setList()                        -
+--  totals()                         -
+--
+
+Kill !!mdsmatl
+
+setup form  !!mdsmatl
+  member .numberOfMaterials is REAL
+  !this.numberOfMaterials = 50
+  !this.formtitle = 'Ancillaries available filtered by material'
+  do !count from 1 to $!this.numberOfMaterials
+    list .l$!count  '          ' at x10 y0 width 80 length 20
+    member .description$!count is ARRAY
+  enddo
+  para .total at x10 ymax width 25
+  list .list 'Materials' at x0 y0 callback '!this.setList()' width 5 length 20
+  -- End form definition
+
+exit
+
+---------------------------------------------------------------------------------------
+
+do !deactivate from 1 to $!this.numberOfMaterials
+  !gadget = !!mdsmatl.l$!deactivate
+  !gadget.active = FALSE
+enddo
+
+define method .addstd(!matlString is STRING, !rtext is STRING, !dtext is STRING, !description is STRING)
+
+  !gadget = object GADGET()
+  !trimmedString = !matlString.trim()
+
+  -- Find a gadget with the passed string
+
+  do !loop from 1 to $!this.numberOfMaterials
+    !testGadget = !this.l$!loop
+    if (!testGadget.tag.trim().eq(!trimmedString)) then
+      !gadget = !this.l$!loop
+    endif
+  enddo
+
+  -- If you cannot find one add it
+
+  if (!gadget.unset()) then
+    do !loop from 1 to $!this.numberOfMaterials
+      !testGadget = !this.l$!loop
+      if (!testGadget.tag.trim().eq('')) then
+        !testGadget.tag = !trimmedString
+        !gadget = !testGadget
+        !gadget.active = TRUE
+        !!mdsmatlD$!trimmedString = ARRAY()
+        !!mdsmatlR$!trimmedString = ARRAY()
+        !!mdsmatlDesc$!trimmedString = ARRAY()
+        break
+      endif
+    enddo
+  endif
+
+  -- Add to the material list
+  !currentList = !this.list.dtext
+  !currentList.append(!trimmedString)
+  !currentList.unique()
+  !this.list.dtext = !currentList
+
+  !!mdsmatlD$!trimmedString$n.append(!dtext)
+  !!mdsmatlR$!trimmedString$n.append(!rtext)
+  !!mdsmatlDesc$!trimmedString$n.append(!description)
+
+  --!existingDtext = !gadget.dtext
+  --!existingRtext = !gadget.rtext
+  --!existingDtext.append(!dtext)
+  --!existingRtext.append(!rtext)
+  --!gadget.dtext = !existingDtext
+  --!gadget.rtext = !existingRtext
+
+  return !gadget
+
+endmethod
+
+define method .totals()
+
+  -- 82023 -- When all MDS standards use the material tag of all, the mdsmatl admin form crashes with a L0 gadget not found error.
+  !selected = !this.list.val
+  if (!selected.neq(0)) then
+    !this.total.val = 'Total Available =' + !this.l$!selected$n.dtext.size().string()
+  endif
+
+endmethod
+
+define method .populate()
+  -- clear down global arrays
+  do !i to $!this.numberOfMaterials
+    !gadget = !this.l$!i
+    if (!gadget.active) then
+      !tag = !gadget.tag.trim()
+      !!mdsmatlD$!tag = ARRAY()
+      !!mdsmatlR$!tag = ARRAY()
+      !!mdsmatlDesc$!tag = ARRAY()
+    endif
+  enddo
+
+  !allDtext = ARRAY()
+  !allRtext = ARRAY()
+  !allDesc  = ARRAY()
+  !stdDtext = ARRAY()
+  !stdRtext = ARRAY()
+  !stdDesc  = ARRAY()
+  !counter = 1
+  do !loopThrough values !!mdsAllAncill.standard.rtext
+    if (!loopThrough.eq('PIPE-REST') or !loopThrough.eq('PIPE-REST-INLINE') or !loopThrough.eq('RACK-REST') or !loopThrough.eq('HVAC-REST') or !loopThrough.eq('SPECIAL')) then
+      !stdDtext.append(!!mdsAllAncill.standard.dtext[$!counter])
+      !stdRtext.append(!!mdsAllAncill.standard.rtext[$!counter])
+      !stdDesc.append(!!mdsAllAncill.description[$!counter])
+      !counter = !counter + 1
+      skip
+    endif
+
+
+    -- Check if the ZERO BORE PIPEMATERIAL Data Element EXISTS in the MDS DEFAULTS Catalogue
+    !zeroborepmat = /MDS/ATTA/DEFAULTS/$!<loopThrough>/0/PIPEMATERIAL
+    handle ANY
+      -- Echo ERROR to the Command Window & SKIP
+      write '/MDS/ATTA/DEFAULTS/$!<loopThrough>/0/PIPEMATERIAL'
+      write '$!!error.text'
+      !counter = !counter + 1
+      skip
+
+    elsehandle NONE
+      -- Determine the MDS ANCILLARY ZERO BORE -- PIPE Material Data Element -- Property Value
+      !materials = $!zeroborepmat.pprop
+
+    endhandle
+
+    !splitMaterials = !materials.split(',')
+
+    if (!splitMaterials[1].eq('ALL')) then
+      !allDtext.append(!!mdsAllAncill.standard.dtext[$!counter])
+      !allRtext.append(!!mdsAllAncill.standard.rtext[$!counter])
+      !allDesc.append(!!mdsAllAncill.description[$!counter])
+    else
+      do !addMaterials values !splitMaterials
+        !!mdsmatl.addstd(!addMaterials.trim(), !!mdsAllAncill.standard.rtext[$!counter], !!mdsAllAncill.standard.dtext[$!counter], !!mdsAllAncill.description[$!counter])
+      enddo
+    endif
+    !counter = !counter + 1
+  enddo
+
+  do !addToAll from 1 to $!this.numberOfMaterials
+    !gadget = !this.l$!addToAll
+
+    if (!gadget.active) then
+      !tag = !gadget.tag.trim()
+      !existingDtext = !stdDtext
+      !existingRtext = !stdRtext
+      !existingDescription = !stdDesc
+
+      -- Add the found elements to the all list and sort
+      !toBeSortedDtext = ARRAY()
+      !toBeSortedRtext = ARRAY()
+      !toBeSortedDesc = ARRAY()
+
+      !toBeSortedDtext.appendArray(!!mdsmatlD$!tag)
+      !toBeSortedRtext.appendArray(!!mdsmatlR$!tag)
+      !toBeSortedDesc.appendArray(!!mdsmatlDesc$!tag)
+
+      !toBeSortedDtext.appendArray(!allDtext)
+      !toBeSortedRtext.appendArray(!allRtext)
+      !toBeSortedDesc.appendArray(!allDesc)
+
+      !sortedIndexDtext = !toBeSortedDtext.sortedindices()
+
+      !sortedDtext = ARRAY()
+      !sortedRtext = ARRAY()
+      !sortedDesc = ARRAY()
+      do !sortedDtextVal values !sortedIndexDtext
+        !sortedDtext.append(!toBeSortedDtext[$!sortedDtextVal])
+        !sortedRtext.append(!toBeSortedRtext[$!sortedDtextVal])
+        !sortedDesc.append(!toBeSortedDesc[$!sortedDtextVal])
+      enddo
+
+      !existingDtext.appendArray(!sortedDtext)
+      !existingRtext.appendArray(!sortedRtext)
+      !existingDescription.appendArray(!sortedDesc)
+
+      !gadget.dtext = !existingDtext
+      !gadget.rtext = !existingRtext
+      !this.description$!addToAll = !existingDescription
+    endif
+  enddo
+
+  !this.totals()
+
+endmethod
+
+define method .findmat(!matlString is STRING) is GADGET
+
+  !gadget = object GADGET()
+  !trimmedString = !matlString.trim()
+  -- Find a gadget with the passed string
+
+  do !loop from 1 to $!this.numberOfMaterials
+    !testGadget = !this.l$!loop
+    if (!testGadget.tag.trim().eq(!trimmedString)) then
+      !gadget = !this.l$!loop
+    endif
+  enddo
+
+  return !gadget
+
+endmethod
+
+define method .findmatDescs(!matlString is STRING) is ARRAY
+
+  !descs = ARRAY()
+  !trimmedString = !matlString.trim()
+  -- Find a gadget with the passed string
+
+  do !loop from 1 to $!this.numberOfMaterials
+    !testGadget = !this.l$!loop
+    if (!testGadget.tag.trim().eq(!trimmedString)) then
+      !descs = !this.description$!loop
+    endif
+  enddo
+
+  return !descs
+
+endmethod
+
+define method .setList()
+  -- Hide all lists
+  do !hide from 1 to $!this.numberOfMaterials
+    !this.l$!hide$n.visible = FALSE
+  enddo
+  -- Show selected
+  !selected = !this.list.val
+  !this.l$!selected$n.visible = TRUE
+  !this.totals()
+endmethod

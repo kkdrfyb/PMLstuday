@@ -1,0 +1,266 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            dra3dviewidlist.pmlfrm
+--   Type:          Form Definition
+--   Group:         common
+--     Keyword:     3D
+--   Module:        DRAFT
+--   Replaces:
+--
+-- Author:          M.Barlow
+-- Created:         Tue Sep 09 9:27:03 "GMT 2003
+--
+--
+-- Description:
+-- Form to view the 2d/3D contents
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  close()                          -                   close the form
+--  dra3dViewIdlist()                -                   Constructor
+--  poppyActive()                    -                   Set the poppy active
+--  removeElement()                  -                   Remove selected ADDE or REME from list
+--  undoRemove()                     -                   Handler for UNDO actions when removing an IDLIST item
+--  update()                         -                   Determine current view from ce, and make it the selected view
+--
+------------------------------------------------------------------------
+setup form !!dra3dViewIdlist dialog dock top
+
+  !this.formTitle = 'View Content'
+
+  list .idlist anchor all at x0 y0.2 multi width 45 length 16
+
+  menu .poppy
+    add |Remove Selected|    |!this.removeElement()|
+  exit
+
+  member .currentDraftView      is DBREF
+  member .form is FORM
+
+exit
+------------------------------------------------------------------------
+--
+-- Method:      dra3dViewIdlist
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .dra3dViewIdlist()
+
+  !this.currentDraftView = object DBREF()
+
+  -- Set the module's 3d view depending on whether
+  -- the Draft or Draw (was StarDraft) 3D view is shown
+  if (!!get3dview(!this.form).not()) then
+  	!!alert.error('No 3D view defined for ID List editor')
+  endif
+
+  !this.idlist.setPopUp(!this.poppy)
+  !this.idlist.callback = '!this.poppyActive()'
+
+  !this.cancelCall = '!this.close()'
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      update
+--
+-- Description: Update the view of the Idlist
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .update()
+
+  -- Initialise variables
+  !this.idlist.clear()
+  !dtext = ARRAY()
+  !rtext = ARRAY()
+
+  -- Call the form build local idlist method
+  !this.form.buildLocalIDList(!this.form.currentDraftView)
+  !this.formTitle = 'View Content - ' & !this.form.formTitle.after('3D View - ').before('*')
+
+  -- Query the list of entries in the form IDLISTSD object
+  !idlistObjStrings = !this.form.idlistCache.query()
+  -- Loop through the entries and decompose
+  do !index indices !idlistObjStrings
+    -- idlistObjStrings are of the form 'ADDENTRY /EQUIP' etc
+    !entryStr = !idlistObjStrings[!index]
+    !firstSpaceIndex = !entryStr.match(' ')
+    -- ADDENTRY or REMENTRY action strings
+    !entryTypeStr = !entryStr.substring(1, !firstSpaceIndex).trim().upcase()
+    -- Design element reference
+    !entryRefStr = !entryStr.substring(!firstSpaceIndex).trim()
+    if (!entryTypeStr.match('ADD') eq 1) then
+      -- Display add string
+      !displayTypeStr = 'ADD'
+    elseif (!entryTypeStr.match('REM') eq 1) then
+      -- Display remove string
+      !displayTypeStr = 'REM'
+    else
+      -- Don't know what to display for action type
+      !displayTypeStr = '   '
+    endif
+    -- Append the display and db ref strings to the array
+    !dtext.append(!displayTypeStr + ' ' + !entryRefStr)
+    !rtext.append(!entryRefStr)
+  enddo
+
+  -- Append the display and db ref strings to gadget lists so they are seen
+  !this.idlist.dtext = !dtext
+  !this.idlist.rtext = !rtext
+
+  -- If nothing selected grey out the id list gadget
+  if (!this.idlist.rtext.size() eq 0 or !this.idlist.selection().size() eq 0) then
+    !this.poppy.setactive('Remove Selected', FALSE)
+  else
+    !this.poppy.setactive('Remove Selected', TRUE)
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      removeElement
+--
+-- Description: Remove selected ADDE or REME from list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .removeElement()
+
+  -- Get the list of entries to be deleted from the gadget selection
+  !toBeDeleted = !this.idlist.val
+  -- Loop through them and decompose
+  do !index values !toBeDeleted
+    -- dtext are strings of the form 'ADD /EQUIP' etc
+    -- OR 'REM ALL BRAN WI HBOR GT 100' if rule based
+    !entryStr = !this.idlist.dtext[!index]
+    !firstSpaceIndex = !entryStr.match(' ')
+    -- Action type ADD or REM
+    !entryTypeStr = !entryStr.substring(1, !firstSpaceIndex).trim().upcase()
+    -- Design element DB reference
+    !entryRefStr = !entryStr.substring(!firstSpaceIndex).trim()
+    !entryRef = object DBREF(!entryRefStr)
+    handle(2,813)
+    --$p Can't get entry ref - must be rule-based
+    if (!entryTypeStr.match('ADD') eq 1) then
+      -- ADD entry: remove from 3D view and 3D form IDLISTSD object
+      !this.form.idlistCache.remove(!entryRefStr)
+    elseif (!entryTypeStr.match('REM') eq 1) then
+      -- REM entry: add to 3D view and 3D form IDLISTSD object
+      !this.form.idlistCache.add(!entryRefStr)
+    endif
+    elsehandle none
+    if (!entryTypeStr.match('ADD') eq 1) then
+      -- ADD entry: remove from 3D view and 3D form IDLISTSD object
+      DESREM $!entryRef
+      !this.form.idlistCache.remove(!entryRef)
+    elseif (!entryTypeStr.match('REM') eq 1) then
+      -- REM entry: add to 3D view and 3D form IDLISTSD object
+      DESADD $!entryRef
+      !this.form.idlistCache.add(!entryRef)
+    endif
+    endhandle
+  enddo
+
+  -- Update this form ID list view
+  !this.update()
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      poppyActive
+--
+-- Description: Set the poppy active
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .poppyActive()
+
+  -- If nothing selected grey out the id list gadget
+  if (!this.idlist.rtext.size() eq 0 or !this.idlist.selection().size() eq 0) then
+    !this.poppy.setactive('Remove Selected', FALSE)
+  else
+    !this.poppy.setactive('Remove Selected', TRUE)
+  endif
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      close
+--
+-- Description: close the form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .close()
+
+  if (set(!this.form)) then
+  	
+    -- Callback on 3D view form
+    -- Behaviour will be different depending on whether the Draft or Draw (was StarDraft) 3D form
+    !this.form.onIdListEditorQuit()
+  	   	
+  endif
+
+  -- hide the form
+  !this.hide()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      undoRemove
+--
+-- Description: Handler for UNDO actions when removing an IDLIST item
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .undoRemove()
+  -- 3D view form update will do an update only if dynamic is on
+  !this.form.captureAndUpdate()
+  -- Update this form ID list view
+  !this.update()
+endmethod
+-- End of method

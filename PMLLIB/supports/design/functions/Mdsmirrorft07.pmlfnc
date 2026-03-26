@@ -1,0 +1,198 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:  Mdsmirrorft07.pmlfnc
+--   Type:  Function Definition
+--   Group:  Multi Discipline Supports Application
+--     Keyword:  MDS
+--   Module:  design
+--   Replaces:          MMIRPS130
+--
+-- Author:  I.Osborne
+-- Created:  Thu Jun 26
+--
+--
+-- Description:
+-- function to reverse steelwork in support frame
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+define function !!mdsMirrorFt07()
+
+  -- Initialise variables
+  !support = !!mdsSupportEditor.support
+  !name    = !support.stru.name
+  !frame   = !name & '/MAIN'
+  !origin  = !!ce
+  !bar     = !name & '-BAR-1'
+  !p9dir   = !support.p9dir
+  VAR !supportFrame  EXISTS $!frame
+
+  -- Check that support structure has been created
+  if (!supportFrame eq 'FALSEA')then
+    !!alert.message('Support structure has not been created')
+    return
+  endif
+
+  -- Check the template selected can be mirrored
+  if (!support.stru.:mdsFraMirror.not()) then
+    !!alert.message('The currently selected template cannot be mirrored')
+    return
+  endif
+
+  -- Get the current MIRROR status and set the !udir direction
+  !!mdsResetPins(8,9)
+
+  --<wd>nov2004
+  -- Get the ORTHOGONAL P9 Direction for Correct ROTATION about Pin 9
+  !datum = !support.datum
+  !directions = !!mdsremovegrad(!datum)
+  !p9dir = !directions[3]
+  !p10dir = !directions[5]
+  !p11dir = !directions[6]
+  !!ce = $!bar
+  --<wd>nov2004
+
+  if (!!mdsSupportEditor.support.mirror) then
+    !udir = !p10dir
+  else
+    !udir = !p11dir
+  endif
+
+  -- Cross-Bars
+  !!ce = $!bar
+
+  -- Remove the cut back on the joints so that the section can be flipped correctly
+  !v1 = !!ce
+  if (!!ce.jois.badref().not()) then
+    !joisCutb = !!ce.jois.cutb
+    !!ce.jois.cutb = 0
+    reconn
+  endif
+  if (!!ce.joie.badref().not()) then
+    !joieCutb = !!ce.joie.cutb
+    !!ce.joie.cutb = 0
+    reconn
+  endif
+
+  !barDbref = !!ce
+  PIN 9 AT STRU
+  PIN 9 DIR $!udir
+  VAR !midp DERI MIDP
+  PIN 8 AT $!midp
+  PIN 9 PLANE PIN 9 THRO PIN 8
+  PIN 9 DIR $!p9dir
+
+  --------------------------------------***** connexions ***** ------------------------------
+  -- for some reason the rotate command rotates the joints as well as the attached,
+  -- and I'm not sure it should do that. To get around this :-
+  !joie = !barDbref.joie
+  !jois = !barDbref.jois
+  -- temporarily remove joint ref
+  --<K.Pleschner> June 2005
+  -- handle pads of angle profiles
+
+  !!mdsMirrorPads(!barDbref,'PREPROCESS')
+  -------------------------------------------------------------------------------------------
+  !sctnDrne = drne
+  !sctnDrns = drns
+  !barDbref.joie = nulref
+  !barDbref.jois = nulref
+
+  -- Rotate Cross Bar to in effect 'MIRROR' the cross bar
+  ROTATE THRO PIN 9 ABOUT PIN 9 BY 180
+
+  --------------------------------------***** connexions ***** ------------------------------
+  JOIS $!jois
+  JOIE $!joie
+
+  -- frig cos flip isnt used
+  !!mdsFrigConns(!barDbref)
+
+  Drne $!sctnDrns
+  Drns $!sctnDrne
+
+  --<kp>Mar07 Flip snipes
+  !!mdsMirrorSnipes(!barDbref)
+
+  !!mdsMirrorPads(!barDbref,'EXECUTE')
+
+  -- Re-instate the cut back
+  if (defined(!joisCutb)) then
+    !v1.joie.cutb = !joisCutb
+  endif
+  if (defined(!joieCutb)) then
+    !v1.jois.cutb = !joieCutb
+  endif
+
+  --------------------------------------------------------------------------------------
+  !!ce = !support.stru
+  -------------------------------------------------------------
+  -------------------------------------------------------------
+  -- Mirror Packing Pieces if any Associated with the Framework
+  call !!mdsMirrorFt25(!!mdsSupportEditor, 'FRAME')
+  -------------------------------------------------------------
+  -------------------------------------------------------------
+
+  -- Reset pins
+  Call !!mdsResetPins(8,9)
+
+  -- Reset Form Gadget
+  if (!support.mirror)then
+    !support.mirror = false
+  else
+    !support.mirror = true
+  endif
+
+  -- Reconnect all connections for the support
+  do !conn values !support.connections
+    !conn.reconnect()
+  enddo
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !support
+
+  -- Move the "Field Weld" from one end to the other
+  -- We have to set the :MDSOrigin attribute of the stru to START or END, this is
+  -- where the field weld unless it's already set
+
+  --> Added - <wd> - 25aug1998
+  -- Navigate to Support Structure
+  !!ce = !support.stru
+  --< Added - <wd> - 25aug1998
+
+  !exOrigin = :MDSOrigin
+
+  if (!exOrigin eq 'START') then
+    :MDSOrigin 'END'
+    var !pos ( pose of gensec 1 of frmw 1 of $!support.stru wrt world)
+  else
+    :MDSOrigin 'START'
+    var !pos ( poss of gensec 1 of frmw 1 of $!support.stru wrt world)
+  endif
+
+  !desc = desc of /MDS/TEMPLATES
+  if (!desc.eq('Framatome Templates')) then
+    !fieldText = ''
+  else
+    !fieldText = 'Field Weld'
+  endif
+
+  $M/%PMLUI%/DES/CLIB/GAIDTEXT 300 $<$!fieldText$> $<$!pos$>
+
+  -- Modify weld positions if needed
+  !!mdsWeldPositions(!!mdsSupportEditor,!support.stru,!support.mirror)
+
+  !!ce = !origin
+endfunction

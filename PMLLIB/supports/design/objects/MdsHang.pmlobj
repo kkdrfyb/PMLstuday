@@ -1,0 +1,2364 @@
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+-------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: MdsHang.pmlobj
+--  Author:          Richard Martin
+--  Created:         17 October 2014
+--
+--  Description:  <object to connect, position and orientate hang elements within a support hierarchy>
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addHanci(REAL)                   DBREF               <add the HANCI element that defines the connectivity to the supporting primary steelwork>
+--  calculateHeightDifference()      REAL                <calculates the difference between the p-leave of the last member of the hanger and the hanger tail so we can feed it into re-position methods>
+--  calculateRodLengths()            -                   <calculate the top and bottom lengths for the current hanger rods if they exist and append them to the .topRodLength and .botRodLength members (if the rods don't exist then return a default real)>
+--  calculateRodLimits()             -                   <calculate the top and bottom length limits for the current hanger rods if they exist and append them to the min and max object members for rod length (if the rods don't exist then return a default real)>
+--  changeRodSize(REAL)              -                   <change the rod size>
+--  checkSteelworkGeometryHit(DBREF) BOOLEAN             <check if the hanci hits the steelwork>
+--  chooseBM1Spring(STRING)          BOOLEAN             <choose the BM1 spring based upon current styp and requirements>
+--  chooseDSSpring(STRING)           BOOLEAN             <choose the DS spring based upon current styp and requirements>
+--  chooseM5Constant(STRING)         BOOLEAN             <choose the m5 constant spring based upon current styp and requirements>
+--  chooseSpring(STRING)             BOOLEAN             <choose the spring based upon current styp and requirements>
+--  chooseTS2Spring(STRING,DBREF)    BOOLEAN             <choose the TS2 spring based upon current styp and requirements>
+--  connectHangerHead()              BOOLEAN             <connect the hanger head to the correct position>
+--  connectHangerTail()              -                   <position the hanger tail relative to the supporting steelwork >
+--  finaliseSpringChange()           -                   <complete remaining actions required during spring modification operation>
+--  findChannelTailIntersection()    POSITION            <find the intersection position above back to back channel steelwork>
+--  findTailIntersection()           POSITION            <find the intersection position on the connected steelwork>
+--  getBeamHeight(DBREF)             REAL                <return the height of the supporting structure beam>
+--  getBottomLimits()                ARRAY               <return an array with the min and max limits for the bottom rod>
+--  getBottomRodLength()             REAL                <return the value stored in the .bottomRodLength member>
+--  getCurrentSpringLength(BOOLEAN,REAL) REAL                <determine the current length of the spring>
+--  getInsertedPipeClampAdaptorOrderPositions() ARRAY               <returns an array with the member order of any hanger elements that have STYP 'PIPE CLAMP ADAPTOR'>
+--  getMaxBeamHeight()               REAL                <get the maximum height of the channels in a back to back channel situation>
+--  getNewSpringLength(BOOLEAN,REAL) REAL                <get the new spring length>
+--  getRotationPackDefinitions(STRING) ARRAY               <returns an array with the rotation pack definition for this hanger>
+--  getTopLimits()                   ARRAY               <return an array with the min and max limits for the top rod>
+--  getTopRodLength()                REAL                <return the value stored in the .topRodLength member>
+--  mdsHang(DBREF)                   -                   <constructor for creating a hanger object from an existing support>
+--  mdsHang(DBREF,STRING)            -                   <constructor for creating a hanger support. Takes the filter type to create i.e. HT01 and element to support i.e. an elbo or bran ref etc as arguments>
+--  modifySpringType(BOOLEAN)        -                   <method to enable variable hanger springs to be changed for another compatible type>
+--  resetHanciOffsets()              -                   <reset the hanci hanPos after a move or reconnect>
+--  resizeHanger()                   -                   <position the individual elements in each hanger of the system>
+--  rotateAllHangerComponents(REAL)  -                   <rotates all applicable component in a hanger assembly by the input angle>
+--  rotateSingleHangerComponent(DBREF,REAL) -                   <rotates a single applicable component in a hanger assembly by the input angle>
+--  setHanciCompref(DBREF,REAL,REAL) -                   <set the component reference of the hanci element. i.e. tell the hanger what it is connected to>
+--  setHanciPositionAttributes(DBREF) -                   <set the positional attributes of a HANCI i.e. SAVPOS, DELPOS etc>
+--  setHanciPositionAttributesGensec(DBREF) -                   <set the positional attributes of a HANCI for a GENSEC i.e. SAVPOS etc>
+--  setHanciPositionAttributesPanel(DBREF) -                   <set the positional attributes of a HANCI for a PANEL i.e. SAVPOS etc>
+--  setHdir(DIRECTION)               -                   <set the Hdir attribute of the hanger>
+--  setTdir(DIRECTION)               -                   <set the Tdir attribute of the hanger>
+--  setTravel()                      -                   <set the correct travel following a spring modification>
+--  setupHanci(DBREF)                -                   <setup the spref and lsrod values etc. used by the hanci element>
+--  setupPosline(DBREF)              -                   <setup the posline of the hanci where appropriate>
+--
+define object MDSHANG
+
+  --add members to store selected beams or channels (can be gensec/pane etc)
+  member .supportingStructureRef1 is DBREF
+  --the second member will only ever be populated in a double channel situation
+  member .supportingStructureRef2 is DBREF
+
+  --ref of the hang being represented by this object
+  member .hang is DBREF
+
+  --add a member to store the reference of the HANCI connectivity element
+  member .hanci is ARRAY
+
+  --member to store the hanger order number (so for a double hanger combo we might have 3 hangers and this might be hanger 2 of 3)
+  member .hangOrder is REAL
+
+  --members to store the hanger top and bottom rod lengths as calculated for the current hanger
+  member .topRodLength is REAL
+  member .botRodLength is REAL
+
+  --members to store the min and max length limits for the top and bottom rods of the current hanger
+  member .minTopRodLength is REAL
+  member .maxTopRodLength is REAL
+  member .minBotRodLength is REAL
+  member .maxBotRodLength is REAL
+
+  --member to store the top and bottom rod references if they exist
+  member .topRod is DBREF
+  member .bottomRod is DBREF
+
+  member .rodSize    is BORE
+  member .newRodSize is BORE
+
+  --member to store the status of the top rod. is it fixed (i.e. no modification of rod height
+  member .fixedTopRod is BOOLEAN
+
+  member .href is DBREF
+  member .tref is DBREF
+
+  --member to store the rotation definition pack data for components in a hanger.
+  --for instance if we wanted to rotate member 7 of a hanger and it belongs to a pack which contains
+  --members 6, 7 and 8 we would need to rotate all of these members as well as the selected item.
+  member .hangerRotationPacks is ARRAY
+
+endobject
+
+----------------------------------------------------------------------
+--
+-- Method:      mdsHang
+--
+-- Description: <constructor for creating a hanger support. Takes the filter type to create i.e. HT01 and element to support i.e. an elbo or bran ref etc as arguments>
+--
+----------------------------------------------------------------------
+define method .mdsHang(!hang is DBREF, !dummyString is STRING)
+
+  !this.hang = !hang
+  !this.href = !hang.href
+  !this.tref = !hang.tref
+
+  --create the hanger order attribute. remove any other components from this number so that we can ensure that we are only considering
+  --the number of hangers making up this support (i.e. don't consider SUPPOS)
+  !ce = !!ce
+  !!ce = !hang.owner
+  var !hangers coll all hang for ce
+  do !i from 1 to !hangers.size()
+    hang $!i
+    if (!hang.eq(!hangers[!i].dbref())) then
+      !hangOrder = !i
+      break
+    endif
+  enddo
+  !this.hangOrder = !hangOrder
+  !!ce = !ce
+
+  !suppType = stype of ANCI 1 of SUPC1 of $!hang
+  handle any
+    !suppType = ''
+  endhandle
+
+  !top = !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.top
+  handle any
+    !top = ''
+  endhandle
+
+  !bottom = !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.bottom
+  handle any
+    !bottom = ''
+  endhandle
+
+  --is there a HANCI reference element? a HANCI will be required on the tail end of a hanger if the hanger tref is unset and one does not already exist
+  if (!this.hang.tref.unset()) then
+
+    var !hanci coll all hanci for $!hang
+    if (!hanci.unset()) then
+      !newHanci = !this.addHanci(1)
+      !this.hanci.append(!newHanci)
+    else
+      do !hancis values !hanci
+        !this.hanci.append(!hancis.dbref())
+      enddo
+    endif
+
+    -- check the softType to see if its a pedestal type
+    if (!bottom.upcase() inset('B15','B16','B17')) then
+      !this.hanci[1].loff = true
+    endif
+
+    -- Special case for double channel hangers to set loff to avoid health check errors
+    --revisit, This type of hanger requires two hancis to be created for a proper health check but for now this is out of scope.
+    if (!top.upcase() inset('T4','T13','T14') and (!this.hanci.size().lt(2))) then
+      !newHanci = !this.addHanci(2)
+    endif
+
+    --set the supporting structure ref 1 to be the hanci compref
+    !this.supportingStructureRef1 = !this.hanci[1].compref
+    if (defined(!this.hanci[2])) then
+      !this.supportingStructureRef2 = !this.hanci[2].compref
+    endif
+
+  endif
+
+  -- now get the top and bottom rod details
+  !this.calculateRodLengths()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setHdir
+--
+-- Description: <set the Hdir attribute of the hanger>
+--
+----------------------------------------------------------------------
+define method .setHdir(!dir is DIRECTION)
+
+  !this.hang.hdir = !dir
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setTdir
+--
+-- Description: <set the Tdir attribute of the hanger>
+--
+----------------------------------------------------------------------
+define method .setTdir(!dir is DIRECTION)
+
+  !this.hang.tdir = !dir
+
+endmethod
+-- this code is not used at the moment and has been replaced by a new mdshang constructor
+----------------------------------------------------------------------
+--
+-- Method:      mdsHang
+--
+-- Description: <constructor for creating a hanger object from an existing support>
+--
+----------------------------------------------------------------------
+define method .mdsHang(!suppo is DBREF)
+
+  !!ce = !suppo
+  hang 1
+  anci 1
+  --set member data for the new hierarchy
+  !!mdsSupportEditor.support.mdsHangerSupportObject.anci = !!ce
+  !this.hang = !!ce.owner
+  !this.suppo = !!ce.owner.owner
+
+  --set the soft type
+  !!mdsSupportEditor.support.mdsHangerSupportObject.softType = !!mdsSupportEditor.support.mdsHangerSupportObject.anci.styp
+
+  --find the compref
+  !this.elementToSupport = !!mdsSupportEditor.support.mdsHangerSupportObject.anci.compref
+  if (!this.elementToSupport.type.eq('BRAN')) then
+    !this.elementToSupportBore = !this.elementToSupport.hbor.real()
+  else
+    !this.elementToSupportBore = !this.elementToSupport.lbor.real()
+  endif
+
+  --fill in the template members
+  !this.templateName = !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.getTemplateRef().name
+  !templateRef = !this.templateName.dbref()
+  !!mdsSupportEditor.support.mdsHangerSupportObject.templateHangerGroup = !templateRef.:MDSHangGroup
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      resizeHanger
+--
+-- Description: <position the individual elements in each hanger of the system>
+--
+----------------------------------------------------------------------
+define method .resizeHanger()
+
+  !currentUnits = !!kgetsetunits()
+  mm bore mm dist
+
+  -- standard length of hanger is measured from the pl of the pcla
+  -- and not from the hanger head to eliminate the pipe slope influence on the length
+  -- save  current hh and ht positions
+
+  !hposSaved = !this.hang.hpos
+
+  !tposSaved = !this.hang.tpos
+
+  !this.connectHangerHead()
+
+  --connect the hanger tail so we can establish the correct height to position the hanger components to
+  !this.connectHangerTail()
+
+  !!ce = !this.hang
+  --calculate the difference in height between the hanger tail and the p-leave of the last member in the hanger hierarchy
+  !diff = !this.calculateHeightDifference()
+
+  --list the hanger members
+  !members = !!ce.members
+
+  !mdsHangerComponentsInstance = object MDSHANGERCOMPONENTS(!this)
+
+  --loop through each of the hanger members and position accordingly
+  if (!members.size().gt(0)) then
+    do !i from 1 to !members.size()
+      !!ce = !members[!i]
+      fconn
+      if(!!ce.type.string() eq 'HROD') then
+        !mdsHangerComponentsInstance.connectRod(!hposSaved, !tposSaved, !diff)
+        handle any
+          return error 9 '$!!error.text'
+        endhandle
+      elseif (!!ce.type.eq('EYRD') and (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.eyeRodFixed or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.eyeRodVariable)) then
+        !mdsHangerComponentsInstance.connectEyeRod(!hposSaved, !tposSaved, !diff)
+        handle any
+          return error 9 '$!!error.text'
+        endhandle
+      elseif (!!ce.type.eq('CLEV') ) then
+        !mdsHangerComponentsInstance.connectClevis()
+      elseif (!!ce.type.string() eq 'RCPL' and (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleChannelRodConnectionFixed or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleChannelRodConnectionVariable)) then
+        -- Hanger is connected to a double channel beam
+        -- need to rotate the plate to be with the long side across the channels
+        --revisit, fittings no longer used need an alternative
+        var !plateDir pplin na of $!<this.hanci[1].compref> y dir
+        conn and p3 is $!plateDir
+      elseif(!!ce.type inset('VSPR','HELE')) then
+        !mdsHangerComponentsInstance.connectVsprOrHele()
+      elseif (!!ce.type inset('SLUG') and !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.eyeRodFixed and (!!mdsSupportEditor.support.mdsHangerSupportObject.templateHangerGroup eq !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.getGroupNumberFromDescription('dynamicGroupNo'))) then
+        !mdsHangerComponentsInstance.connectSlug()
+        handle any
+          !!alert.error('$!!error.text')
+          !!mdsfhanger.currentSupport = !!mdsSupportEditor.support.mdsHangerSupportObject.suppo
+          return error 9 '$!!error.text'
+        endhandle
+      elseif (!!ce.type.string() eq 'PCLA') then
+        !mdsHangerComponentsInstance.connectPcla()
+      endif
+    enddo
+  endif
+
+  -- Adjust the hanger tail location (don't connect or any associated href's are blown away)
+  hang
+  pos ht at pl of last mem
+  handle any
+  endhandle
+
+  --calculate the rod lengths for the resized hanger
+  !this.calculateRodLengths()
+  -- reconnect hanger offsets
+  !this.resetHanciOffsets()
+  !!kRestoreUnits(!currentUnits)
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      connectHangerHead
+--
+-- Description: <connect the hanger head to the correct position>
+--
+----------------------------------------------------------------------
+define method .connectHangerHead() is BOOLEAN
+
+  !currentElement = !!ce
+  !!ce = !this.hang
+  --set hhead for standard connections
+  if((!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.dSSpring or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.riserClamp or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.channelAssembly or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleBM1Spring) and !this.hangOrder gt 1) then
+    var !stdDist const dist hh to ht
+    !href = !this.href
+    if(!href.unset()) then
+      !!alert.error(|Href of $!!ce.name is unset. Please check template for $!this.templateName|)
+      return false
+    elseif(!href.type.eq('HANG'))then
+      if(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleBM1Spring and !this.hangOrder eq 3) then
+        conn hh to hh of $!href
+      else
+        -- changed because it connects hh to hh of hang 1 at 11.5
+        -- which sets the datum atta cref to nulref
+        var !hrefname $!href.name
+        conn hh to ht of $!hrefname
+      endif
+    elseif(!href.type inset('VSPR','HELE'))then
+      !oHang = object MDSHANGMEM(!href)
+      !ppointNum = !oHang.getCrfaPPointNum()
+      conn hh to p$!ppointNum of $!href
+    elseif(!href.type inset('PCLA'))then
+      -- we need to rotate the clamp so the bolts will be below the fitting
+      -- goto pipe clamp
+      !oHang = object MDSHANGMEM(!href)
+      !ppointNum = !oHang.getCrfaPPointNum()
+      conn hh to p$!ppointNum of $!href
+    else
+      conn hh to $!href
+    endif
+  elseif(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.weldedElbowTrunnion) then
+    --revisit for trunnions
+    -- the hanger is connected to the tail of the trunnion branch (owner of $!attaName)
+    -- Current name is $!!ce.name type is $!!ce.type
+    -- the hanger is connected to the tail of the trunnion branch
+    !href = !this.href
+    var !stdDist const dist hh to ht
+    !anci = !!mdsSupportEditor.support.mdsHangerSupportObject.anci
+    conn hh to p3 of $!anci
+  elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.riserClamp) then
+    pos hh at p5 of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+    hbore  ( p1bore of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci )
+    hconn ATT
+    TCONN FPIN
+  elseif(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.bM2Spring) then
+    -- this two springs configurations support the pipe from the bottom and are connect to a cradle
+    conn hh to pt of supc1
+    --     pl of $!!mdsSupportEditor.support.mdsHangerSupportObject.anci
+    hcon ATT
+  elseif(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleBM1Spring) then
+
+    if (!this.hangOrder.eq(1)) then
+      -- do nothing
+    elseif (!this.hangOrder.eq(2)) then
+      pos hh at p19 of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+      hdir D
+    elseif (!this.hangOrder.eq(3)) then
+      pos hh at p18 of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+      hdir D
+    endif
+    do !anci values !!ce.members
+      !!ce = !anci
+      conn
+    enddo
+    hang
+    pos htail at pl of last mem
+    handle any
+    endhandle
+  elseif(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.dSSpring or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.channelAssembly) then
+    -- set the CREF of the atta
+    -- Mod to allow atta of trunnion to be connected
+    if (!!mdsSupportEditor.support.mdsHangerSupportObject.templateRef.description.eq('PIHASA Hanger Configurations') ) then
+      conn hh to p3 of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+      pos hh to p3 of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+      handle (41,52)
+        conn hh to p3 of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+        pos hh at pl of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+        !!ce.hdir = pl dir of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+        !!ce.hbor = pa bore of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+      elsehandle NONE
+        pos hh at pl of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+        !!ce.hdir = pl dir of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+        !!ce.hbor = pa bore of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+      endhandle
+    else
+      conn hh to p3 of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+      handle any
+      endhandle
+      pos hh at pl of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+      !!ce.hdir = pl dir of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+      !!ce.hbor = pa bore of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+    endif
+  elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.m5Constant and !this.hangOrder eq 2 )  then
+    --changed here because hang 2 does not connect to the atta but the  vspr of hang 1
+    conn hh to p10 of vspr1 of prev hang
+  elseif(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.bM1Spring and !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.getTemplateRef().description.eq('PIHASA Hanger Configurations')) then
+    conn hh to p3 of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+    handle (41,52)
+      conn hh to p3 of $!this.support.datum
+    endhandle
+  else
+    --get the associated anci styp
+    if (!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci.set()) then
+      !associatedAnciStyp = !!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci.styp
+    else
+      !associatedAnciStyp = ''
+    endif
+
+    --if we have a lug hanger situation then connect to p4 of the associated ancillary
+    if (!associatedAnciStyp.match('LT05').gt(0)) then
+      conn hh to p4 of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+    elseif (!associatedAnciStyp.match('LT08').gt(0)) then
+      conn hh to p4 of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+    else
+      --connect to the associated ancillary that is emulating the old branch component mechanism
+      conn hh to p9 of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+      handle (47,15)
+        conn hh to $!!mdsSupportEditor.support.mdsHangerSupportObject.anci
+      endhandle
+    endif
+  endif
+
+  --if we have a single hanger connected to a lug then we need to reconnect all hanger members
+  if (!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci.set()) then
+    if (!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci.owner.type.eq('LUG')) then
+      !lug = TRUE
+    else
+      !lug = FALSE
+    endif
+  else
+    !lug = FALSE
+  endif
+
+  --reconnect all hanger members to ensure that our height calculations are ok
+  if (!this.hangOrder.gt(1) or !lug) then
+    hang
+    !mem = !!ce.members
+
+    do !i from 1 to !mem.size()
+      !!ce = !mem[!i]
+      conn
+      handle any
+        fconn
+      endhandle
+    enddo
+    hang
+    pos ht at pl of last mem
+    handle (2,113)
+      -- no members
+    endhandle
+  endif
+
+  !!ce = !currentElement
+
+  return true
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      connectHangerTail
+--
+-- Description: <position the hanger tail relative to the supporting steelwork >
+--
+----------------------------------------------------------------------
+define method .connectHangerTail()
+
+  var !hangArray coll all hang for $!this.hang.owner
+  !hangNum = !hangArray.size()
+  if (!hangNum.gt(2) and !this.hangOrder.eq(1)) then
+    --don't try to intersect the hanger because it is not a hanger that connects to steelwork or panel
+  elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.templateHangerGroup.eq(6).or(!!mdsSupportEditor.support.mdsHangerSupportObject.templateHangerGroup.eq(600))   ) then
+    --its a pedestal
+  elseif (   !!mdsSupportEditor.support.mdsHangerSupportObject.filterType inset('HT18','HT19')) then
+    return
+  else
+    if (!!mdsSupportEditor.support.mdsHangerSupportObject.filterType.eq('HT02') or !!mdsSupportEditor.support.mdsHangerSupportObject.filterType.eq('HT32')) then
+      !intersection = !this.findChannelTailIntersection()
+    else
+      !intersection = !this.findTailIntersection()
+    endif
+    !this.hang.tpos = !intersection
+  endif
+  !ce = !!ce
+
+  --we may now need to adjust the hanger tail position for double channel hangers
+  if(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleChannelRodConnectionFixed or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleChannelRodConnectionVariable) then
+    !!ce = !this.hang
+    -- Hanger is connected to a double channel beam
+    -- need to raise the hanger tail to allow space for the rod thread and two nuts.
+    -- calculate the offset length from bottom of rectangular washer to the top
+    var !nutsHeight const dist pa of rcpl1 to  pL of rcpl1
+    handle ANY
+      -- it might be the first hanger of a double hanger rest
+      -- The hanger does not have a rectangular plate (rcpl == washer)
+    elsehandle NONE
+      --find the plate distance required to offset the hanger tail by
+      var !moveDir pplin na z dir of $!<this.supportingStructureRef1>
+      !pv1 = object POINTVECTOR(!this.hang.tpos, !moveDir.direction())
+      !pv1 = !pv1.offset(!nutsHeight.real())
+      !this.hang.tpos = !pv1.position
+    endhandle
+  elseif(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.tASpring or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.eSSpring) then
+    -- Hanger is connected to a double channel beam with a variable spring on top of the beam
+    -- need to raise the fitting p3 connection point to allow space for the spring.
+    -- calculate the total length from bottom of spring to the top of the rod (hanger tail)
+
+    --first do we have a vspr in this hang
+    !vspr = vspr 1 of $!<this.hang>
+    handle (2,113)
+      !!ce = !ce
+      return
+    endhandle
+
+    --construct an offset distance to move the tpos away from the channel hanger in
+    !lastMem = !this.hang.members[!this.hang.members.size()]
+    pin 1 copy pa of $!vspr
+    pin 1 clea 0 behi $!vspr
+    var !springOffset const dist pin 1 to $!<lastMem.lpos>
+
+    !pv1 = object POINTVECTOR(!this.hang.tpos, u wrt /* )
+    !pv1 = !pv1.offset(!springOffset.real())
+    !this.hang.tpos = !pv1.position
+
+  endif
+  !!ce = !ce
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      findTailIntersection
+--
+-- Description: <find the intersection position on the connected steelwork>
+--
+----------------------------------------------------------------------
+define method .findTailIntersection() is POSITION
+
+  --revisit, this might be too much of a simplistic check but it is adequate for the initial re-work. re-check as we continue the hanger work
+  !nearestPline = !!kClosestPline(!this.supportingStructureRef1, !this.hang.hpos.wrt( /* ), u wrt /* )
+  handle ANY
+    !pline = 'NA'
+  elsehandle NONE
+    -- We only need the pline that can be connected to, these are
+    -- TOS, BOS, TOC, BOC, LEFT, RIGH
+    do !getPlineNumber from 1 to !nearestPline.size() by 2
+      if (!nearestPline[$!getPlineNumber].pkey inset ('TOS','BOS','TOC','BOC','LEFT','RIGH','NAT','NAL') or !nearestPline[$!getPlineNumber].pkey inset ('CTOP','CBOT','TNA','BNA','LMID','RMID')) then
+        !plineNumber = !getPlineNumber
+        break
+      endif
+    enddo
+    !pline = pkey of $!nearestPline[$!plineNumber]
+  endhandle
+
+  var !plinePosString ppli $!pline start of $!<this.supportingStructureRef1> wrt /*
+  !plinePos = !plinePosString.position()
+
+  !pv = object POINTVECTOR(!this.hang.hpos.wrt( /* ), u wrt /* )
+  !pvIntersection = !pv.through(!plinePos)
+
+  return !pvIntersection.position
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      findChannelTailIntersection
+--
+-- Description: <find the intersection position above back to back channel steelwork>
+--
+----------------------------------------------------------------------
+define method .findChannelTailIntersection() is POSITION
+
+  --revisit, this might be too much of a simplistic check but it is adequate for the initial re-work. re-check as we continue the hanger work
+  !farthestPline = !!kFarPline(!this.supportingStructureRef1, !!mdsSupportEditor.support.mdsHangerSupportObject.anci.lpos.wrt( /* ), u wrt /* )
+  handle ANY
+    !pline = 'NA'
+  elsehandle NONE
+    -- We only need the pline that can be connected to, these are
+    -- TOS, BOS, TOC, BOC, LEFT, RIGH
+    do !getPlineNumber from 1 to !farthestPline.size() by 2
+      if (!farthestPline[$!getPlineNumber].pkey inset ('TOS','BOS','TOC','BOC','LEFT','RIGH','NAT','NAL') or !farthestPline[$!getPlineNumber].pkey inset ('CTOP','CBOT','TNA','BNA','LMID','RMID')) then
+        !plineNumber = !getPlineNumber
+        break
+      endif
+    enddo
+    !pline = pkey of $!farthestPline[$!plineNumber]
+  endhandle
+
+  var !plinePosString ppli $!pline start of $!<this.supportingStructureRef1> wrt /*
+  !plinePos = !plinePosString.position()
+
+  !pv = object POINTVECTOR(!!mdsSupportEditor.support.mdsHangerSupportObject.anci.lpos.wrt( /* ), u wrt /* )
+  !pvIntersection = !pv.through(!plinePos)
+
+  return !pvIntersection.position
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      addHanci
+--
+-- Description: <add the HANCI element that defines the connectivity to the supporting primary steelwork>
+--
+----------------------------------------------------------------------
+define method .addHanci(!number is REAL) is DBREF
+
+  !ce = !!ce
+  !!ce = !this.hang
+  new hanci after last mem
+  !hanci = !!ce
+  !top = !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.top
+  handle any
+    !top = ''
+  endhandle
+  if (!top.upcase() inset('T4','T13','T14') and (!this.hanci.size().lt(2))) then
+    loff true
+  endif
+
+  --setup the hanci component values
+  !this.setupHanci(!hanci)
+
+  --setup the compref i.e. the beam or panel that this hanger connects to
+  !this.setHanciCompref(!hanci,!number, !this.hangOrder)
+
+  --connect the hanci element
+  !!ce = !hanci
+  fconn
+
+  --set the tail bore of the hanger
+  if (!number.eq(1)) then
+    own
+    tbore (lbor of $!hanci)
+  endif
+
+  --setup the positional attributes of the hanci
+  !this.setHanciPositionAttributes(!hanci)
+
+  !!ce = !ce
+
+  return !hanci
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setupHanci
+--
+-- Description: <setup the spref and lsrod values etc. used by the hanci element>
+--
+----------------------------------------------------------------------
+define method .setupHanci(!hanci is DBREF)
+
+  !ce = !!ce
+  !!ce = !hanci
+  --revisit, temporary code
+  spref  /MDS-Ancillaries/HANCI0
+  Lsrod /PSL/H-PMR00RR00
+  !!ce = !ce
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      .resetHanciOffsets()
+--
+-- Description: <reset the hanci hanPos after a move or reconnect>
+--
+----------------------------------------------------------------------
+define method .resetHanciOffsets()
+
+  do !index index !this.hanci
+    skip if (!this.hanci[!index].compref.unset())
+    if (!this.checkSteelworkGeometryHit(!this.hanci[!index])) then
+      !this.setHanciPositionAttributesGensec(!this.hanci[!index])
+    endif
+  enddo
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setHanciCompref
+--
+-- Description: <set the component reference of the hanci element. i.e. tell the hanger what it is connected to>
+--!number is 1 or 2 to represent primary or secondary connection
+--!hangerNumber is 1 or 2 to indicate beamref1 or beamref2 reference
+----------------------------------------------------------------------
+define method .setHanciCompref(!hanci is DBREF,!number is REAL, !hangerNumber is REAL)
+
+  if (!hangerNumber.lt(3)) then
+    !order = 1
+  else
+    !order = 2
+  endif
+  if (!number.eq(1)) then
+    !hanci.compref = !!mdsSupportEditor.support.mdsHangerSupportObject.beamRef$!<order>
+  else
+    !hanci.compref = !!mdsSupportEditor.support.mdsHangerSupportObject.beamRef$!<order>Secondary
+  endif
+
+  !this.setupPosline(!hanci)
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setHanciPositionAttributes
+--
+-- Description: <set the positional attributes of a HANCI i.e. SAVPOS, DELPOS etc>
+--
+----------------------------------------------------------------------
+define method .setHanciPositionAttributes(!hanci is DBREF)
+
+  if (!hanci.compref.unset()) then
+    -- its not connected to anything
+    return
+  endif
+  if (!hanci.compref.type.eq('GENSEC')) then
+    if (!hanci.loff) then
+      !this.setHanciPositionAttributesGensec(!hanci)
+    else
+      if (!this.checkSteelworkGeometryHit(!hanci)) then
+        !this.setHanciPositionAttributesGensec(!hanci)
+      endif
+    endif
+  else
+    --this is a PANEL
+    !this.setHanciPositionAttributesPanel(!hanci)
+  endif
+
+endmethod
+----------------------------------------------------------------------
+--
+-- Method:      .checkSteelworkGeometryHit
+--
+-- Description: <check if the hanci hits the steelwork>
+--
+----------------------------------------------------------------------
+define method .checkSteelworkGeometryHit(!hanci is DBREF) is BOOLEAN
+
+  if (!hanci.loff) then
+    return true
+  endif
+  !pv= object POINTVECTOR()
+  !pv.direction = !hanci.ldir.wrt (/* )
+  !pv.position = !hanci.lpos.wrt(/* )
+  !beam = !hanci.compref
+  -- find all hits on selected object
+  !hitArray = !pv.intersections(!beam, true)
+
+  if( !hitArray.empty() ) then
+    !returnVector = object POINTVECTOR()
+    --!!alert.warning('Ray misses pipe or hits implied tube')
+  else
+    -- get first hit in direction of input point vector
+    !returnVector = !hitArray[1]
+  endif
+
+  if (!returnVector.set()) then
+    return true
+  else
+    return false
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setHanciPositionAttributesGensec
+--
+-- Description: <set the positional attributes of a HANCI for a GENSEC i.e. SAVPOS etc>
+--
+----------------------------------------------------------------------
+define method .setHanciPositionAttributesGensec(!hanci is DBREF)
+
+  !type = !hanci.compref.type
+  if (!type.eq('HSTIFF')) then
+    !hanci.loff = TRUE
+    return
+  endif
+  var !poinsp ref of poinsp 1 of spine 1 of compref of $!hanci
+  !hanci.pspref = !poinsp.dbref()
+  !position = !hanci.position.wrt(!hanci.pspref)
+  -- position is a position object relative to the beam it needs to be converted to a local position
+  !string = !position.string().before('WRT')
+  !hanci.hanpos = $!string
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setHanciPositionAttributesPanel
+--
+-- Description: <set the positional attributes of a HANCI for a PANEL i.e. SAVPOS etc>
+--
+----------------------------------------------------------------------
+define method .setHanciPositionAttributesPanel(!dummyHanci is DBREF)
+
+  --as yet not required
+  return
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setupPosline
+--
+-- Description: <setup the posline of the hanci where appropriate>
+--
+----------------------------------------------------------------------
+define method .setupPosline(!hanci is DBREF)
+
+  --if we have a double channel arrangement then get the far pline otherwise get the near one
+  if (!!mdsSupportEditor.support.mdsHangerSupportObject.filterType inset ('HT02', 'HT32')) then
+    !pline = !!kFarPline(!hanci.compref, !!mdsSupportEditor.support.mdsHangerSupportObject.anci.lpos.wrt( /* ), u wrt /* )
+    handle any
+      !hanci.posline = 'NA'
+      return
+    endhandle
+  else
+    !pline = !!kClosestPline(!hanci.compref, !!mdsSupportEditor.support.mdsHangerSupportObject.anci.lpos.wrt( /* ), u wrt /* )
+    handle any
+      !hanci.posline = 'NA'
+      return
+    endhandle
+  endif
+
+  -- We only need the pline that can be connected to, these are
+  -- TOS, BOS, TOC, BOC, LEFT, RIGH
+  do !getPlineNumber from 1 to !pline.size() by 2
+    if (!pline[$!getPlineNumber].pkey inset ('TOS','BOS','TOC','BOC','LEFT','RIGH','NAT','NAL') or !pline[$!getPlineNumber].pkey inset ('CTOP','CBOT','TNA','BNA','LMID','RMID')) then
+      !plineNumber = !getPlineNumber
+      break
+    endif
+  enddo
+  !plineName = pkey of $!pline[$!plineNumber]
+
+  !hanci.posline = |$!plineName|
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      calculateHeightDifference
+--
+-- Description: <calculates the difference between the p-leave of the last member of the hanger and the hanger tail so we can feed it into re-position methods>
+--
+----------------------------------------------------------------------
+define method .calculateHeightDifference() is REAL
+
+  --do we have a vertical pipe?
+  if (!!mdsSupportEditor.support.mdsHangerSupportObject.anci.compref.type.eq('BRAN')) then
+    !dir = !!mdsSupportEditor.support.mdsHangerSupportObject.anci.compref.hdir.wrt( /* )
+  else
+    !dir = !!mdsSupportEditor.support.mdsHangerSupportObject.anci.compref.ldir.wrt( /* )
+  endif
+
+  !vertical = (!dir.eq( u wrt /* ) or !dir.eq( d wrt /* ))
+  if (!vertical) then
+    --pipe is vertical
+
+    --get the distance to pl of the last mem. we need to first remove the effect of any line slope otherwise we might get an incorrect distance
+    !pv1 = object POINTVECTOR(!this.hang.tpos.wrt( /* ), d wrt /* )
+    !pv2 = object POINTVECTOR(!this.hang.hpos.wrt( /* ), u wrt /* )
+    !intersect = !pv1.intersection(!pv2.plane())
+    !actualDist = !pv1.position.distance(!intersect)
+
+    --get the distance to pl of the last mem. we need to first remove the effect of any line slope otherwise we might get an incorrect distance
+    !lastMem = !this.hang.members[!this.hang.members.size()]
+    handle (2,113) (2,226)
+      -- List exhausted
+      -- hanger does not have members (eg. First hanger of doubleBM1Spring)
+      !stdDist = !actualDist
+    elsehandle NONE
+      !pv1 = object POINTVECTOR(!lastMem.lpos.wrt( /* ), d wrt /* )
+      !pv2 = object POINTVECTOR(!this.hang.hpos.wrt( /* ), u wrt /* )
+      !intersect = !pv1.intersection(!pv2.plane())
+      !stdDist = !pv1.position.distance(!intersect)
+    endhandle
+  else
+    --pipe is horizontal
+
+    --get the distance to pl of the last mem. we need to first remove the effect of any line slope otherwise we might get an incorrect distance
+    !pv1 = object POINTVECTOR(!this.hang.tpos.wrt( /* ), d wrt /* )
+    !pv2 = object POINTVECTOR(!this.hang.hpos.wrt( /* ), u wrt /* )
+    !intersect = !pv1.intersection(!pv2.plane())
+    !actualDist = !pv1.position.distance(!intersect)
+
+    --get the distance to pl of the last mem. we need to first remove the effect of any line slope otherwise we might get an incorrect distance
+    !lastMem = !this.hang.members[!this.hang.members.size()]
+    handle (2,113)
+      -- List exhausted
+      -- hanger does not have members (eg. First hanger of doubleBM1Spring)
+      !stdDist = !actualDist
+    elsehandle NONE
+      !pv1 = object POINTVECTOR(!lastMem.lpos.wrt( /* ), d wrt /* )
+      !pv2 = object POINTVECTOR(!this.hang.hpos.wrt( /* ), u wrt /* )
+      !intersect = !pv1.intersection(!pv2.plane())
+      !stdDist = !pv1.position.distance(!intersect)
+    endhandle
+
+  endif
+
+  --calculate the difference i.e. distance from hh to ht - distance from hh to pl of last mem (all adjusted for pipe slope)
+  !diff =  !actualDist.real() - !stdDist.real()
+
+  return !diff
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      calculateRodLengths
+--
+-- Description: <calculate the top and bottom lengths for the current hanger rods if they exist and append them to the .topRodLength and .botRodLength members (if the rods don't exist then return a default real)>
+--
+----------------------------------------------------------------------
+define method .calculateRodLengths()
+
+  --collect all rods and eyrd for the hanger
+  var !rods collect all hrod for $!this.hang
+  var !rods append collect all eyrd for $!this.hang
+
+  --calculate top and bottom lengths based upon number of rods
+  !this.fixedTopRod = FALSE
+  if (!rods.size().eq(1)) then
+
+    !this.fixedTopRod = TRUE
+
+    --there is no top rod so return a default for this member
+    !this.topRodLength = 0
+
+    --calculate the bottom rod length
+    !rodLen = !rods[1].dbref().height + !rods[1].dbref().despar[1] + !rods[1].dbref().despar[2]
+    handle (2,752)
+      !rodLen = !rods[1].dbref().height + !rods[1].dbref().despar[1]
+    endhandle
+    !this.botRodLength = !rodLen
+    !this.bottomRod = !rods[1].dbref()
+    !this.rodSize = !this.bottomRod.abore
+
+  elseif (!rods.size().eq(2)) then
+
+    --calculate the top rod length
+    if(!rods[2].dbref().type inset ('EYRD')) then
+      !this.fixedTopRod = TRUE
+      !len = prop olen of $!rods[2]
+      !rodLen = !len.real()
+    else
+      if (!rods[2].dbref().type.eq('EYRD')) then
+        !rodLen = !rods[2].dbref().height + !rods[2].dbref().despar[1]
+      else
+        !rodLen = !rods[2].dbref().height + !rods[2].dbref().despar[1] + !rods[2].dbref().despar[2]
+      endif
+    endif
+    !this.topRodLength = !rodLen
+    !this.topRod = !rods[2].dbref()
+
+    --calculate the bottom rod length
+    !rodLen = !rods[1].dbref().height + !rods[1].dbref().despar[1] + !rods[1].dbref().despar[2]
+    handle (2,752)
+      !rodLen = !rods[1].dbref().height + !rods[1].dbref().despar[1]
+    endhandle
+    !this.botRodLength = !rodLen
+    !this.bottomRod = !rods[1].dbref()
+    !this.rodSize = !this.bottomRod.abore
+
+  else
+
+    --no rods, return default values
+    !this.topRodLength = 0
+    !this.botRodLength = 0
+    !this.rodSize = object BORE()
+
+  endif
+
+  --calculate the rod limits
+  !this.calculateRodLimits()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      calculateRodLimits
+--
+-- Description: <calculate the top and bottom length limits for the current hanger rods if they exist and append them to the min and max object members for rod length (if the rods don't exist then return a default real)>
+--
+----------------------------------------------------------------------
+define method .calculateRodLimits()
+
+  --collect all rods and eyrd for the hanger
+  var !rods collect all hrod for $!this.hang
+  var !rods append collect all eyrd for $!this.hang
+
+  --calculate top and bottom lengths based upon number of rods
+  if (!rods.size().eq(1)) then
+
+    !minBotL = :MDSMinHeight of catref of $!rods[1]
+    --set the minimum length of bolt to be inclusive of threads
+    !minBotL = !minBotL + !rods[1].dbref().despar[1] + !rods[1].dbref().despar[2]
+    handle (2,752)
+      !minBotL = !minBotL + !rods[1].dbref().despar[1]
+    endhandle
+    !maxBotL = :MDSMaxHeight of catref of $!rods[1]
+    !maxBotL = :MDSMaxHeight of catref of $!rods[1]
+    !maxBotLActual = !this.topRodLength + !this.botRodLength
+    !maxBotLActual = min(!maxBotL,!maxBotLActual)
+
+    !this.minBotRodLength = !minBotL
+    !this.maxBotRodLength = !maxBotLActual
+
+    !this.minTopRodLength = 0
+    !this.maxTopRodLength = 0
+
+  elseif (!rods.size().eq(2)) then
+
+    !minBotL = :MDSMinHeight of catref of $!rods[1]
+    --set the minimum length of bolt to be inclusive of threads
+    !minBotL = !minBotL + !rods[1].dbref().despar[1] + !rods[1].dbref().despar[2]
+    handle (2,752)
+      !minBotL = !minBotL + !rods[1].dbref().despar[1]
+    endhandle
+
+    if(!this.fixedTopRod) then
+      var !topRodLengthStr prop olen of $!rods[2]
+      !minTopL = !topRodLengthStr.real()
+      !maxTopL = !topRodLengthStr.real()
+    else
+      !minTopL = :MDSMinHeight of catref of $!rods[2]
+      --set the minimum length of bolt to be inclusive of threads
+      !minTopL = !minTopL + !rods[2].dbref().despar[1] + !rods[2].dbref().despar[2]
+      handle (2,752)
+        !minTopL = !minTopL + !rods[2].dbref().despar[1]
+      endhandle
+
+      if(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.tASpring or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.eSSpring) then
+        -- Top rod is connected to the top of the spring.
+        -- Minimum length can not be shorter than the beam height.
+        --revisit, this isn't doing anything
+        !beamHeight = !this.getMaxBeamHeight()
+        --!unusedspringHeight = !!mdsFh01.getSpringHeight(!rods[2].dbref().owner)
+        --add some space to be able to tighten the spring nut
+      elseif( !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleChannelRodConnectionFixed or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleChannelRodConnectionVariable) then
+        -- Top rod is connected to the top of the beam.
+        -- Minimum length can not be shorter than the beam height.
+        !beamHeight = !this.getMaxBeamHeight()
+        !minTopL = max(!minTopL,!beamHeight) + 100 $( add some space to be able to tighten the spring nut $)
+      endif
+      !maxTopL = :MDSMaxHeight of catref of $!rods[2]
+
+    endif
+
+    !maxBotL = :MDSMaxHeight of catref of $!rods[1]
+    !maxBotLActual = !this.topRodLength + !this.botRodLength - !minTopL
+    !maxBotLActual = min(!maxBotL,!maxBotLActual)
+
+    -- Set Top rod maximum length based on the total length of both rods and the minimum length of the top rod.
+    !maxTopLActual = !this.topRodLength + !this.botRodLength - !minBotL
+    !maxTopLActual = min(!maxTopL,!maxTopLActual)
+
+    !totallength = !this.topRodLength + !this.botRodLength
+    !minTopLActual = !totallength - !maxBotLActual
+
+    !this.minBotRodLength = !minBotL
+    !this.maxBotRodLength = !maxBotLActual
+
+    !minTopL = max(!minTopLActual,!minTopL)
+    !this.minTopRodLength = !minTopL
+    !this.maxTopRodLength = !maxTopLActual
+
+  else
+
+    --no rods, return default values
+    !this.minTopRodLength = 0
+    !this.maxTopRodLength = 0
+
+    !this.minBotRodLength = 0
+    !this.maxBotRodLength = 0
+
+  endif
+
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      getTopRodLength
+--
+-- Description: <return the value stored in the .topRodLength member>
+--
+----------------------------------------------------------------------
+define method .getTopRodLength() is REAL
+
+  return !this.topRodLength
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getBottomRodLength
+--
+-- Description: <return the value stored in the .bottomRodLength member>
+--
+----------------------------------------------------------------------
+define method .getBottomRodLength() is REAL
+
+  return !this.botRodLength
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getTopLimits
+--
+-- Description: <return an array with the min and max limits for the top rod>
+--
+----------------------------------------------------------------------
+define method .getTopLimits() is ARRAY
+
+  !tempArray = object ARRAY()
+  !tempArray.append(!this.minTopRodLength)
+  !tempArray.append(!this.maxTopRodLength)
+  return !tempArray
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getBottomLimits
+--
+-- Description: <return an array with the min and max limits for the bottom rod>
+--
+----------------------------------------------------------------------
+define method .getBottomLimits() is ARRAY
+
+  !tempArray = object ARRAY()
+  !tempArray.append(!this.minBotRodLength)
+  !tempArray.append(!this.maxBotRodLength)
+  return !tempArray
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getMaxBeamHeight
+--
+-- Description: <get the maximum height of the channels in a back to back channel situation>
+--
+----------------------------------------------------------------------
+define method .getMaxBeamHeight() is REAL
+  -- Return the maximum of the double channel beam sizes
+  !firstHeight = !this.getBeamHeight(!this.supportingStructureRef1)
+  !secondHeight = !this.getBeamHeight(!this.supportingStructureRef2)
+  handle any
+    !secondHeight = 0
+  endhandle
+  return max(!firstHeight, !secondHeight)
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getBeamHeight
+--
+-- Description: <return the height of the supporting structure beam>
+--
+----------------------------------------------------------------------
+define method .getBeamHeight(!beamRef is DBREF) is REAL
+
+  !steelworkUtils = object MDSSTEELWORKUTILS(!beamRef)
+  -- Return the beam height
+  !beamHeighS = !steelworkUtils.depth()
+  !beamHeigh = !beamHeighS.real().value()
+  return !beamHeigh
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      modifySpringType
+--
+-- Description: <method to enable variable hanger springs to be changed for another compatible type>
+--
+----------------------------------------------------------------------
+define method .modifySpringType(!reselect is BOOLEAN)
+
+  --first shut down the travel form if it is shown (we only need to do this if we are reselecting a new spring type)
+  if (!!mdsEditVprop.shown() and !reselect) then
+    !!mdsEditVprop.hide()
+  endif
+
+  -- Allows the user to select a new spring
+  -- Checks if size of spring can fit into hanger.
+  -- If spring size is OK, adjust the rods length accordingly.
+  -- The difference in the spring size is compensated by adding/subtracting half of it in each rod.
+  -- If the top rod is a fixed length rod then the whole difference of the spring size is added/subtracted to/from the bottom rod
+
+  !ce = !!ce
+
+  !!ce = !this.hang
+  --goto the spring
+  VSPR 1
+  !spring = !!ce
+
+  --Save the spref in case spring can not be fitted
+  !oldSpref = spref
+
+  --get the current spring length and determine if the spring is on top of a beam
+  !operand = 1
+  !springOnTopOfBeam = false
+  !oldSpringlength = !this.getCurrentSpringLength(!springOnTopOfBeam, !operand)
+  !styp = styp
+
+  --make the spring choice, if we are changing the travel then we won't need to reselect
+  if (!reselect) then
+    if (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.dSSpring ) then
+      !continue = !this.chooseDSSpring(!styp)
+    elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.bM1Spring ) then
+      -- same callback for the next three items selects the variable spring
+      !continue = !this.chooseBM1Spring(!styp)
+    elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.bM2Spring) then
+      !continue = !this.chooseBM1Spring(!styp)
+    elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleBM1Spring) then
+      !continue = !this.chooseBM1Spring(!styp)
+    elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.tS2Spring) then
+      !continue = !this.chooseTS2Spring(!styp, !oldSpref)
+    elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.m5Constant) then
+      !continue = !this.chooseM5constant(!styp)
+    else
+      !continue = !this.chooseSpring(!styp)
+    endif
+  else
+    !continue = true
+  endif
+
+  --if we have already been through the finalise method then return
+  if (!continue.not()) then
+    return
+  endif
+
+  --for constants set up design parameters for the selection
+  !unusedVsprDkey = prop TRAV
+  handle (2,207)
+    -- prop not available for this type
+    !vTravel = FALSE
+  elsehandle NONE
+    !vTravel = TRUE
+  endhandle
+
+  --set the correct travel for the new selection
+  if (!vTravel eq TRUE ) then
+    !this.setTravel()
+  endif
+
+  --get the new spring length
+  !newSpringlength = !this.getNewSpringLength(!springOnTopOfBeam, !operand)
+  if (!newSpringlength.eq(-1)) then
+    --the spring change has already been finalised, return
+    return
+  endif
+
+  -- difference in spring current length and new length
+  !diff = !newSpringlength - !oldSpringlength
+
+  -- Calculate the total span available from the top of the top rod to the bottom of the bottom rod
+  -- The minimum spring length allowed will be the total span less the sum of the maximum rods lengths.
+
+  --the following lines should be replaced with the hanger members for length limits but we need to make sure there are no problems here
+
+  -- Check if top rod is a fixed length rod
+  !mintoplength = 0
+  !maxTopLength = 0
+  !botRodLength = !this.bottomRod.heigh
+  !topRodLength  = 0
+  if(!this.topRod.set()) then
+    if(!this.fixedTopRod) then
+      -- top rod is a fixed length rod
+      var !topRodLengthStr const dist pa of $!<this.topRod> to pl of $!<this.topRod>
+      !topRodLength = !topRodLengthStr.real()
+      !maxTopLength = !topRodLength
+      !mintoplength = !topRodLength
+    else
+      !topRodLength = !this.topRod.heigh
+      !maxTopLength = :MDSMaxHeight of catref of $!<this.topRod>
+      !mintoplength = :MDSMinHeight of catref of $!<this.topRod>
+    endif
+  endif
+  !minBotLength = :MDSMinHeight of catref of $!<this.bottomRod>
+  !maxBotLength = :MDSMaxHeight of catref of $!<this.bottomRod>
+  if(not !springOnTopOfBeam) then
+
+    if( !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleChannelRodConnectionFixed or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleChannelRodConnectionVariable ) then
+      -- top rod is connected to the top of the beam
+      -- minimum top rod length is the maximum between the beam height and the actual allowed minimum rod length
+      !beamHeigh = !this.getBeamHeight(!this.supportingStructureRef1)
+      !minBotLength = !beamHeigh.max(!minBotLength)
+    endif
+
+    !totalSpan = !botRodLength + !topRodLength + !oldSpringlength
+    !minSpringAllowed = !totalSpan - (!maxBotLength + !maxTopLength)
+    !maxSpringAllowed = !totalSpan - (!minBotLength + !mintoplength)
+
+    if(!newSpringlength lt !minSpringAllowed) then
+      !!alert.message('Spring is too small to fit in this hanger')
+      !!ce = !spring
+      spref $!oldSpref
+      !this.finaliseSpringChange()
+      return
+    endif
+    if(!newSpringlength gt !maxSpringAllowed) then
+      !!alert.message('Spring is too large to fit in this hanger')
+      !!ce = !spring
+      spref $!oldSpref
+      !this.finaliseSpringChange()
+      return
+    endif
+
+  else
+    !totalSpan = !botRodLength + !topRodLength
+    !maxSpanAllowed = !maxBotLength + !maxTopLength
+    !minSpanAllowed = !minBotLength + !mintoplength
+    !newTotalSpan = !totalSpan  + !diff
+    if(!newTotalSpan lt !minSpanAllowed) then
+      !!alert.message('Spring is too small to fit in this hanger')
+      !!ce = !spring
+      spref $!oldSpref
+      !this.finaliseSpringChange()
+      return
+    endif
+    if(!newTotalSpan gt !maxSpanAllowed) then
+      !!alert.message('Spring is too large to fit in this hanger')
+      !!ce = !spring
+      spref $!oldSpref
+      !this.finaliseSpringChange()
+      return
+    endif
+  endif
+
+  --update the rod heights
+  if(!this.fixedTopRod) then
+
+    -- Top rod has a fixed length
+    -- change only bottom rod length with the full spring height difference
+    !!ce = !this.bottomRod
+    !newBotRodLength = !botRodLength - (!operand * !diff)
+    heig $!newBotRodLength
+
+  else
+
+    -- Top rod has a variable length
+    -- change length of bottom & top rods
+    !!ce = !this.topRod
+    !newTopRodLength = !topRodLength - (!operand * !diff / 2)
+    heig $!newTopRodLength
+
+    !!ce = !this.bottomRod
+    !newBotRodLength = !botRodLength - (!operand * !diff / 2)
+    heig $!newBotRodLength
+
+  endif
+
+  fconn
+  do
+    next
+    handle any
+      hang
+      pos pt at pl of last mem
+      break
+    endhandle
+    !ori = ori wrt /*
+    fconn
+    !pos = pos wrt /*
+    ori $!ori
+    at $!pos
+  enddo
+
+  --run the finalising steps
+  !this.finaliseSpringChange()
+
+  !!ce = !ce
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      getCurrentSpringLength
+--
+-- Description: <determine the current length of the spring>
+--
+----------------------------------------------------------------------
+define method .getCurrentSpringLength(!springOnTopOfBeam is BOOLEAN, !operand is REAL) is REAL
+
+  if( !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.tASpring or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.eSSpring ) then
+    -- Spring is on top of beam. HT of hanger moves up and rod needs to be longer
+    -- by the difference in spring length
+    !springOnTopOfBeam = true
+    !operand = -1
+    !!mdspushpin(1)
+    !!mdspushpin(2)
+    pin1 at ce
+    pin1 dir u
+    pin1 clea 0 infr ce
+    pin2 copy pin1
+    pin2 clea 0 behi ce
+    var !oldSpringlength const dist pin1 to pin2
+    !!mdspoppin(1)
+    !!mdspoppin(2)
+  elseif( !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.tS2Spring ) then
+    var !oldSpringlength const dist pa to pl of next bwld
+    handle (2,113)
+      --handle because next is a slug for PIHASA
+      var !oldSpringlength const dist pa to pl of next slug
+    endhandle
+  else
+    --construct a distance between the p-arrive and p-leave of the spring but we need to ensure that PA and PL are in line otherwise we get
+    --a diagonal length between the rod arm and leave.
+    !apos = !!ce.apos.wrt( /* )
+    !adir = !!ce.adir.wrt( /* )
+    !lpos = !!ce.lpos.wrt( /* )
+    !ldir = !!ce.ldir.wrt( /* )
+    !aPv = object POINTVECTOR(!apos, !adir)
+    !lPv = object POINTVECTOR(!lpos, !ldir)
+    !oldPv = !aPv.through(!lPv.position)
+    var !oldSpringlength const dist $!apos to $!oldPv.position
+  endif
+
+  return !oldSpringlength.real()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      chooseDSSpring
+--
+-- Description: <choose the DS spring based upon current styp and requirements>
+--
+----------------------------------------------------------------------
+define method .chooseDSSpring(!styp is STRING) is BOOLEAN
+
+  -- Pa bore of the spring is equal to the pipe bore and can have various values
+  -- The choose command selects the list using the bore of the hanger.
+  -- we temporarily set the hbor to be equal to the pl bore (rod size) of the spring.
+  -- This will enable us to choose the springs having the same rod sizes
+  -- Save the hbore
+  !hangBore = !!ce.owner.hbor
+  -- Change it to be equal to the arrive leave bore of the spring
+  var !lbore  Lbore
+  end
+  hbore $!lbore
+  same
+
+  -- display the list
+  !curSpref = spref
+  !arrive = arri
+  !leave = leav
+  -- save current span for Double springs with a channel (B13, B14)
+  !span = prop span
+  handle any
+    -- spring does not have this property
+  endhandle
+
+  choose with styp |$!styp|
+  handle (41,52)
+  elsehandle any
+    !!alert.message('Unable to choose other spring types for size: $!lbore')
+    -- Restore the hbor value
+    arrive $!arrive
+    leav $!leave
+    !!ce.owner.hbor = !hangBore
+    conn and p2 is U
+    handle any
+      -- Grinnel springs
+      Fconn
+    endhandle
+    !this.finaliseSpringChange()
+    return FALSE
+  endhandle
+  arrive $!arrive
+  leav $!leave
+  !!ce.owner.hbor = !hangBore
+  !span = prop span
+  !!ce.owner.hbor = !hangBore
+
+  -- Check to see if the current span is not more than the maximum span allowed for the new spring type.
+  !maxSpan = prop mxsp
+  handle any
+    -- spring does not have this property
+  elsehandle none
+    if(defined(!span)) then
+      !minRequiredSpan = !!mdsSupportEditor.support.mdsHangerSupportObject.getMinRequiredSpan()
+      if(!minRequiredSpan gt !maxSpan.real()) then
+        !!alert.message('Minimum required span ' + !minRequiredSpan.string(!!distanceFmt) + ' is larger than the maximum available ' + !maxSpan.string(!!distanceFmt))
+        !!ce.spref = !curSpref
+        !this.finaliseSpringChange()
+        return FALSE
+      endif
+
+      if(!span.real() gt !maxSpan.real()) then
+        !!alert.message('Current channel span ' + !span.string(!!distanceFmt) + ' is larger than the maximum ' + !maxSpan.string(!!distanceFmt) + '. Please change span first')
+        !!ce.spref = !curSpref
+        !this.finaliseSpringChange()
+        return FALSE
+      endif
+
+    endif
+  endhandle
+
+  -- Restore the hbor value
+  !!ce.owner.hbor = !hangBore
+  conn and p2 is U
+  handle any
+    -- Grinnel springs
+    fconn
+  endhandle
+
+  --rods are different length for PIHASA
+  if ( Hspec of hang neq /PIHASA ) then
+    -- Rods lengths are not affected
+    !this.finaliseSpringChange()
+    return FALSE
+  else
+    !orice = !!ce
+    end
+    pos ht at pl of last mem
+    hang 2 of rest
+    pos hh at p10 of vspr 1 of hang 1
+    hang 3 of rest
+    pos hh at p2 of vspr 1 of  hang 1
+    !!ce = !orice
+  endif
+
+  return TRUE
+
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      chooseBM1Spring
+--
+-- Description: <choose the BM1 spring based upon current styp and requirements>
+--
+----------------------------------------------------------------------
+define method .chooseBM1Spring(!styp is STRING) is BOOLEAN
+
+  -- Pa bore of the spring is equal to the pipe bore and can have various values
+  -- The choose command selects the list using the bore of the hanger.
+  -- we temporarily set the hbor to be equal to the pl bore (rod size) of the spring.
+  -- This will enable us to choose the springs having the same rod sizes
+  -- Save the hbore
+  !hangBore = !!ce.owner.hbor
+  -- Change it to be equal to the arrive leave bore of the spring
+  !arrive = arrive
+  !leave = leave
+  arrive 1
+  leave 2
+  --when reselecting different hanger configuration we need to know
+  --the new bore size this also works for the current configuration
+  var !vcoll coll all vspr for /MDS/$!!mdsSupportEditor.support.mdsHangerSupportObject.softType
+  !!ce.owner.hbor = (pa bore of $!vcoll[1])
+  handle ANY
+    !!ce.owner.hbor = (pL bore of $!vcoll[1])
+  endhandle
+  var !p3Dir p3 dir
+
+  -- display the list
+  choose with styp |$!styp|
+  handle ANY
+    !hspec = hspec of hang
+    if (!hspec.name.eq('/PSL')) then
+      hang
+      hspec /MDS-PSL
+      same
+      choose with styp |$!styp|
+      handle ANY
+        !!alert.message('No other spring types')
+        arrive $!arrive
+        leav $!leave
+        !!ce.owner.hbor = !hangBore
+        !this.finaliseSpringChange()
+        return FALSE
+      endhandle
+    elseif (!hspec.name.eq('/MDS-PSL')) then
+      hang
+      hspec /PSL
+      same
+      choose with styp |$!styp|
+      handle ANY
+        !!alert.message('No other spring types')
+        arrive $!arrive
+        leav $!leave
+        !!ce.owner.hbor = !hangBore
+        !this.finaliseSpringChange()
+        return FALSE
+      endhandle
+    elseif (!hspec.name.eq('/PIHASA')) then
+      hang
+      hspec /PIHASA
+      same
+      VAR !ttype TANS OF OWNER OF SPREF
+      choose with styp |$!styp| ttype $!ttype
+      handle (41,52)
+      elsehandle ANY
+        !!alert.message('No other spring types')
+        !this.finaliseSpringChange()
+        return FALSE
+      endhandle
+    else
+      !!alert.message('No other spring types')
+      arrive $!arrive
+      leav $!leave
+      !!ce.owner.hbor = !hangBore
+      !this.finaliseSpringChange()
+      return FALSE
+    endif
+  endhandle
+
+  -- Restore the hbor value
+  if(!hangBore.set()) then
+    !!ce.owner.hbor = !hangBore
+  else
+    !ceVSPR = !!ce
+    -- go to hanger
+    !!ce = !!ce.owner
+    hbor 0
+    -- back to vspr
+    !!ce = !ceVSPR
+  endif
+  arrive $!arrive
+  leave $!leave
+  conn and p3 is $!p3Dir
+  handle any
+    conn
+    handle ANY
+
+      --Pa of VSPR not always the same as pipe bore
+      !temphangbore = pa bore
+      !!ce.owner.hbor = !temphangbore
+      conn
+      if(!hangBore.set()) then
+        !!ce.owner.hbor = !hangBore
+      else
+        !ceVSPR = !!ce
+        --go to hanger
+        !!ce = !!ce.owner
+        hbor 0
+        --back to vspr
+        !!ce = !ceVSPR
+      endif
+    endhandle
+  endhandle
+
+  -- Rods lengths are not affected, finalise the spring changes and exit
+  !this.finaliseSpringChange()
+  return FALSE
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      chooseTS2Spring
+--
+-- Description: <choose the TS2 spring based upon current styp and requirements>
+--
+----------------------------------------------------------------------
+define method .chooseTS2Spring(!styp is STRING, !oldSpref is DBREF) is BOOLEAN
+
+  -- The pin size for the spring may have changed.
+  -- we need to reselect the beam attachment
+  choose with styp |$!styp|
+  handle ANY
+    !hspec = hspec of hang
+    if (!hspec.name.eq('/PSL')) then
+      hang
+      hspec /MDS-PSL
+      same
+      choose with styp |$!styp|
+      handle ANY
+        !!alert.message('No other spring types')
+        !this.finaliseSpringChange()
+        return FALSE
+      endhandle
+    elseif (!hspec.name.eq('/MDS-PSL')) then
+      hang
+      hspec /PSL
+      same
+      choose with styp |$!styp|
+      handle ANY
+        !!alert.message('No other spring types')
+        !this.finaliseSpringChange()
+        return FALSE
+      endhandle
+    elseif (!hspec.name.eq('/PIHASA')) then
+      hang
+      hspec /PIHASA
+      same
+      VAR !ttype TANS OF OWNER OF SPREF
+      choose with styp |$!styp| ttype $!ttype
+      handle (41,52)
+      elsehandle ANY
+        !!alert.message('No other spring types')
+        !this.finaliseSpringChange()
+        return FALSE
+      endhandle
+    else
+      !!alert.message('No other spring types')
+      !this.finaliseSpringChange()
+      return FALSE
+    endif
+  endhandle
+
+  -- The pin size for the spring may have changed.
+  -- we need to reselect the beam attachment
+  !ceVSPR = !!ce
+  next bwld
+  handle (2,113)
+    --handle because next is a slug for PIHASA
+    next slug
+  endhandle
+
+  !elem = object MDSHANGMEM()
+  -- Gets the leave bore of the spring
+  !vsprLBore = pl bore of prev
+  var !nextp3newDir p3 dir
+  !!ce.spref = !elem.reselectBore(!vsprLBore.real())
+  handle any
+    if(!!alert.confirm('There is no matching beam attachment for that spring size. Do you want to continue with the new spring size?') eq 'YES') then
+    else
+      !ceVSPR.spref = !oldSpref
+      !this.finaliseSpringChange()
+      return FALSE
+    endif
+  endhandle
+  conn and p3 is $!nextp3newDir
+  return TRUE
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      chooseM5Constant
+--
+-- Description: <choose the m5 constant spring based upon current styp and requirements>
+--
+----------------------------------------------------------------------
+define method .chooseM5Constant(!styp is STRING) is BOOLEAN
+
+  var !p3Dir p3 dir
+  VAR !ttype TANS OF OWNER OF SPREF
+  choose with styp |$!styp| ttype |$!ttype|
+  handle ANY
+    !hspec = hspec of hang
+    if (!hspec.name.eq('/PIHASA')) then
+      hang
+      hspec /PIHASA
+      same
+      VAR !ttype TANS OF OWNER OF SPREF
+      choose with styp |$!styp| ttype |$!ttype|
+      handle (41,52)
+      elsehandle ANY
+        !!alert.message('No other spring types')
+        !this.finaliseSpringChange()
+        return FALSE
+      endhandle
+    else
+      !!alert.message('No other spring types')
+      !this.finaliseSpringChange()
+      return FALSE
+    endif
+  endhandle
+  conn and p3 is $!p3Dir
+  return TRUE
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      chooseSpring
+--
+-- Description: <choose the spring based upon current styp and requirements>
+--
+----------------------------------------------------------------------
+define method .chooseSpring(!styp is STRING) is BOOLEAN
+
+  !hspec = hspec of hang
+  if (!hspec.name.neq('/PIHASA')) then
+    choose with styp |$!styp|
+    handle ANY
+      !hspec = hspec of hang
+      if (!hspec.name.eq('/PSL')) then
+        hang
+        hspec /MDS-PSL
+        same
+        choose with styp |$!styp|
+        handle ANY
+          !!alert.message('No other spring types')
+          !this.finaliseSpringChange()
+          return FALSE
+        endhandle
+      elseif (!hspec.name.eq('/MDS-PSL')) then
+        hang
+        hspec /PSL
+        same
+        choose with styp |$!styp|
+        handle ANY
+          !!alert.message('No other spring types')
+          !this.finaliseSpringChange()
+          return FALSE
+        endhandle
+
+      else
+        !!alert.message('No other spring types')
+        !this.finaliseSpringChange()
+        return FALSE
+      endif
+    endhandle
+  elseif (!hspec.name.eq('/PIHASA')) then
+    !choice = :MDSChoice
+    $!choice
+    handle (47,15)
+      -- syntax error
+      !vsprname = !!ce.name
+      !!alert.message('Check :MDSChoice of the VSPR $!vsprname in the template')
+      !this.finaliseSpringChange()
+      return FALSE
+
+    elsehandle any
+      hang
+      hspec /PIHASA
+      same
+      VAR !ttype TANS OF OWNER OF SPREF
+      choose with styp |$!styp| ttype |$!ttype|
+      handle (41,52)
+      elsehandle ANY
+        !!alert.message('No other spring types')
+        !this.finaliseSpringChange()
+        return FALSE
+      endhandle
+    endhandle
+  endif
+
+  return TRUE
+
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      setTravel
+--
+-- Description: <set the correct travel following a spring modification>
+--
+----------------------------------------------------------------------
+define method .setTravel()
+
+  --get the current P3 dir
+  var !p3Dir p3 dir
+
+  !olddesp  = (desp num 1)
+  !travel = !olddesp[1]
+  -- find !travel with new selection otherwise choose first value
+  !values = ARRAY()
+  !flag = (0)
+  !minHeight = !!ce.catref.:MDSMinHeight
+  !travelval = !minHeight
+  do !loop from 1 to 3
+    !mdsCP$!loop = !!ce.catref.:MDSCp$!loop
+    !temp = !mdsCP$N$!loop
+    !split = !temp.split(',')
+    do !ind indices !split
+      if (!split[$!ind] neq 'unset') then
+        if (!travel eq !travelval ) then
+          !desp = '$!travelval$N $!split[$!ind]'
+          !flag = (1)
+          break
+        elseif(!travelval eq !minHeight ) then
+          !desp = '$!travelval$N $!split[$!ind]'
+        endif
+        !values.append('$!travelval $!split[$!ind]')
+        !travelval = ($!travelval + 10)
+      endif
+    enddo
+    if (!flag eq 1) then
+      break
+    endif
+
+  enddo
+
+  DESP $!desp
+  conn and p3 is $!p3Dir
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getNewSpringLength
+--
+-- Description: <get the new spring length>
+--
+----------------------------------------------------------------------
+define method .getNewSpringLength(!springOnTopOfBeam is BOOLEAN, !operand is REAL) is REAL
+
+  if(!springOnTopOfBeam) then
+    -- Spring is on top of beam. HT of hanger moves up and rod needs to be longer
+    -- by the difference in spring length
+    !operand = -1
+    !!mdspushpin(1)
+    !!mdspushpin(2)
+    pin1 at ce
+    pin1 dir u
+    pin1 clea 0 infr ce
+    pin2 copy pin1
+    pin2 clea 0 behi ce
+    var !newSpringlength const dist pin1 to pin2
+    !!mdspoppin(1)
+    !!mdspoppin(2)
+  elseif( !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.tS2Spring ) then
+    var !newSpringlength const dist pa to pl of next bwld
+    handle (2,113)
+      -- handle because next is a slug for PIHASA
+      var !newSpringlength const dist pa to pl of next slug
+    endhandle
+    -- mod for PIHASA dsspring because pl moves for each size
+  elseif( !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.dSSpring ) then
+    --PIHASA dsspring pl moves for each size so modify to suit
+    !decref = !!ce
+    var !diff  const dist pl to pa of hnut 1 of hang 3
+    var !ldir  const dir  pl to pa of hnut 1 of hang 3
+    if (!ldir eq 'U' or !ldir eq 'Z') then
+      !calc  = |+|
+    else
+      !calc = |-|
+    endif
+    do !i from 2 to 3
+      hang $!i
+      hnut 1
+      conn
+      nex
+      !heigh = heigh
+      heigh  ($!heigh $!calc $!diff)
+      conn
+    enddo
+    !!ce = !decref
+    !this.finaliseSpringChange()
+    return -1
+  else
+    --construct a distance between the p-arrive and p-leave of the spring but we need to ensure that PA and PL are in line otherwise we get
+    --a diagonal length between the rod arm and leave.
+    !apos = !!ce.apos.wrt( /* )
+    !adir = !!ce.adir.wrt( /* )
+    !lpos = !!ce.lpos.wrt( /* )
+    !ldir = !!ce.ldir.wrt( /* )
+    !aPv = object POINTVECTOR(!apos, !adir)
+    !lPv = object POINTVECTOR(!lpos, !ldir)
+    !newPv = !aPv.through(!lPv.position)
+    var !newSpringlength const dist $!apos to $!newPv.position
+  endif
+
+  return !newSpringlength.real()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      finaliseSpringChange
+--
+-- Description: <complete remaining actions required during spring modification operation>
+--
+----------------------------------------------------------------------
+define method .finaliseSpringChange()
+
+  --for constants set up design parameters for the selection
+  !unusedVsprDkeyTest = prop TRAV
+  handle (2,207)
+    -- prop not available for this type
+    !vTravel = FALSE
+  elsehandle NONE
+    !vTravel = TRUE
+  endhandle
+
+  if (!vTravel eq TRUE ) then
+    !olddesp  = (desp num 1)
+    var !desp  desp
+    !travel = !olddesp[1]
+    -- find !travel with new selection otherwise choose first value
+    !values = ARRAY()
+    !flag = (0)
+    !minHeight = !!ce.catref.:MDSMinHeight
+    !travelval = !minHeight
+    do !loop from 1 to 3
+      !mdsCP$!loop = !!ce.catref.:MDSCp$!loop
+      !temp = !mdsCP$N$!loop
+      !split = !temp.split(',')
+      do !ind indices !split
+        if (!split[$!ind] neq 'unset') then
+          if (!travel eq !travelval ) then
+            !desp = '$!travelval$N $!split[$!ind]'
+            !flag = (1)
+          elseif(!travelval eq !minHeight ) then
+            !desp = '$!travelval$N $!split[$!ind]'
+          endif
+          !values.append('$!travelval $!split[$!ind]')
+          !travelval = ($!travelval + 10)
+        else
+          --
+          !desp = '$!desp'
+        endif
+      enddo
+      if (!flag eq 1) then
+        break
+      endif
+
+    enddo
+    DESP $!desp
+    var !p3Dir p3 dir
+    conn and p3 is $!p3Dir
+    handle ANY
+      fconn
+    endhandle
+  endif
+
+
+  --remove the dotted lines on a spring hanger
+  !!ce = !this.bottomRod
+  handle NONE
+    tail
+    --revisit, there is no longer a tref so we need to review this code
+    !tref = !!ce.tref
+    if (!tref EQ 'Nulref') then
+      conn pt to last mem
+      tref $!tref
+    endif
+    handle any
+    endhandle
+  elsehandle ANY
+    hanci 1
+    handle (2,113)
+      -- pedestal hangers do not need a hanci
+    elsehandle NONE
+      at pl of prev
+    endhandle
+    tail
+    conn pt to last mem
+  endhandle
+
+  --update the rod lengths and limits
+  !this.calculateRodLengths()
+  !this.calculateRodLimits()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:     .changeRodSize()
+--
+-- Description: <change the rod size>
+--
+----------------------------------------------------------------------
+define method .changeRodSize(!newRodSize is REAL)
+
+  !currentUnits = !!kgetsetunits()
+  mm bore mm dist
+  !ce = !!ce
+  !!ce = !this.hang
+  !hangMem = !!ce.ref.mem
+  !this.newRodSize = object BORE(!newRodSize)
+  !!mdsDacControl(TRUE)
+  --tbor now zero not the rod size
+  tbor 0
+  if(!!ce.order gt 1) then
+    -- Only first hanger has the hbor set to the pipe size
+    hbor $!newRodSize
+    !href = !!ce.href
+    if(!href.type.eq('HANG')) then
+      pos hh at ht of $!href
+    elseif(!href.type.neq('ANCI')) then
+      !oHang = object MDSHANGMEM(!href)
+      !ppointNum = !oHang.getCrfaPPointNum()
+      pos hh at p$!ppointNum of $!href
+    endif
+  endif
+
+  do !member values !hangMem
+    !test = object MDSHANGMEM(!member)
+    !test.newRodSize = $!newRodSize
+    !test.changeRodSize()
+  enddo
+
+  !!ce = !this.hang
+  --pos ht at pl of last mem
+  !!ce = !ce
+  !!kRestoreUnits(!currentUnits)
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      rotateSingleHangerComponent
+--
+-- Description: <rotates a single applicable component in a hanger assembly by the input angle>
+--               note that if the selected hanger component exists within a pack of components that must be rotated together
+--               then all items in that pack will be rotated at the same time as the selected component
+--
+----------------------------------------------------------------------
+define method .rotateSingleHangerComponent(!component is DBREF, !angle is REAL)
+
+  !currentElement = !!ce
+
+  --get a list of hanger member order numbers that are pipe clamp adapters inserted by appware and not the template
+  --we need to skip over these members otherwise our template rotation definitions get out of sync
+  !insertedPCLAadapterOrders = !this.getInsertedPipeClampAdaptorOrderPositions()
+
+  --get the hanger rotation definitions for this hanger
+  !hangDefsForRot = !this.getRotationPackDefinitions(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.getRotDefinition())
+
+  --build a list of indices that cannot by rotated
+  !cannotRotateIndices = object ARRAY()
+  do !i from 1 to !hangDefsForRot.size()
+    if (!hangDefsForRot[!i][1].not()) then
+      do !j from 2 to !hangDefsForRot[!i].size()
+        !cannotRotateIndices.append(!hangDefsForRot[!i][!j])
+      enddo
+    endif
+  enddo
+
+  if (!cannotRotateIndices.findfirst(!component.order).set()) then
+    -- if the picked component is in the list of those which cannot be rotated return an error
+    !!alert.message('Selected component cannot be rotated.')
+    !!ce = !currentElement
+    return
+  endif
+
+  --build a member list that does not contain any appware inserted PCLA adapters
+  !orderedMemArrayNoPCLAadapters = object ARRAY()
+  do !i from 1 to !this.hang.members.size()
+    if (!insertedPCLAadapterOrders.set()) then
+      if (!insertedPCLAadapterOrders.find(!i).size().gt(0)) then
+        skip
+      endif
+    endif
+    !orderedMemArrayNoPCLAadapters.append(!this.hang.members[!i])
+  enddo
+
+  --find the index number within !orderedMemArrayNoPCLAadapters of the input component so we can link it with a rotation definition
+  !componentIndex = !orderedMemArrayNoPCLAadapters.find(!component)[1]
+
+  --find the rotation definition pack that is associated with our component
+  !componentPack = object ARRAY()
+  do !i from 1 to !hangDefsForRot.size()
+
+    !hangDefinition = !hangDefsForRot[!i]
+    !hangDef = !hangDefinition.removeFrom(2)
+    if (!hangDef.find(!componentIndex).set()) then
+      !componentPack = !hangDefsForRot[!i]
+      break
+    endif
+  enddo
+
+  --if !componentPack is unset then we can rotate the input component provided it can be rotated
+  !rotationIndices = object ARRAY()
+  if (!componentPack.unset()) then
+    !rotationIndices.append(!componentIndex)
+  else
+    --we have a component pack defined, get the rotation indices and pass them to the rotation section
+    !rotationIndices = !componentPack.removeFrom(2)
+  endif
+
+  --loop through and rotate those members that can be rotated
+  do !i from 1 to !rotationIndices.size()
+
+    !rotationIndex = !rotationIndices[!i]
+    if (!cannotRotateIndices.find(!rotationIndex).size().gt(0)) then
+      skip
+    endif
+
+    !!ce = !orderedMemArrayNoPCLAadapters[!rotationIndex]
+    ROTATE THROUGH CE ABOUT Z wrt /* BY $!angle
+    refresh
+
+  enddo
+
+  -- Update Graphical Aid Text
+  !!mdsaidtext(!!mdsSupportEditor)
+
+  !!ce = !currentElement
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      rotateAllHangerComponents
+--
+-- Description: <rotates all applicable component in a hanger assembly by the input angle>
+--
+----------------------------------------------------------------------
+define method .rotateAllHangerComponents(!angle is REAL)
+
+  !currentElem = !!ce
+
+  --get a list of hanger member order numbers that are pipe clamp adapters inserted by appware and not the template
+  --we need to skip over these members otherwise our template rotation definitions get out of sync
+  !insertedPCLAadapterOrders = !this.getInsertedPipeClampAdaptorOrderPositions()
+
+  --get the hanger rotation definitions for this hanger
+  !hangDefsForRot = !this.getRotationPackDefinitions(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.getRotDefinition())
+
+  --build a list of indices that cannot by rotated
+  !cannotRotateIndices = object ARRAY()
+  do !i from 1 to !hangDefsForRot.size()
+    if (!hangDefsForRot[!i][1].not()) then
+      do !j from 2 to !hangDefsForRot[!i].size()
+        !cannotRotateIndices.append(!hangDefsForRot[!i][!j])
+      enddo
+    endif
+  enddo
+
+  --build a member list that does not contain any appware inserted PCLA adapters
+  !orderedMemArrayNoPCLAadapters = object ARRAY()
+  do !i from 1 to !this.hang.members.size()
+    if (!insertedPCLAadapterOrders.set()) then
+      if (!insertedPCLAadapterOrders.find(!i).size().gt(0)) then
+        skip
+      endif
+    endif
+    !orderedMemArrayNoPCLAadapters.append(!this.hang.members[!i])
+  enddo
+
+  --loop through and rotate those members that can be rotated
+  do !i from 1 to !orderedMemArrayNoPCLAadapters.size()
+    if (!cannotRotateIndices.find(!i).size().gt(0)) then
+      skip
+    endif
+    !!ce = !orderedMemArrayNoPCLAadapters[!i]
+    ROTATE THROUGH CE ABOUT Z wrt /* BY $!angle
+    refresh
+  enddo
+
+  -- Update Graphical Aid Text
+  !!mdsaidtext(!!mdsSupportEditor)
+
+  !!ce = !currentElem
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getInsertedPipeClampAdaptorOrderPositions
+--
+-- Description: <returns an array with the member order of any hanger elements that have STYP 'PIPE CLAMP ADAPTOR'>
+--              Note: an entry is only returned if the member in the hanger does not already contain a pipe clamp adaptor in the same order position
+--                    we only want to be able to skip over entries that have been inserted by the appware as they will break any rotation pack ordering that
+--                    exists for the template
+--
+----------------------------------------------------------------------
+define method .getInsertedPipeClampAdaptorOrderPositions() is ARRAY
+
+  !hangerTemplateRef = !!mdsSupportEditor.support.mdsHangerSupportObject.templateRef
+  !templateHangerMembers = !hangerTemplateRef.members[!this.hangOrder].members
+  !thisHangerMembers = !this.hang.members
+
+  !insertPCLAadapters = object ARRAY()
+  !offset = 0
+  do !i from 1 to !templateHangerMembers.size()
+    !index = !offset + !i
+    if (!templateHangerMembers[!i].type.neq(!thisHangerMembers[!index].type)) then
+      !insertPCLAadapters.append(!index)
+      !offset = !offset + 1
+    endif
+  enddo
+
+  return !insertPCLAadapters
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getRotationPackDefinitions
+--
+-- Description: <returns an array with the rotation pack definition for this hanger>
+--               we take the rotation definition string that appears in the following example format 1:false,1,2\2,3:false,1,2;true,3,4
+--               these strings are delimited by \ : ; and , to obtain packs of component orders that a) may or may not be rotated and b) must be considered with other components in the hanger member list (i.e. a pack)
+--               so we delimit first against \ to obtain data for different hanger rotation definitions for a support (1:false,1,2) and (2,3:false,1,2;true,3,4)
+--               next we delimit against : so for (2,3:false,1,2;true,3,4) we get (2,3) and (false,1,2;true,3,4). This means that the definition stored in false,1,2;true,3,4 is valid for hangers 2 and 3 of the support
+--               finally we split the rotation definitions into packs by delimiting ; and we get (false,1,2) and (true,3,4). these definitions are described below
+--               false,1,2 means that components 1 and 2 of the hanger form a pack that cannot be rotated because of the false statement
+--               true,3,4 means that components 3 and 4 of the hanger form a pack that can be rotated because of the true statement
+--
+----------------------------------------------------------------------
+define method .getRotationPackDefinitions(!rotationDefinitionString is STRING) is ARRAY
+
+  --we only need to process those parts of the hanger definition that apply to this hangers order so loop through and discard any data that exists for other hangers
+  !perHanger = !rotationDefinitionString.split('\')
+  !thisHangerDefinitions = object ARRAY()
+  do !hangDef values !perHanger
+    !hangDat = !hangDef.split(':')
+    !hangNumbers = !hangDat[1].split(',')
+    if (!hangNumbers.find(!this.hangOrder.string()).set()) then
+      !thisHangerDefinitions = !hangDat[2].split(';')
+    endif
+  enddo
+
+  !packs = object ARRAY()
+  do !definition values !thisHangerDefinitions
+    !packArray = !definition.split(',')
+    !canRotate = !packArray[1].boolean()
+    !tempArray = object ARRAY()
+    !tempArray.append(!canRotate)
+    do !i indices !packArray
+      skip if(!i eq 1)
+      skip if(!packArray[!i].real() eq 0)
+      !tempArray.append(!packArray[!i].real())
+    enddo
+    !packs.append(!tempArray)
+  enddo
+
+  return !packs
+
+endmethod

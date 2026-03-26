@@ -1,0 +1,97 @@
+--    Type:          Function Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+-------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdsGetBottomAncill.pmlfnc
+--  Author:          Richard Martin
+--  Created:         19/05/2015
+--
+--  Description:   find the ancillary on the pipe that has the p9 position furthest away from the pipe centre (might be the datum ancillary)
+--                 this allows us to position the bar relative to this base component.
+--
+------------------------------------------------------------------------
+define function !!mdsGetBottomAncill(!referenceAncill is DBREF) is DBREF
+
+  if (!referenceAncill.type.eq('PLAT')) then
+    !referenceCompref = !referenceAncill
+  else
+    !referenceCompref = !referenceAncill.compref
+  endif
+
+  !supportedElementAnciList = object ARRAY()
+  !ce = !!ce
+
+  !!ce = !referenceAncill
+
+  -- Check whether the framework is being created on the bottom of a trunnion
+  if (!!mdsCheckTrun(!!mdsSupportEditor, 'CE').not()) then
+
+    --first get a list of ancis that share the same compref of the reference ancillary
+    !initArray = object ARRAY()
+    !anciList = !!mdsGetAllLinkedAncills(!referenceAncill, !initArray)
+    do !anci values !anciList
+      if (!anci.compref.eq(!referenceCompref)) then
+        !supportedElementAnciList.append(!anci)
+      endif
+    enddo
+
+  else
+
+    do !index from !referenceCompref.seq to !referenceCompref.owner.mcount
+      if (!referenceCompref.owner.members[!index].type.eq('TRANCI')) then
+        !supportedElementAnciList.append(!referenceCompref.owner.members[!index])
+      endif
+    enddo
+
+  endif
+
+  --now find the ancillary that has a p9 that is furthest away from the pipe centre
+  if (!referenceAncill.type.neq('PLAT')) then
+    !centrePoint = !referenceAncill.apos.wrt( /* )
+    !centreToRefP9Dir = !centrePoint.direction(!referenceAncill.pPosition[9].wrt( /* ))
+    handle (2,891)
+      --fix for when p0 is at the same place as p9 (i.e. cable rest)
+      !centreToRefP9Dir = !referenceAncill.pDir[9]
+    endhandle
+
+    !centreToRefP9Pv = object POINTVECTOR(!centrePoint, !centreToRefP9Dir)
+    !referenceDistToP9 = !centrePoint.distance(!referenceAncill.pPosition[9])
+  else
+    !centrePoint = !referenceAncill.apos.wrt( /* )
+    !centreToRefP9Dir = !centrePoint.direction(!referenceAncill.lpos.wrt( /* ))
+    handle (2,891)
+      --fix for when pa is at the same place as pl
+      !centreToRefP9Dir = !referenceAncill.ldir
+    endhandle
+
+    !centreToRefP9Pv = object POINTVECTOR(!centrePoint, !centreToRefP9Dir)
+    !referenceDistToP9 = !centrePoint.distance(!referenceAncill.lpos)
+  endif
+
+  !returnAnci = !referenceAncill
+  !greatestDist = !referenceDistToP9
+  do !anci values !supportedElementAnciList
+    !anciP9Pos = !anci.pPosition[9].wrt( /* )
+    !anciP9Pv = object POINTVECTOR(!anciP9Pos, !centreToRefP9Dir.opposite())
+    !anciP9Plane = !anciP9Pv.plane()
+    !anciP9Intersect = !centreToRefP9Pv.intersection(!anciP9Plane)
+    !currentDist = !centrePoint.distance(!anciP9Intersect)
+    !packerRef = !anci.:mdsPackRef
+    if (!currentDist.gt(!greatestDist)) then
+      !greatestDist = !currentDist
+      !returnAnci = !anci
+    elseif (!currentDist.eq(!greatestDist) and !packerRef.set()) then
+      --if we have a situation in which two components share a common distance away from the pipe we must take the one that has a packer reference over the
+      --one that has not because we need to check the base component against the packer for framework health checks
+      !returnAnci = !anci
+    endif
+  enddo
+
+  !!ce = !ce
+  return !returnAnci
+
+endfunction

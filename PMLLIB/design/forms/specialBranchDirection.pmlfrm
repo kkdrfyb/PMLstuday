@@ -1,0 +1,505 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            specialBranchDirection.pmlfrm
+--    Type:          Form Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Thu Mar  7 15:38:20 2013
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  apply()                          -                   this is the apply method which needs to reset the branch
+--  calculateAngles()                -                   exploratory method to find out what data we can harvest
+--  calculateOffsetFromPlane()       -                   method to work out the angle back the plane
+--  dismiss()                        -
+--  getPlaneOffsetAngle(DIRECTION,POSITION) REAL                method to work out the angle projected onto the plane
+--  init()                           -
+--  netOnBranchDirectionChanged(ARRAY) -                   called when the branch direction is changed
+--  netOnNudgeAlongChanged(ARRAY)    -
+--  netOnNudgeAroundChanged(ARRAY)   -                   called when the nudge button is pressed on the control
+--  netOnPlaneDirectionChanged(ARRAY) -                   called when the plane direction is changed. This is not the
+--  netOnRotationChanged(ARRAY)      -                   called when rotation value is changed
+--  resetPlane(ARRAY)                -
+--  rotateAroundPlane(REAL)          -                   method to fire a vector down the plane at the passed angle
+--  setPlaneOffsetAngle(ARRAY)       DIRECTION
+--  specialBranchDirection()         -                   Constructor method
+--  updateBranchDirectionText()      -                   method to work out the angle back the plane
+--  updatecurrentConnection()        -                   method to put the new fixed attributes back into the
+--
+import 'Aveva.Model.Presentation.ConnectionPosition'
+handle ANY
+  --q var !!error
+endhandle
+
+setup form  !!specialBranchDirection
+
+ !this.formTitle     = 'Locate Branch'
+ !this.iconTitle     = 'Bran Dir'
+ !this.callback      = '!this.init()'
+ !this.formRevision  = ' $Revision: 1.0 $ '
+ !this.cancelcall   = '!this.dismiss()'
+
+ frame .axisControl panel |Rotation angle|  at  x0 ymax+0.2 width 47 hei 10
+    container .netAxisFrame PMLNetCONTROL 'NET'  at x1 dock fill
+    vdist 0
+ exit
+ path d
+ button .apply ' OK ' at xmin.axisControl ymax call '!this.apply()'
+ button .dismiss 'Dismiss' at xmax form - size ymin call '!this.dismiss()'
+
+ member .currentConnection is PIPETAPPINGCONNECTION
+ using nameSpace 'Aveva.Model.Presentation.ConnectionPosition'
+ member .connectionPositionControl is CONNECTIONPOSITIONCONTROL
+
+exit
+------------------------------------------------------------------------
+--
+-- Method:      .specialBranchDirection
+--
+-- Description: Constructor method
+--
+------------------------------------------------------------------------
+define method .specialBranchDirection()
+
+   using nameSpace 'Aveva.Model.Presentation.ConnectionPosition'
+  !this.connectionPositionControl = object CONNECTIONPOSITIONCONTROL()
+
+  !this.netAxisFrame.control = !this.connectionPositionControl.handle()
+  !this.connectionPositionControl.rotation(45)
+  !this.connectionPositionControl.planeDirection('E 45 N 82 U')
+  !this.connectionPositionControl.branchDirection('E 45 N 82 U')
+
+  !this.connectionPositionControl.nudgeAlongDistance(5)
+  !this.connectionPositionControl.nudgeAroundDistance(8)
+
+  !this.connectionPositionControl.rotationAxisLabelNorth('0')
+  !this.connectionPositionControl.rotationAxisLabelSouth('180')
+  !this.connectionPositionControl.rotationAxisLabelEast('90')
+  !this.connectionPositionControl.rotationAxisLabelWest('270')
+
+  !this.connectionPositionControl.addEventHandler('onRotationChanged',!this, 'netOnRotationChanged')
+  !this.connectionPositionControl.addEventHandler('onPlaneDirectionChanged', !this, 'netOnPlaneDirectionChanged')
+  !this.connectionPositionControl.addEventHandler('onBranchDirectionChanged', !this, 'netOnBranchDirectionChanged')
+  !this.connectionPositionControl.addEventHandler('onNudgeAlongChanged', !this, 'netOnNudgeAlongChanged')
+  !this.connectionPositionControl.addEventHandler('onNudgeAroundChanged', !this, 'netOnNudgeAroundChanged')
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .netOnRotationChanged
+--
+-- Description: called when rotation value is changed
+--
+------------------------------------------------------------------------
+define method .netOnRotationChanged(!a is ARRAY)
+  --$p rotation changed to $!a[0]
+  --!!alert.error('$!a[0]')
+  -- when the rotation is changed the surface POSITION is rotated around the origin of the plane
+  -- first we need the current angle rotated around the centreline
+
+  !newAngle = !a[0]
+  -- fire a vector down the plane at the passed angle
+  -- sets the new branch direction and position
+  !this.rotateAroundPlane(!newAngle)
+
+  -- update the angle to the branch to the plane
+  !this.calculateOffsetFromPlane()
+
+  -- set the new direction
+  !this.updateBranchDirectionText()
+  !this.currentConnection.calculateRotationDirection()
+
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .netOnPlaneDirectionChanged
+--
+-- Description: called when the plane direction is changed. This is not the
+-- plane direction but the angle from the plane
+--
+------------------------------------------------------------------------
+define method .netOnPlaneDirectionChanged(!a is ARRAY)
+
+  !this.currentConnection.newBranchDirection = !this.setPlaneOffsetAngle(!a)
+
+  !this.connectionPositionControl.branchDirection('$!this.currentConnection.newBranchDirection')
+  !this.currentConnection.drawNewBranch(TRUE,!this.currentConnection.newSurfacePosition)
+
+  -- set the direction on the direction gadget
+  --!this.updateBranchDirectionText()
+
+  --!this.calculateAngles()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:     .getPlaneOffsetAngle
+--
+-- Description: method to work out the angle projected onto the plane
+--
+------------------------------------------------------------------------
+define method .setPlaneOffsetAngle(!angle is ARRAY) is DIRECTION
+
+
+     -- projected is the direction along the plane of the offset branch
+     !projected = !this.currentConnection.newBranchDirection.projected(!this.currentConnection.plane)
+     !original = !this.currentConnection.newBranchDirection
+
+     -- create a plane between the branch direction and the projected direction using a POINTVECTOR
+     !tempVector = object POINTVECTOR()
+     !tempVector.position = !this.currentConnection.newSurfacePosition
+     !tempVector.direction = !original.cross(!projected)
+     handle ANY
+     -- $p handle
+       -- we need to work out a direction for a new plane because the passed cross gives an error
+       -- in order to create a new plane
+       !tempVector.direction = !projected.cross(!this.currentConnection.plane.direction())
+     endhandle
+     !tempPlane = !tempVector.plane()
+     -- orientate the plane so that the x direction is in the same direction as the current branch
+     !zDir = !tempVector.direction.opposite()
+     !tempPlane.orientation =  x is $!projected and z is $!zDir
+     -- orientation from the branch
+      -- !tempPlane.orientation =  x is $!xDir and z is $!zDir
+
+     --!this.drawPlane(TRUE,!tempPlane,567)
+
+     -- create an arc staring at the existing branch direction running back through the plane
+     !arc = object ARC()
+     !arc.position = !tempPlane.position
+     !arc.orientation = !tempPlane.orientation
+     !arc .radius = 500mm
+     !arc.startAngle = 0
+     !arc.endAngle = 90
+     !arc.sense = TRUE
+     !arc = !arc.circle()
+     -- temporary arc draw for debug
+     --!this.drawArc(!arc)
+
+     !line = !this.currentConnection.plane.intersection(!tempPlane)
+     !line = !line.extendend(500mm)
+     -- temporary line for debug
+     --!this.drawLine(!line)
+
+     !direction = !arc.angleDirection(!angle[0].real())
+     -- debug code
+     --!newLine = !line.pointVector()
+     --!newLine.direction = !direction
+     --!newNewLine = !newLine.line(550)
+     --!this.drawLine(!newNewLine)
+
+
+     !!arc = !arc
+
+    -- now we need to use the angle passed.
+
+return !direction
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .netOnBranchDirectionChanged
+--
+-- Description: called when the branch direction is changed
+--
+------------------------------------------------------------------------
+define method .netOnBranchDirectionChanged(!a is ARRAY)
+
+  --  $p branch direction changed to $!a[0]
+  --!!alert.error('$!a[0]')
+  !dir = !a[0]
+  !direction = !dir.direction()
+  handle ANY
+    !!alert.error('Cannot convert $!a[0] to a direction')
+  elsehandle NONE
+    !this.currentConnection.newBranchDirection = !direction
+  endhandle
+
+  -- update the angle to the branch to the plane
+  !this.calculateOffsetFromPlane()
+
+  !this.updateBranchDirectionText()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .netOnNudgeAroundChanged
+--
+-- Description: called when the nudge button is pressed on the control
+-- !a[0] is either left or right
+-- !a[1] is a real
+--
+------------------------------------------------------------------------
+define method .netOnNudgeAroundChanged(!a is ARRAY)
+
+   -- nudge direction is !a[0] and is either left or Right
+   -- nudge amount is !a[1] this needs to be added or subtracted from the current rotation
+   !currentAngle = !this.connectionPositionControl.rotation()
+   if !a[0].eq('Right') then
+     !newAngle = !currentAngle + !a[1]
+   else
+     !newAngle = !currentAngle - !a[1]
+   endif
+
+   -- take out any silly rotations gt 360
+   !x = int(!newangle / 360)
+   !newangle = !newangle - (!x * 360)
+   if !newangle.lt(0) then
+     !newangle = !newangle + 360
+   endif
+
+   !this.rotateAroundPlane(!newAngle)
+
+   -- update the angle to the branch to the plane
+   !this.calculateOffsetFromPlane()
+
+   -- update the branch direction
+   !this.updateBranchDirectionText()
+   -- add the angle labels
+   !this.currentConnection.calculateRotationPlane()
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      .netOnNudgeChanged
+--
+-- Description: called when the nudge button is pressed on the control
+-- !a[0] is either left or right
+-- !a[1] is a real
+--
+------------------------------------------------------------------------
+define method .netOnNudgeAlongChanged(!a is ARRAY)
+
+  !this.currentConnection.nudgeAlong(!a)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .resetPlane()
+--
+-- Description: Resets the plane to what it was before a nudge used when
+-- the nudge exceeds the component boundaries
+--
+------------------------------------------------------------------------
+define method .resetPlane(!a is ARRAY )
+
+   !!alert.error('You are attempting to move outside the selected component ')
+  -- reverse the action
+  !pv = !this.currentConnection.plane.pointVector()
+  if !a[0].eq('Right') then
+  !pvNew = !pv.offset(-!a[1])
+  else
+  !pvNew = !pv.offset(!a[1])
+  endif
+  !this.currentConnection.plane = !pvNew.plane()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .rotateAroundPlane()
+--
+-- Description: method to fire a vector down the plane at the passed angle
+-- the vector is parallel to the plane but the return vector may not be on
+-- items like reducers or bends
+--
+------------------------------------------------------------------------
+define method .rotateAroundPlane(!newAngle is REAL)
+
+   -- set the rotation angle on the form
+   !this.connectionPositionControl.rotation(!newAngle)
+   !this.currentConnection.rotateAroundPlane(!newAngle )
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      .init
+--
+-- Description: form initialisation
+--
+------------------------------------------------------------------------
+define method .init()
+
+  !this.currentConnection = !!pipeTappings.currentConnection
+  handle ANY
+   return error 99 noalert
+  endhandle
+
+  !!pipeTappings.pickpoint.active = FALSE
+
+  -- set the form variables
+  !this.currentConnection.initialiseForResetDirection()
+
+  -- go and work out the rotation angles
+  !this.calculateAngles()
+
+  -- calculate the plane about which the rotation will be done
+  !this.currentConnection.calculateRotationPlane()
+
+  -- calculate the rotation around the plane and set the text
+  !this.connectionPositionControl.rotation(!this.currentConnection.calculateRotationDirection())
+
+  !this.currentConnection.initialAngle = !this.connectionPositionControl.rotation()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .calculateAngles
+--
+-- Description: exploratory method to find out what data we can harvest
+--
+------------------------------------------------------------------------
+define method .calculateAngles()
+
+  -- get the plane from the main form. This plane is in line with the tube
+  --!this.currentConnection.plane =   !this.currentConnection.plane
+
+  if !this.currentConnection.plane.unset() then
+   --$p calculating new plane
+   !this.currentConnection.plane = !this.currentConnection.getTubePosition(!this.currentConnection.surfacePosition, !this.currentConnection.insertComponent)
+  endif
+
+  -- calculate the offset from the plane
+  !this.calculateOffsetFromPlane()
+
+  -- set the branch direction gadget
+  !this.updateBranchDirectionText()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:     .calculateOffsetFromPlane()
+--
+-- Description: method to work out the angle back the plane
+--
+------------------------------------------------------------------------
+define method .calculateOffsetFromPlane()
+
+  !projected = !this.currentConnection.newBranchDirection.projected(!this.currentConnection.plane)
+  !angle = !projected.angle(!this.currentConnection.newBranchDirection)
+  !pText = !angle.string(!!realFmt)
+  !this.connectionPositionControl.planeDirection(!pText)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:     .updateBranchDirectionText()
+--
+-- Description: method to work out the angle back the plane
+--
+------------------------------------------------------------------------
+define method .updateBranchDirectionText()
+
+  !this.connectionPositionControl.branchDirection(!this.currentConnection.newBranchDirection.string())
+  !this.currentConnection.drawNewBranch(TRUE,!this.currentConnection.newSurfacePosition)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:     .getPlaneOffsetAngle
+--
+-- Description: method to work out the angle projected onto the plane
+--
+------------------------------------------------------------------------
+define method .getPlaneOffsetAngle(!direction is DIRECTION,!position  is POSITION) is REAL
+
+  !onPlaneVector = object POINTVECTOR()
+  !onPlaneVector.direction = !direction
+  !onPlaneVector.position = !position
+  !onPlaneDirection = !onPlaneVector.direction.projected(!this.currentConnection.plane)
+  !planeAngle = !onPlaneDirection.angle(!!pipeTappings.currentConnection.branchDirection)
+  !this.newPlaneAngle = !planeAngle
+
+  return !planeAngle
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .dismiss
+--
+-- Description: dismiss button callback. Needs to clear the aid graphics
+-- we need to think about undo options and what happens if the user presses
+-- dismiss and how it should work
+--
+--
+------------------------------------------------------------------------
+define method .dismiss()
+
+   !this.currentConnection.clearaids()
+
+   !!pipeTappings.pickpoint.active = TRUE
+   !!pipeTappings.adjust.active = TRUE
+   !this.currentConnection.clearAids()
+   !this.hide()
+
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .apply
+--
+-- Description: this is the apply method which needs to reset the branch
+-- position and update the main form
+--
+--
+------------------------------------------------------------------------
+define method .apply()
+
+ !this.updatecurrentConnection()
+ -- allow the apply button to be used on the main form
+ !!pipeTappings.apply.active = TRUE
+ !this.dismiss()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .updatecurrentConnection
+--
+-- Description: method to put the new fixed attributes back into the
+-- currentConnection (PIPETAPPINGCONNECTION) object
+--
+--
+------------------------------------------------------------------------
+define method .updatecurrentConnection()
+
+  -- move the branch
+  !vector = object POINTVECTOR()
+  !vector.direction = !this.currentConnection.newBranchDirection
+  !vector.position = !this.currentConnection.newSurfacePosition
+  !this.currentConnection.repositionBranch(!vector)
+  !!pipeTappings.currentConnection = !this.currentConnection
+  !this.init()
+  -- now we need to initialise the connection so that it is capable of
+  -- making a proper connection
+
+  -- reset the form to be in existing mode
+  -- potentially this could be removed
+  !!pipeTappings.setoption(true)
+  !!pipeTappings.pickStubInBranch(!this.currentconnection.connectedBranch,TRUE )
+
+endmethod
+------------------------------------------------------------------------
+-- End of Code

@@ -1,0 +1,787 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdscreatespecial.pmlobj
+--    Type:          Object Definition
+--    Group:         Multi Discipline Supports Application
+--      Keyword:     MDS
+--    Module:        DESIGN
+--  Author:          N.Morris
+--  Last Modified:   Jaehun Choi(Daniel)
+--  Created:         18 March 2014
+--
+--  Description:     Object to create special support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addSupports()                    -                   add supports
+--  checkExistSupportName()          -                   check exist support name
+--  checkSuppWithSpecialSupport(DBREF) BOOLEAN             Check given support with current special
+--  createSpecialSupport()           BOOLEAN             create special support
+--  createTempSupport()              BOOLEAN             create temp support
+--  createsubs()                     -                   createsubs
+--  deleteTidy()                     -                   tidy
+--  drawVolume()                     -                   draw volume
+--  edgCallback()                    -                   return from mdsFindSupports
+--  identifySupport()                -                   identify support by picking and add picked to the list
+--  inclsctn()                       -                   inclsctn
+--  mdsCreateSpecial()               -                   constructor
+--  modmat()                         -                   modmat
+--  setCe(DBREF)                     -                   set ce
+--  setGadget(BOOLEAN)               -                   set gadget
+--  setGadgets()                     -                   set gadgets
+--  stiffdel()                       -                   stiffdel
+--  tidy()                           -                   tidy
+--
+------------------------------------------------------------------------
+-- Define object
+define object MDSCREATESPECIAL
+  member .supportmem is ARRAY
+  member .specialmem is ARRAY
+  member .pickedElements is ARRAY
+  member .checkDbWriteObject is COMCHECKDBWRITE
+  member .aidNumber is REAL
+  -- If currently in support picking mode
+  member .isPicking is BOOLEAN
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      MDSCREATESPECIAL
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsCreateSpecial()
+  !this.checkDbWriteObject.showAlert = true
+  !this.aidNumber = !!aidNumbers.add('mdsSpecial')
+  !this.isPicking = false
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      createSpecialSupport
+-- Description: create special support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      method
+--    2    R     STRING      soft type
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN
+--
+------------------------------------------------------------------------
+define method .createSpecialSupport() is BOOLEAN
+  !this.specialmem.clear()
+  return true
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setGadgets
+-- Description: set gadgets
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setGadgets()
+  !!mdsSupportEditor.modifyConnection.active = false
+  !!mdsSupportEditor.forceConnect.active = false
+  !!mdsSupportEditor.deleteConnections.active = false
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      createsubs
+-- Description: createsubs
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createsubs()
+  !!ce = !!mdsSupportEditor.support.stru
+  handle ANY
+    !!alert.error('Support structure has not been created')
+    return
+  endhandle
+
+  !nameOfStru = !!ce.name
+  last subs
+  handle ANY
+    last mem
+  endhandle
+
+  !posSub = p9 pos of $!!mdsSupportEditor.support.datum
+  new subs purp S
+  Pos $!posSub
+  do !nameSubs from 1 to 1000
+    name $!nameOfStru/SUBS$!nameSubs
+    handle ANY
+      skip
+    elsehandle NONE
+      break
+    endhandle
+  enddo
+
+  new box xlen 100mm ylen 100mm zlen 100mm
+  matref /CARBON/STEEL
+  handle ANY
+    :mdsmatref /CARBON/STEEL
+    handle ANY
+    endhandle
+  endhandle
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      modmat
+-- Description: modmat
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .modmat()
+  -- Do any stiffeners exist
+  !!ce = !!mdsSupportEditor.support.stru
+  var !coll coll all box with purp of subs eq 'S' for ce
+
+  if !coll.size().eq(0) then
+    !!alert.error('No stiffener plates exist')
+    return
+  endif
+
+  if !coll.size().eq(1) then
+    !!ce = !coll[1].dbRef()
+    !id = FALSE
+  else
+    !id = TRUE
+  endif
+
+  -- Identify box
+  if !id then
+
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(10, |Identify stiffener plate (BOX)|)
+
+    if (unset(!picked)) then
+      return
+    endif
+  endif
+
+  !box = !!ce
+
+  stru
+  handle ANY
+    !!alert.error('Identified box is not owned by a support')
+    return
+  endhandle
+
+  !identifiedStru = !!ce.name
+
+  !!ce = !!mdsSupportEditor.support.stru
+  handle ANY
+    !!alert.error('Support structure has not been created')
+    return
+  endhandle
+
+  !supportStru = !!ce.name
+
+  if !supportStru.neq(!identifiedStru) then
+    !!alert.error('Identified stiffener does not belong to this support')
+    return
+  endif
+
+  !!ce = !box
+
+  subs
+  handle ANY
+    !!alert.error('Identified box is not a stiffener')
+    return
+  endhandle
+
+  if !!ce.purp.neq('S') then
+    !!alert.error('Identified box is not a stiffener')
+    return
+  endif
+
+  if (undefined(!!mdsStiffMat)) then
+    pml load form !!mdsStiffMat
+  endif
+
+  !!mdsStiffMat.init(!!mdsSupportEditor,!box)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      stiffdel
+-- Description: stiffdel
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .stiffdel()
+  -- Do any stiffeners exist
+  !!ce = !!mdsSupportEditor.support.stru
+
+  var !coll coll all box with purp of subs eq 'S' for ce
+  if !coll.size().eq(0) then
+    !!alert.error('No stiffener plates exist to delete')
+    return
+  endif
+
+  if !coll.size().eq(1) then
+    !!ce = !coll[1].dbRef()
+    !id = FALSE
+  else
+    !id = TRUE
+  endif
+
+  -- Identify box
+  if !id then
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(10, |Identify stiffener plate to delete (BOX)|)
+    if (unset(!picked)) then
+      return
+    endif
+  endif
+
+  !box = !!ce
+
+  stru
+  handle ANY
+    !!alert.error('Identified box is not owned by a support')
+    return
+  endhandle
+
+  !identifiedStru = !!ce.name
+
+  !!ce = !!mdsSupportEditor.support.stru
+  handle ANY
+    !!alert.error('Support structure has not been created')
+    return
+  endhandle
+
+  !supportStru = !!ce.name
+
+  if !supportStru.neq(!identifiedStru) then
+    !!alert.error('Identified stiffener does not belong to this support')
+    return
+  endif
+
+  !!ce = !box
+
+  subs
+  handle ANY
+    !!alert.error('Identified box is not a stiffener')
+    return
+  endhandle
+
+  if !!ce.purp.neq('S') then
+    !!alert.error('Identified box is not a stiffener')
+    return
+  endif
+
+  -- Confirm to user that he is sure
+
+  if !!alert.confirm('Are you sure you want to delete the stiffener').eq('YES') then
+    !!ce = !box
+    delete box
+    !mem = mem count
+    if !mem.eq(0) then
+      delete subs
+    endif
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inclsctn
+-- Description: inclsctn
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inclsctn()
+
+  -- Identify section
+  !!mdsIdPick = object MDSIDPICK()
+  !picked = !!mdsIdPick.pick(1, 'Identify section to include into support')
+
+  if (unset(!picked)) then
+    return false
+  endif
+
+  -- Get the poss and pose of the section in world coordinates to reset then so it is always in the same place
+  -- when it is included
+
+  !sctnToInclude = !!ce
+
+  -- Is it part of another support
+  !!mdsSilent = TRUE
+  !couldBeASupport = !!mdsGetSuppName(!!ce)
+  if !couldBeASupport.neq('ABORT') then
+      !structureRef = !!collectAllFor('STRU', '', !couldBeASupport.dbRef())[1]
+    !!mdsSilent.delete()
+    if !structureRef.name.eq(!!mdsSupportEditor.support.stru.name) then
+      !!alert.error('Cannot include section as it is already part of this support')
+      return
+    else
+      if !structureRef.:MdsSuppType.eq('SPECIAL') then
+        if !!alert.confirm('Identified section is part of another special. Are you sure you want to include it into this special').eq('NO') then
+          return
+        endif
+      else
+        !!alert.error('Cannot include section as it is already part of a support')
+        return
+      endif
+    endif
+  endif
+
+  !!ce = !sctnToInclude
+
+  !poss = poss wrt world
+  !pose = pose wrt world
+
+  --- Goto to support frmw
+  !!ce = frmw 1 of $!!mdsSupportEditor.support.stru
+  handle any
+    !!alert.error('There is no framework in ' & !!mdsSpecial.support.stru.name)
+    return
+  endhandle
+!posBefore = !sctnToInclude.pos.wrt( /* )
+  -- Can we include it into the support
+  incl $!sctnToInclude
+  handle (2,852) $* Cannot include because it is in another DB
+    if (!!alert.confirm('The section chosen is in a different database to the support. You must be an administrator with full access to all data involved in this operation. Do you wish to continue?') eq 'YES') then
+      include acrossdb $!sctnToInclude
+      handle ANY
+        !!alert.error('Unable to include section into support because : ' + !!error.text)
+        return
+      elsehandle NONE
+        1
+        pos $!posBefore
+      endhandle
+    else
+      return
+    endif
+  elsehandle ANY
+    !!alert.error('Unable to include section into support because : ' + !!error.text)
+    return
+  elsehandle NONE
+    !!ce = !sctnToInclude
+    poss $!poss
+    pose $!pose
+    unname
+    handle ANY
+    endhandle
+  endhandle
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkExistSupportName
+-- Description: check exist support name on text input in name box
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkExistSupportName()
+
+  -- NOTE: The name is validated even before this method by 'name' type of text gadget.
+  -- Spaces are not allowed by that type, so a name in the form of 'SUPPO <memno> OF <zoneref>' is not accepted.
+
+  !supportName = !!mdsSupportEditor.existName.val
+  !!findSupports = object MDSFINDSUPPORTS()
+  !supportRef = !!findSupports.findByName(!supportName, 'MODIFY', true)
+  if (!supportRef.unset()) then
+    !!alert.error('Support $!supportName does not exist.')
+    !!mdsSupportEditor.existName.val = 'unset'
+  else
+    if (!this.checkSuppWithSpecialSupport(!supportRef)) then
+      !!mdsSupportEditor.existName.val = !supportRef.namn
+    else
+      !!mdsSupportEditor.existName.val = 'unset'
+    endif
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setCe
+-- Description: set ce
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setCe(!element is DBREF)
+
+  !!findSupports = object MDSFINDSUPPORTS()
+  !!findSupports.excludeTrunnions = TRUE
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.find(true, 'MODIFY', !edgCallbackObject, true, false, true, '')
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      identifySupport
+-- Description: identify support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .identifySupport()
+
+  !!mdsSpecial.pickedElements.clear()
+
+  !!findSupports = object MDSFINDSUPPORTS()
+  !!findSupports.excludeTrunnions =TRUE
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !!mdsSpecial
+  !!mdsSpecial.isPicking = TRUE
+  !!findSupports.find(false, 'MODIFY', !edgCallbackObject, true, true, false, 'Identify support to ADD (Existing MDS Support) to a Special Framework or <ESC> to finish')
+
+endmethod
+-- End of method
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG
+--
+----------------------------------------------------------------------
+define method .edgCallback()
+
+  if (!!findSupports.selectedSupports.size().eq(0)) then
+    if (!!mdsSpecial.isPicking) then
+      -- restore enhancing
+      !!mdsSpecial.isPicking = FALSE
+      !!kenhancelist(!!mdsSpecial.specialmem)
+    endif
+    return
+  endif
+
+  -- in CE mode set only name box
+  if (!!mdsSpecial.isPicking.not()) then
+    !supportRef = !!findSupports.selectedSupports[1]
+
+    if (!this.checkSuppWithSpecialSupport(!supportRef) eq false) then
+      return
+    endif
+
+    !!mdsSupportEditor.existName.val = !supportRef.namn
+    !index = !!mdsSpecial.specialmem.findFirst(!supportRef)
+    if (!index.unset()) then
+      -- if not in members yet, need to cancel the enhance from mdsFindSupports
+      unenhance $!supportRef
+    endif
+    !!kenhancelist(!!mdsSpecial.specialmem)
+  else
+    !!mdsSpecial.pickedElements = !!findSupports.selectedSupports
+    !!mdsSpecial.isPicking = FALSE
+    !!mdsSpecial.addSupports()
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      addSupports
+-- Description: add supports
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addSupports()
+  if (!this.pickedElements.unset()) then
+    return
+  endif
+
+  do !element values !this.pickedElements
+    !!mdsSupportEditor.existName.val = !element.namn
+    call !!mdsspllist('ADD')
+  enddo
+
+  !!mdsSupportEditor.existName.val = !!mdsSupportEditor.supportList.dtext[!!mdsSupportEditor.supportList.val]
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      drawVolume
+-- Description: draw volume
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .drawVolume()
+  !supportName = !!mdsSupportEditor.supportList.selection('dtext')
+  if (!supportName.empty()) then
+    return
+  endif
+
+  !supportRef = object DBREF('/' & !supportName)
+  handle any
+  endhandle
+
+  !localVolume = object LOCALVOLUME(!supportRef, !supportRef)
+  !gphBox = object GPHBOX()
+  !gphBox.box = !localVolume.box()
+  !gphBox.draw(!this.aidNumber)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setGadget
+-- Description: set gadget
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     merge mode
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setGadget(!mergeMode is BOOLEAN)
+  !!mdsSupportEditor.createByCursor.active      = false
+  !!mdsSupportEditor.createByClearance.active   = false
+  !!mdsSupportEditor.addBar.active              = false
+  !!mdsSupportEditor.toggleA.visible            = false
+
+  if (!mergeMode) then
+    !!mdsSupportEditor.createBracing.active     = false
+    !!mdsSupportEditor.distance.active          = false
+    !!mdsSupportEditor.dimCont1.setDimensionActive('distance', false)
+  else
+    !!mdsSupportEditor.mirror.active           = false
+    !!mdsSupportEditor.addPacker.active        = false
+    !!mdsSupportEditor.deletePacker.active     = false
+    !!mdsSupportEditor.viewAssociations.active = false
+    !!mdsSupportEditor.flip.active             = false
+    !!mdsSupportEditor.flipWeld.active         = false
+    !!mdsSupportEditor.copyLike.active         = false
+
+    !!mdsSupportEditor.deleteConnections.active = !!mdsSupportEditor.support.connections.empty().not()
+    !!mdsSupportEditor.modifyConnection.active  = !!mdsSupportEditor.support.connections.empty().not()
+    !!mdsSupportEditor.forceConnect.active      = !!mdsSupportEditor.support.connections.empty().not()
+    !!mdsSupportEditor.reconnect.active              = false
+    !!mdsSupportEditor.templateSelection.active      = false
+
+    !!mdsSupportEditor.rotate.active          = true
+    !!mdsSupportEditor.rotatecomponent.active = true
+
+    !!mdsSupportEditor.distance.active          = true
+    !!mdsSupportEditor.dimCont1.setDimensionActive('distance', true)
+
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      createTempSupport
+-- Description: create temp support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN
+--
+------------------------------------------------------------------------
+define method .createTempSupport() is BOOLEAN
+  !!mdsSupportEditor.supportList.clear()
+
+
+  !!mdsMoveToZone()
+
+  !supportName = !!mdsAutoName.getNextName(true)
+  NEW SUPPO $!<supportName>
+  handle any
+    !!alert.error(!!error.text)
+    return false
+  endhandle
+
+  !newStruName = !supportName & '/STRU'
+  NEW STRU $!<newStruName>
+  handle any
+    !!alert.error(!!error.text)
+    SUPPO
+    DELETE SUPPO
+    return false
+  endhandle
+
+  !!mdsSupportEditor.support.stru = !!ce
+  --   $p [1045]
+
+  !newFrmwName = !newStruName & '/MAIN'
+  NEW FRMW $!<newFrmwName>
+
+  SUPPO
+
+  return true
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      tidy
+-- Description: tidy
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .tidy()
+  !!edgCntrl.escape()
+
+  unenhance all
+  ---
+  aid clear all $!!<mdsSupportEditor.specialSupport.aidNumber>
+
+  !!ce = !!mdsSupportEditor.support.stru
+  SUPPORT
+
+  !!mdsSupportEditor.hide()
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      deleteTidy
+-- Description: tidy
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .deleteTidy()
+
+  !!edgCntrl.escape()
+
+  unenhance all
+  ---
+  aid clear all $!!<mdsSupportEditor.specialSupport.aidNumber>
+
+  !supportName = '/' & !!mdsSupportEditor.name.val
+  !!ce = !supportName.dbRef()
+  SUPPORT
+
+  delete SUPPORT
+  handle any
+    !!alert.error(!!error.text)
+  endhandle
+
+  !!mdsSupportEditor.hide()
+
+endmethod
+-- End of method
+
+
+------------------------------------------------------------------------
+--
+-- Method:      .checkSuppWithSpecialSupport
+-- Description: Check given support with current special
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN
+--
+------------------------------------------------------------------------
+
+define method .checkSuppWithSpecialSupport(!supportRef is DBREF) is BOOLEAN
+
+   !name = !!mdsSupportEditor.name.val
+    !nameRef = !name.dbRef()
+    handle ANY
+      !nameRef = object DBREF('/' & !name)
+      handle ANY
+        !nameRef = object DBREF()
+      endhandle
+    endhandle
+
+    if (!nameRef.eq(!supportRef)) then
+      !!alert.error('Cannot Select the Current Special Support to the list')
+      return false
+    endif
+
+    return true
+endmethod

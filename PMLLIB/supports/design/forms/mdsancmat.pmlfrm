@@ -1,0 +1,1054 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:      mdsancmat.pmlfrm
+-- Type:      Form
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    Model
+-- Replaces:
+--
+-- Author:    Wayne Dodwell
+-- Created:   Tuesday 10th August 2004
+--
+--
+-- Description:
+-- Form Definition for selecting the Material Reference on
+-- MDS Pipe Ancillary supports (ANCIs) - UDA :MDSMatRef /Matref at 12.0
+-- Updated to Matref at PDMS12.0
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  apply()                          -                   Insert material to the selected ancillaries
+--  bindToGridControl(ARRAY)         -                   Bind data to grid control
+--  cancel()                         -                   Close form
+--  edgCallback()                    -                   The method to call from EDG
+--  getMaterialList()                BOOLEAN             Get material list
+--  getSupportByCE()                 -                   Get support from CE
+--  init(MDSSUPPORTMEMBERS)          BOOLEAN             Collect ancillary and material
+--  mdsancmat()                      -                   Constructor
+--  name(STRING)                     -                   Ready to insert material to the selected ancillaries
+--  ok()                             -                   Apply any changes and close form
+--  pickElement()                    -                   Pick element using ID @
+--  ready(MDSSUPPORTMEMBERS)         BOOLEAN             Ready to show UX
+--  reset()                          -                   Revert previous material to ancillaries
+--  setAll()                         -                   Set the selected material to all general ancillaries except reinforcing pad
+--  setAncillary(ARRAY,MDSSUPPORTMEMBERS) BOOLEAN             Set the selected material to the selected ancillaries
+--  setSupport(DBREF)                BOOLEAN             Get ancillary information
+--  shownForm()                      -                   Get support information from mdsSupportEditor form
+--  validation(ARRAY)                -                   Validate any changes
+--
+import 'GridControl'
+handle(1000,0)
+endhandle
+
+setup form !!mdsancmat
+
+  !this.formTitle  = |Set Ancillary Material|
+  !this.initCall = |!this.shownForm()|
+  !this.quitCall = |!this.cancel()|
+
+  -- Selection Frame for Supports
+  frame .selectSupportFrame |Select Support| at x1 ymax
+    button .buttonCE |CE| at xmin     ymin call |!this.getSupportByCE()|
+    text .textName      at xmax+.25 ymin call |!this.name(!this.textName.val)| width 60 name
+    button .buttonCursor |Identify By Cursor| at xmax-size ymax+0.2 call |!this.pickElement()|
+
+  exit
+
+  using namespace 'Aveva.Core.Presentation'
+
+  path down
+
+  container .ancillaryContainer PMLNETCONTROL |ANCILLARYLIST| anchor left + top width 66.6 height 10
+
+  para .setAllPara anchor left + top text |Set material of all general type ancillaries to: | width 28 lines 1
+
+  path right
+
+  combo .comboMaterial || anchor left + top call |!this.setAll()| width 35
+
+  button .reset | Reset | at x1 ymax+.25 width 8 call |!this.reset()|
+
+--  button .ok  | OK | at xmax form-20-size ymax+.25 width 8 call |!this.ok()|
+--  button .cancel | Cancel | at xmax+1 ymin width 8 call |!this.cancel()|
+--  button .apply | Apply | at xmax+1 ymin width 8 call |!this.apply()|
+
+  button .apply | Apply | at xmax form-10-size ymin width 8 call |!this.apply()|
+  button .cancel | Dismiss | at xmax+1 ymin width 8 call |!this.cancel()|
+
+  -- Additional Form Members
+
+  member .ancillaryListGrid is NETGRIDCONTROL
+  member .gridTitleList is ARRAY
+  member .ancillaryType is ARRAY
+  member .generalMaterialList is ARRAY
+  member .generalMaterialDescriptionList is ARRAY
+  member .originName is STRING
+  member .reinforcingPadSpecList is ARRAY
+  member .reinforcingInformationList is ARRAY
+  member .restRef is DBREF
+  member .trigger is BOOLEAN
+
+  -- Exit form definition
+
+exit
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsancmat
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsancmat()
+
+  using namespace 'Aveva.Core.Presentation'
+
+  !this.gridTitleList = object ARRAY()
+  !this.gridTitleList.append(|Ancillaries|)
+  !this.gridTitleList.append(|Ancillary Code|)
+  !this.gridTitleList.append(|Ancillary Type|)
+  !this.gridTitleList.append(|Material|)
+
+  !this.ancillaryListGrid = object NETGRIDCONTROL()
+  !this.ancillaryContainer.control = !this.ancillaryListGrid.handle()
+  !this.ancillaryListGrid.outlookGroupStyle(false)
+  !this.ancillaryListGrid.columnExcelFilter(false)
+  !this.ancillaryListGrid.editableGrid(true)
+  !this.ancillaryListGrid.fixedRows(false)
+  !this.ancillaryListGrid.fixedHeaders(false)
+  !this.ancillaryListGrid.headerSort(false)
+  !this.ancillaryListGrid.singleRowSelection(true)
+
+  !this.ancillaryListGrid.addEventHandler(|AfterCellUpdate|, !this, |validation|)
+
+  if (!this.getMaterialList()) then
+    !this.ancillaryListGrid.createValueList(|MATERIALLIST|, !this.generalMaterialDescriptionList)
+
+    !materialList = !this.generalMaterialDescriptionList
+    !materialList.insert(1, |(Select)|)
+
+    !this.comboMaterial.dText = !materialList
+
+  endif
+
+  -- When Piping Specifications exist with a purp of PLAT - Add these to the list of Piping Specs with a PURPOSE of PIPE
+  !collection = object COLLECTION()
+  !collection.type(|SPEC|)
+  !collection.filter(object EXPRESSION(|purp eq 'PLAT' or purp eq 'PIPE'|))
+  !this.reinforcingPadSpecList = !collection.results()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      shownForm
+--
+-- Description: Get support information from mdsSupportEditor form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .shownForm()
+
+  !this.comboMaterial.val = 1
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      bindToGridControl
+--
+-- Description: Bind data to grid control
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       Ancillary information
+--
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .bindToGridControl(!bindList is ARRAY)
+
+  using namespace 'Aveva.Core.Presentation'
+  !this.ancillaryListGrid.bindToDataSource(object NETDATASOURCE(|ANCILLARYLIST|, !this.gridTitleList, !bindList))
+
+  !this.ancillaryListGrid.setEditableColumn(1, false)
+  !this.ancillaryListGrid.setEditableColumn(2, false)
+  !this.ancillaryListGrid.setEditableColumn(3, false)
+
+  do !i indices !bindList
+    if (!bindList[!i][3].upCase().eq(|GENERAL|)) then
+      !this.ancillaryListGrid.assignValueListToCell(|MATERIALLIST|, !i, 4)
+
+    endif
+  enddo
+
+  do !i indices !this.reinforcingInformationList
+    !count = !this.reinforcingInformationList[!i].first()
+    !this.ancillaryListGrid.assignValueListToCell(|REINFORCINGPADLIST$!<count>|, !count, 4)
+
+  enddo
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      pickElement
+--
+-- Description: Pick element using ID @
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .pickElement()
+
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.find(true, 'MODIFY', !edgCallbackObject, true, true, false, '')
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      getSupportByCE
+--
+-- Description: Get support from CE
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getSupportByCE()
+
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.find(true, 'MODIFY', !edgCallbackObject, true, false, true, '')
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG
+--
+----------------------------------------------------------------------
+define method .edgCallback()
+
+  if (!!findSupports.selectedSupports.size().eq(0)) then
+    return
+  endif
+
+  !selectedSupport = !!findSupports.selectedSupports[1]
+  if ( !this.setSupport(!selectedSupport).eq(TRUE)) then
+    if (!this.shown() neq TRUE) then
+      !this.show('FREE')
+    endif
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setSupport
+--
+-- Description: Get ancillary information
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Current element
+-- Return:
+--   [Data Type] [Description]
+--   BOOLEAN     TRUE if valid support
+--
+------------------------------------------------------------------------
+define method .setSupport(!currentElement is DBREF) is BOOLEAN
+  !supportMembers = object MDSSUPPORTMEMBERS(!currentElement)
+  !supportRef = !supportMembers.supp.first()
+  handle (2,752)
+    !!alert.error(|Invalid support is selected|)
+    !this.textName.val = !this.originName
+    return FALSE
+  endhandle
+
+  return !this.ready(!supportMembers)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      name
+--
+-- Description: Ready to insert material to the selected ancillaries
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Name of element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .name(!name is STRING)
+
+  !!findSupports = object MDSFINDSUPPORTS()
+  !supportRef = !!findSupports.findByName(!name, 'MODIFY', false)
+  if !supportRef.badref() then
+    !this.textName.val = !this.originName
+    return
+  endif
+
+  !supportMembers = object MDSSUPPORTMEMBERS(!supportRef)
+  !this.ready(!supportMembers)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      ready
+--
+-- Description: Ready to show UX
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]        [Description]
+--    1   R      MDSSUPPORTMEMBERS  Support components
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     TRUE if ready
+--
+------------------------------------------------------------------------
+define method .ready(!supportMembers is MDSSUPPORTMEMBERS) is BOOLEAN
+  return !this.init(!supportMembers)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      init
+--
+-- Description: Collect ancillary and material
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]        [Description]
+--    1   R      MDSSUPPORTMEMBERS  Support components
+-- Return:
+--   [Data Type] [Description]
+--   BOOLEAN      TRUE if init OK
+--
+------------------------------------------------------------------------
+define method .init(!supportMembers is MDSSUPPORTMEMBERS) is BOOLEAN
+
+  !this.trigger = false
+
+  if (!this.trigger.unset()) then
+    !this.trigger = false
+    !this.apply.active = false
+
+  else
+    if (!this.trigger) then
+      !question = !!alert.question(|Do you wish to apply changes?|)
+
+      if (!question.upCase().eq(|YES|)) then
+        !this.apply()
+
+      elseif (!question.upCase().eq(|CANCEL|)) then
+        return false
+
+      endif
+    endif
+  endif
+
+  !this.trigger = false
+--  !this.apply.active = false
+
+  !this.reinforcingInformationList = object ARRAY()
+
+  !ancillaryList = !supportMembers.anci.union(!supportMembers.refSupp)
+  !ancillaryList = !supportMembers.tranci.union(!ancillaryList)
+  !ancillaryList = !supportMembers.luanci.union(!ancillaryList)
+
+  if (!ancillaryList.empty()) then
+    !!alert.message(|The Material for each Ancillary on the Current Support has been fixed to its default and may NOT be modified|)
+    !this.textName.val = !this.originName
+    return false
+
+  endif
+
+  if (!this.setAncillary(!ancillaryList, !supportMembers).not()) then
+    !this.textName.val = !this.originName
+    return false
+
+  endif
+
+  !this.textName.val = after(!supportMembers.supp.first().name, '/')
+  !this.originName = !this.textName.val
+  !this.restRef = !supportMembers.supp.first()
+
+  if (!this.restRef.badref().not()) then
+    unenhance all
+    !!findSupports.enhance(!this.restRef)
+  endif
+
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setAll
+--
+-- Description: Set the selected material to all general ancillaries except reinforcing pad
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setAll()
+
+  if (!this.ancillaryListGrid.getRows().unset()) then
+    return
+
+  endif
+
+  if (!this.comboMaterial.val.neq(1)) then
+    !allRows = !this.ancillaryListGrid.getRows()
+
+    do !i indices !allRows
+      skip if (!allRows[!i][3].upCase().eq(|REINFORCING PAD|))
+
+      !allRows[!i][4] = !this.comboMaterial.selection(|dText|)
+
+    enddo
+
+    !this.bindToGridControl(!allRows)
+    !this.trigger = true
+    !this.apply.active = true
+
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      validation
+--
+-- Description: Validate any changes
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       The changed index
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .validation(!index is ARRAY)
+
+  !allRows = !this.ancillaryListGrid.getRows()
+  !updatedRow = !allRows[!index[0].real()]
+
+  !foundMaterial = false
+
+  !anciIndex = !updatedRow.first().real()
+  handle (2,441)
+    !anciRef = !allRows[!index[0].real()][1].dbRef()
+
+  elsehandle none
+    !anciRef = object DBREF('/' & !this.textName.val & |.| & !anciIndex)
+
+  endhandle
+
+  if (!updatedRow[3].upCase().eq(|REINFORCING PAD|)) then
+    !mtoRefList = !anciRef.mtoRef
+
+    !reinforcingPadMaterialDescription = !updatedRow.last()
+
+    do !i indices !this.reinforcingInformationList
+      if (!index[0].real().eq(!this.reinforcingInformationList[!i].first())) then
+        if (!this.reinforcingInformationList[!i][2].findFirst(!reinforcingPadMaterialDescription).set()) then
+          !foundMaterial = true
+          break
+
+        endif
+      endif
+    enddo
+
+  else
+    !matRef = !anciRef.matRef
+
+    do !i indices !this.generalMaterialDescriptionList
+      if (!this.generalMaterialDescriptionList[!i].eq(!updatedRow.last())) then
+        !foundMaterial = true
+        break
+
+      endif
+    enddo
+  endif
+
+  if (!foundMaterial.not()) then
+    if (!updatedRow[3].upCase().eq(|REINFORCING PAD|)) then
+      if !mtoRefList.unset() then
+        !allRows[!index[0].real()][4] = |Unset|
+
+      else
+        !mtoRef = !mtoRefList.first()
+        !mtoSpecRef = SPEC OF $!<mtoRef>
+
+        do !i indices !this.reinforcingInformationList
+          if (!index[0].real().eq(!this.reinforcingInformationList[!i].first())) then
+            !reinforcingPadMaterialIndex = !this.reinforcingInformationList[!i][3].findFirst(!mtoSpecRef)
+
+            if (!reinforcingPadMaterialIndex.set()) then
+              !reinforcingPadMaterialDescription = !this.reinforcingInformationList[!i][2][!reinforcingPadMaterialIndex]
+              break
+
+            endif
+          endif
+        enddo
+
+        if (!reinforcingPadMaterialIndex.set()) then
+          !allRows[!index[0].real()][4] = !reinforcingPadMaterialDescription
+
+        else
+          !allRows[!index[0].real()][4] = |Unset|
+
+        endif
+      endif
+
+    else
+      if (!matRef.unset()) then
+        !allRows[!index[0].real()][4] = |Unset|
+
+      else
+        !allRows[!index[0].real()][4] = !matRef.description
+
+      endif
+
+    endif
+
+    !this.bindToGridControl(!allRows)
+
+  else
+    !this.comboMaterial.val = 1
+    !this.trigger = true
+
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setAncillary
+--
+-- Description: Set the selected material to the selected ancillaries
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]        [Description]
+--    1   R      ARRAY              Ancillary list
+--    2   R      MDSSUPPORTMEMBERS  Support components
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     The flag whether to insert material
+--
+------------------------------------------------------------------------
+define method .setAncillary(!ancillaryList is ARRAY, !supportMembers is MDSSUPPORTMEMBERS) is BOOLEAN
+
+  !gridContentList = object ARRAY()
+
+  !collection = object COLLECTION()
+
+  -- Check All Support ancillaries
+  do !i indices !ancillaryList
+    !gridContents = object ARRAY()
+
+    -- Determine the MATERIAL DYNAMICALLY for each MDS ANCILLARY on the MDS SUPPORT
+    !lbor = !ancillaryList[!i].lbor.real().value()
+    !mdsAncillaryObj  = object MDSREADPARSDATA()
+    !mdsAncillaryDefs = !mdsAncillaryObj.mdsdefsdata(!ancillaryList[!i].sType, !lbor)
+    !ancillaryCode = !mdsAncillaryObj.ccode
+    skip if (!mdsAncillaryDefs.not())
+
+    !compRef = !ancillaryList[!i].compRef
+    !branchRef = BRAN OF $!<compRef>
+    handle ANY
+      --Special case for a trunnion guide
+      !trunni = TRUNNI OF $!<ancillaryList[$!i]>
+      !branchRef = BRAN OF COMPREF OF TRANCI 1 OF $!trunni
+    endhandle
+
+    !pipeMaterial = !branchRef.pspec.:mdsPipeMat
+    !sType = !ancillaryList[!i].sType
+
+    skip if (!sType.eq(|MAKEUP|))
+    skip if (!sType.eq(|PIPE-REST|).or(!sType.eq(|SPECIAL|)).or(!sType.eq(|RACK-REST|)).or(!sType.eq(|HVAC-REST|)).or(!sType.eq(|PIPE-REST-INLINE|)))
+
+    !stanMaterial = !mdsAncillaryObj.pipeMaterial.trim()
+    !matchIndex = !stanMaterial.match(!pipeMaterial)
+
+    skip if (!stanMaterial.upCase().eq(|UNSET|).or(!stanMaterial.trim().empty()).or(!pipeMaterial.upCase().eq(|UNSET|)))
+    skip if (!stanMaterial.upCase().neq(|ALL|).and(!stanMaterial.trim().empty().not()).and(!matchIndex.eq(0)))
+
+    !ancillaryName = !ancillaryList[!i].name
+
+    if (!ancillaryList[!i].catRef.owner.:mdsRPad) then
+      !reinforcingPadMaterialDescriptionList = object ARRAY()
+      !reinforcingPadSpecList = object ARRAY()
+
+      !ancillaryType = |Reinforcing Pad|
+      !currentUnits = !!kgetsetunits()
+
+      -- Go to each spec and find the tube component for each RPAD ancillary at its CORRECT BORE Size
+      !componentRef = !ancillaryList[!i].compRef
+      !pipeRef = PIPE OF $!<componentRef>
+      !branRef = BRAN OF $!<componentRef>
+      !branchSpec = !pipeRef.pspec
+      handle any
+        !branchSpec = !branRef.pspec
+
+      endhandle
+
+      -- Find out what the shop flag of the standard is and only load that type
+      !bore = PL BORE OF $!<ancillaryList[$!<i>]>
+
+      -- Compile a list of Valid Specifications from which, the RPAD ancillary material may selected
+      do !j indices !this.reinforcingPadSpecList
+        !memberList = !this.reinforcingPadSpecList[!j].member
+
+        do !k indices !memberList
+          skip if (!memberList[!k].type.neq(|SELE|))
+
+          if (!memberList[!k].tans.eq(|TUBE|)) then
+            -- Find all spcoms for the tube selector
+            !collection.scope(!memberList[!k])
+            !collection.type(|SPCO|)
+            !componentList = !collection.results()
+
+            -- Loop through spcoms and get the correct bore
+            do !l indices !componentList
+              -- Convert param 1 to nearest bore to take account of bores being
+              -- set to actual bores and not nominal bores
+              !nearestBore = !componentList[!l].catRef.para.first().nearestBore()
+
+              if (!nearestBore.real().value().eq(!bore.real().value())) then
+                !componentDescription = !componentList[!l].detRef.rText
+                handle any
+                  -- handle (2,102) for SPCO for TUBE which has NO DETAIL REFERENCE SET in the PIPING SPEC
+                  skip
+
+                endhandle
+
+                !materialDescription = | | & !componentList[!l].matxt.xText
+                handle any
+                  !materialDescription = ||
+
+                endhandle
+
+                if (!this.reinforcingPadSpecList[!j].eq(!branchSpec)) then
+                  !reinforcingPadMaterialDescription = |(Parent Pipe)| + !this.reinforcingPadSpecList[!j].name & | | & !componentDescription & !materialDescription
+
+                else
+                  !reinforcingPadMaterialDescription = | | + !this.reinforcingPadSpecList[!j].name & | | & !componentDescription & !materialDescription
+
+                endif
+
+                if (!reinforcingPadMaterialDescriptionList.findFirst(!reinforcingPadMaterialDescription).unset()) then
+                  !reinforcingPadMaterialDescriptionList.append(!reinforcingPadMaterialDescription)
+                  !reinforcingPadSpecList.append(!this.reinforcingPadSpecList[!j])
+
+                endif
+              endif
+            enddo
+          endif
+        enddo
+      enddo
+
+      !reinforcingInformation = object ARRAY()
+      !reinforcingInformation.append(!i)
+      !reinforcingInformation.append(!reinforcingPadMaterialDescriptionList)
+      !reinforcingInformation.append(!reinforcingPadSpecList)
+
+      !this.reinforcingInformationList.append(!reinforcingInformation)
+
+      !mtoRefList = !ancillaryList[!i].mtoRef
+
+      if (!mtoRefList.unset()) then
+        !ancillaryMaterialName = |Unset|
+
+      else
+        !mtoRef = !mtoRefList.first()
+        !mtoSpecRef = SPEC OF $!<mtoRef>
+
+        !ancillaryMaterialName = !reinforcingPadMaterialDescriptionList[!reinforcingPadSpecList.findFirst(!mtoSpecRef)]
+
+      endif
+
+      -- Reset Units
+      !!kRestoreUnits(!currentUnits)
+
+    else
+      !ancillaryType = |General|
+      !matRefAtt = !!mdsUseMatRef(!ancillaryList[!i])
+
+      if (!matRefAtt.eq(|UDA|)) then
+        !attribute = |.:mdsMatRef|
+
+      else
+        !attribute = |.matRef|
+
+      endif
+
+      !ancillaryMaterialRef = !ancillaryList[!i]$!<attribute>
+
+      if (!ancillaryMaterialRef.set()) then
+        !collection = object COLLECTION()
+        !collection.scope(!ancillaryMaterialRef)
+        !collection.type(|SDEN|)
+        !densityRef = !collection.results().first()
+        handle ANY
+          !ancillaryMaterialName = |Unset|
+
+        elsehandle NONE
+          !ancillaryMaterialName = !ancillaryMaterialRef.description & | (| & !densityRef.density & |)|
+
+        endhandle
+
+      else
+        !ancillaryMaterialName = |Unset|
+
+      endif
+    endif
+
+    !gridContents.append(!ancillaryName)
+    !gridContents.append(!ancillaryCode)
+    !gridContents.append(!ancillaryType)
+    !gridContents.append(!ancillaryMaterialName)
+
+    !this.ancillaryType.append(!ancillaryType)
+
+    !gridContentList.append(!gridContents)
+
+  enddo
+
+  do !i indices !this.reinforcingInformationList
+    !count = !this.reinforcingInformationList[!i].first()
+    !this.ancillaryListGrid.createValueList(|REINFORCINGPADLIST$!<count>|, !this.reinforcingInformationList[!i][2])
+
+  enddo
+
+  if (!gridContentList.unset()) then
+    !!alert.error(|There is no suitable ancillary to modify|)
+    return false
+  endif
+
+  !this.bindToGridControl(!gridContentList)
+
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getMaterialList
+--
+-- Description: Get material list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     The flag whether to get ancillary materials is success
+--
+------------------------------------------------------------------------
+define method .getMaterialList() is BOOLEAN
+
+  -- Initialise variable
+  !this.generalMaterialList = object ARRAY()
+  !this.generalMaterialDescriptionList = object ARRAY()
+
+  -- Get all the Materials available in the Propcon Database
+  !templateRef = !!mdsOptions.templates.val.dbRef()
+  !templateDescription = !templateRef.description
+  handle ANY
+    !templateDescription = |MDS|
+
+  endhandle
+
+  !collection = object COLLECTION()
+  !collection.type(|SDEN|)
+
+  if (!templateDescription.eq(|Framatome Templates|)) then
+    !collection.filter(object EXPRESSION(|:mdsMTS of owner of owner eq 'ANCILL'|))
+
+  else
+    !collection.filter(object EXPRESSION(|sref of owner eq 'STD' and pres eq -100000 and temp eq -100000 and pqual of owner eq 'MDS'|))
+
+  endif
+
+  !densityList = !collection.results()
+
+  if (!densityList.size().neq(0)) then
+    do !i indices !densityList
+      !solidRef = SOLI OF $!<densityList[$!<i>]>
+
+      !this.generalMaterialList.append(!solidRef)
+      !this.generalMaterialDescriptionList.append(!solidRef.description & | (| & !densityList[!i].density & |)|)
+
+    enddo
+
+  endif
+
+  if (!this.generalMaterialList.unset()) then
+    return false
+
+  endif
+
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      reset
+--
+-- Description: Revert previous material to ancillaries
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .reset()
+
+  !this.trigger = false
+  !this.setSupport(!this.restRef)
+  !this.comboMaterial.val = 1
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      apply
+--
+-- Description: Insert material to the selected ancillaries
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .apply()
+  -- Pre PDMS12.0, the matRef is stored in the uda :mdsMatRef, at PDMS12.0
+  -- the matRef attribute has been added to ancillary. Find the correct attribute to use
+  -- The variable !matRefAtt will be set to either REF for matRef or UDA for :mdsMatRef
+  !allRows = !this.ancillaryListGrid.getRows()
+
+  if (!allRows.unset()) then
+    return
+
+  endif
+
+
+  do !i indices !allRows
+    !anciIndex = !allRows[!i].first().real()
+    handle (2,441)
+      !anciRef = !allRows[!i].first().dbRef()
+
+    elsehandle none
+      !anciRef = object DBREF('/' & !this.originName & |.| & !anciIndex)
+
+    endhandle
+
+    !ancillaryType = !allRows[!i][3].upCase()
+    !materialDescription = !allRows[!i].last()
+
+    skip if (!materialDescription.upCase().eq(|UNSET|))
+
+    if (!ancillaryType.eq(|GENERAL|)) then
+      !matRef = !this.generalMaterialList[!this.generalMaterialDescriptionList.findFirst(!materialDescription)]
+      !matRefAtt = !!mdsUseMatRef(!anciRef)
+
+      if (!matRefAtt.eq(|UDA|)) then
+        !attribute = |.:mdsMatRef|
+
+      else
+        !attribute = |.matRef|
+
+      endif
+
+      !anciRef$!<attribute> = !matRef
+      handle (2,794)
+        -- (2,794)   Cannot assign to attribute.  Object must be of type <dbRef>
+        -- Setting value to 'default' i.e. 'unset'
+        !!ce = !anciRef
+        :mdsMatRef $!<matRef>
+
+      elsehandle any
+        !!alert.error(!!error.text)
+        skip
+
+      endhandle
+
+    else
+      do !j indices !this.reinforcingInformationList
+        if (!i.eq(!this.reinforcingInformationList[!j].first())) then
+          !materialIndex = !this.reinforcingInformationList[!j][2].findFirst(!materialDescription)
+
+          if (!materialIndex.set()) then
+            -- Get the value of the Selected Spec for the selected Pipe LSTU or PLATE Material
+            !mtoSpecRef = !this.reinforcingInformationList[!j].last()[!materialIndex]
+
+            -- The RPAD ANCI MTOREF Material - is  SELECTED by the USER from the !!MDSNCMatNew form
+            -- Navigate to the Selected RPAD ancillary and set the attribute MTOREF
+            !originRef = !!ce
+            !!ce = !anciRef.compRef
+
+            -- Set the MTOREF of the Selected RPAD ancillary in the MDS Support
+            !mtoRef = SELECT SPEC $!<mtoSpecRef> LSTU
+            handle any
+              !mtoRef = SELECT SPEC $!<mtoSpecRef> HSTU
+            endhandle
+            -- Navigate back to the ancillary - This command leaves you at the Selected Spec
+            !anciRef.mtoRef = !mtoRef
+
+            -- Get the purpose of the Selected Spec
+            !firstMtoRef = !mtoRef.first()
+            !mtoFirstSpecRef = SPEC OF $!<firstMtoRef>
+            !materialType = !mtoFirstSpecRef.purpose
+
+            -- For MDS Standard 'AT65' ONLY - Set the DESPAR Num 8 i.e. Property 'ASSY' :-
+            -- to either: 'A' for Pipe where DESPAR NUM 9 is ALWAYS set to ZERO '0'
+            --        or: 'BX' for Plate where 'X' is the Plate thickness, the same value as DESPAR NUM 1
+
+            if (!anciRef.prop.desc.eq(|AT65|)) then
+              !!ce = !anciRef
+
+              if (!materialType.eq(|PIPE|)) then
+                DESP NUM 8 A
+                !anciRef.desp[9] = 0
+
+              elseif (!materialType.eq(|PLAT|)) then
+                DESP NUM 8 B
+                !anciRef.desp[9] = !anciRef.desp[1]
+
+              endif
+
+            endif
+
+            !!ce = !originRef
+
+          endif
+        endif
+      enddo
+    endif
+  enddo
+
+  $(
+  !this.trigger = false
+  !this.apply.active = false
+  $)
+
+  !this.setSupport(!this.restRef)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      ok
+--
+-- Description: Apply any changes and close form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .ok()
+
+  !this.apply()
+  !this.hide()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      cancel
+--
+-- Description: Close form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .cancel()
+
+  $(
+  if (!this.trigger.set()) then
+    if (!this.trigger.boolean()) then
+      !question = !!alert.question(|Do you wish to apply changes?|)
+
+      if (!question.upCase().eq(|YES|)) then
+        !this.apply()
+
+      elseif (!question.upCase().eq(|CANCEL|)) then
+        return
+
+      endif
+    endif
+  endif
+
+  !this.trigger = false
+  !this.apply.active = false
+  $)
+
+  -- Unenhance ALL Ancillaries and Return to the Set Highlight Colour
+  !this.hide()
+  !!edgCntrl.remove('Pick Support')
+  unenhance all
+
+endmethod

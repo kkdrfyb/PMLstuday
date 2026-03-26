@@ -1,0 +1,545 @@
+-----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            laserRegionOfInterest.pmlfrm
+--   Type:          Form Definition
+--   Group:         Laser
+--
+--     Keyword:     laser
+--   Module:        design
+--   Replaces:
+--  Author:          Graham Miatt
+--  Created:         Fri Jul 27 10:30:29 2012
+
+--
+--  Description:     Select region of interest in the laser data
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  buttonCallback()                 -                   Callback for all button actions
+--  ceVolume()                       -                   Get current elements volume
+--  dialogCallback()                 -                   callback invoked as the dialog is opened and closed
+--  draw(BOOLEAN)                    -                   Draw current volume
+--  interactionChangeCallback(ARRAY) -                   callback invoked when box changes due to graphical interaction
+--  laserRegionOfInterest()          -                   Constructor
+--  pickVolume()                     -                   Define EDG event for picking volume
+--  pickVolume(ANY)                  -                   Define EDG event for picking volume
+--  validateCallback()               -                   parameter change callback
+--  volumeDefine(VOLUME)             -                   Get current elements volume
+--
+
+setup form !!laserRegionOfInterest dialog dock
+   !this.formTitle     = 'Laser - Region Of Interest'
+   !this.iconTitle     = ''
+
+   !optionWidth        = 14
+   !labelWidth         = 6
+   !resultWidth        = 10
+   !buttonWidth        = 14
+   !doubleButtonWidth  = 28
+   !halfFrameWidth     = 15
+   !frameWidth         = 31
+   !single             = 1
+
+   button .ceVolume   'CE Volume'                              anchor left +bottom         callback '!this.buttonCallback('  width $!buttonWidth
+   path right
+   button .pickVolume 'Pick Volume'                            anchor left +right +bottom  callback '!this.buttonCallback('  width $!buttonWidth
+
+   path down
+
+   -- Centre
+   frame .positionFrame       'Centre'                         anchor left +bottom         at xmin.ceVolume                  width $!halfFrameWidth
+      path down
+      text   .xPosition 'E'                                                                                                  width $!resultWidth is REAL format !!distanceFmt
+      text   .yPosition 'N'                                                                at xmin.xPosition                 width $!resultWidth is REAL format !!distanceFmt
+      text   .zPosition 'U'                                                                at xmin.yPosition                 width $!resultWidth is REAL format !!distanceFmt
+   exit
+
+   path right
+
+   -- Extent
+   frame .extentFrame       'Extent'                           anchor left +right +bottom                                    width $!halfFrameWidth
+      path down
+      text   .xLength   'X'                                    anchor left                                                   width $!resultWidth is REAL format !!distanceFmt
+      text   .yLength   'Y'                                                                at xmin.xLength anchor left       width $!resultWidth is REAL format !!distanceFmt
+      text   .zLength   'Z'                                                                at xmin.xLength anchor left       width $!resultWidth is REAL format !!distanceFmt
+   exit
+   path down
+
+  -- Set view quality
+  frame .viewQualityFrame 'View quality'                       anchor left +right +bottom  at xmin.ceVolume ymax             width $!frameWidth
+     path down
+     button    .setViewQuality 'Set view quality'              anchor all                                                    callback '!this.buttonCallback('  width $!doubleButtonWidth
+  exit
+
+  -- Volume of point clouds
+  member .volume                      is VOLUME
+  member .density                     is REAL
+  member .colour                      is REAL
+
+exit
+-- End of form definition
+
+------------------------------------------------------------------------
+--
+-- Method:      laserRegionOfInterest
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .laserRegionOfInterest()
+   -- On closing the dialog clear up the graphics
+   !this.initCall               = '!this.dialogCallback('
+   !this.cancelCall             = '!this.dialogCallback('
+
+  -- setup validate calls
+  !this.xPosition.validateCall  = '!this.validateCallback('
+  !this.yPosition.validateCall  = '!this.validateCallback('
+  !this.zPosition.validateCall  = '!this.validateCallback('
+
+  !this.xLength.validateCall    = '!this.validateCallback('
+  !this.yLength.validateCall    = '!this.validateCallback('
+  !this.zLength.validateCall    = '!this.validateCallback('
+
+
+  !this.colour                  = 16
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      dialogCallback
+--
+-- Description: callback invoked as the dialog is opened and closed
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .dialogCallback(!gadget       is ANY, $
+                              !action       is STRING)
+
+   if (!action eq 'INIT') then
+     if (not defined(!!laserCube)) then
+       !!laserCube               = object GFXCUBE()
+       !!laserCube.colour(!this.colour)
+       !!laserCube.wireline(false)
+       -- Enforce axes alignment of the box
+       !!laserCube.axesaligned(true)
+
+       -- Create graphical cube interaction event manager
+       using namespace 'Aveva.Core3D.Graphics'
+       !!laserInteractionEvents = object GFXINTERACTIONEVENTMANAGER()
+       -- Add our event handler for the change event
+       !!laserInteractionEvents.addEventHandler('InteractionChangeEvent', !this, 'interactionChangeCallback')
+       -- Pass the interaction event manager to the graphical cube,
+       -- so that it can raise events during interaction
+       !!laserCube.setInteractionEventManager(!!laserInteractionEvents)
+
+     endif
+
+     if (not !this.volume.unset()) then
+        -- Populate the center point and size if possible
+       !box                      = !this.volume.box()
+
+       !this.xPosition.val       = !box.position.east
+       !this.yPosition.val       = !box.position.north
+       !this.zPosition.val       = !box.position.up
+
+       !this.xLength.val         = !box.xLength
+       !this.xLength.refresh()
+       !this.yLength.val         = !box.yLength
+       !this.zLength.val         = !box.zLength
+
+       !this.draw(true)
+     endif
+   elseif (!action eq 'CANCEL') then
+     !this.draw(false)
+   endif
+
+endmethod
+-- End of method
+
+----------------------------------------------------------------------
+--
+-- Method:      .interactionChangeCallback
+--
+-- Description: callback invoked when box changes due to graphical interaction
+--
+----------------------------------------------------------------------
+define method .interactionChangeCallback(!unusedA is ARRAY)
+
+  !box             = object GMFBOX()
+  !box.position    = !!laserCube.position
+  -- GFXCUBE orientation not used, cube is always axes aligned
+  !box.orientation = object ORIENTATION()
+  !box.xLength     = !!laserCube.xLength
+  !box.yLength     = !!laserCube.yLength
+  !box.zLength     = !!laserCube.zLength
+
+  !volume = object VOLUME(!box)
+  !this.volumeDefine(!volume)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      buttonCallback
+--
+-- Description: Callback for all button actions
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .buttonCallback(!gadget    is ANY, $
+                              !action    is STRING)
+
+   if     (!gadget eq !this.ceVolume)       then
+      !this.ceVolume()
+
+   elseif (!gadget eq !this.pickVolume)     then
+      !this.pickVolume()
+
+   elseif (!gadget eq !this.setViewQuality) then
+      --  Clear current highlight
+      LMI VIEW REMOVE REGIONSOFINTEREST
+
+      !box            = !this.volume.box()
+
+      !insideQuality  = 100
+      !outsideQuality = 0
+
+      -- Set view quality
+      LMI VIEW SET VIEWQUALITY $!insideQuality $!outsideQuality
+
+      -- Set region of interest
+      LMI VIEW ADD REGIONOFINTEREST XLENGTH $!box.xLength YLENGTH $!box.yLength ZLENGTH $!box.zLength AT EAST $!box.position.east NORTH $!box.position.north UP $!box.position.up
+
+   endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      validateCallback
+--
+-- Description: parameter change callback
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .validateCallback(!gadget        is ANY, $
+                                !action        is STRING)
+
+   -- Recalculate the boundary
+   if (!this.xPosition.val.set() and !this.xLength.val.set() and $
+       !this.yPosition.val.set() and !this.yLength.val.set() and $
+       !this.zPosition.val.set() and !this.zLength.val.set()) then
+      !to                     = object POSITION()
+      !from                   = object POSITION()
+
+      !to.origin              = World
+      !from.origin            = World
+
+      !to.east                = !this.xPosition.val +(!this.xLength.val / 2)
+      !from.east              = !this.xPosition.val -(!this.xLength.val / 2)
+
+      !to.north               = !this.yPosition.val +(!this.yLength.val / 2)
+      !from.north             = !this.yPosition.val -(!this.yLength.val / 2)
+
+      !to.up                  = !this.zPosition.val +(!this.zLength.val / 2)
+      !from.up                = !this.zPosition.val -(!this.zLength.val / 2)
+
+      !this.volume.to         = !to
+      !this.volume.from       = !from
+
+      !this.draw(true)
+   else
+
+      !this.draw(false)
+   endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      ceVolume
+--
+-- Description: Get current elements volume
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .ceVolume()
+   !element                            = !!ce
+   !this.volume                        = object VOLUME(!element)
+
+   !this.volumeDefine(object VOLUME(!element))
+
+   -- Redraw the volume
+   !this.draw(true)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      volumeDefine
+--
+-- Description: Get current elements volume
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .volumeDefine(!volume     is VOLUME)
+
+   !this.volume                        = !volume
+
+   if (!this.volume.unset()) then
+      !element                         = !!ce
+      if (!element.type eq 'DPSE') then
+         do !dpsa values !element.member
+            if (!this.volume.unset()) then
+               !this.volume.from       = !dpsa.position
+               !this.volume.to         = !dpsa.position
+            endif
+
+            !bore                      = !dpsa.bore.real()
+
+            if     (!this.volume.from.east lt !dpsa.position.east +!bore) then
+               !this.volume.from.east  = !dpsa.position.east +!bore
+            elseif (!this.volume.to.east   gt !dpsa.position.east -!bore) then
+               !this.volume.to.east    = !dpsa.position.east -!bore
+            endif
+
+            if     (!this.volume.from.north lt !dpsa.position.north +!bore) then
+               !this.volume.from.north = !dpsa.position.north +!bore
+            elseif (!this.volume.to.north   gt !dpsa.position.north -!bore) then
+               !this.volume.to.north   = !dpsa.position.north -!bore
+            endif
+
+            if     (!this.volume.from.up lt !dpsa.position.up +!bore) then
+               !this.volume.from.up    = !dpsa.position.up +!bore
+            elseif (!this.volume.to.up   gt !dpsa.position.up -!bore) then
+               !this.volume.to.up      = !dpsa.position.up -!bore
+            endif
+         enddo
+
+      elseif (!element.type eq 'DEMELE') then
+         -- For a demolition element pick up the volume of the references
+         do !area values !element.demVol
+            if (!this.volume.unset()) then
+               !this.volume            = object VOLUME(!area)
+            endif
+
+            !volumeElement             = object VOLUME(!area)
+
+            if     (!this.volume.from.east lt !volumeElement.from.east) then
+               !this.volume.from.east  = !volumeElement.from.east
+            elseif (!this.volume.to.east   gt !volumeElement.to.east) then
+               !this.volume.to.east    = !volumeElement.to.east
+            endif
+
+            if     (!this.volume.from.north lt !volumeElement.from.north) then
+               !this.volume.from.north = !volumeElement.from.north
+            elseif (!this.volume.to.north   gt !volumeElement.to.north) then
+               !this.volume.to.north   = !volumeElement.to.north
+            endif
+
+            if     (!this.volume.from.up lt !volumeElement.from.up) then
+               !this.volume.from.up    = !volumeElement.from.up
+            elseif (!this.volume.to.up   gt !volumeElement.to.up) then
+               !this.volume.to.up      = !volumeElement.to.up
+            endif
+         enddo
+      else
+         return
+      endif
+   endif
+
+   !box                                = !this.volume.box()
+
+   !this.xPosition.val                 = !box.position.east
+   !this.xPosition.refresh()
+   !this.yPosition.val                 = !box.position.north
+   !this.yPosition.refresh()
+   !this.zPosition.val                 = !box.position.up
+   !this.zPosition.refresh()
+
+   !this.xLength.val                   = !box.xLength
+   !this.xLength.refresh()
+   !this.yLength.val                   = !box.yLength
+   !this.yLength.refresh()
+   !this.zLength.val                   = !box.zLength
+   !this.zLength.refresh()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      pickVolume
+--
+-- Description: Define EDG event for picking volume
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .pickVolume()
+
+  -- Initialise Variables
+  !packet                             = object EDGPACKET()
+  !packet.definePosition('')
+  !packet.pickpacket.picks[1].prompt  = 'From point'
+  !packet.pickpacket.picks[2]         = !packet.pickpacket.picks[1]
+  !packet.pickpacket.picks[2].prompt  = 'To point'
+  !packet.action                      = '!!laserRegionOfInterest.pickVolume(!this.return[1])'
+  !packet.remove                      = true
+
+  -- Start EDG
+  !!edgCntrl.add(!packet)
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      pickVolume
+--
+-- Description: Define EDG event for picking volume
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .pickVolume(!data is ANY)
+  -- Initialise Variables
+  !from                     = !data[1].position.wrt(World)
+  !to                       = !data[2].position.wrt(World)
+
+  !this.volume.from         = !from
+  !this.volume.to           = !to
+
+  !this.volume.from.east    = !from.east
+  !this.volume.to.east      = !to.east
+  if (!from.east GT !to.east) then
+     !this.volume.from.east = !to.east
+     !this.volume.to.east   = !from.east
+  endif
+
+  !this.volume.from.north    = !from.north
+  !this.volume.to.north      = !to.north
+  if (!from.north GT !to.north) then
+     !this.volume.from.north = !to.north
+     !this.volume.to.north   = !from.north
+  endif
+
+  !this.volume.from.up       = !from.up
+  !this.volume.to.up         = !to.up
+  if (!from.up GT !to.up) then
+     !this.volume.from.up    = !to.up
+     !this.volume.to.up      = !from.up
+  endif
+
+  !box                       = !this.volume.box()
+  !this.xPosition.val        = !box.position.east
+  handle NONE
+     !this.yPosition.val     = !box.position.north
+     !this.zPosition.val     = !box.position.up
+  elsehandle ANY
+     print $!box.position.east
+  endhandle
+
+  !this.xLength.val          = !box.xLength
+  handle NONE
+     !this.yLength.val       = !box.yLength
+     !this.zLength.val       = !box.zLength
+  elsehandle ANY
+  endhandle
+
+  !this.draw(true)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      draw
+--
+-- Description: Draw current volume
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .draw(!draw       is BOOLEAN)
+   if (not !draw) then
+      if (defined(!!laserCube)) then
+        !!laserCube.hide()
+      endif
+
+      return
+   endif
+
+   !wireline                           = !!laserCube.wireline()
+   !box                                = !this.volume.box()
+   handle ANY
+      return
+   endhandle
+   !!laserCube.extents(!box.xLength, !box.yLength, !box.zLength)
+   !!laserCube.centre(!box.position)
+   !!laserCube.wireline(!wireline)
+   !!laserCube.colour(!this.colour)
+   !!laserCube.show()
+
+endmethod
+-- End of method

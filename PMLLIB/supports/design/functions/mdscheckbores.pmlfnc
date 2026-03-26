@@ -1,0 +1,477 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    mdscheckbores.pmlfnc
+--   Type:    Form
+--   Group:   Multi Discipline Supports Application
+--     Keyword:   MDS
+--   Module:    Design
+--   Replaces:
+--
+-- Author:    Neale Morris
+-- Created:   Monday 18th March 2002
+--
+--
+-- Description:
+--  Function to Check if the Selected Support is Currently being Created or
+--  Modified by the MDS Application.
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1      R        FORM       Form Object where the MDS Support is being Selected from.
+--     2      R        STRING     Steelwork Template Size Selection Number; e.g. '1'
+--     3      R        DBREF      ATTA
+--     4      R        STRING     Current Project Units
+--
+-- Return:
+--    [Data Type]   [Description]
+--      BOOLEAN      Returns TRUE if Any of the ancillaries on the MDS Support, EXCEED the Allowable
+--                   Nominal Pipe Size (NPS) on the Selected MDS Steelwork Template
+--
+--------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
+--
+--Define Function
+define function !!mdscheckbores(!form is ANY, !selection is STRING, !error is STRING,!currentUnits is COMUNITS) is BOOLEAN
+
+  if !form.objecttype().eq('FORM') then
+    !mode = 'FORM'
+  elseif !form.objecttype().eq('MDSHEALTHCHKDATA') then
+    !mode = 'HEALTH'
+  endif
+
+  -- Initialise Variables
+  !ancillaryList       = !form.support.atta
+  !softType       = !form.support.softType.upcase()
+  !replacementName = !!mdsGetReplacementName(!softType)
+
+  !getTemplateZoneName = object MDSFRAMEWORKCHECKER()
+  !templateZoneName = !getTemplateZoneName.getTemplate(!softType)
+  !mdsTemplate = !templateZoneName & '/' & !selection
+
+  -- With some templates they have an H or V suffix
+  if !mdsTemplate.matchwild('*H') then
+    !extraText = 'H'
+
+  elseif !mdsTemplate.matchwild('*V') then
+    !extraText = 'V'
+
+  else
+    !extraText = ''
+
+  endif
+
+  !mdsTemplate = !templateZoneName & !extraText & '/' & !selection
+
+  -- Navigate to the MDS Template Structure
+  !!ce         = !mdsTemplate.dbref()
+  handle ANY
+    !templateZoneName = !!mdsOptions.templates.val
+
+    ----------------------------------------------------------------------------------------------
+    --<MJB> 26.06.06
+    -- template not found
+    -- This section to choose horizontal (H) or vertical template (V)
+    -- Choice of H or V determined in same way as in e.g. mdsCreateFT04
+    -- Config number taken from UDA :mdsCP1 where needed
+    if !softType.eq('FT03') OR !softType.eq('FT04') OR !softType.eq('FT18') OR !softType.eq('FT19') then
+
+      !configPreSplit = !ancillaryList[1].:mdscp1
+      !config = !configPreSplit.split(';')[1]
+
+      !datumAncillary = !ancillaryList[1]
+
+      !oldCE = !!ce
+      !!ce = !datumAncillary
+      !pADir  = Pa Dir wrt world
+      !pLDir  = Pl Dir wrt world
+      !!ce = !oldCE
+
+      if (!pADir eq U or !pLDir eq U)then
+        if (!config.eq('2'))then
+          !mdsTemp = !templateZoneName & |/| & !softType & |V/| & !selection
+
+        else
+          !mdsTemp = !templateZoneName & |/| & !softType & |H/| & !selection
+
+        endif
+
+      else
+        !mdsTemp = !templateZoneName & |/| & !softType & |H/| & !selection
+
+      endif
+
+    elseif !softType.eq('FT14') OR !softType.eq('FT15') OR !softType.eq('VT20') OR !softType.eq('VT21') then
+      if !softType.eq('FT14') OR !softType.eq('FT15') then
+
+        !datumAncillary = !ancillaryList[1]
+
+        !oldCE = !!ce
+        !!ce = !datumAncillary
+        !pADir  = PA DIR WRT WORLD
+        !pLDir  = PL DIR WRT WORLD
+        !uDir = U WRT WORLD
+        !!ce = !oldCE
+
+        if (!pADir eq !uDir or !pLDir eq !uDir) then
+          !mdsTemp = !templateZoneName & |/| & !softType & |V/| & !selection
+
+        else
+          !mdsTemp = !templateZoneName & |/| & !softType & |H/| & !selection
+
+        endif
+
+      elseif !softType.eq('VT20') OR !softType.eq('VT21') then
+
+        !datumAncillary = !ancillaryList[1]
+
+        !oldCE = !!ce
+        !!ce = !datumAncillary
+        if (!!ce.type eq 'BRAN') then
+          !hdir = hdir wrt /*
+        else
+          !hdir = pl dir wrt /*
+        endif
+        !!ce = !oldCE
+
+        if (!hdir neq U and !hdir neq D ) then
+          !mdsTemp = !templateZoneName & |/| & !softType & |H/| & !selection
+
+        else
+          !mdsTemp = !templateZoneName & |/| & !softType & |V/| & !selection
+
+        endif
+
+      endif
+    endif
+
+    !!ce = !mdsTemp.dbref()
+
+  endhandle
+
+  !maxBore     = !!ce.:mdsMaxBore
+  !minBore     = !!ce.:mdsMinBore
+  !range       = !!ce.:mdsRange
+  !stru        = !form.support.stru
+
+  ----------------------------------------------------------------------------
+  -- Do we need to use the :mdsRange or the :mdsMinBore and :mdsMaxBore uda settings
+  ----------------------------------------------------------------------------
+  if !range.neq('unset') then
+
+    ---------------------------------------------------------------------------------------------------------
+    -- Check Support Atta Bore Sizes and/or STRUCTURAL Template MIN/MAX - Dimensions using the UDA :MSDSRANGE
+    ---------------------------------------------------------------------------------------------------------
+    -- START Checking the :mdsRange values of the Selected MDS Template
+    -- Format should be "dimension number,from value,to value,max bore" and EACH Range delimited by a backslash
+    -- i.e. :mdsRange = 1,0,1830,80\1,0,610,250\(3/4),0,900,250
+
+    -- Find largest bore on support
+    !lBore = ARRAY()
+    do !indx indices !ancillaryList
+      !lBore.append(!ancillaryList[!indx].abor.real())
+      handle any
+        skip
+      endhandle
+    enddo
+    !lBore.unique()
+    !lBore.sort()
+    !lBore.invert()
+    !largestBore = !lBore[1]
+    !smallestBore = !lBore.last()
+
+    !ranges = !range.split(|\|)
+    !sizeExceeded = false
+
+    -- Get the Bores from the :mdsRange
+    !bores = ARRAY()
+    do !a values !ranges
+      !bores.append(!a.split(',')[4].real())
+    enddo
+
+    -- Organize the !ranges array so that the <DIMENSION>a nd <BORE> values are in Ascending Order
+    !index = !bores.sortedindices()
+    !ranges.reindex(!index)
+
+    -- Sort !bores array so that the LARGEST size is the LAST index in the array
+    -- Get the Maximum Pipe Bore Size allowed on the Selected MDS template from the LAST iteration of the array !bores
+    !bores.sort()
+    !templateMaxBore = !bores.last()
+
+    --<WD>Nov 2003
+    ----------------------------------------------------------------------------------
+    -- FIRST Check that the MAXIMUM Bore is NOT EXCEEDED for the Selected MDS Template
+    ----------------------------------------------------------------------------------
+    if (!largestBore.gt(!templateMaxBore)) then
+      !metMaxBore = !templateMaxBore.bore()
+      !largeBore  = !largestBore.bore()
+
+      if (!currentUnits.isImperialSavedBore()) then
+        --INCH BORE
+        !currentUnits.restoresavedboredist()
+        !imperialActBore  = !largeBore
+        !imperialMaxBore  = !metMaxBore
+        -- Need to Convert the MM distance variable !dimToCheck into INCHES before applying the 'DISTANCE' function
+        !error =|The Maximum allowable Pipe Bore Size ($!imperialMaxBore) for the selected MDS template has been EXCEEDED ($!imperialActBore)
+        All Existing members will be deleted from the STRUCTURE $!stru.name|
+        -- Return Bore Units to MM
+        MM BORE MM DIST
+      else
+        !error =|The Maximum allowable Pipe Bore Size ($!metMaxBore) for the selected MDS template has been EXCEEDED ($!largeBore)
+        All Existing members will be deleted from the STRUCTURE $!stru.name|
+
+      endif
+      !!ce = !stru
+
+      if (defined(!!mdsHealthCheckTempArray)) then
+        !!mdsHealthCheckTempArray.append(!ancillaryList[!indx])
+      endif
+
+      return true
+    endif
+
+    if (!smallestBore.lt(!minBore)) then
+      !metMinBore = !minBore.bore()
+      !smallBore  = !smallestBore.bore()
+
+      if (!currentUnits.isImperialSavedBore()) then
+        --INCH BORE
+        !currentUnits.restoresavedboredist()
+        !imperialActBore  = !smallBore
+        !imperialMinBore  = !metMinBore
+        -- Need to Convert the MM distance variable !dimToCheck into INCHES before applying the 'DISTANCE' function
+        !error =|The Minimum allowable Pipe Bore Size ($!imperialMinBore) for the selected MDS template has been EXCEEDED ($!imperialActBore)
+        All Existing members will be deleted from the STRUCTURE $!stru.name|
+        -- Return Bore Units to MM
+        MM BORE MM DIST
+      else
+        !error =|The Minimum allowable Pipe Bore Size ($!metMinBore) for the selected MDS template has been EXCEEDED ($!smallBore)
+        All Existing members will be deleted from the STRUCTURE $!stru.name|
+
+      endif
+      !!ce = !stru
+
+      if (defined(!!mdsHealthCheckTempArray)) then
+        !!mdsHealthCheckTempArray.append(!ancillaryList[!indx])
+      endif
+
+      return true
+    endif
+
+    -----------------------------------------------------------------------------------------------------------
+    -- START of TEMPLATE DIMENSION SIZE CHECKS against MAXIMUM Pipe Bore Sizes PERMITTED
+    -- on the SELECTED MDS Template
+    -----------------------------------------------------------------------------------------------------------
+
+    --DETERMINE which RANGES to CHECK AGAINST for the LARGEST BORE PIPE on the MDS Support
+    -- Store in the ARRAY '!rangeCheck' if the Range needs to be CHECKED, otherwise discard the range
+    !rangeCheck = object ARRAY()
+    !dimNum = 0
+
+    do !indx indices !ranges
+      !wRange = !ranges[!indx].split(',')
+      -- Array !dimList contains the Dimension Nos. to Check
+      -- e.g. Single or Multiple Dimension Nos. for any Range
+      -- !dimList will always be a MINIMUM size of[1] and a MAXIMUM of [4] i.e. Dim Gadgets on a MDS STRU Form
+      !dimList = !wRange[1].replace('(','').replace(')','').split('/')
+
+      do !x indices !dimList
+        skip if !dimNum.eq(!dimList[!x].real()) or !largestBore.gt(!wRange[4].real())
+
+        !dimNum = !dimList[!x].real()
+        !rangeCheck.append(!ranges[!indx])
+
+      enddo
+    enddo
+    --<WD>Nov 2003
+
+    -----------------------------------------------------------------------------------------------------------
+    -- Check the Dimensions Required by the Support design with the MDS template configurations
+    -- found in the STRU uda :mdsRange
+    -------------------------------------------------------------------------------------------
+    !dimensionControlIndex = 1
+
+    do
+      !tag = !form.fDimCont$!<dimensionControlIndex>.tag
+      handle any
+        !dimensionControlIndex = 1
+        break
+
+      endhandle
+
+      break if !tag.eq(!replacementName)
+
+      !dimensionControlIndex = !dimensionControlIndex + 1
+
+    enddo
+
+    do !loopThroughRanges values !rangeCheck
+      !sRanges = !loopThroughRanges.split(',')
+
+      -- The Dim Nos. to Check can be a SINGLE value or a COMBINATION of Several Dim Nos.
+      -- e.g.--> :mdsRange value = '1,0,1830,80\1,0,610,250\(3/4),0,900,250'
+      !addUp = !sRanges[1].replace('(','').replace(')','').split('/')
+      !dimToCheck = 0
+
+      do !add values !addUp
+        --mjb 21.06.06
+        if !mode.eq('FORM') then
+          !dimToCheck = !form.dimCont$!<dimensionControlIndex>.getDimensionValueById('dimension$!<add>')
+--          !dimToCheck = !form.dim$!add$n.val.real()
+        else
+          !dimToCheck = !form.dim$!add
+        endif
+        --<MJB>end of mod
+        --<TM>02/09/2004 addition to stop error on dim4 for ft38
+        handle ANY
+          return FALSE
+        endhandle
+        --<TM>02/09/2004
+        --<WD>Nov 2003
+        -- This ENDDO moved to line 198 approximate below BECAUSE EACH DIMENSION needs to be CHECKED in SEQUENCE for ERRORS
+        --enddo
+        --<WD>Nov 2003
+
+        -----------------------------------------------------------------------------------------------------------
+        -- REJECT at the FIRST Dimensional ERROR found on the  Support if the Dimensions in the SELECTED MDS Template
+        -- uda :mdsRange are Exceeded for the Maximum Pipe Bore Size Permitted on the Support
+        -----------------------------------------------------------------------------------------------------------
+        if (!dimToCheck.int().between(!sRanges[2].real(),!sRanges[3].real()).not() ) then
+          !sizeExceeded = true
+          !selectedSplitRange = !sRanges
+          -- Set the !selectedSplitRange[1] value to show the EXACT Dimension No. if more than ONE is set in the :mdsRange
+          -- i.e. Dim 3 or Dim 4 in the range (3/4),0,900,250
+          !selectedSplitRange[1]   = !add
+          break
+        endif
+
+        --<WD>Nov 2003
+      enddo
+      -- Always BREAK and REPORT when the FIRST Dimension ERROR is found in the MDS Template uda :mdsRange
+      break if !sizeExceeded
+      --<WD>Nov 2003
+
+    enddo
+
+    --------------------------------------------------------------------------
+    -- Issue ERROR message if DIMENSION exceeded for the Selected MDS Template
+    --------------------------------------------------------------------------
+    if (!sizeExceeded) then
+      !metMaxBore = !selectedSplitRange[4].bore()
+      !largeBore  = !largestBore.bore()
+
+      --<WD>Nov 2003
+      if (!currentUnits.isImperialSavedDist()) then
+        !currentUnits.restoresavedboredist()
+        --INCH BORE FINC DIST
+        !imperialActBore = !largeBore
+        !imperialMaxBore = !metMaxBore
+        -- Need to Convert the MM distance variable !dimToCheck into INCHES before applying the 'DISTANCE' function
+        !imperialActDist = !dimToCheck
+
+        !imperialMinDist = !selectedSplitRange[2].real()
+        if (!imperialMinDist.eq('')) then
+          !imperialMinDist = '0'
+
+        endif
+
+        !imperialMaxDist = !selectedSplitRange[3].real()
+        !error =|Dim $!<selectedSplitRange[1]> ($!<imperialActDist>) is NOT within the Min/Max limits of ($!<imperialMinDist>/$!<imperialMaxDist>) for the selected MDS Template when the Maximum Pipe Bore Size permitted is $!<imperialMaxBore>.
+        All Existing members will be deleted from the STRUCTURE $!stru.name or reverted to their previous state|
+        MM BORE MM DIST
+
+      else
+        !metActDist = !dimToCheck.distance(false,false,false,0,false).string().trim()
+        !error =|Dim $!<selectedSplitRange[1]> ($!<metActDist>) is NOT within the Min/Max limits of ($!<selectedSplitRange[2]>/$!<selectedSplitRange[3]>) for the selected MDS Template when the Maximum Pipe Bore Size permitted is $!<metMaxBore>.
+        All Existing members will be deleted from the STRUCTURE $!stru.name or reverted to their previous state|
+
+        --<WD>Nov 2003
+      endif
+
+      --Clear pins in the graphic view.
+      !!mdsResetPins(1,9)
+
+      !!ce = !stru
+      return true
+    endif
+    !!ce = !stru
+    return false
+
+    -- END of Checking the :mdsRange values of the Selected MDS template
+
+  else
+
+    -------------------------------------------------------------------------------
+    -- START of Checking the :mdsMaxBore and/or :mdsMinBore for the Selected MDS template
+    -------------------------------------------------------------------------------
+
+    -- Check All the Support Atta Bores Against those ALLOWED on the Selected Steelwork Template
+    do !indx indices !ancillaryList
+      !bore = !ancillaryList[!indx].abor.real()
+      handle any
+        skip
+      endhandle
+      -- Skip if ATTA bore is Less Than Maximum Bore
+      skip if (!bore.leq(!maxBore)) and (!bore.geq(!minBore))
+      if (!bore.lt(!minBore)) then
+        --Temporarily Use the Current Bore Units
+        if (!currentUnits.isImperialSavedBore()) then
+          --INCH BORE
+          !currentUnits.restoresavedboredist()
+          !minBore = (nombore(false,!minBore))
+          !indexBore = !ancillaryList[!indx].abor
+          !error ='The Minimum allowable Pipe Bore Size ($!minBore) for the selected MDS Template has been EXCEEDED ($!indexBore)
+          All EXISTING Structural Members will be DELETED from the MDS STRUCTURE $!stru.name '
+          MM BORE MM DIST
+        else
+          !indexBore = !ancillaryList[!indx].abor
+          !error = 'The Minimum allowable Pipe Bore Size ($!minBore) for the selected MDS Template has been EXCEEDED ($!indexBore)
+          All EXISTING Structural Members will be DELETED from the MDS STRUCTURE $!stru.name '
+        endif
+
+        if (defined(!!mdsHealthCheckTempArray)) then
+          !!mdsHealthCheckTempArray.append(!ancillaryList[!indx])
+        endif
+
+        !!ce = !stru
+        return true
+        break
+      else
+        --Temporarily Use the Current Bore Units
+        if (!currentUnits.isImperialSavedBore()) then
+          !currentUnits.restoresavedboredist()
+          --INCH BORE INCH DIST
+          !maxBore = (nombore(false,!maxBore))
+          !indexBore = !ancillaryList[!indx].abor
+          !error ='The Maximum allowable Pipe Bore Size ($!maxBore) for the selected MDS Template has been EXCEEDED ($!indexBore)
+          All EXISTING Structural Members will be DELETED from the MDS STRUCTURE $!stru.name '
+          MM BORE MM DIST
+        else
+          !indexBore = !ancillaryList[!indx].abor
+          !error = 'The Maximum allowable Pipe Bore Size ($!maxBore) for the selected MDS Template has been EXCEEDED ($!indexBore)
+          All EXISTING Structural Members will be DELETED from the MDS STRUCTURE $!stru.name '
+
+        endif
+
+        if (defined(!!mdsHealthCheckTempArray)) then
+          !!mdsHealthCheckTempArray.append(!ancillaryList[!indx])
+        endif
+
+        !!ce = !stru
+        return true
+        break
+
+      endif
+    enddo
+    !!ce = !stru
+    return false
+    -- END of Checking the :mdsMaxBore and/or :mdsMinBore for the Selected MDS template
+  endif
+
+endfunction
+-- End of Function Definition for mdscheckbores.pmlfnc

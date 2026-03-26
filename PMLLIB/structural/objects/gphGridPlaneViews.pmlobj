@@ -1,0 +1,804 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:         gphGridPlaneViews.pmlobj
+-- Type:         Object Definition
+-- Group:        General Application
+-- Keyword:      STRU
+-- Module:       Structural
+-- Author:       Steve Bentley
+-- Created:      Wed Oct 09 11:00:00 2013
+--
+-- Description:  Common object for Grid Plane Views
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  alignMembers()                   -                   Align all members to the current Grid Plane
+--  colourStructure(DBREF)           -                   Colour a Structure
+--  createViewForGridPlane(DBREF,STRING) BOOLEAN
+--  getCurrent(STRING)               DBREF               Get the Current STRU or FRMW
+--  getPlanes()                      -                   Collect all GRIDPL elements for current GRIDFA/GRIDEL
+--  getRefGrids()                    -                   Collect all REFGRD elements in MDB
+--  getRefStructures()               -                   Collect all STRU that reference a REFGRD
+--  getRows()                        -                   Collect all GRIDFA and GRIDEL elements for current REFGRD
+--  globalInstance()                 -                   create a global instance of the object
+--  gphGridPlaneViews()              -                   Constructor
+--  oppositeView()                   -                   Reverse the current Grid Plane View
+--  refreshView()                    -                   Set the current Grid Plane View for DBREF
+--  removeView()                     -                   Remove the !!gphViews
+--  removeView(FORM)                 -                   Remove the specified View
+--  removeViews()                    -                   Remove the !!gphViews
+--  resetView()                      -                   Reset the current Grid Plane View
+--  resetView(FORM)                  -                   Reset the current Grid Plane View
+--  setClipping(DBREF,FORM,REAL)     -                   Set the clipping volume
+--  setCurrentView(DBREF)            -                   Set the current Grid Plane View for DBREF
+--  setLimits(DBREF,FORM)            -                   Set Limits for Grid Plane
+--  setUCS(DBREF,FORM)               -                   Set the Interaction UCS to the passed element
+--
+define object GPHGRIDPLANEVIEWS
+
+  -- Array of STRU DBREF elements that reference a REFGRD
+  member .refSTRUs   is ARRAY
+  -- Array of FRMW DBREF elements in the selected STRU
+  member .refFRMWs   is ARRAY
+  -- Array of (REFGRD) DBREF elements
+  member .refGrids   is ARRAY
+  -- Array of (GRIDFA and GRIDEL) DBREF elements
+  member .rows       is ARRAY
+  -- Array of (GRIDPL) DBREF elements
+  member .gridPlanes is ARRAY
+  -- DBREF of STRU
+  member .currentSTRU      is DBREF
+  -- DBREF of FRMW
+  member .currentFRMW      is DBREF
+  -- DBREF (REFGRD)
+  member .currentRefGrid   is DBREF
+  -- DBREF (GRIDFA and GRIDEL)
+  member .currentRow       is DBREF
+  -- DBREF (GRIDPL)
+  member .currentGridPlane is DBREF
+  -- BOOLEAN Reuse View or Not
+  member .newGridViews    is BOOLEAN
+  -- BOOLEAN Colour View or Not
+  member .colourStructure is BOOLEAN
+  -- Direction of View
+  member .viewDirection is DIRECTION
+  -- Depth of View
+  member .viewDepth is REAL
+  -- Global Drawlist
+  member .useGlobalDrawlist is BOOLEAN
+  -- GADGET (.view)
+  member .currentView       is GADGET
+  -- DRAWLIST
+  member .currentDrawlist   is DRAWLIST
+
+endobject
+-- End of object definition for GPHGRIDPLANEVIEWS
+------------------------------------------------------------------------
+--
+-- Method:      gphGridPlaneViews()
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .gphGridPlaneViews()
+
+  !this.viewDepth = 1500mm
+  !this.newGridViews = false
+  !this.colourStructure = true
+  !this.useGlobalDrawlist = false
+
+endmethod
+-- End of method definition for .gphGridPlaneViews()
+
+------------------------------------------------------------------------
+--
+-- Method:      globalInstance()
+--
+-- Description: create a global instance of the object
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .globalInstance()
+
+  -- if the global instance already exists then delete it
+  if (defined(!!gphGridPlaneViews)) then
+    !!gphGridPlaneViews.delete()
+  endif
+
+  -- create the global instance of this object
+  !!gphGridPlaneViews = object GPHGRIDPLANEVIEWS()
+
+  -- load the options settings
+--  !!gphGridPlaneViews.getRefGrids()
+--  !!gphGridPlaneViews.getRefStructures()
+--  handle ANY
+--  endhandle
+
+endmethod
+-- End of method definition for .globalInstance()
+------------------------------------------------------------------------
+--
+-- Method:      getRefGrids()
+--
+-- Description: Collect all REFGRD elements in MDB
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .getRefGrids()
+
+  -- get the currently defined Reference Grids
+  !this.refGrids = ARRAY()
+  var !collect COLLECT ALL REFGRD
+  do !i indices !collect
+    !this.refGrids.append(!collect[!i].dbref())
+  enddo
+
+  if (!this.refGrids.size().eq(0)) then
+    !this.rows = ARRAY()
+    !this.refPlanes = ARRAY()
+    return
+  endif
+
+endmethod
+-- End of method definition
+------------------------------------------------------------------------
+--
+-- Method:      getRows()
+--
+-- Description: Collect all GRIDFA and GRIDEL elements for current REFGRD
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .getRows()
+
+  -- test the currently defined Reference Grids
+  if (!this.refGrids.size().eq(0)) then
+    !this.refFRMWs  = ARRAY()
+    !this.rows      = ARRAY()
+    !this.refPlanes = ARRAY()
+    return
+  endif
+
+  -- get the current Reference Grid Members
+--  !this.rows = ARRAY()
+  !this.refFRMWs  = ARRAY()
+  !collect = !!collectAllFor('FRMW', '', !this.currentSTRU)
+--  !collect = !!collectAllFor('GRIDFA GRIDEL', '', !this.currentRefGrid)
+  do !i indices !collect
+    !this.refFRMWs.append(!collect[!i])
+    !this.rows.append(!collect[!i].grdref)
+  enddo
+
+  if (!this.rows.size().eq(0)) then
+    !this.refPlanes = ARRAY()
+    return
+  endif
+
+endmethod
+-- End of method definition
+------------------------------------------------------------------------
+--
+-- Method:      getPlanes()
+--
+-- Description: Collect all GRIDPL elements for current GRIDFA/GRIDEL
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .getPlanes()
+
+  -- test the currently defined Rows
+--  if (!this.rows.size().eq(0)) then
+--    !this.refPlanes = ARRAY()
+--    return
+--  endif
+
+  -- get the currently defined Reference Grids
+  !this.gridPlanes = ARRAY()
+--  !collect = !!collectAllFor('GRIDPL', '', !this.currentRow)
+  !collect = !!collectAllFor('GRIDPL', '', !this.currentRefGrid)
+  do !i indices !collect
+    !this.gridPlanes.append(!collect[!i])
+  enddo
+
+endmethod
+-- End of method definition
+------------------------------------------------------------------------
+--
+-- Method:      getRefStructures()
+--
+-- Description: Collect all STRU that reference a REFGRD
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .getRefStructures()
+
+  -- get the currently defined Reference Grids
+  !this.refGrids = ARRAY()
+  !this.refSTRUs = ARRAY()
+  var !collect COLLECT ALL STRU WITH (GRDREF neq NULREF)
+  do !i indices !collect
+    !this.refGrids.append(!collect[!i].dbref().grdref)
+    !this.refSTRUs.append(!collect[!i].dbref())
+  enddo
+
+  if (!this.refGrids.size().eq(0)) then
+    !this.refFRMWs     = ARRAY()
+    !this.rows      = ARRAY()
+    !this.refPlanes = ARRAY()
+    return
+  endif
+
+endmethod
+-- End of method definition
+------------------------------------------------------------------------
+--
+-- Method:      removeView()
+--
+-- Description: Remove the specified View
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .removeView()
+
+  !form = !!fmsys.currentDocument()
+  !this.removeView(!form)
+
+endmethod
+-- End of method definition
+------------------------------------------------------------------------
+--
+-- Method:      removeView()
+--
+-- Description: Remove the specified View
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .removeView(!form is FORM)
+
+  !view = !form.view
+  handle ANY
+    return
+  endhandle
+  if (!form.isGridRefView) then
+--    !!gphDrawlists.detachView(!view)
+    !!gphViews.remove(!view)
+  endif
+
+endmethod
+-- End of method definition
+------------------------------------------------------------------------
+--
+-- Method:      removeViews()
+--
+-- Description: Remove the !!gphViews
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .removeViews()
+
+  !size = !!gphViews.views.size()
+  do !i from !size to 2 by -1
+    if (!!gphViews.views[!i].owner().isGridRefView.set() and !!gphViews.views[!i].owner().isGridRefView) then
+--      !!gphDrawlists.detachView(!!gphViews.views[!i])
+      !!gphViews.remove(!!gphViews.views[!i])
+    endif
+  enddo
+
+endmethod
+-- End of method definition
+------------------------------------------------------------------------
+--
+-- Method:      colourStructure()
+--
+-- Description: Colour a Structure
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1     R    DBREF       FRMW
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .colourStructure(!framework is DBREF)
+
+  !view = !this.currentView
+  !drawlist = !this.currentDrawlist
+  !!ce = !this.currentSTRU
+  handle ANY
+  elsehandle NONE
+    if (!this.colourStructure and !framework.set() and !framework.badref().not()) then
+      !drawlist.remove(!this.currentSTRU)
+      !drawlist.add(!this.currentSTRU)
+    elseif (!this.colourStructure and !framework.unset()) then
+      !drawlist.remove(!this.currentSTRU)
+      !drawlist.add(!this.currentSTRU)
+    endif
+  endhandle
+
+  !drawlist.add(!this.currentGridPlane)
+
+  !!ce = !this.currentFRMW
+  handle ANY
+    -- May not have one
+    !!ce = !this.currentGridPlane
+  endhandle
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      alignMembers()
+--
+-- Description: Align all members to the current Grid Plane
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .alignMembers()
+
+  if (!this.currentGridPlane.set() and !this.currentGridPlane.badref().not()) then
+    !this.currentRow        = !this.currentGridPlane.owner
+    !this.currentRefGrid    = !this.currentRow.owner
+    !this.currentFRMW       = !this.getCurrent('FRMW')
+    handle ANY
+      !this.currentFRMW       = object DBREF()
+    endhandle
+    !this.currentSTRU       = !this.getCurrent('STRU')
+    handle ANY
+      !this.currentSTRU       = object DBREF()
+    endhandle
+    if (!this.currentSTRU.badref() and !this.currentFRMW.badref().not()) then
+      !this.currentSTRU = !this.currentFRMW.owner
+    endif
+  else
+    !this.currentRow        = object DBREF()
+    !this.currentRefGrid    = object DBREF()
+    !this.currentFRMW       = object DBREF()
+    !this.currentSTRU       = object DBREF()
+  endif
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      resetView()
+--
+-- Description: Reset the current Grid Plane View
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .resetView()
+
+  !form = !!fmsys.currentDocument()
+  !this.resetView(!form)
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      resetView()
+--
+-- Description: Reset the current Grid Plane View
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .resetView(!form is FORM)
+
+  !view = !form.view
+  handle ANY
+    return
+  endhandle
+  if (!form.isGridRefView and !form.gridRef.set() and !form.gridRef.badref().not()) then
+    !this.currentGridPlane = !form.gridRef
+  else
+    !!alert.message('Select a Grid Plane View')
+    return
+  endif
+  if (!this.currentGridPlane.unset()) then
+    !!alert.message('Select Grid Plane')
+    return
+  else
+    -- Set View Direction WRT world
+    !viewDirection = !this.currentGridPlane.orientation.zDir().wrt(WORLD).opposite()
+    !!gphViews.look(!view, object DIRECTION('N wrt world'))
+    !!gphViews.look(!view, !viewDirection)
+    !this.viewDirection = !viewDirection
+    -- Set the Interaction UCS to the Grid Plane
+    !this.setUCS(!this.currentGridPlane, !form)
+  endif
+
+  !this.alignMembers()
+  !this.colourStructure(!this.currentFRMW)
+  handle ANY
+  endhandle
+  !this.setLimits(!this.currentGridPlane, !form)
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      oppositeView()
+--
+-- Description: Reverse the current Grid Plane View
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .oppositeView()
+
+  !form = !!fmsys.currentDocument()
+  !view = !form.view
+  handle ANY
+    return
+  endhandle
+  if (!form.isGridRefView and !form.gridRef.set() and !form.gridRef.badref().not()) then
+    !this.currentGridPlane = !form.gridRef
+  else
+    !!alert.message('Select a Grid Plane View')
+    return
+  endif
+  if (!this.currentGridPlane.unset()) then
+    !!alert.message('Select Grid Plane')
+    return
+  else
+    -- Set View Direction WRT world
+    !viewDirection = !this.currentGridPlane.orientation.zDir().wrt(WORLD)
+    !!gphViews.look(!view, object DIRECTION('N wrt world'))
+    !!gphViews.look(!view, !viewDirection)
+    !this.viewDirection = !viewDirection
+    -- Set the Grid Plane view to Pan mode
+    !view.mouseMode  = 'Pan'
+    !view.projection = 'PARALLEL'
+    -- Set the Interaction UCS to the Grid Plane
+    !this.setUCS(!this.currentGridPlane, !form)
+  endif
+
+  !this.alignMembers()
+  !this.colourStructure(!this.currentFRMW)
+  handle ANY
+  endhandle
+  !this.setLimits(!this.currentGridPlane, !form)
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      setCurrentView()
+--
+-- Description: Set the current Grid Plane View for DBREF
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1     R    DBREF       Expect a Structural element of Grid Plane element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setCurrentView(!element is DBREF)
+
+  !grid = !element
+
+  -- Get the most probable Grid Plane from CE
+  GRIDPL
+  handle ANY
+    var !collect collect all GRIDPL for CE
+    if (!collect.size().gt(0)) then
+      !grid = !collect[1].dbref()
+    else
+      -- Try to get from possible a FRMW
+      FRMW
+      handle ANY
+      elsehandle NONE
+        !grid = !!ce.grdref
+        handle ANY
+        endhandle
+      endhandle
+    endif
+  endhandle
+
+  if (!grid.unset() or !grid.badref() or !grid.type neq 'GRIDPL') then
+    !!alert.message('No reference to a Grid Plane')
+    return
+  endif
+
+  !this.createViewForGridPlane (!grid ,'NEW')
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      refreshView()
+--
+-- Description: Called by the command refresh event
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .refreshView()
+
+  !view = !this.currentView
+  !this.currentGridPlane = !view.owner().gridRef
+  !this.alignMembers()
+  !this.colourStructure(!this.currentFRMW)
+  handle ANY
+  endhandle
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      setUCS()
+--
+-- Description: Set the Interaction UCS to the passed element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1     R    DBREF       Expect a Grid Plane element
+--    2     R    FORM        Form
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setUCS(!element is DBREF, !form is FORM)
+  !view = !form.view
+  !view.lcs = !element.string()
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      setLimits()
+--
+-- Description: Set Limits for Grid Plane
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1     R    DBREF       Expect a Grid Plane element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setLimits(!gridPlane is DBREF, !form is FORM)
+
+  !depthOfView = !this.viewDepth
+  handle ANY
+    !depthOfView = 1500mm
+  endhandle
+  !allow = !depthOfView / 2
+
+  !lvol = !gridPlane.lvol
+  !volume = object VOLUME()
+  !fromPosition = object POSITION(|E0 wrt $!gridPlane|)
+  !toPosition   = object POSITION(|E0 wrt $!gridPlane|)
+  !fromPosition.origin = !gridPlane
+  !toPosition.origin = !gridPlane
+  !minE = !lvol[1]
+  !maxE = !lvol[4]
+  !minN = !lvol[2]
+  !maxN = !lvol[5]
+  !minZ = !lvol[3]
+  !maxZ = !lvol[6]
+
+  !minZ = !minZ - !allow
+  !maxZ = !maxZ + !allow
+  !minN = !minN - !allow
+  !maxN = !maxN + !allow
+  !minE = !minE - !allow
+  !maxE = !maxE + !allow
+
+  !newMinZ = !gridPlane.position.wrt($!gridPlane).up - !allow
+  !newMaxZ = !gridPlane.position.wrt($!gridPlane).up + !allow
+  !fromPosition.up = !newMinZ
+  !fromPosition.north = !minN
+  !fromPosition.east = !minE
+  !toPosition.up = !newMaxZ
+  !toPosition.north = !maxN
+  !toPosition.east = !maxE
+
+--  pin 8 at $!fromPosition
+--  pin 9 at $!toPosition
+
+  !volume.from = !fromPosition.wrt(world)
+  !volume.to = !toPosition.wrt(world)
+
+  -- View Limits
+  !!gphViews.limits(!form.view, !volume)
+  !!gphViews.rotate(!form.view, !volume)
+
+  !this.setClipping(!gridPlane, !form, !allow)
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      getCurrent
+--
+-- Description: Get the Current STRU or FRMW
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1     R    STRING      STRU or FRMW
+-- Return:
+--   [Data Type] [Description]
+--     DBREF      STRU or FRMW or NULREF
+--
+------------------------------------------------------------------------
+define method .getCurrent(!elementType is STRING) is DBREF
+
+  !result = object DBREF()
+  if (!elementType eq 'FRMW') then
+    !array = !this.currentGridPlane.backref.grdref
+  elseif (!elementType eq 'STRU') then
+    !array = !this.currentRefGrid.backref.grdref
+  endif
+  do !i indices !array
+    if (!array[!i].type eq !elementType) then
+      !result = !array[!i]
+      break
+    endif
+  enddo
+  return !result
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      setClipping
+--
+-- Description: Set the clipping volume
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1     R    DBREF       Grid Plane
+--    2     R    FORM        Form
+--    3     R    REAL        Clipping allowance
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setClipping(!gridPlane is DBREF, !form is FORM, !allow is REAL)
+
+  !allowWidth = !allow * 8
+  !localVolume = object LOCALVOLUME(!gridPlane, !gridPlane)
+  !localBox    = !localVolume.box()
+
+  -- add allowances
+  !localBox.zLength = !localBox.zLength + 2 * !allow
+  !localBox.xLength = !localBox.xLength + 2 * !allowWidth
+  !localBox.yLength = !localBox.yLength + 2 * !allowWidth
+
+  -- create the clip box for this view
+  !form.clipBox.setBox(!localBox)
+  !form.clipBox.set()
+  !form.clipBox.active(false)
+  !form.clipBox.setViewClipping(true)
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      createViewforGridPlane
+--
+-- Description: SCreate View for Grid Plane
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1     R    DBREF       Grid Plane
+--    2     R    STRING      'NEW' or ''
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     Passed through OK
+--
+------------------------------------------------------------------------
+define method .createViewForGridPlane(!gridPlane is DBREF, !option is STRING) is BOOLEAN
+
+  !newView     = !option.upcase().match('NEW').gt(0)
+
+  if (!gridPlane.unset() or !gridPlane.type.neq('GRIDPL')) then
+    WRITE 'Must reference a Grid Plane (GRIDPL)'
+    return false
+  else
+    -- Set the Common object (Useful for Reset View)
+    !this.currentGridPlane = !gridPlane
+    !this.alignMembers()
+  endif
+
+  -- Get the current view
+  !testCurrentDocument = !!fmsys.currentDocument().isGridRefView
+  handle ANY
+    !testCurrentDocument = false
+  endhandle
+  if (!newView) then
+    !form = !!gphViews.addDesignForm()
+--    !token = !!gphDrawlists.createDrawlist(true, true)
+    !token = 1
+    !!gphDrawlists.attachView(!token, !form.view)
+--    -- use the common drawlist
+--    !globalDrawlist = object DRAWLIST()
+--    !members = !globalDrawlist.globalDrawlist().members()
+--    !!gphDrawlists.drawlist(!token).addMembers(!members)
+  else
+    if (!testCurrentDocument) then
+      !form = !!fmsys.currentDocument()
+      !found = true
+    else
+      -- Do we already have a Grid Plane view?
+      !found = false
+      do !i indices !!gphViews.views
+        if (!!gphViews.views[!i].owner().isGridRefView) then
+          !form = !!gphViews.views[!i].owner()
+          !found = true
+          break
+        endif
+      enddo
+    endif
+    if (!found) then
+      -- Form is already set
+    else
+      !form = !!gphViews.addDesignForm()
+--    !token = !!gphDrawlists.createDrawlist(true, true)
+      !token = 1
+      !!gphDrawlists.attachView(!token, !form.view)
+    endif
+  endif
+
+  -- Form Title
+  !form.formTitle = !gridPlane.owner.grdlbl & | | & !gridPlane.idPlane & | Grid View|
+  handle ANY
+    !form.formTitle = !gridPlane.name & | Grid View|
+  endhandle
+  !form.isGridRefView = true
+  !form.gridRef = !gridPlane
+  !form.view.setFocus()
+  -- Store these values on common object
+  !form.view.refresh()
+  !this.currentView = !form.view
+  !this.currentDrawlist = !!gphDrawlists.drawlist(!form.view)
+  !this.resetView(!form)
+
+  !annotations = object gridAnnotations()
+  !annotations.refresh(!this.currentView)
+
+  return true
+
+endmethod
+-- End of method definition

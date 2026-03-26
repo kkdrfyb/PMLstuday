@@ -1,0 +1,1862 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdshealthcheckforframe.pmlobj
+--  Type:            Object Definition
+--  Group:           Multi Discipline Supports Application
+--  Keyword:         MDS
+--  Module:          DESIGN
+--  Author:          Michael Board
+--  Last Modified:   Jaehun.Choi(Daniel)
+--  Created:         11 November 2013
+--
+--  Description:     Object for Check Frame in MDS Health Check
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkAncRef()                    -                   check anc ref
+--  checkAncillaryPosition()         -                   check whether an ancillary is in a support boundary
+--  checkAncillaryRef()              -                   check ancillary ref
+--  checkDatum()                     -                   check datum
+--  checkDetailText()                -                   check detail text
+--  checkDetailText(STRING)          BOOLEAN             check detail text
+--  checkFT22()                      -                   check ft22 (Bed Plate Type)
+--  checkFrame()                     -                   check frame
+--  checkHanciConnection(DBREF)      -                   Check for if a HANCI is being used to create a connection and if it
+--  checkJointAndConnections()       -                   check joint and connections
+--  checkJointAndConnections(DBREF,DBREF) -                   check joint and connections
+--  checkTemplates()                 -                   check templates
+--  checkWeldData()                  -                   check weld data
+--  getLimitLineForCheckAncPos(DBREF,DBREF,DIRECTION) ARRAY
+--  getProfilePlane(LOCALVOLUME,DBREF) PLANE
+--  getProfilesOnSupport()           BOOLEAN             get profiles on support
+--  initialise(DBREF)                -                   initialise
+--  isValidCheckCondition()          BOOLEAN             is valid check condition
+--  mdsHealthCheckForFrame(DBREF)    -                   constructor
+--  mdsIntegrity()                   -                   mds integrity
+--  runCheck()                       -                   run check
+--  runCheck(DBREF)                  -                   run check
+--  setAncillaryDefault()            -                   set ancillary default
+--  setDatumRef()                    BOOLEAN             set datum ref
+--  setSubFrameType()                BOOLEAN             set sub frame type
+--
+------------------------------------------------------------------------
+define object MDSHEALTHCHECKFORFRAME
+  member .supportRef          is DBREF
+  member .structureRef        is DBREF
+  member .datumRef            is DBREF
+  member .sRef                is DBREF
+  member .subFrameType        is STRING
+  member .errorMessages       is ARRAY
+  member .warningMessages     is ARRAY
+  member .supportType         is STRING
+  member .isForNewVersion     is BOOLEAN
+  member .checkedDatum        is BOOLEAN
+  member .checkedAncillaryRef is BOOLEAN
+  member .checkedTemplates    is BOOLEAN
+  member .setConnAndJoints    is BOOLEAN
+  member .checkedSubType      is BOOLEAN
+  member .checkedSingleDatum  is BOOLEAN
+  member .checkedSpecialType  is BOOLEAN
+  member .isBadPlateType      is BOOLEAN
+
+  member .profileList         is ARRAY
+  member .profileType         is STRING
+
+  member .support             is MDSSUPPORT
+  member .mdsIntegrityObject  is MDSCHECKINTEGRITY
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsHealthCheckForFrame
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       support ref
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsHealthCheckForFrame(!supportRef is DBREF)
+  !this.initialise(!supportRef)
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      initialise
+-- Description: initialise
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       support ref
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initialise(!supportRef is DBREF)
+  !this.isForNewVersion = !!module().product.upcase().occurs('EVERYTHING3D') gt 0
+
+  if (!this.isForNewVersion) then
+    !this.supportRef   = !supportRef
+    !this.supportType = !!mdsGetSupportType(!supportRef)
+    !this.profileType = 'GENSEC'
+  else
+    !this.supportRef   = !!mdsGetSuppName(!supportRef).dbRef()
+    !this.supportType = !this.supportRef.:MDSSuppType
+    !this.profileType = 'SCTN'
+  endif
+
+  !collect = object COLLECTION()
+  !collect.type('STRU')
+  !collect.scope(!this.supportRef)
+  !results = !collect.results()
+
+  if (!results.set()) then
+    !this.structureRef = !results[1]
+  endif
+
+  !this.datumRef     = object DBREF()
+  !this.sRef         = object DBREF()
+  !this.subFrameType = ''
+  !this.errorMessages.clear()
+  !this.warningMessages.clear()
+  !this.checkedDatum        = false
+  !this.checkedAncillaryRef = false
+  !this.checkedTemplates    = false
+  !this.setConnAndJoints    = false
+  !this.checkedSubType      = false
+  !this.checkedSingleDatum  = false
+  !this.checkedSpecialType  = false
+  !this.isBadPlateType      = false
+
+  !this.profileList.clear()
+
+  !this.isBadPlateType = !this.supportType eq 'FT22'
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      runCheck
+-- Description: run check
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .runCheck()
+  if (!this.isValidCheckCondition().not()) then
+    return
+  endif
+
+  !this.checkFT22()
+  !this.checkDatum()
+  !this.checkTemplates()
+  !this.checkDetailText()
+  !this.checkJointAndConnections()
+  !this.checkAncillaryRef()
+  !this.checkFrame()
+  !this.checkWeldData()
+  !this.checkAncRef()
+
+  !this.mdsIntegrity()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      runCheck
+-- Description: run check
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       support ref
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .runCheck(!supportRef is DBREF)
+  !this.initialise(!supportRef)
+
+  if (!this.isValidCheckCondition().not()) then
+    return
+  endif
+
+  !this.runCheck()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      isValidCheckCondition
+-- Description: is valid check condition
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return to validation result
+--
+------------------------------------------------------------------------
+define method .isValidCheckCondition() is BOOLEAN
+  if (!this.structureRef.badRef()) then
+    return false
+  endif
+
+  if (!this.checkedSpecialType.not() and !this.supportType eq 'SPECIAL') then
+    !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !this.supportType)
+    !checkResult.title('Support is special and so not checked')
+    !this.errorMessages.append(!checkResult)
+
+    !this.checkedSpecialType = true
+    return false
+  endif
+
+  -- check integrity will be performed only Frame type
+  if (!!mdsAbaType(!this.supportRef) ne 'FRAME') then
+    return false
+  endif
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setAncillaryDefault
+-- Description: set ancillary default
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setAncillaryDefault()
+  if (!this.mdsAncillaryObject.set()) then
+    return
+  endif
+
+  !this.errorMessages.clear()
+  !currentUnits = !!kGetSetUnits()
+  !this.isValidCondition = !this.mdsAncillaryObject.mdsDefsData(!this.supportStype, !this.supportRef.lBore.real())
+  !!kRestoreUnits(!currentUnits)
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkFT22
+-- Description: check ft22
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkFT22()
+  if (!this.isValidCheckCondition().not()) then
+    return
+  endif
+
+  -- check bed plate
+  if (!this.supportType ne 'FT22') then
+    return
+  endif
+
+  !connections = !this.structureRef.:MDSAncRef
+  do !i index !connections
+    !dbRef = object DBREF()
+    !mdsAncRef = !connections[!i]
+
+    if (!!mdsHealthCheckBadRef(!this.structureRef, ':mdsAncRef[$!i]', !dbRef)) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !mdsAncRef, ':MDSAncRef')
+      !checkResult.title(':MDSAncRef[$!i] is unknown reference')
+      !checkResult.details('Unknown reference : ' & !dbRef.string())
+      !this.errorMessages.append(!checkResult)
+      skip
+    endif
+
+    !secondAncRef = !mdsAncRef.:MDSAncRef
+
+    if (!secondAncRef.unset()) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !mdsAncRef, ':MDSAncRef')
+      !checkResult.title(':MDSAncRef not set on referenced ancillary')
+      !checkResult.details('Ancillary referenced with :MDSAncRef does not have :MDSAncRef set to reference back')
+      !this.errorMessages.append(!checkResult)
+
+    else
+      !ancRefMatchFlag = false
+
+      do !ancRef values !secondAncRef
+        skip if (!ancRef.name ne !this.supportRef.name)
+        !ancRefMatchFlag = true
+      enddo
+
+      if (!ancRefMatchFlag.not()) then
+        --if can't find matching :MDSAncref, check for unknown refs
+        !badRefFound = false
+        do !j index !secondAncRef
+          !dbRef = object DBREF()
+          if (!!mdsHealthCheckBadRef(!mdsAncRef, ':MDSAncRef[$!j]', !dbRef)) then
+            !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !mdsAncRef, ':MDSAncRef')
+            !checkResult.title(':MDSAncRef[$!j] on referenced element is unknown reference')
+            !checkResult.details('Unknown reference : ' & !dbRef.string())
+            !this.errorMessages.append(!checkResult)
+
+            !badRefFound = true
+          endif
+        enddo
+
+        if (!badRefFound.not()) then
+          !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !mdsAncRef, ':MDSAncRef')
+          !checkResult.title(':MDSAncRef incorrect on referenced ancillary')
+          !checkResult.details('Element referenced with :MDSAncRef does not have reference back to original ancillary')
+          !this.errorMessages.append(!checkResult)
+        endif
+      endif
+    endif
+  enddo
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkDatum
+-- Description: check datum
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkDatum()
+  if (!this.isBadPlateType) then
+    return
+  endif
+
+  if (!this.isValidCheckCondition().not()) then
+    return
+  endif
+
+  if (!this.setDatumRef().not()) then
+    return
+  endif
+
+  if (!this.setSubFrameType().not()) then
+    return
+  endif
+
+  !currentUnits = !!kGetSetUnits()
+
+  !mdsAncillaryObject = object MDSREADPARSDATA()
+  !isValidCondition   = !mdsAncillaryObject.mdsDefsData(!this.supportType, !this.datumRef.lBore.real())
+  if (!isValidCondition.not()) then
+    if (!mdsAncillaryObject.mdsStd.smess.unset().not()) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !this.datumRef, 'Spec.')
+      !checkResult.title('$!mdsAncillaryObject.mdsStd.smess')
+      !this.errorMessages.append(!checkResult)
+      !!kRestoreUnits(!currentUnits)
+      return
+    endif
+  endif
+
+  !!kRestoreUnits(!currentUnits)
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setDatumRef
+-- Description: set datum ref
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return to assign result
+--
+------------------------------------------------------------------------
+define method .setDatumRef() is BOOLEAN
+  if (!this.checkedDatum) then
+    return true
+  else
+    !this.checkedDatum = true
+  endif
+
+  if (!this.datumRef.badRef().not()) then
+    return true
+  endif
+
+  if (!this.isForNewVersion) then
+    !datumName = !this.supportRef.name & '.1'
+  else
+    !datumName = !this.supportRef.name & '/DATUM'
+  endif
+
+  !datumRef = object DBREF(!datumName)
+  handle any
+    return false
+  endhandle
+
+  if (!datumRef.badRef()) then
+    return false
+  endif
+
+  !this.datumRef = !datumRef
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setSubFrameType
+-- Description: set sub frame type
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return to assign result
+--
+------------------------------------------------------------------------
+define method .setSubFrameType() is BOOLEAN
+
+  !sRefName = !this.supportRef.name & '/SREF.1'
+  !this.sRef = object DBREF(!sRefName)
+  handle any
+    if (!this.checkedSubType.not()) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, 'SSREFE')
+      !checkResult.title('Incomplete support : No SSREFE created')
+      !this.errorMessages.append(!checkResult)
+    endif
+    return false
+  endhandle
+
+  if (!this.sRef.badRef()) then
+    if (!this.checkedSubType.not()) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, 'SSREFE')
+      !checkResult.title('SSREFE is Invalid')
+      !this.errorMessages.append(!checkResult)
+    endif
+    return false
+  endif
+
+  if (!this.sRef.spref.badRef()) then
+    if (!this.checkedSubType.not()) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !this.sRef, 'SSREFE')
+      !checkResult.title('SSREFE has an invalid SPREF')
+      !this.errorMessages.append(!checkResult)
+    endif
+    return false
+  endif
+
+  if (!this.supportType.match('FT34').neq(0)) then
+    !supportType = 'FT34-' & !this.supportType.after('FT34')
+  else
+    !supportType = !this.supportType
+  endif
+
+  if (!this.sRef.spref.name.match('MDF-Structures/' & !supportType) eq 0) then
+    if (!this.checkedSubType.not()) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !this.sRef, 'SSREFE')
+      !checkResult.title('SSREFE has an invalid SPREF')
+      !this.errorMessages.append(!checkResult)
+    endif
+    return false
+  endif
+
+  !this.subFrameType = !this.sRef.stype
+
+  !this.checkedSubType = true
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkTemplates
+-- Description: check templates
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkTemplates()
+
+  if (!this.checkedTemplates) then
+    return
+  endif
+
+  if (!this.isBadPlateType) then
+    return
+  endif
+
+  if (!this.setDatumRef().not()) then
+    return
+  endif
+
+  if (!this.isValidCheckCondition().not()) then
+    return
+  endif
+
+  if (!this.setSubFrameType().not()) then
+    return
+  endif
+
+  !this.checkedTemplates = true
+
+  --  if (defined(!!mdsSupportObjectForHealthCheck) and !!mdsSupportObjectForHealthCheck.set()) then
+  --    return
+  --  endif
+  !this.checkDatum()
+
+  !this.checkAncillaryRef()
+
+  !noLinkTemplates = split('FT31,FT32,FT44,FT45,FT46,FT49,FT54,FT55,VT01,VT02,VT03,VT04',',')
+
+  !templateCheckFlag = true
+
+  do !type values !noLinkTemplates
+    if (!this.subFrameType.match(!type).gt(0)) then
+      !templateCheckFlag = false
+    endif
+  enddo
+  -- FIRST SECTION Cases where selection number is not last hyphen-separated number of SREF STYPE
+  -- get selection on case by case basis (e.g. if FT22)
+
+  --cf mdscheckbores
+  --if not there - check whether horizontal or vertical from config
+  --UDA is :MDSCp1 of DATUM atta
+  --e.g. :MDSCp1 1;F;F;0;F  this FT04 support is in config 1
+  --split on ; choose a H or a V depending on config number for each horiz/vert support type
+  --get config number from e.g. mdscreateft04, search for mds/ft04v
+
+  --if VT01,02,03,04, set template to /MDS/VT01/1 (selection to 1) TEMPORARY THOUGH, SHOULD BE ABLE TO TELL
+  !tempData  = !this.subFrameType.split('-')
+  !mdsTemplateZoneRef = !!mdsOptions.templates.val.dbRef()
+
+  if (!this.supportType inset ('VT01','VT02','VT03','VT04')) then
+    !mdsTemplate = !mdsTemplateZoneRef.name & |/| & !this.subFrameType & |/1|
+    !selection   = '1'
+
+  elseif (!this.supportType eq 'FT22') then
+    !selection   = !tempData.last()
+    !letter      = !tempData[2]
+    !mdsTemplate = !mdsTemplateZoneRef.name & |/| & !this.supportType & |/| & !selection & !letter
+
+  elseif (!this.supportType inset ('FT23','FT41')) then
+    !selection   = !tempData[2]
+    !mdsTemplate = !mdsTemplateZoneRef.name & |/| & !this.supportType & |/| & !selection
+
+  elseif (!this.supportType eq 'FT25') then
+    !selection   = !tempData.last()
+    !letter      = !tempData[2]
+    !mdsTemplate = !mdsTemplateZoneRef.name & |/FT25| & !letter & |/| & !selection
+
+  elseif (!this.supportType eq 'FT24') then
+    !selection   = !tempData.last()
+    !letter      = !tempData[2]
+    !mdsTemplate = !mdsTemplateZoneRef.name & |/FT24/| & !letter & !selection
+    !selection = !letter & !selection
+
+  elseif (!templateCheckFlag) then
+    !selection = !tempData.last()
+    !mdsTemplate = !mdsTemplateZoneRef.name & |/| & !this.supportType & |/| & !selection
+
+  endif
+
+  !this.support = object MDSSUPPORT()
+
+  !templateExistFlag = true
+
+  --SECOND SECTION - HORIZONTAL OR VERTICAL TEMPLATES
+  --if the above doesn't work - add V or H depending on config
+  --see e.g. mdscreateft04 for similar code (choice of V or H)
+
+  if (!templateCheckFlag) then
+    !unusedMdsTemplateRef = !mdsTemplate.dbRef()
+    handle any
+      !tempData = !this.datumRef.:MDScp1.split(';')
+      if (!this.supportType inset ('FT03','FT04','FT18','FT19')) then
+
+        !this.support.paDir = !this.datumRef.aDir.wrt(world)
+        !this.support.plDir = !this.datumRef.lDir.wrt(world)
+        !this.support.config = !tempData[1].real()
+
+        if (!this.support.paDir eq U or !this.support.plDir eq U) then
+          if (!tempData[1] eq '2') then
+            !mdsTemp = !mdsTemplateZoneRef.name & |/| & !this.supportType & |V/| & !selection
+          else
+            !mdsTemp = !mdsTemplateZoneRef.name & |/| & !this.supportType & |H/| & !selection
+          endif
+        else
+          !mdsTemp = !mdsTemplateZoneRef.name & |/| & !this.supportType & |H/| & !selection
+        endif
+      elseif (!!mdsSoftTypeList(!this.supportType) eq 'FT13') then
+        !this.support.config = !tempData[4].real()
+      elseif (!this.supportType inset ('FT14','FT15','VT20','VT21')) then
+        if (!this.subFrameType.match('FT14').gt(0) or !this.subFrameType.match('FT15').gt(0)) then
+          !this.support.paDir = !this.datumRef.aDir.wrt(world)
+          !this.support.plDir = !this.datumRef.lDir.wrt(world)
+
+          if (!this.support.paDir eq U or !this.support.plDir eq U) then
+            !mdsTemp = !mdsTemplateZoneRef.name & |/| & !this.supportType & |V/| & !selection
+          else
+            !mdsTemp = !mdsTemplateZoneRef.name & |/| & !this.supportType & |H/| & !selection
+          endif
+        else
+          if (!this.datumRef.type eq 'BRAN') then
+            !hDir = !this.datumRef.hDir.wrt(world)
+          else
+            !hDir = !this.datumRef.lDir.wrt(world)
+          endif
+
+          if (!hDir eq U or !hDir eq D) then
+            !mdsTemp = !mdsTemplateZoneRef.name & |/| & !this.supportType & |V/| & !selection
+          else
+            !mdsTemp = !mdsTemplateZoneRef.name & |/| & !this.supportType & |H/| & !selection
+          endif
+        endif
+      endif
+
+      if (defined(!mdsTemp)) then
+        !mdsTemplate = !mdsTemp
+      endif
+
+      !unusedtempRef = !mdsTemplate.dbRef()
+      handle any
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, 'Template')
+        !checkResult.title('Template does not exist')
+        !checkResult.details('Template name : ' & !mdsTemplate)
+        !this.errorMessages.append(!checkResult)
+
+        !templateExistFlag = false
+      endhandle
+    endhandle
+  endif
+
+  --now check bore against template (see mdscheckbores)
+  --set necessary form members (e.g. .support support object)
+  if (!this.isForNewVersion) then
+    !this.support.stru = !this.structureRef
+  else
+    !this.support.stru = !this.supportRef
+    !this.support.atta.append(!this.sRef)
+  endif
+
+  !this.support.type = !!mdsSoftTypeList(!this.support.stru.:mdsSuppType)
+  !this.support.atta.append(!this.datumRef)
+
+  do !number from 1 to 100
+    !ancillaryName = !this.supportRef.name & '.' & !number
+    var !existFlag exist $!ancillaryName
+    handle any
+      skip
+    endhandle
+
+    skip if (!existFlag ne 'TRUEA')
+
+    !ancillaryRef  = object DBREF(!ancillaryName)
+    !this.support.atta.append(!ancillaryRef)
+  enddo
+
+  !this.support.softType = !this.supportType
+  !this.support.datum = !this.datumRef
+
+  if (!templateExistFlag and !templateCheckFlag) then
+    !saveCe = !!ce
+
+    !error        = object STRING()
+    !currentUnits = !!kGetSetUnits()
+
+    !!mdsHealthCheckTempArray = object ARRAY()
+    if (!!mdsCheckBores(!this, !selection, !error, !currentUnits)) then
+      if (defined(!!mdsHealthCheckTempArray)) then
+        do !entry values !!mdsHealthCheckTempArray
+          !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !entry, 'Bore')
+          !checkResult.title('Support not valid')
+          !checkResult.details('Ancillary Name : ' & !entry.name)
+          !checkResult.details('- ' & !error.before('ALL'))
+          !this.errorMessages.append(!checkResult)
+        enddo
+
+        !!mdsHealthCheckTempArray.delete()
+      else
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, 'Bore')
+        !checkResult.title('Support not valid')
+        !checkResult.details(!error.before('ALL'))
+        !this.errorMessages.append(!checkResult)
+      endif
+
+      return
+    endif
+
+    !!ce = !saveCe
+    handle any
+    endhandle
+
+    if (!this.isForNewVersion) then
+      !mdsBars = !this.structureRef.:mdsBars
+    else
+      !mdsBars = !this.supportRef.:mdsBars
+    endif
+
+    if (!templateCheckFlag.not() and !mdsBars ne !mdsTemplate.dbRef().:mdsBars) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, ':MDSBars')
+      !checkResult.title(':MDSBars on support does not match :MDSBars of template')
+      !this.errorMessages.append(!checkResult)
+    endif
+  endif
+
+  --revisit is this still needed?
+  --!this.setConnectionAndJointsForMdsSupport()
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      checkDetailText
+-- Description: check detail text
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkDetailText()
+  if (!this.isBadPlateType) then
+    return
+  endif
+
+  if (!this.isForNewVersion) then
+    --revisit <affected_area: Sub-Support Type> <comment_on_work_required: there is no way to get description of a support yet in E3D>
+    return
+  endif
+
+  if (!this.isValidCheckCondition().not()) then
+    return
+  endif
+
+  if (!this.setSubFrameType().not()) then
+    return
+  endif
+
+  !isValidDetailText = !this.checkDetailText('DTXR')
+  if (!isValidDetailText) then
+    return
+  endif
+
+  !isValidDetailText = !this.checkDetailText('DTXS')
+  if (!isValidDetailText) then
+    return
+  endif
+
+  !isValidDetailText = !this.checkDetailText('DTXT')
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkDetailText
+-- Description: check detail text
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      attribute name
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return to check result
+--
+------------------------------------------------------------------------
+define method .checkDetailText(!attributeName is STRING)  is BOOLEAN
+  !result = true
+
+  !detailText = !this.sRef.$!<attributeName>
+  handle any
+    !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !this.sRef, !attributeName)
+    !checkResult.title('Invalid ' & !attributeName)
+    !this.errorMessages.append(!checkResult)
+    !result = false
+  elsehandle none
+    if (!detailText.empty() or !detailText.unset()) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !this.sRef, !attributeName)
+      !checkResult.title(!attributeName & ' is blank')
+      !this.errorMessages.append(!checkResult)
+      !result = false
+    endif
+  endhandle
+
+  return !result
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getProfilesOnSupport
+-- Description: get profiles on support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return to assign result
+--
+------------------------------------------------------------------------
+define method .getProfilesOnSupport() is BOOLEAN
+  if (!this.profileList.set()) then
+    return true
+  endif
+
+  !collect = object COLLECTION()
+  !collect.type(!this.profileType)
+  !collect.scope(!this.supportRef)
+
+  !this.profileList = !collect.results()
+  if (!this.profileList.set()) then
+    return true
+  else
+    return false
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkJointAndConnections
+-- Description: check joint and connections
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkJointAndConnections()
+  if (!this.isBadPlateType) then
+    return
+  endif
+
+  if (!this.isValidCheckCondition().not()) then
+    return
+  endif
+
+  if (!this.getProfilesOnSupport().not()) then
+    return
+  endif
+
+  do !profileRef values !this.profileList
+    if (!profileRef.jois.badRef().not()) then
+      !this.checkJointAndConnections(!profileRef, !profileRef.jois)
+    endif
+
+    if (!profileRef.joie.badRef().not()) then
+      !this.checkJointAndConnections(!profileRef, !profileRef.joie)
+    endif
+
+    --Check for if a HANCI is being used to create a connection (only for connection to HSTIFF elements)
+    !this.checkHanciConnection(!profileRef)
+  enddo
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkHanciConnection
+-- Description: Check for if a HANCI is being used to create a connection and if it
+--              valid (only for connection to HSTIFF elements)
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       profile ref
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkHanciConnection(!gensec is DBREF)
+
+  !hanci = object DBREF()
+  do !mem values !gensec.members
+    if (!mem.type.eq('HANCI')) then
+      !hanci = !mem
+      break
+    endif
+  enddo
+
+  if (!hanci.set()) then
+    if (!hanci.compref.badRef()) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !gensec, 'Joint')
+      !checkResult.title('Connection is not connected to a valid element')
+      !checkResult.details('HANCI name : ' & !hanci.name)
+      !checkResult.details('Profile of support : ' & !gensec.name)
+      !this.warningMessages.append(!checkResult)
+    endif
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkJointAndConnections
+-- Description: check joint and connections
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       profile ref
+--    2    R     DBREF       joint ref
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkJointAndConnections(!profileRef is DBREF, !jointRef is DBREF)
+
+  !ce = !!ce
+
+  !jointType     = !jointRef.type
+  !connectionRef = !jointRef.cRef
+
+  if (!connectionRef.namn ne !profileRef.namn) then
+    !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !profileRef, 'Joint')
+    !checkResult.title('CREF of $!jointType does not refer back to profile')
+    !checkResult.details('CREF name : ' & !connectionRef.name)
+    !checkResult.details('$!jointType name : ' & !jointRef.name)
+    !checkResult.details('Profile of support (Expected setting of CREF) : ' & !profileRef.name)
+    !this.errorMessages.append(!checkResult)
+  endif
+
+  if (!jointRef.type.eq('FIXING') and !jointRef.owner.type.eq('ENDATU')) then
+    --Create a connection object to help checking
+    !connection = object MDSCONNECTION(!jointRef.owner)
+
+    if (!connection.badRef()) then
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !profileRef, 'Joint')
+      !checkResult.title('Connection is not connected to a valid element')
+      !checkResult.details('$!jointType name : ' & !jointRef.name)
+      !checkResult.details('Profile of support : ' & !profileRef.name)
+      !this.warningMessages.append(!checkResult)
+    endif
+
+    --We want to skip this condition if we are checking an end plate or pad
+    if (!jointRef.owner.ownref.set() and !jointRef.owner.ownref.neq(!profileRef)) then
+
+      --Check to make sure the fixing is positioned in the correct place
+      !!ce = !connection.gensec
+      var !jline jln$!<connection.end>
+      var !profPos pl$!<connection.end> $!jline wrt /*
+      !fixingPos = !jointRef.pos.wrt( /* ).string()
+      if (!profPos.position().string().neq(!fixingPos)) then
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !profileRef, 'Joint')
+        !checkResult.title('FIXING is not positioned correctly, it may need reconnecting')
+        !checkResult.details('$!jointType name : ' & !jointRef.name)
+        !checkResult.details('Connected P-Line : ' & !jline)
+        !checkResult.details('Profile of support : ' & !profileRef.name)
+        !this.errorMessages.append(!checkResult)
+      endif
+    endif
+  endif
+
+  !!ce = !ce
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkAncillaryRef
+-- Description: check ancillary ref
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkAncillaryRef()
+  if (!this.checkedAncillaryRef) then
+    return
+  endif
+
+  if (!this.isBadPlateType) then
+    return
+  endif
+
+  if (!this.isValidCheckCondition().not()) then
+    return
+  endif
+
+  if (!this.getProfilesOnSupport().not()) then
+    return
+  endif
+
+  if (!this.setDatumRef().not()) then
+    return
+  endif
+
+  --if only 1 GENSEC - just check MDSAttaref for DATUM atta
+  --if more than 1 GENSEC - check if special case e.g. just two Vs V1, V2
+  --if not collect all BARS (with BAR in name), check DATUM atta on BAR 1
+  --check same atta not referred to on more than one bar
+  --check attas referred to exist? (.dbRef())
+
+  --array of supports where V1 holds :MdsAttaRef
+  !refSupportTypeList = split('FT23,FT41,FT44,FT45,FT46,FT47,FT48A,FT48B,FT48C,FT49,FT57',',')
+
+  --set flag to indicate whether there is more than one BAR on support
+  !moreThanOneBarFlag = false
+  if (!this.profileList.size() eq 1) then
+    !ancillaryRefList = !this.profileList[1].:MdsAttaRef
+
+    if (!ancillaryRefList.findFirst(!this.datumRef).unset()) then
+      --NO MDSATTAREFDATUM on only GENSEC of support
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !this.profileList[1], ':MdsAttaRef')
+      !checkResult.title('No :MdsAttaRef to DATUM ancillary on only profile of support')
+      !checkResult.details('Profile name: ' & !this.profileList[1].name)
+      !this.errorMessages.append(!checkResult)
+    endif
+  elseif (!refSupportTypeList.findFirst(!this.supportType).set()) then
+    !crossBarName = !this.supportRef.name & '/STRU-V1'
+    !crossBarRef  = object DBREF(!crossBarName)
+
+    if (!crossBarRef.badRef().not()) then
+      !ancillaryRefList = !crossBarRef.:MdsAttaRef
+
+      if (!ancillaryRefList.findFirst(!this.datumRef).unset()) then
+        --datum atta mdsattaref not found on vert bar 1
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !crossBarRef, ':MdsAttaRef')
+        !checkResult.title('No :MdsAttaRef to DATUM ancillary')
+        !this.errorMessages.append(!checkResult)
+      endif
+    endif
+  elseif (!this.supportType.occurs('GT05') gt 0 or !this.supportType.occurs('GT09') gt 0 or !this.supportType.occurs('GT10') gt 0) then
+    --DO NOT CHECK :MdsAttaRef FOR GT05 GT09 OR GT10 - :MdsAttaRef NOT SET TO DATUM ATTA (PIPE-REST)
+  else
+    !collect = object COLLECTION()
+    !collect.type(!this.profileType)
+    !collect.scope(!this.supportRef)
+    !collect.filter(object EXPRESSION(|match(NAME,'BAR-') ne 0|))
+    !barProfiles = !collect.results()
+
+    !moreThanOneBarFlag = !barProfiles.size() gt 1
+
+    !ancillaryRefList = object ARRAY()
+    do !i indices !barProfiles
+      !crossBarRef = !barProfiles[!i]
+
+      !ancillaryRefList.appendArray(!crossBarRef.:MdsAttaRef)
+      handle any
+        skip
+      endhandle
+
+      if (!i eq 1) then
+        if (!crossBarRef.:MdsAttaRef.findFirst(!this.datumRef).unset()) then
+          --datum atta mdsattaref not found on cross bar 1
+          !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !crossBarRef, ':MdsAttaRef')
+          !checkResult.title('No :MdsAttaRef to Datum ancillary')
+          !this.errorMessages.append(!checkResult)
+        endif
+      endif
+    enddo
+
+    do !refAncillaryRef values !ancillaryRefList
+      !foundedSize = !ancillaryRefList.find(!refAncillaryRef).size()
+      if (!foundedSize gt 1) then
+        if (!this.checkedSingleDatum.not()) then
+          !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !refAncillaryRef, ':MdsAttaRef')
+          !checkResult.title('Same :MdsAttaRef found more than once on support')
+          !checkResult.details(':MdsAttaRef found multiple times : ' & !foundedSize)
+          !this.errorMessages.append(!checkResult)
+          !this.checkedSingleDatum = true
+        endif
+      endif
+    enddo
+  endif
+
+  if ((not !this.supportType inset ('FT54A','FT54B','FT54C','FT54D','FT55A','FT55B','FT55C','FT55D')) and !moreThanOneBarFlag and !this.structureRef.:mdsBars.not()) then
+    !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, ':MDSBars')
+    !checkResult.title('Multiple crossbars found but :MDSBars set to false at STRU level')
+    !this.errorMessages.append(!checkResult)
+  endif
+
+  --ancillary-check datum
+  !checkAncillaryObject = object MDSHEALTHCHECKFORANCILLARY(!this.datumRef)
+  if (!this.datumRef.compref.badRef().not()) then
+    !checkAncillaryObject.runCheck()
+  endif
+
+  if (!checkAncillaryObject.errorMessages.set()) then
+    !this.errorMessages.appendArray(!checkAncillaryObject.errorMessages)
+  endif
+
+  if (!checkAncillaryObject.warningMessages.set()) then
+    !this.warningMessages.appendArray(!checkAncillaryObject.warningMessages)
+  endif
+
+  --check if .1 .2 exist and ancillary check them if they do (including order)
+  !numberList       = object ARRAY()
+  !numberedElements = object ARRAY()
+
+  !numberList        = object ARRAY()
+  !sequenceErrorFlag = false
+  do !i from 1 to 100
+    !numberedElementName = !this.supportRef.name & '.' & !i
+    !numberedElementRef  = object DBREF(!numberedElementName)
+    handle any
+    elsehandle none
+      if (!numberList.set()) then
+        !isValidSequence = abs(!i - !numberList.last()) eq 1
+        if (!isValidSequence.not()) then
+          !sequenceErrorFlag = true
+        endif
+      endif
+
+      !numberList.append(!i)
+      !numberedElements.append(!numberedElementRef)
+    endhandle
+  enddo
+
+  if (!sequenceErrorFlag) then
+    !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, 'Sequence')
+    !checkResult.title('Supports .1 .2 .3 etc. not in sequence')
+    !this.errorMessages.append(!checkResult)
+  endif
+
+  --loop over numbered supports, running an ancillary check on each
+  do !elementRef values !numberedElements
+    skip if (!elementRef.eq(!this.datumRef))
+    !checkAncillaryObject.runCheck(!elementRef)
+    skip if (!checkAncillaryObject.errorMessages.unset())
+
+    !this.errorMessages.appendArray(!checkAncillaryObject.errorMessages)
+  enddo
+
+  if (not(!this.supportType inset('FT44','FT45','FT46','FT47','FT49','FT61')) and !this.datumRef.compref.badRef().not()) then
+    !this.checkAncillaryPosition()
+  endif
+
+  !this.checkedAncillaryRef = true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkFrame
+-- Description: check frame
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkFrame()
+  if (!this.isBadPlateType) then
+    return
+  endif
+
+  if (!this.isValidCheckCondition().not()) then
+    return
+  endif
+
+  !collect = object COLLECTION()
+  !collect.type('FRMW')
+  !collect.scope(!this.structureRef)
+
+  !frameworkRefs = !collect.results()
+  if (!frameworkRefs.unset()) then
+    if (!this.supportType eq 'SPECIAL') then
+      return
+    endif
+
+    !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, 'Frame')
+    !checkResult.title('Structure(STRU) has no members')
+    !this.errorMessages.append(!checkResult)
+
+  else
+    do !frameworkRef values !frameworkRefs
+      if (!frameworkRef.isNamed.not()) then
+        --FRMW unnamed error message
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !frameworkRef, 'Frame')
+        !checkResult.title('Unnamed framework(FRMW) found')
+        !this.errorMessages.append(!checkResult)
+      endif
+
+      if (!frameworkRef.mCount eq 0) then
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !frameworkRef, 'Frame')
+        !checkResult.title('Framework(FRMW) has no members')
+        !checkResult.details('Framework(FRMW) name : ' & !frameworkRef.name)
+        !this.errorMessages.append(!checkResult)
+        skip
+      endif
+
+      !collect = object COLLECTION()
+      !collect.type(!this.profileType)
+      !collect.scope(!frameworkRef)
+
+      !profiles = !collect.results()
+      do !profileRef values !profiles
+        -- check whether profile is named
+        if (!profileRef.isNamed.not()) then
+          !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !profileRef, 'Profile')
+          !checkResult.title('Unnamed Profile (' & !this.profileType & ') found')
+          !checkResult.details('Profile reference : ' & !profileRef.name)
+          !this.errorMessages.append(!checkResult)
+        endif
+
+        -- check whether spref of profile is valid
+        !dbRef = object DBREF()
+        if (!!mdsHealthCheckBadRef(!profileRef, 'spref', !dbRef)) then
+          !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !profileRef, 'Profile')
+          !checkResult.title('SPREF is unknown reference')
+          !checkResult.details('Unknown reference : ' & !dbRef.string())
+          !this.errorMessages.append(!checkResult)
+        endif
+      enddo
+    enddo
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkWeldData
+-- Description: check weld data
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkWeldData()
+  if (!this.isBadPlateType) then
+    return
+  endif
+
+  if (!this.isValidCheckCondition().not()) then
+    return
+  endif
+
+  !collect = object COLLECTION()
+  !collect.type(!this.profileType)
+  !collect.addType('PJOI')
+  !collect.addType('SJOI')
+  !collect.addType('FITT')
+  !collect.addType('PLAT')
+  !collect.addType('FIXING')
+  !collect.scope(!this.structureRef)
+
+  !checksElements = !collect.results()
+
+  do !checkElement values !checksElements
+    !weldData = !checkElement.:MDSWeldData
+    do !i index !weldData
+      !dbRef = object DBREF()
+
+      if (!!mdsHealthCheckBadRef(!checkElement, ':MDSWeldData[$!i]', !dbRef)) then
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !checkElement, ':MDSWeldData')
+        !checkResult.title(':MDSWeldData is unknown reference')
+        !checkResult.details('Unknown reference : ' & !dbRef.string())
+        !this.errorMessages.append(!checkResult)
+      else
+        !weldDataRef = !weldData[!i]
+        skip if (!weldDataRef.type eq 'DDSE')
+
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !weldDataRef, ':MDSAncRef')
+        !checkResult.title(':MDSWeldData not set to DDSE element type')
+        !checkResult.details(':MDSWeldData set to : ' & !weldDataRef.name)
+        !this.errorMessages.append(!checkResult)
+      endif
+    enddo
+  enddo
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      checkAncRef
+-- Description: check anc ref
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkAncRef()
+  if (!this.isBadPlateType) then
+    return
+  endif
+
+  if (!this.isValidCheckCondition().not()) then
+    return
+  endif
+
+  !collect = object COLLECTION()
+  !collect.type(!this.profileType)
+  !collect.scope(!this.structureRef)
+  !collect.filter(object EXPRESSION(|not(unset(:MDSAncRef))|))
+
+  !profiles = !collect.results()
+
+  do !profileRef values !profiles
+    !ancReferences = !profileRef.:MDSAncRef
+    do !i index !ancReferences
+      !dbRef = object DBREF()
+      if (!!mdsHealthCheckBadRef(!profileRef, ':MDSAncRef[$!i]', !dbRef)) then
+        !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !profileRef, ':MDSAncRef')
+        !checkResult.title(':MDSAncRef[$!i] is unknown reference')
+        !checkResult.details('Unknown reference : ' & !dbRef.string())
+        !this.errorMessages.append(!checkResult)
+      else
+        !checkEntry = !ancReferences[!i]
+        !subCheckEntries = !checkEntry.:MDSAncRef
+
+        if (!subCheckEntries.unset()) then
+          !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !checkEntry, ':MDSAncRef')
+          !checkResult.title(':MDSAncRef not set on referenced data')
+          !checkResult.details('Referenced Element Name : ' & !checkEntry.name)
+          !checkResult.details('Profile Name : ' & !profileRef.name)
+          !this.errorMessages.append(!checkResult)
+
+        else
+          !ancRefMatchFlag = false
+          do !checkRef values !subCheckEntries
+            !secondAncRefName = !checkRef.name
+            if (!secondAncRefName eq !profileRef.name) then
+              !ancRefMatchFlag = true
+            endif
+          enddo
+
+          if (!ancRefMatchFlag.not()) then
+            !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !checkEntry, ':MDSAncRef')
+            !checkResult.title(':MDSAncRef incorrect on referenced ancillary')
+            !checkResult.details('Referenced element name : ' & !checkEntry.name)
+            !checkResult.details(':MDSAncRef at referenced ancillary :' & !secondAncRefName)
+            !checkResult.details('Profile Name : ' & !profileRef.name)
+            !this.errorMessages.append(!checkResult)
+
+            do !j index !subCheckEntries
+              !dbRef = object DBREF()
+              if (!!mdsHealthCheckBadRef(!checkEntry, ':MDSAncRef[$!j]', !dbRef)) then
+                !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !checkEntry, ':MDSAncRef')
+                !checkResult.title(':MDSAncRef[$!j] on referenced element is unknown reference')
+                !checkResult.details('Unknown reference : ' & !dbRef.string())
+                !checkResult.details('Referenced element name ' & !checkEntry.name)
+                !this.errorMessages.append(!checkResult)
+              endif
+            enddo
+          endif
+        endif
+      endif
+    enddo
+  enddo
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsIntegrity
+-- Description: mds integrity
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsIntegrity()
+  if (!this.isValidCheckCondition().not()) then
+    return
+  endif
+
+  if (!this.support.unset()) then
+    !this.checkTemplates()
+  endif
+
+  !this.mdsIntegrityObject.runCheck(!this)
+
+  !this.errorMessages.appendArray(!this.mdsIntegrityObject.errorMessages)
+  !this.warningMessages.appendArray(!this.mdsIntegrityObject.warningMessages)
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      checkAncillaryPosition
+-- Description: check whether an ancillary is in a support boundary
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkAncillaryPosition()
+
+  !supportType = !!mdsGetSupportType(!this.structureRef.owner)
+  --revisit - FT54/55 have been removed from ancillary position health check as they are not suitable - defect has been created (jww)
+  --for the certain frameworks the ancillary does not sit on the framework and so this test is invalid
+  if (!supportType inset ('FT54A','FT54B','FT54C','FT54D','FT55A','FT55B','FT55C','FT55D','FT57')) then
+    return
+  endif
+
+  if (!!mdsSoftTypeList(!supportType).eq('FT50')) then
+    !saveCe = (!!ce)
+    !!ce = (!this.datumRef)
+    !datumAnciPos = position wrt /*
+    !gensecName = !this.structureRef.name & '-BAR-1'
+    !gensecPos  = pos of $!gensecName wrt /*
+    !jldatuName = !gensecName & '/S1'
+    !jldatuPos  = pos of $!jldatuName wrt /*
+    !!ce = (!saveCe)
+    if ((!datumAnciPos neq !gensecPos) or (!datumAnciPos neq !jldatuPos)) then
+      !inValidAncillaryList = object ARRAY()
+      !ancillaryRef = !this.datumRef
+      !inValidAncillaryList.append(!ancillaryRef.name)
+      !profileRef = !this.profileList[1]
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !profileRef, 'Ancillary')
+      !checkResult.title('Wrong ancillary position')
+      !checkResult.details('Ancillary is not correctly positioned on the associated support structure.')
+      !checkResult.details('Ancillary Ref : ' & !ancillaryRef.name)
+      !checkResult.details('Profile Ref : ' & !profileRef.name)
+      !this.errorMessages.append(!checkResult)
+    endif
+
+    return
+
+  endif
+
+  -- get compensate plate height
+  !compensatingObj = object MDSCOMPPLATEDFLTS()
+  !compensatingPlates = !compensatingObj.compensatingPlates(!this.structureRef)
+  !compensatingHeight = 0
+  if (!compensatingPlates.set()) then
+    do !data values !compensatingPlates
+      !templateRef = !data.tmpl
+      skip if (!templateRef.badRef())
+      !plates = !!mdsCollectAll('PLOO','', !templateRef)
+      do !plateRef values !plates
+        !compensatingHeight = !compensatingHeight + !plateRef.height
+      enddo
+    enddo
+  endif
+
+  --for certain framework types such as FT41 and FT48 we have additional plate thickness
+  --from a substructure box. Get this height so that we can subtract it from the
+  --health check later
+  if (!supportType inset ('FT23','FT48A','FT48B','FT48C','FT48D','FT41')) then
+    !plate = box 1 of subs 1 of $!this.structureRef
+    handle any
+      !plateHeight = 0
+    elsehandle none
+      !plateHeight = !plate.zlength
+    endhandle
+  else
+    !plateHeight = 0
+  endif
+
+  !inValidAncillaryList = object ARRAY()
+
+  do !profileRef values !this.profileList
+    !ancillaries = !profileRef.:MdsAttaRef
+    skip if (!ancillaries.unset())
+
+    do !ancillaryRef values !ancillaries
+
+      skip if (!inValidAncillaryList.findFirst(!ancillaryRef.name).set())
+
+      --if we have :mdsLinkRef items attached to our ancillary then we check the connection between the bottom ancillary of the linked group to the profile
+      --for our verticality check
+      !ce = !!ce
+      !!ce = !ancillaryRef
+      if (!!mdsCheckTrun(!!mdsSupportEditor, 'CE')) then
+        !pDir = !ancillaryRef.pDir[11].cross(!ancillaryRef.pDir[9]).wrt(world)
+        if (!ancillaryRef.compref.badRef().not() and !ancillaryRef.styp.eq('PIPE-REST-INLINE')) then
+          !ancillaryRef = !ancillaryRef.compref
+        endif
+      else
+        !pDir = !ancillaryRef.lDir.wrt(world)
+      endif
+      !!ce = !ce
+
+      !linkrefItems = !ancillaryRef.:mdsLinkRef
+      if (!linkrefItems.set()) then
+        !currentAncill = !!mdsGetBottomAncill(!ancillaryRef)
+      else
+        !currentAncill = !ancillaryRef
+      endif
+
+      !packerRef = !currentAncill.:MDSPackRef
+      !shoeRef = !currentAncill.:MDSSRef
+
+      !shoeHeight = 0
+      if (!packerRef.badRef().not()) then
+        !checkLines = !this.getLimitLineForCheckAncPos(!packerRef, !currentAncill, !pDir)
+      elseif (!shoeRef.badRef().not() and !!mdsSoftTypeList(!currentAncill.styp).eq('AT23')) then
+        !checkLines = !this.getLimitLineForCheckAncPos(!shoeRef, !currentAncill, !pDir)
+        !ce = !!ce
+        !!ce = !shoeRef
+        !dpnum = !!mdsgetdesp('HEI')
+        !!ce = !ce
+        !shoeHeight = !shoeRef.desp[$!dpnum]
+      else
+        skip if (!currentAncill.desp.unset())
+        !checkLines = !this.getLimitLineForCheckAncPos(!profileRef, !currentAncill, !pDir)
+      endif
+
+      skip if (!checkLines.unset())
+
+      if (not(!!mdsSoftTypeList(!this.supportType) inset('FT50', 'FT57'))) then
+        !limitLine = !checkLines[1]
+        !checkLine = !checkLines[2]
+        !isValidHorPos = false
+        !fromPosOnCheckLine = !checkLine.near(!limitLine.startPosition.wrt(world))
+        handle any
+        elsehandle none
+          !toPosOnCheckLine   = !checkLine.near(!limitLine.endPosition.wrt(world))
+          handle any
+          elsehandle none
+            !overLine = !checkLine.overlap(object LINE(!fromPosOnCheckLine, !toPosOnCheckLine))
+            handle (2,785)
+              skip
+            endhandle
+          endhandle
+        endhandle
+
+        if (!currentAncill.styp.upcase().matchwild('*LT*')) then
+          --!isValidHorPos = !limitLine.on(!checkLine.startPosition, true) or !limitLine.on(!checkLine.endPosition, true)
+          -- Do not perform this check for lugs as they are usually outside the edge of the section they sit on (e.g. LT02)
+          --revisit Is this valid for all lugs?
+          !isValidHorPos = TRUE
+        else
+          !isValidHorPos  = !overLine.set()
+        endif
+
+        !isValidVerPos = false
+        if (!isValidHorPos) then
+
+          if (!currentAncill.styp.upcase().matchwild('*LT*')) then
+            !isValidVerPos = !limitLine.endPosition.distance(!checkLine.startPosition) lt 1mm or $
+            !limitLine.startPosition.distance(!checkLine.endPosition) lt 1mm or $
+            !limitLine.startPosition.distance(!checkLine.startPosition) lt 1mm or $
+            !limitLine.endPosition.distance(!checkLine.endPosition) lt 1mm
+
+            !dim1 = !limitLine.endPosition.distance(!checkLine.startPosition)
+            !dim2 = !limitLine.startPosition.distance(!checkLine.endPosition)
+            if (!dim1 gt !dim2) then
+              !vertDist = !dim1
+            else
+              !vertDist = !dim2
+            endif
+          else
+
+            !fromPosOnCheckLine = !overLine.startPosition.wrt(world)
+            !toPosOnCheckLine = !overLine.endPosition.wrt(world)
+
+            !fromPosOnLimitLine = !limitLine.near(!overLine.startPosition)
+            handle any
+            elsehandle none
+              !toPosOnLimitLine   = !limitLine.near(!overLine.endPosition)
+              handle any
+              elsehandle none
+                !limitLineDir = !fromPosOnLimitLine.direction(!toPosOnLimitLine)
+                !overLineDir  = !fromPosOnCheckLine.direction(!toPosOnCheckLine)
+                --check for sloping pipes. if the two directions are in this tolerance range perform the p9 check
+                if (!limitLineDir.dot(!overLineDir).abs().eq(1) or !limitLineDir.dot(!overLineDir).abs().eq(-1)) then
+                  -- For trunnions on plates, the p9 of a plate is not correct, use p-leave instead
+                  if (!currentAncill.type.eq('PLAT')) then
+                    !pPos = !currentAncill.lpos
+                  else
+                    !pPos = !currentAncill.pPos[9]
+                  endif
+                  !isValidVerPos = !pPos.distance(!limitLine.near(!pPos)) - !shoeHeight - !compensatingHeight - !plateHeight leq 0.5mm
+                  !vertDist = !pPos.distance(!limitLine.near(!pPos)) - !shoeHeight - !compensatingHeight - !plateHeight
+                else
+                  !isValidVerPos = !fromPosOnLimitLine.distance(!fromPosOnCheckLine) - !compensatingHeight leq 0.5mm or !toPosOnLimitLine.distance(!toPosOnCheckLine) - !shoeHeight - !compensatingHeight - !plateHeight leq 0.5mm
+                  !dim1 = !fromPosOnLimitLine.distance(!fromPosOnCheckLine) - !compensatingHeight
+                  !dim2 = !toPosOnLimitLine.distance(!toPosOnCheckLine) - !shoeHeight - !compensatingHeight - !plateHeight
+                  if (!dim1 lt !dim2) then
+                    !vertDist = !dim1
+                  else
+                    !vertDist = !dim2
+                  endif
+                endif
+              endhandle
+            endhandle
+          endif
+        else
+          -- Set !isValidVerPos to true so it doesn't try and display the distance
+          !isValidVerPos = true
+        endif
+      else
+        !isValidHorPos = true
+        !isValidVerPos = true
+      endif
+
+      skip if (!isValidHorPos and !isValidVerPos)
+
+      !inValidAncillaryList.append(!currentAncill.name)
+
+      !checkResult = object MDSHEALTHCHECKRESULT(!this.supportRef, !profileRef, 'Ancillary')
+      !checkResult.title('Wrong ancillary position')
+      !checkResult.details('Ancillary is not correctly positioned on the associated support structure.')
+      !checkResult.details('Ancillary Ref : ' & !currentAncill.name)
+      !checkResult.details('Profile Ref : ' & !profileRef.name)
+      if (!isValidVerPos.not()) then
+        !checkResult.details('Distance : ' & !vertDist.string('d1'))
+      endif
+      !this.errorMessages.append(!checkResult)
+    enddo
+  enddo
+
+  !!mdsResetPins(1,9)
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getLimitLineForCheckPos
+-- Description: get limit line for check ancillary pos
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getLimitLineForCheckAncPos(!profileRef is DBREF, !ancillaryRef is DBREF, !pDir is DIRECTION) is ARRAY
+
+  !ce = !!ce
+  -- Test to see whether we should position the pipe on the crossbar or not by the p9
+  if (!ancillaryRef.type.eq('PLAT')) then
+    !usePipe = false
+  else
+    !!ce = !ancillaryRef
+    pin 1 at p0
+    pin 1 dir p9
+    handle any
+      !usePipe = false
+    elsehandle none
+      !dist = lod / 2
+      pin 1 dist $!dist
+      var !posPin1 pos pin 1 wrt /*
+      var !posp9 pos p9 wrt /*
+      !usePipe = !posp9.eq(!posPin1)
+    endhandle
+  endif
+
+  !!ce = !ce
+  !pPos = !ancillaryRef.pPos[9].wrt(world)
+  !mdsSteelWorkUtils = object MDSSTEELWORKUTILS(!profileRef)
+  if (!ancillaryRef.styp.eq('PIPE-REST') or !ancillaryRef.styp.eq('RACK-REST') or !ancillaryRef.styp.eq('HVAC-REST') or !usePipe) then
+    !width = !mdsSteelWorkUtils.width()
+  else
+    if (!ancillaryRef.type.eq('PLAT')) then
+      !pPos = !ancillaryRef.lpos.wrt(world)
+    endif
+    !pv = object POINTVECTOR(!pPos, !pDir)
+    !pv = !pv.offset(10000)
+    !pv.direction = !ancillaryRef.pDir[9].wrt(world).opposite()
+    !pv = !pv.offset(0.1)
+    !pv.direction = !pDir
+    !inters = !pv.intersections(!ancillaryRef, true)
+
+    if (!inters.size().gt(1)) then
+      !pv1 = !inters.first()
+      !pv2 = !inters.last()
+      pin 1 at $!<pv1.position> dir $!<pv1.direction>
+      pin 2 at $!<pv2.position> dir $!<pv2.direction>
+    else
+      -- Failed to retrieve enough intersection points, get the width by local volume
+      !localVolume = object LOCALVOLUME(!ancillaryRef, world)
+      pin 1 at $!<localVolume.from>
+      pin 1 dir $!<ancillaryRef.pDir[9]>
+      pin 2 at $!<localVolume.to>
+      pin 1 through pin 2
+      pin 1 dir $!<profileRef.drne>
+      pin 1 thro pin 2
+      pin 1 dir $!pDir
+    endif
+
+    var !strWidth const dist pin 1 to pin 2
+    !width = !strWidth.real() / 2
+  endif
+
+  !startPos = !pPos.offset(!pDir, !width.real())
+  !endPos = !pPos.offset(!pDir.opposite(), !width.real())
+  !ancillaryLine = object LINE(!startPos, !endPos)
+  handle any
+    return ARRAY()
+  endhandle
+
+  --There's a problem with local volumes on gensecs which have JLDATUs underneath with PANE elements. it includes this in the volume when we don't want to
+  if (!this.supportType inset('FT70')) then
+    -- Special case for FT70 as the GENSEC has a PANE element, use the TOS pline as the limit line as the ancillary should always be sat on this pline
+    !ce = !!ce
+    !!ce = !profileRef
+
+    if (!mdsSteelWorkUtils.specVersion() eq 2) then
+      var !limitFromPos ppli CTOP START wrt /*
+      var !limitToPos ppli CTOP END wrt /*
+    else
+      var !limitFromPos ppli TOS START wrt /*
+      var !limitToPos ppli TOS END wrt /*
+    endif
+
+    !limitLine = object LINE(object POSITION(!limitFromPos), object POSITION(!limitToPos))
+    handle any
+      !limitLine = object LINE()
+    endhandle
+    !!ce = !ce
+  else
+
+    var !snipes coll all FIXING with SPREF EQ /MDS/E3D/SNIPES for $!profileRef
+    do !snipe values !snipes
+      !snipe.dbRef().spref = nulref
+    enddo
+    --get the local volume of the profile wrt world
+    !localVolume     = object LOCALVOLUME(!profileRef, world)
+    handle any
+      do !snipe values !snipes
+        !snipe.dbRef().spref = /MDS/E3D/SNIPES
+      enddo
+      return ARRAY()
+    endhandle
+
+    do !snipe values !snipes
+      !snipe.dbRef().spref = /MDS/E3D/SNIPES
+    enddo
+
+    --get the plane that is closest to the p9 point of the support
+    !profilePlane = !this.getProfilePlane(!localVolume, !ancillaryRef)
+
+    -- If it's a plate, then it's a framework on a trunnion, use the normal p-leave direction
+    if (!ancillaryRef.type.eq('PLAT')) then
+      !dir = !ancillaryRef.lDir.wrt(world)
+    else
+      !dir = !!mdsRemoveGrad(!ancillaryRef).first()
+    endif
+
+    --if the line is sloping, we need to put the position through the from and to positions before nearing it to the plane
+    !pvFrom = object POINTVECTOR(!ancillaryLine.near(!localVolume.from), !dir)
+    !pvFrom = !pvFrom.through(!localVolume.from)
+    !limitFromPos = !profilePlane.near(!pvFrom.position)
+    !pvTo = object POINTVECTOR(!ancillaryLine.near(!localVolume.to), !dir)
+    !pvTo = !pvTo.through(!localVolume.to)
+    !limitToPos = !profilePlane.near(!pvTo.position)
+
+    !limitLine = object LINE(!limitFromPos, !limitToPos)
+    handle any
+      !limitLine = object LINE()
+    endhandle
+  endif
+
+  if (!ancillaryRef.styp.eq('PIPE-REST') or !ancillaryRef.styp.eq('RACK-REST') or !ancillaryRef.styp.eq('HVAC-REST')) then
+    !checkLine = !ancillaryLine
+  else
+    !localVolume   = object LOCALVOLUME(!ancillaryRef, !ancillaryRef)
+    !checkLine = object LINE(!ancillaryLine.near(!localVolume.from.wrt(world)), !ancillaryLine.near(!localVolume.to.wrt(world)))
+    handle any
+      !checkLine = !ancillaryLine
+    endhandle
+  endif
+
+  !result  = object ARRAY()
+  !result.append(!limitLine)
+  !result.append(!checkLine)
+
+  return !result
+
+endmethod
+
+--loops through the plane definitions for each face of the limits box defined by the bar profile
+--and determine which of these planes is the contact plane of the ancillary
+define method .getProfilePlane(!vol is LOCALVOLUME, !anci is DBREF) is PLANE
+
+  --get the plane definitions for each of the gphbox orientation axes
+  !box = !vol.box()
+  !boxPosition = !box.position.wrt( /* )
+  !pvX = object POINTVECTOR(!boxPosition, !box.orientation.xdir().wrt( /* ))
+  !pvY = object POINTVECTOR(!boxPosition, !box.orientation.ydir().wrt( /* ))
+  !pvZ = object POINTVECTOR(!boxPosition, !box.orientation.zdir().wrt( /* ))
+  !pvPosX = !pvX.offset(!box.xlength / 2)
+  !pvNegX = !pvX.offset(-(!box.xlength / 2))
+  !pvPosY = !pvY.offset(!box.ylength / 2)
+  !pvNegY = !pvY.offset(-(!box.ylength / 2))
+  !pvPosZ = !pvZ.offset(!box.zlength / 2)
+  !pvNegZ = !pvZ.offset(-(!box.zlength / 2))
+  !pvPosX.direction = (!pvX.towards(!pvPosX.position).direction)
+  !pvNegX.direction = (!pvX.towards(!pvNegX.position).direction)
+  !pvPosY.direction = (!pvY.towards(!pvPosY.position).direction)
+  !pvNegY.direction = (!pvY.towards(!pvNegY.position).direction)
+  !pvPosZ.direction = (!pvZ.towards(!pvPosZ.position).direction)
+  !pvNegZ.direction = (!pvZ.towards(!pvNegZ.position).direction)
+  !planeArray = object ARRAY()
+  --+ve x plane
+  !planeArray.append(!pvPosX.plane())
+  -- -ve x plane
+  !planeArray.append(!pvNegX.plane())
+  --+ve y plane
+  !planeArray.append(!pvPosY.plane())
+  -- -ve y plane
+  !planeArray.append(!pvNegY.plane())
+  --+ve z plane
+  !planeArray.append(!pvPosZ.plane())
+  -- -ve z plane
+  !planeArray.append(!pvNegZ.plane())
+
+  --get the nearest plane on the local volume box that has an intersection with p9 of the support ancillary
+  if (!anci.type.eq('FIXING')) then
+    --scenario if the method is being used for joint checking
+    !pv = object POINTVECTOR(!anci.pos, !anci.ori.zdir())
+    !anciPos = !anci.pos
+  else
+    !pv = object POINTVECTOR(!anci.pPos[0], !anci.pDir[9])
+    !anciPos = !anci.pPos[9]
+  endif
+
+  !nearest = -1
+  do !i from 1 to !planeArray.size()
+    !pos = !pv.intersection(!planeArray[!i])
+    handle any
+      skip
+    endhandle
+    !distToP9 = !pos.distance(!anciPos)
+    if (!nearest.eq(-1)) then
+      !nearest = !distToP9
+      !nearestPlane = !planeArray[!i]
+    elseif (!distToP9.lt(!nearest)) then
+      !nearest = !distToP9
+      !nearestPlane = !planeArray[!i]
+    endif
+
+  enddo
+
+  return !nearestPlane
+
+endmethod

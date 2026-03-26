@@ -1,0 +1,392 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkMinDistBetweenCompObject.pmlobj
+--    Type:          Object Definition
+--    Group:         DC
+--      Keyword:     DC
+--    Module:        design
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:     object for check min. distance between components
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  chkMinDistBetweenCompObject(DBREF,ARRAY,CHKGETRULE) -                   constructor
+--  drawDimensionOnView(DBREF,REAL)  -                   draw dimension on view
+--  evaluateCheckElement(DBREF,STRING,STRING,STRING,STRING) ARRAY               evaluate check element
+--  evaluateDistance(ARRAY)          REAL                evaluate distance
+--  evaluateElementType(STRING)      STRING              evaluate element type
+--  inputErrorMessage(ARRAY,STRING,STRING,REAL,REAL) -                   input error message
+--  inputErrorMessage(STRING,STRING) -                   input error message
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKMINDISTBETWEENCOMPOBJECT
+    member .checkResult   is CHKRETURN
+    member .getRuleObject is CHKGETRULE
+    member .aidNumber     is REAL
+
+    member .dimFromPos    is POSITION
+    member .dimToPos      is POSITION
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkMinDistBetweenCompObject
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     ARRAY       check param
+--    3    R     CHKGETRULE  get rule object
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkMinDistBetweenCompObject(!element is DBREF, !checkParam is ARRAY, !getRuleObject is CHKGETRULE)
+  -- initialise check result
+  !this.checkResult.passed = true
+  !this.checkResult.messages.clear()
+
+  !this.aidNumber = !!comGetAidNumber('MinDistComp')
+  !this.getRuleObject = !getRuleObject
+
+  !branchMembers = !element.owner.members
+
+  -- check whether element is connected with given equipment
+  do !param values !checkParam
+    !boreSize       = !param[1]
+    !fromGtype      = !param[2].upcase().trim()
+    !fromStype      = !param[3].upcase().trim()
+    !toGtype        = !param[4].upcase().trim()
+    !toStype        = !param[5].upcase().trim()
+    !minDistanceVal = !param[6]
+
+    -- check bore range
+    !isValidBoreRange = !this.getRuleObject.elementHasProperBoreRange(!element, !boreSize, !boreSize)
+    if (!isValidBoreRange.not()) then
+      if (!this.getRuleObject.result.messages.set()) then
+        !tipMessage = trim(substring(!!error.text, 8), 'LTRM')
+        !this.inputErrorMessage(!this.getRuleObject.result.messages.last(),!tipMessage)
+      endif
+      skip
+    endif
+
+    -- check from / to gtype
+    if (!this.getRuleObject.isValidInputVariables(!fromGtype).not()) then
+      !this.inputErrorMessage('Invalid Gtype', 'Check From Gtype')
+      skip
+    endif
+
+    if (!this.getRuleObject.isValidInputVariables(!toGtype).not()) then
+      !this.inputErrorMessage('Invalid Gtype', 'Check To Gtype')
+      skip
+    endif
+
+    -- check min distance
+    !minDistance = !minDistanceVal.real()
+    handle (2,441)
+    -- cannot convert to number
+      !this.inputErrorMessage('Failed to convert number with ' & !minDistanceVal)
+      return -1
+    endhandle
+
+    !checkElements = !this.evaluateCheckElement(!element,!fromGtype,!fromStype,!toGtype,!toStype)
+    skip if (!checkElements.unset())
+
+    -- evaluate distance
+    !componentDistance = !this.evaluateDistance(!checkElements)
+    skip if (!componentDistance ge !minDistance)
+
+    !this.inputErrorMessage(!checkElements, !fromGtype, !toGtype, !minDistance, !componentDistance)
+--
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateCheckElement
+-- Description: evaluate check element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      from gType
+--    3    R     STRING      from sType
+--    4    R     STRING      to gType
+--    5    R     STRING      to sType
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY
+--
+------------------------------------------------------------------------
+define method .evaluateCheckElement(!element is DBREF, !fromGtype is STRING, !fromStype is STRING, !toGtype is STRING, !toStype is STRING) is ARRAY
+  !branchMembers = !element.owner.members
+
+  !result = object ARRAY()
+
+  var !mode mode
+  forward
+
+  !fromElement = object DBREF()
+  !toElement   = object DBREF()
+
+  if (!fromGtype inset ('TUBI','TUBE')) then
+    -- evaluate from element
+    if (!element.hardType ne 'TUBI') then
+      if (!branchMembers.size() le 1 and !element.owner.tGeom) then
+        !fromElement = il tube of $!<element.owner>
+      elseif (!branchMembers.size() gt 1 and !element.tGeom) then
+        !fromElement = il tube of $!<element>
+      endif
+    else
+      !fromElement = !element
+    endif
+
+    -- evaluate to element
+    if (!toGtype inset ('TUBI','TUBE')) then
+      if (!branchMembers.size() le 1 and !element.owner.tGeom) then
+        !toElement = il tube of $!<element.owner>
+      elseif (!fromElement.badRef().not()) then
+        !toElement = !fromElement
+      endif
+    else
+      if (!fromElement.badRef().not()) then
+        !toElement = next of $!fromElement
+        handle (2,113)
+        endhandle
+      endif
+    endif
+  else
+    -- evaluate from element
+    if (not (!element.hardType inset ('TUBI','TUBE'))) then
+      !fromElement = !element
+    endif
+
+    -- evaluate to element
+    if (!toGtype inset ('TUBI','TUBE')) then
+      if (!element.tGeom) then
+        !toElement = il tube of $!<element>
+      endif
+    else
+      if (!fromElement.badRef().not()) then
+        !toElement = next of $!fromElement
+        handle (2,113)
+        endhandle
+      endif
+
+    endif
+  endif
+
+  if (!fromElement.badRef() or !toElement.badRef()) then
+    $!mode
+    return !result
+  endif
+
+  -- check whether spco name and sType of check element is valid
+  !isValidCompType = !this.getRuleObject.compareCondition(!fromElement, 'sType', !fromStype) and $
+                     !this.getRuleObject.compareCondition(!toElement, 'sType', !toStype)
+
+  !fromCompType = !this.evaluateElementType(!fromGtype)
+  !toCompType   = !this.evaluateElementType(!toGtype)
+
+  !fromElementType = !this.evaluateElementType(!fromElement.hardType)
+  !toElementType   = !this.evaluateElementType(!toElement.hardType)
+
+  !isValidGtype = !fromCompType eq !fromElementType and !toCompType eq !toElementType
+
+  if (!isValidGtype.not()) then
+    $!mode
+    return !result
+  endif
+
+  if (!isValidCompType.not()) then
+    $!mode
+    return !result
+  endif
+
+  !result.append(!fromElement)
+  !result.append(!toElement)
+
+  $!mode
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateElementType
+-- Description: evaluate element type
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      check type
+-- Return:
+--   [Data Type] [Description]
+--    STRING     return evaluate element type
+--
+------------------------------------------------------------------------
+define method .evaluateElementType(!checkType is STRING) is STRING
+  if (!checkType inset ('TUBI','TUBE')) then
+    !result = 'TUBE'
+  else
+    !result = !checkType
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateDistance
+-- Description: evaluate distance
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       check elements
+-- Return:
+--   [Data Type] [Description]
+--    REAL       return to evaluated distance
+--
+------------------------------------------------------------------------
+define method .evaluateDistance(!checkElements is ARRAY) is REAL
+  -- evaluate distance
+  !fromElement = !checkElements[1]
+  !toElement   = !checkElements[2]
+
+  !this.dimFromPos = object POSITION()
+  !this.dimToPos   = object POSITION()
+
+  if (!fromElement eq !toElement) then
+    !this.dimFromPos = !fromElement.aPos
+    !this.dimToPos   = !fromElement.lPos
+  else
+    if (!fromElement.hardType eq 'TUBI') then
+      !this.dimFromPos = !fromElement.aPos
+    else
+      !this.dimFromPos = !fromElement.pos
+    endif
+
+    if (!toElement.hardType eq 'TUBI') then
+      !this.dimToPos   = !toElement.lPos
+    else
+      !this.dimToPos   = !toElement.pos
+    endif
+  endif
+
+  !distance = !this.dimFromPos.distance(!this.dimToPos)
+
+  return !distance
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      error message
+--    2    R     STRING      tip message
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!errorMessage is STRING, !tipMessage is STRING)
+  !this.checkResult.passed = false
+
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('')
+  endif
+
+  !this.checkResult.messages.append(!errorMessage)
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('-. Tip : ' & !tipMessage)
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       check elements
+--    2    R     STRING      from g type
+--    3    R     STRING      to gtype
+--    4    R     REAL        min distance
+--    5    R     REAL        component distance
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!checkElements is ARRAY, !fromGtype is STRING, !toGtype is STRING, !minDistance is REAL, !componentDistance is REAL)
+  !fromElement = !checkElements[1]
+  !toElement   = !checkElements[2]
+
+  !difference = abs(!minDistance - !componentDistance)
+
+  !this.checkResult.passed = false
+  !this.checkResult.messages.append('')
+  !this.checkResult.messages.append('Minimum distance between components is not satisfied with rule')
+  !this.checkResult.messages.append('-. Tip : Needs to move component')
+  !this.checkResult.messages.append('-. Component Distance : ' & !componentDistance)
+  !this.checkResult.messages.append('-. Min Distance in Rule: ' & !minDistance)
+  !this.checkResult.messages.append('-. Difference : ' & !difference)
+  !this.checkResult.messages.append('-. From Element : ' & !fromElement.flnm)
+  !this.checkResult.messages.append('-. To Element : ' & !toElement.flnm)
+
+  !this.drawDimensionOnView(!fromElement, !minDistance)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      drawDimensionOnView
+-- Description: draw dimension on view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       from element
+--    2    R     REAL        min distance
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .drawDimensionOnView(!fromElement is DBREF, !minDistance is REAL)
+  !plane = object PLANE(!fromElement.pos.wrt( /* ), !fromElement.ori.wrt( /* ))
+  !orthDir = !plane.direction()
+
+  !localVolume = object LOCALVOLUME(!fromElement, !fromElement)
+  !projectionLineLength = !localVolume.box().zLength * 0.5 + 40mm
+
+  -- draw dimension with component distance
+  !!comDrawPartDimension(!this.dimFromPos, !this.dimToPos, !orthDir, !projectionLineLength, true, !this.aidNumber)
+
+  -- draw dimension with min distance in rule
+--  !limitFromPos =!this.dimFromPos.offset(!orthDir, !fromElement.aOd + 20mm)
+--  !limitToPos   = !limitFromPos.offset(!this.dimFromPos.direction(!this.dimToPos), !minDistance)
+--  !!comDrawPartDimension(!limitFromPos, !limitToPos, !orthDir, !projectionLineLength, false, !this.aidNumber + 1)
+endmethod
+-- End of method

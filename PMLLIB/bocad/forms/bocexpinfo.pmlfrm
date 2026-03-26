@@ -1,0 +1,251 @@
+--    Type:          Form Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Tue Sep 25 11:37:58 2012
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  activateUDSButton()              -
+--  browse()                         -
+--  deleteHdr()                      -
+--  deleteUDS()                      -
+--  setExpFile(STRING)               -
+--  showUDSForm()                    -
+--  updateLimitBox()                 -
+--  updateUDSList(BOCHIERDATAGRP)    -
+--  updateoffsoriList()              -
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: bocexpinfo.pmlfrm
+------------------------------------------------------------------------
+
+-- Kill existing Form definition
+kill !!bocExpInfo
+handle( 61,125 )
+   -- Form not found
+endhandle
+
+------------------------------------------------------------------------
+
+-- Export form
+setup form !!bocExpInfo
+  title      |$!!bocProduct - Export Information|
+  initialise |!!bocExpInfoInit( )|
+  path down
+
+ -- Export Information
+  frame .frame1 |File Information| width 70
+    -- File handling
+    para   .filePrompt at X2 YMAX+0.5 text |Full path|
+    text   .expFile at XMAX.filePrompt+5 YMIN.filePrompt callback |!!bocExpInfo.setExpFile( !!bocExpInfo.expFile.val )| $
+      width 45 scroll 120 is STRING
+    path right
+    button .browse          | Browse... | callback |!this.browse( )| apply
+    path down
+
+  exit
+
+  path down
+  frame .frame2 at YMAX+1 |Model Information| width 70
+
+    -- nodal model
+    -- Note: We have to tell the system that the outgoing model is a nodal one or a cut-length one.
+    path right
+      frame .frame3 at X2 YMAX+0.5 |Linear Members|
+      toggle .expLinMem   |Profiles| at X2 YMAX $
+        callback |call !!bocSetLinMemOpt( !!bocExpInfo.expLinMem.val )|
+      path right
+    exit
+
+    path right
+
+    frame .frame4 at XMAX.frame3+2 YMIN.frame3 |Planar Members|
+    toggle .expPlate   |Plates| at X2 YMAX $
+      callback |!!bocsetexppltopt( !!bocExpInfo.expPlate.val )|
+    path down
+    toggle .expHoles   |Holes| at X4 YMAX $
+      callback |!!bocExpInfo.holes   = !!bocExpInfo.expHoles.val|
+    exit
+
+    frame .frame5 at XMAX.frame4+2 YMIN.frame3 |Selection limit box|
+    para   .limbox at X2 YMAX text |From:
+  To:| HEIG 3 WIDTH 35
+    para   .wrtTxt at X2 YMAX text |With respect to|
+    rgroup .wrtRgroup at XMAX.wrtTxt YMIN.wrtTxt-0.2 HORIZONTAL FRAME callback |!!bocExpInfo.updateLimitBox( )|
+       add tag |World|      select |WORLD|
+       add tag |Exported|   select |LOCAL|
+    exit
+    exit
+
+    -- Source of Header information
+    option .oHdrOpt  at X2 YMAX.frame5+1 |Project header              | $
+       callback |call !!bocSetHdrSrce( !!bocExpInfo.oHdrOpt.rtext[ !!bocExpInfo.oHdrOpt.pickedField ], !!bocExpInfo, !!bocExpData )| width 20
+    path right
+
+    button .inspectHdr |Inspect...|   callback |call !!bocshowhdrfile( 'EXPORT' )| apply
+    button .deleteHdr  |Delete|       callback |!!bocExpInfo.deleteHdr( )| apply
+
+    -- User Data
+    option .oUserData  at X2 YMAX |User data                   | $
+       callback |call !!bocSetUserData( !!bocExpInfo.oUserData.rtext[ !!bocExpInfo.oUserData.pickedField ], !!bocExpInfo, !!bocExpInfo.mHierDataGrp )| width 20
+    path right
+
+    button .inspectUD |Inspect...|   callback |!!bocExpInfo.showUDSForm( )| apply
+    button .deleteUDS |Delete|       callback |!!bocExpInfo.deleteUDS( )| apply
+
+  exit
+
+  -- Buttons
+  button .apply  at X0 YMAX+1                     |   OK   | callback |call !!bocSetExpExpInf( )| ok
+  button .cancel at XMAX FORM-SIZE YMAX FORM-SIZE | Cancel | callback | | cancel
+
+  -- Form member data
+  member .file        is STRING
+  member .fileMode    is STRING
+  member .linMem      is BOOLEAN
+  member .plate       is BOOLEAN
+  member .holes       is BOOLEAN
+  member .arcMem      is BOOLEAN
+  member .endConn     is BOOLEAN
+  member .specMode    is STRING
+  member .markMode    is STRING
+  member .hdrSource   is STRING
+  member .modelOffset is POSITION
+  member .modelOrient is ORIENTATION
+
+  member .fileVersion is STRING
+  member .absiVersion is REAL
+  member .modelType   is STRING
+  member .modelNr     is REAL
+  member .limitMode   is STRING
+  member .updated     is BOOLEAN
+
+  member .mHierDataGrp is BOCHIERDATAGRP
+
+exit
+
+-------------------------------------------------------------------------
+
+define method .browse( )
+   -- sets the output file
+   !!bocfilebrowser( !!bocSearchStart, |work.abs|, |$!!bocShortProduct - File Browser|, false, $
+   |!!cdsFile = !!fileBrowser.file.name( )|, |!!bocSetExpFile( !!bocResetCDSFILE( ) )| )
+endmethod
+
+-------------------------------------------------------------------------
+
+define method .deleteUDS( )
+   -- deletes selected user data set
+   if( !this.mHierDataGrp.getCurrentIndex( ).gt( 0 ) )then
+      !this.mHierDataGrp.deleteCurrentSet( )
+   endif
+   !this.updateUDSList( !this.mHierDataGrp )
+   !this.activateUDSButton( )
+endmethod
+
+-------------------------------------------------------------------------
+
+define method .activateUDSButton( )
+   -- Activates button
+   !this.inspectUD.active = true
+   if( !this.mHierDataGrp.getCurrentIndex( ).eq( 0 ) )then
+      -- disable the inspect button
+      !this.inspectUD.active = false
+   endif
+endmethod
+
+------------------------------------------------------------------------
+
+define method .deleteHdr( )
+   -- cannot delete /FABGLOBAL-HDR
+   if( !!bocExpInfo.hdrSource.neq( !!bocGlobal.mConfigSite ) )then
+      !start = !!ce
+      $!!bocExpInfo.hdrSource
+      handle ANY
+      elsehandle NONE
+         unlock
+         delete zone
+         !!ce = !start
+         !this.updateoffsoriList( )
+         kill !!bocViewExpFile
+         -- TFS 104937: Revert to global default
+         !!bocExpInfo.hdrSource = !!bocGlobal.mConfigSite
+      endhandle
+   endif
+endmethod
+
+------------------------------------------------------------------------
+
+define method .updateoffsoriList( )
+   !!bocupdateoffsorilist( !!bocExpInfo.oHdrOpt )
+endmethod
+
+------------------------------------------------------------------------
+
+define method .updateUDSList( !hierDataGrp is BOCHIERDATAGRP )
+   if( not !this.updated )then
+      !this.mHierDataGrp = !hierDataGrp
+      !!bocupdateudatalist( !this.oUserData, !this.mHierDataGrp )
+      !this.activateUDSButton( )
+      !this.updated = true
+   endif
+   !this.updated = false
+endmethod
+
+------------------------------------------------------------------------
+
+define method .updateLimitBox( )
+   !!bocExpInfo.limitMode = !!bocExpInfo.wrtRgroup.selection( )
+   !!bocupdatelimitstring( )
+endmethod
+
+------------------------------------------------------------------------
+
+define method .showUDSForm( )
+   !!bocudsfrm.show( !this.mHierDataGrp, !this )
+   handle (2,751)
+      -- TFS 105017 - Form deleted on module switching
+      pml load form !!bocudsfrm
+      !!bocudsfrm.show( !this.mHierDataGrp, !this )
+   endhandle
+   !this.activateUDSButton( )
+endmethod
+
+------------------------------------------------------------------------
+
+define method .setExpFile( !fileName is STRING )
+
+  -- Initialise Error object
+  !error          = object BOCERROROBJ( )
+  !error.severity = !!bocSevOK
+  !error.status   = !!bocErrOK
+  !error.query    = !!bocQueNone
+
+   -- Change suffix if necessary
+   !tempFileName = !fileName
+   !testFile = object FILE( !tempFileName )
+   if( !testfile.set( ) )then
+      !suffix = !testFile.entry( ).after( |.| ).upcase( )
+      if( !suffix.neq( |ABS| ) )then
+         !tempFileName = !testFile.path( )[ 1 ].name( )
+         !tempFileName = !tempFileName + |\| + !testFile.entry( ).before( |.| ) + |.| + |abs|
+         !!bocExpInfo.expFile.val = !tempFileName
+      endif
+      call !!bocSetExpFile( !tempFileName )
+   else
+      !error.severity = !!bocSevError
+      !error.status   = !!bocErrNoOutFile
+      !error.query    = !!bocQueNone
+      !reply = !!bocError( !error )
+   endif
+endmethod

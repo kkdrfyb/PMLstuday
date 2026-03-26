@@ -1,0 +1,150 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: bocgetmaterial.pmlfnc
+--   Type:          Function Definition
+--   Group:         Integration Services
+--   Keyword: Bocad
+--   Module:        design
+--   Replaces:
+--
+-- Author:          D.Wilson,,,
+-- Created:         08/10/2009 14:13:48
+--
+--
+-- Description:
+--   Resolves the material properties.
+-- Autoname
+-- Storage Area
+-- Specification
+-- Material
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Item refno
+--    2   R      STRING      Material grade
+--    3   R      STRING      Results
+--
+-- Return:
+--   [Data Type]  [Description]
+--    BOOLEAN     error flag
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!bocgetmaterial( !item is STRING, !grade is STRING, !result is ARRAY ) is BOOLEAN
+
+   -- Save start position and go to object to be output
+   !origin = ( ref )
+   $!item
+   !name = ( FLNM )
+
+   -- Set default material
+   !defaultMaterial = |unset|
+
+   !grade   = ( :FABMGRADE )
+   handle any
+      -- Wrong element type - should have been trapped before
+      !!ce = !origin
+      !grade = !defaultMaterial
+      return true
+   endhandle
+
+   if( !grade eq |unset| or $
+      !grade.length( ) eq 0 ) then
+      -- Try and get it from the MATR
+      !matref = ( matr )
+      !grade = !defaultMaterial
+      if( !matref.badref( ) )then
+         -- No Material information - try user function
+         if( !!bocMaterialMac.length( ).gt( 0 ) )then
+            !macroName = !!bocMaterialMac + !!bocFncSfx
+            !fullMacroName = |!!| + !!bocMaterialMac + |( )|
+            !fullMacroName = !fullMacroName.lowcase( )
+            !grade = $!fullMacroName
+            handle any
+               if( !!error.text.match( |PML:| ) ne 0 )then
+                   !result.append( |(Error) - $!name - User macro $!macroName not found.| )
+               else
+                   !result.append( |(Error) - $!name - Error in user macro $!macroName .| )
+               endif
+               !grade = |unset|
+            endhandle
+         endif
+--         if( !grade eq |unset| )then
+--            !result.append( |(Warning) - $!name - No material information.| )
+--         endif
+      else
+         -- Lift value from Description attribute from SOLI
+         $!matref
+         !grade = ( DESC )
+         -- Return to base and set UDA
+         if( !grade.length( ).eq( 0 ) )then
+            !grade = |unset|
+         endif
+         same
+      endif
+      :FABMGRADE |$!grade|
+      handle ANY
+         -- DB is read only
+         !ref = ( ref )
+         !!bocVerFile.writeRecord( !ref.string( ) )
+         !!bocVerFile.writeRecord( |:FABMGRADE '$!grade'| )
+      endhandle
+   else
+      -- Try to match grade with MATR
+      !found = false
+      do !i index !!bocMatDescList
+         !desc = !!bocMatDescList[ !i ]
+         if( !desc.upcase( ).eq( !grade.upcase( ) ) )then
+            -- Found match
+            !found = true
+            !matref = ( matr )
+            !newMatref = !!bocMatRefList[ !i ].dbref( )
+            if( !matref.neq( !newMatref ) )then
+               -- Reset MATR if it can be overwritten
+               matr $!newMatref
+               handle ANY
+                  -- DB is read only
+                  !ref = ( ref )
+                  !!bocVerFile.writeRecord( !ref.string( ) )
+                  !!bocVerFile.writeRecord( |matr $!matl| )
+               endhandle
+            endif
+            break
+         endif
+      enddo
+      if( not !found )then
+         -- No Material information (yet)- try user function
+         if( !!bocMaterialMac.length( ).gt( 0 ) )then
+            !macroName = !!bocMaterialMac + !!bocFncSfx
+            !fullMacroName = |!!| + !!bocMaterialMac + |( )|
+            !fullMacroName = !fullMacroName.lowcase( )
+            !desc = $!fullMacroName
+            handle any
+               if( !!error.text.match( |PML:| ) ne 0 )then
+                  !result.append( |(Error) - $!name - User macro $!macroName not found.| )
+               else
+                  !result.append( |(Error) - $!name - Error in user macro $!macroName .| )
+               endif
+               !desc = |unset|
+            endhandle
+            if( !desc.upcase( ).eq( !grade.upcase( ) ) )then
+               golabel /DoneMaterial
+            endif
+            !result.append( |(Warning) - $!name - No material match for '$!grade'.| )
+         endif
+      endif
+   endif
+
+   -- Finished
+   label /DoneMaterial
+   !!ce = !origin
+
+   return false
+
+endfunction

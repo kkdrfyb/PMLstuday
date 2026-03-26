@@ -1,0 +1,637 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            asloconstraint.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  asloconstraint(STRING,STRING,STRING,STRING) -
+--  asloconstraint(STRING,STRING,STRING,STRING,BOOLEAN) -
+--  asloconstraint(STRING,STRING,STRING,STRING,STRING) -
+--  checkBoolean(REAL)               BOOLEAN
+--  checkPitch(REAL,REAL,STRING)     BOOLEAN
+--  checkReal(REAL,DBREF,REAL,STRING) BOOLEAN
+--  findElement(DBREF)               DBREF
+--  findElements(DBREF)              ARRAY
+--  findGoing(REAL,REAL)             REAL
+--  findMaximumRiseTolerance(REAL)   REAL
+--  findMinimumRiseTolerance(REAL)   REAL
+--  findPace(REAL,REAL)              REAL
+--  findRiser(REAL,REAL)             REAL
+--  load(DBREF)                      ARRAY
+--  loadDefaults(DBREF)              -
+--  save(DBREF,REAL)                 STRING
+--  splitAttribute(STRING)           -
+--  splitType(STRING)                -
+--
+define object ASLOCONSTRAINT
+-- Constraint details
+member .mFunction is STRING
+member .mAttribute is STRING
+member .mAttributeIndex is REAL
+member .mType is STRING
+member .mTypeIndex is REAL
+member .mDkey is STRING
+member .mTimesRiser is REAL
+member .mIsMultiply is BOOLEAN
+member .mIsPercentage is BOOLEAN
+member .mPtype is STRING
+-- Values available once load method called
+member .mOptimum is REAL
+member .mMinimum is REAL
+member .mMaximum is REAL
+member .mAllowed is BOOLEAN
+member .mAllowableValues is ARRAY
+member .mStandard is DBREF
+
+endobject
+--------------------------------------------------
+define method .asloconstraint( !aFunction is STRING, !aAttribute is STRING, !aType is STRING, !aDkey is STRING)
+-- Constructor for distances
+
+!this.mFunction = !aFunction
+!this.splitAttribute(!aAttribute)
+!this.splitType(!aType)
+!this.mDkey = !aDkey
+!this.mPtype = 'DIST'
+
+endmethod
+--------------------------------------------------
+define method .asloconstraint( !aFunction is STRING, !aAttribute is STRING, !aType is STRING, !aDkey is STRING, !aIsDistance is BOOLEAN)
+-- Constructor for angles and other non-dimensional numbers
+-- Retained for backward compatibility
+
+!this.mFunction = !aFunction
+!this.splitAttribute(!aAttribute)
+!this.splitType(!aType)
+!this.mDkey = !aDkey
+if (!aIsDistance) then
+    !this.mPtype = 'DIST'
+else
+    !this.mPtype = 'REAL'
+endif
+
+endmethod
+--------------------------------------------------
+define method .asloconstraint( !aFunction is STRING, !aAttribute is STRING, !aType is STRING, !aDkey is STRING, !aPtype is STRING)
+-- Constructor for angles and other non-dimensional numbers
+
+!this.mFunction = !aFunction
+!this.splitAttribute(!aAttribute)
+!this.splitType(!aType)
+!this.mDkey = !aDkey
+!this.mPtype = !aPtype
+
+endmethod
+--------------------------------------------------
+define method .splitAttribute(!aAttribute is STRING)
+-- Private method
+-- Constructor for attribute
+
+!vAttributes = !aAttribute.split()
+if (!vAttributes.size() le 1) then
+    !this.mAttribute = !aAttribute
+    !this.mAttributeIndex = 0
+else
+    !this.mAttribute = !vAttributes[1]
+    !this.mAttributeIndex = !vAttributes[2].real()
+endif
+
+endmethod
+--------------------------------------------------
+define method .splitType(!aType is STRING)
+-- Private method
+-- Constructor for type
+
+!vTypes = !aType.split()
+if (!vTypes.size() le 1) then
+    !this.mType = !aType
+    !this.mTypeIndex = 0
+else
+    !this.mType = !vTypes[1]
+    !this.mTypeIndex = !vTypes[2].real()
+endif
+
+endmethod
+--------------------------------------------------
+define method .loadDefaults(!aDefaults is DBREF)
+-- Set constraints for attribute from standard/defaults
+!this.mOptimum = object REAL()
+!this.mMinimum = object REAL()
+!this.mMaximum = object REAL()
+!this.mAllowableValues = object ARRAY()
+
+!this.load(!aDefaults)
+
+if (not !this.mStandard.badref() ) then
+    !this.load(!this.mStandard)
+endif
+
+endmethod
+--------------------------------------------------
+define method .findElement(!aElement is DBREF) is DBREF
+-- find element
+!rTypeElement = object DBREF()
+if (!this.mType.set() and not !this.mType.empty() ) then
+    if (!this.mType eq !aElement.type) then
+        !rTypeElement = !aElement
+    else
+        do !vElementMember values !aElement.members
+-- Search in members
+            skip if (!vElementMember.type ne !this.mType)
+            if (!this.mTypeIndex eq 0) then
+                !rTypeElement = !vElementMember
+                break
+            else
+                if ( !vElementMember.sequence eq !this.mTypeIndex) then
+                    !rTypeElement = !vElementMember
+                    break
+                endif
+            endif
+            -- Do we need to be looking for elements owned by this element?
+            if (!vElementMember.list.findfirst(!this.mType).set() ) then
+                do !vMemberMember values !vElementMember.members
+                    skip if (!vMemberMember.type ne !this.mType)
+                    if (!this.mTypeIndex eq 0) then
+                        !rTypeElement = !vMemberMember
+                        break
+                    else
+                        if ( !vMemberMember.sequence eq !this.mTypeIndex) then
+                            !rTypeElement = !vMemberMember
+                            break
+                        endif
+                    endif
+                enddo
+                if (not !rTypeElement.badref() ) then
+                    break
+                endif
+            endif
+        enddo
+    endif
+endif
+
+return !rTypeElement
+
+endmethod
+--------------------------------------------------
+define method .findElements(!aElement is DBREF) is ARRAY
+-- Find elements
+!rTypeElements = object ARRAY()
+if (!this.mType.set() and not !this.mType.empty() ) then
+    if (!this.mType eq !aElement.type) then
+        !rTypeElements.append( !aElement )
+    else
+        do !vElementMember values !aElement.members
+-- Search in members
+            skip if (!vElementMember.type ne !this.mType)
+            if (!this.mTypeIndex eq 0) then
+                !rTypeElements.append( !vElementMember )
+            else
+                if ( !vElementMember.sequence eq !this.mTypeIndex) then
+                    !rTypeElements.append( !vElementMember )
+                endif
+            endif
+            -- Do we need to be looking for elements owned by this element?
+            if (!vElementMember.list.findfirst(!this.mType).set() ) then
+                do !vMemberMember values !vElementMember.members
+                    skip if (!vMemberMember.type ne !this.mType)
+                    if (!this.mTypeIndex eq 0) then
+                        !rTypeElements.append( !vMemberMember )
+                    else
+                        if ( !vMemberMember.sequence eq !this.mTypeIndex) then
+                            !rTypeElements.append( !vMemberMember )
+                        endif
+                    endif
+                enddo
+            endif
+        enddo
+    endif
+endif
+
+return !rTypeElements
+
+endmethod
+--------------------------------------------------
+define method .load(!aElement is DBREF) is ARRAY
+-- Set members from element
+!rErrors = object ARRAY()
+if (!aElement.purpose eq 'DFLT') then
+    !vIsDefaults = true
+else
+    !vIsDefaults = false
+endif
+!vStandard = object DBREF()
+do !vDDSE values !aElement.members
+-- Look at standard dataset to find values
+    skip if (!vDDSE.type ne 'DDSE' )
+    skip if (!vDDSE.function ne !this.mFunction )
+    do !vDDAT values !vDDSE.members
+        skip if (!vDDAT.type ne 'DDAT' )
+        if (!vDDAT.dkey eq !this.mDkey) then
+            if (!vIsDefaults and !vDDAT.dddfault.set() ) then
+-- Default value
+                !vExpression = !vDDAT.dddfault
+                !vResult =  $!vExpression
+                handle ANY
+                    !vDkey = !this.mDkey
+                    !rErrors.append( 'Problem with default value for DDAT ' & !vDkey & ' in evaluating ' & !vExpression )
+               elsehandle NONE
+                   if (!vResult.objecttype() eq 'REAL' ) then
+                        !this.mOptimum = !vResult
+                    elseif(!vResult.objecttype() eq 'BOOLEAN' ) then
+-- Boolean
+                        if (!vResult) then
+                            !this.mOptimum = 0
+                        else
+                            !this.mMinimum = 0
+                            !this.mMaximum = 0
+                            !this.mOptimum = 0
+                        endif
+                    endif
+                    !vResult.delete()
+                endhandle
+            endif
+-- Minimum and Maximum values
+            if (!vDDAT.maxmin.set() ) then
+                !vValues = !vDDAT.maxmin
+                if (!vValues.size() gt 0 and !vValues[1] gt 0 ) then
+                    !this.mMaximum = !vValues[1]
+                endif
+                if (!vValues.size() gt 1) then
+                    !this.mMinimum = !vValues[2]
+                    if (!vValues[2] le !vValues[1] ) then
+                        !this.mMaximum = !vValues[1]
+                    endif
+                endif
+            endif
+            if (!vIsDefaults and !vDDAT.ddproperty.set() ) then
+-- Property value
+                !vExpression = !vDDAT.ddproperty
+                !vResult =  $!vExpression
+                handle ANY
+                   !vDkey = !this.mDkey
+                   !rErrors.append('Problem with default value for DDAT ' & !vDkey & ' in evaluating ' & !vExpression )
+               elsehandle NONE
+                   if (!vResult.objecttype() eq 'REAL' ) then
+
+                    elseif(!vResult.objecttype() eq 'BOOLEAN' ) then
+-- Boolean
+                        if (!vResult) then
+                            !this.mAllowed = true
+                        else
+                            !this.mAllowed = false
+                        endif
+                    endif
+                    !vResult.delete()
+                endhandle
+            endif
+-- Allowable values
+            if (!vIsDefaults) then
+                !this.mAllowableValues = object ARRAY()
+                do !vVValue values !vDDAT.members
+                    skip if (!vVValue.type ne 'VVALUE')
+                    skip if (!vVValue.validvalue.unset() )
+                    !vValueExpression = !vVValue.validvalue
+                    !vValidValue = $!vValueExpression
+                    handle ANY
+                        !rErrors.append( 'Problem with valid value for ' & !vDkey )
+                    elsehandle NONE
+                        !this.mAllowableValues.append(!vValidValue)
+                    endhandle
+                enddo
+                !this.mAllowableValues.sort()
+            else
+-- Pitch Validation Formula from standard
+                if (!this.mDkey eq 'PACE' and !this.mFunction eq 'STRFLT' ) then
+                    !vString = !vDDAT.dtitle
+                    if (!vString.unset() ) then
+                        !this.mTimesRiser = 2
+                        !this.mIsMultiply = false
+                        !this.mPtype = 'DIST'
+                    elseif (!vString.occurs('2') gt 0 ) then
+                        !this.mTimesRiser = 2
+                        !this.mIsMultiply = false
+                        !this.mPtype = 'DIST'
+                    elseif(!vString.occurs('x') gt 0 ) then
+                        !this.mTimesRiser = 1
+                        !this.mIsMultiply = true
+                        !this.mPtype = 'SQDI'
+                    else
+                        !this.mTimesRiser = 1
+                        !this.mIsMultiply = false
+                        !this.mPtype = 'DIST'
+                    endif
+                endif
+                if (!this.mDkey eq 'TOLE' ) then
+                    if (!vIsDefaults) then
+-- Rise tolerance from standard
+                    else
+                        if (!vDDAT.ptype.set() and !vDDAT.ptype eq 'REAL' ) then
+                            !this.mIsPercentage = true
+                        else
+                            !this.mIsPercentage = false
+                        endif
+                    endif
+                endif
+            endif
+        elseif (!vIsDefaults and !vDDAT.dkey eq 'STAN' and !vDDAT.purpose eq 'ID' ) then
+-- A standard has been used  so try to load it
+            !vID = object ASLODDATID(!vDDAT, 'APPLDA')
+            !vStandard = !vID.find()
+        endif
+    enddo
+
+enddo
+
+if (!vIsDefaults) then
+    if ( !vStandard.badref() ) then
+        !this.mStandard = object DBREF()
+    else
+        !this.mStandard = !vStandard
+    endif
+endif
+
+return !rErrors
+
+endmethod
+--------------------------------------------------
+define method .save(!aElement is DBREF, !aValue is REAL) is STRING
+-- Save value to passed element
+!vTypeElement = !this.findElement(!aElement)
+if (!vTypeElement.badref() ) then
+    return
+endif
+
+if (!this.mAttributeIndex eq 2 and !this.mDkey eq 'SPAC' ) then
+-- Set other heights at rail spacing
+    !vHeights = !vTypeElement.attribute(!this.mAttribute)
+    !vCount = 2
+    !vHeight = !vHeights[1]
+    do
+        !vHeight = !vHeight - !aValue
+        break if (!vHeight lt 0 or !aValue lt 0)
+        !vHeights[!vCount] = !vHeight
+        !vCount = !vCount + 1
+    enddo
+-- Remove surplus values
+    !vSize = !vHeights.size()
+    if (!vCount lt !vSize) then
+        do !vIndex from !vCount to !vSize
+            !vHeights[!vIndex].delete()
+        enddo
+    endif
+    !vTypeElement.attribute(!this.mAttribute) = !vHeights
+    handle (2,796)
+-- Cannot assign to attribute.  Object contains unset/invalid data.
+    endhandle
+elseif (!this.mAttributeIndex gt 0 ) then
+-- Rail height and other array attributes
+    !vHeights = !vTypeElement.attribute(!this.mAttribute)
+    !vSize = !vHeights.size()
+    if (!vSize lt !this.mAttributeIndex - 1 ) then
+        do !vIndex from !vSize + 1 to !this.mAttributeIndex - 1
+            !vHeights.append( 0 )
+        enddo
+    elseif (!vSize gt !this.mAttributeIndex ) then
+        !vHeights.removeFrom( !this.mAttributeIndex )
+    endif
+    !vHeights[!this.mAttributeIndex] = !aValue
+    !vTypeElement.attribute(!this.mAttribute) = !vHeights
+    handle (2,796)
+-- Cannot assign to attribute.  Object contains unset/invalid data.
+    endhandle
+else
+    !vTypeElement.attribute(!this.mAttribute) = !aValue
+    handle (2,796)
+-- Cannot assign to attribute.  Object contains unset/invalid data.
+    endhandle
+endif
+endmethod
+--------------------------------------------------
+define method .checkBoolean(!rDefault is REAL) is BOOLEAN
+-- Check to see if option is true
+
+!rReturn = !this.mAllowed
+
+!rDefault = !this.mOptimum
+
+return !rReturn
+
+endmethod
+--------------------------------------------------
+define method .checkPitch(!aGoing is REAL, !aRiser is REAL, !rError is STRING) is BOOLEAN
+-- Check proposed against pitch validation formula
+
+if (!this.mDkey ne 'PACE' or !this.mFunction ne 'STRFLT' ) then
+    !rError = 'This constraint cannot be used to check pitch'
+    return false
+endif
+
+!vValue = !this.findPace(!aGoing, !aRiser)
+
+!vAssembly = object DBREF()
+!vReturn = object REAL()
+!rFlag = !this.checkReal(!vValue, !vAssembly, !vReturn, !rError)
+
+return !rFlag
+
+endmethod
+--------------------------------------------------
+define method .findPace(!aGoing is REAL, !aRiser is REAL) is REAL
+-- calculate value of pitch validation formula
+!vValue = object REAL()
+
+if (!this.mDkey ne 'PACE' or !this.mFunction ne 'STRFLT' ) then
+    !!alert.error('This constraint cannot be used to calculate pitch validation formula')
+elseif (!aGoing.set() and !aRiser.set() ) then
+-- Calculate Pace
+    if (!this.mIsMultiply ) then
+        !vValue = !aGoing * !this.mTimesRiser * !aRiser
+    else
+        !vValue = !aGoing + !this.mTimesRiser * !aRiser
+    endif
+
+endif
+
+return !vValue
+
+endmethod
+--------------------------------------------------
+define method .findGoing(!aPace is REAL, !aRiser is REAL) is REAL
+-- Use pitch validation formula to calculate going
+if (!this.mIsMultiply ) then
+    !rValue = !aPace / !this.mTimesRiser / !aRiser
+else
+    !rValue = !aPace - !this.mTimesRiser * !aRiser
+endif
+
+return !rValue
+
+endmethod
+--------------------------------------------------
+define method .findRiser(!aGoing is REAL, !aPace is REAL) is REAL
+-- Use pitch validation formula to calculate riser
+if (!this.mIsMultiply ) then
+    !rValue = !aPace / !this.mTimesRiser / !aGoing
+else
+    !rValue = ( !aPace -  !aGoing ) / !this.mTimesRiser
+endif
+
+return !rValue
+
+endmethod
+--------------------------------------------------
+define method .findMaximumRiseTolerance(!aRiser is REAL) is REAL
+-- return maximum distance in rise tolerance
+if (!this.mIsPercentage ) then
+    !rValue = !this.mMaximum * !aRiser
+else
+    !rValue = !this.mMaximum
+endif
+
+return !rValue
+
+endmethod
+--------------------------------------------------
+define method .findMinimumRiseTolerance(!aRiser is REAL) is REAL
+-- return maximum distance in rise tolerance (can be negative)
+if (!this.mIsPercentage ) then
+    !rValue = !this.mMinimum * !aRiser
+else
+    !rValue = !this.mMinimum
+endif
+
+return !rValue
+
+endmethod
+--------------------------------------------------
+define method .checkReal(!aValue is REAL, !aAssembly is DBREF, !rValue is REAL, !rError is STRING) is BOOLEAN
+-- Check proposed selection ...
+!rFlag = true
+!rValue = !aValue
+-- for an assembly against minimum and maximum values
+if (!rValue.unset() ) then
+    if (!this.mOptimum.set() ) then
+        !rValue = !this.mOptimum
+    endif
+endif
+-- Check minimum value
+if (!this.mMinimum.set() ) then
+    if(!rValue lt !this.mMinimum) then
+        if (!this.mPtype eq 'DIST') then
+            !rError = 'Value must be greater than ' & !this.mMinimum.string(!!distancefmt)
+        elseif (!this.mPtype eq 'ANGL') then
+            !rError = 'Value must be greater than ' & !this.mMinimum.string(!!anglefmt)
+        elseif (!this.mPtype eq 'SQDI') then
+            !rError = 'Value must be greater than ' & !this.mMinimum.string(!!areafmt)
+        else
+            !rError = 'Value must be greater than ' & !this.mMinimum
+        endif
+        !rValue = !this.mMinimum
+        !rFlag = false
+    endif
+endif
+-- Check maximum value
+if (!this.mMaximum.set() and ( !this.mMinimum.unset()  or !this.mMaximum ge !this.mMinimum ) ) then
+    if(!rValue gt !this.mMaximum) then
+        if (!this.mPtype eq 'DIST') then
+            !rError = 'Value must be less than or equal to ' & !this.mMaximum.string(!!distancefmt)
+        elseif (!this.mPtype eq 'ANGL') then
+            !rError = 'Value must be less than or equal to ' & !this.mMaximum.string(!!anglefmt)
+        elseif (!this.mPtype eq 'SQDI') then
+            !rError = 'Value must be less than or equal to ' & !this.mMaximum.string(!!areafmt)
+        else
+            !rError = 'Value must be less than or equal to ' & !this.mMaximum
+        endif
+        !rValue = !this.mMaximum
+        !rFlag = false
+    endif
+endif
+    -- Check allowable values
+!vSize = !this.mAllowableValues.size()
+if (!vSize gt 0) then
+    !vIndex = !this.mAllowableValues.findfirst(!rValue)
+    if(!vIndex.unset() ) then
+        !vMessage = ''
+        do !vIndex indices !this.mAllowableValues
+            if (!vIndex eq !vSize) then
+                !vMessage =  !vMessage & ' or '
+            elseif(!vIndex ne 1) then
+                !vMessage =  !vMessage & ','
+            endif
+            if (!this.mPtype eq 'DIST') then
+                !vMessage =  !vMessage & !this.mAllowableValues[!vIndex].string(!!distancefmt)
+            elseif (!this.mPtype eq 'ANGL') then
+                !vMessage =  !vMessage & !this.mAllowableValues[!vIndex].string(!!anglefmt)
+            elseif (!this.mPtype eq 'SQDI') then
+                !vMessage =  !vMessage & !this.mAllowableValues[!vIndex].string(!!areafmt)
+            else
+                !vMessage =  !vMessage & !this.mAllowableValues[!vIndex]
+            endif
+        enddo
+        !rError = 'Value must be ' & !vMessage
+        !rValue = !this.mAllowableValues[1]
+        !rFlag = false
+    endif
+endif
+-- and now check against values in assembly
+if (not !aAssembly.badref() )then
+    do !vDDSE values !aAssembly.members
+-- Look at assembly dataset to find values
+        skip if (!vDDSE.type ne 'DDSE' )
+        skip if (!vDDSE.function ne !this.mFunction )
+        do !vDDAT values !vDDSE.members
+            skip if (!vDDAT.type ne 'DDAT' )
+            if (!vDDAT.dkey eq !this.mDkey) then
+-- Minimum and Maximum values
+                if (!vDDAT.maxmin.set() ) then
+                    !vValues = !vDDAT.maxmin
+                    if (!vValues.size() gt 0 and !vValues[1] gt 0 ) then
+                        if(!rValue gt !vValues[1] ) then
+                            if (!this.mPtype eq 'DIST') then
+                                !rError = 'For selected assembly (' & !aAssembly.flnn & ') value must be less than ' & !vValues[1].string(!!distancefmt)
+                            elseif (!this.mPtype eq 'ANGL') then
+                                !rError = 'For selected assembly (' & !aAssembly.flnn & ') value must be less than ' & !vValues[1].string(!!anglefmt)
+                            elseif (!this.mPtype eq 'SQDI') then
+                                !rError = 'For selected assembly (' & !aAssembly.flnn & ') value must be less than ' & !vValues[1].string(!!areafmt)
+                            else
+                                !rError = 'For selected assembly (' & !aAssembly.flnn & ') value must be less than ' & !vValues[1]
+                            endif
+                            !rValue = !vValues[1]
+                            !rFlag = false
+                        endif
+                    endif
+                    if (!vValues.size() gt 1) then
+                        if(!rValue lt !vValues[2] ) then
+                            if (!this.mPtype eq 'DIST') then
+                                !rError = 'For selected assembly (' & !aAssembly.flnn & ') value must be greater than ' & !vValues[2].string(!!distancefmt)
+                            else
+                                !rError = 'For selected assembly (' & !aAssembly.flnn & ') value must be greater than ' & !vValues[2]
+                            endif
+                            !rValue = !vValues[2]
+                            !rFlag = false
+                        endif
+                    endif
+                endif
+            endif
+        enddo
+    enddo
+endif
+
+return !rFlag
+
+endmethod

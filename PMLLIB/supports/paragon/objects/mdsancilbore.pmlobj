@@ -1,0 +1,497 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdsancilbore.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Mon Jul  5 14:28:55 2010
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  getAltBoreData()                 -
+--  getClearanceValuesForBore()      -                   <get the open/closed end clearances for the bore>
+--  getDesparDescription(REAL)       STRING              <get the despar description from the correct dataset for this bore>
+--  getDesparType(REAL)              STRING              <get the despar type from the correct dataset for this bore>
+--  getDespars()                     -                   <get all design parameters for this bore>
+--  getMaterialAndPropconData()      -                   <get the bore specific material and property data>
+--  getScomRef()                     DBREF               <get the scom ref for this bore>
+--  getShopFlag()                    -                   <get the iso shop flag for this bore>
+--  getTrunnionBoreData()            -                   <get the trunnion bore data for this bore>
+--  mdsAncilBore(DBREF,REAL,BOOLEAN,BOOLEAN) -                   <constructor method that creates a bore object from a given STYP and real bore value>
+--
+----------------------------------------------------------------------
+-- Object to hold data for a particular ancillary bore size
+----------------------------------------------------------------------
+--
+-- M Board 13/12/05
+
+define object MDSANCILBORE
+
+  -- define members
+
+  member .size is REAL
+  member .active is BOOLEAN
+  member .shopflag is BOOLEAN
+  member .shopflagdbref is DBREF
+
+  member .pipemat is STRING
+  member .pipematdbref is DBREF
+
+  member .prop is STRING
+  member .propdbref is DBREF
+
+  member .frmwclosedend is REAL
+  member .frmwclosedenddbref is DBREF
+
+  member .frmwopenend is REAL
+  member .frmwopenenddbref is DBREF
+
+  member .frmwclropt is STRING
+  member .frmwclroptdbref is DBREF
+
+  --.dbref held to write back to set active .dbref actually stores the current bore cate reference
+  member .dbref is DBREF
+  member .sectRef is DBREF
+  -- dbref to scom in component database
+  member .scomdbref is DBREF
+
+  member .despar is ARRAY
+  member .despardbref is ARRAY
+  member .despardescription is ARRAY
+  member .desparnumber is ARRAY
+  member .despartype is ARRAY
+
+  member .altexpr is ARRAY
+  member .altexprdbref is ARRAY
+  member .altdesparval is ARRAY
+  member .altdesparnumber is ARRAY
+  member .altdespardbref is ARRAY
+
+  member .userdespnum is ARRAY
+  member .userdespmin is ARRAY
+  member .userdespmax is ARRAY
+
+  member .userdespmindbref is ARRAY
+  member .userdespmaxdbref is ARRAY
+
+  member .trundeflength is REAL
+  member .trunminlength is REAL
+  member .trunmaxlength is REAL
+  member .trundeflendbref is DBREF
+  member .trunminlendbref is DBREF
+  member .trunmaxlendbref is DBREF
+
+  member .trunfixeditemborearray is ARRAY
+  member .trunfixeditemarray is ARRAY
+
+  member .trunfixeditemdbrefarray is ARRAY
+
+endobject
+
+----------------------------------------------------------------------
+--
+-- Method:      mdsAncilBore
+--
+-- Description: <constructor method that creates a bore object from a given STYP and real bore value>
+--
+----------------------------------------------------------------------
+define method .mdsAncilBore(!sectRef is DBREF, !bore is REAL, !boreandclearanceonlyflag is BOOLEAN, !isAPrelim is BOOLEAN)
+
+  --initialise starting variables
+  !this.sectRef = !sectRef
+  !this.size = !bore
+
+  --find the cate for our input bore
+  var !cateList coll all cate with purp eq 'MDS' and (real(func) gt (0)) for $!sectRef
+  !cate = object DBREF()
+  do !i from 1 to !cateList.size()
+    if (!cateList[!i].dbref().function.real().eq(!bore)) then
+      !cate = !cateList[!i].dbref()
+      break
+    endif
+  enddo
+
+  --if we cannot find a cate then go no further
+  if (!cate.unset()) then
+    !sectRefname = !sectRef.name.after('/DEFAULTS/')
+    write 'could not find cateRef for $!sectRefname at bore $!bore'
+    return
+  else
+    --set the cate member value
+    !this.dbref = !cate
+  endif
+
+  !scomdbref = !this.getScomRef()
+  if (!scomdbref.unset()) then
+    !sectRefname = !sectRef.name.after('/DEFAULTS/')
+    write 'could not find scom for $!sectRefname at bore $!bore'
+    return
+  else
+    --set the cate member value
+    !this.scomdbref = !scomdbref
+  endif
+
+  --populate the frame clearance values
+  !this.getClearanceValuesForBore()
+
+  --only run the following if we are populating an ancillary other than a prelim or restricted type
+  if (!boreandclearanceonlyflag.not() and !isAPrelim.not()) then
+
+    --get and populate members for standard bore specific data members
+    !this.active = !this.dbref.:mdsActive
+    !this.getMaterialAndPropconData()
+    !this.getShopFlag()
+    !this.getTrunnionBoreData()
+    !this.getAltBoreData()
+    !this.getDespars()
+
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getScomRef
+--
+-- Description: <get the scom ref for this bore>
+--
+----------------------------------------------------------------------
+define method .getScomRef() is DBREF
+
+  !catename = !this.dbref.owner.name.after('/DEFAULTS/')
+  if (!catename.match('AC17').gt(0)) then
+    !catename = 'AC17'
+  endif
+
+  !repName = '/ATTA-' & !catename
+  var !validName exists $!repName
+
+  if (!validName.substring(1,4).boolean().not()) then
+    -- Try the replacement name
+    !repName = '/ATTA-' & !!mdsStdsAncil.datasectlist.dtext[!!mdsStdsAncil.datasectlist.val].split()[2].after('X')
+    var !validName exists $!repName
+  endif
+
+  if (!validName.substring(1,4).boolean().not()) then
+    --return an unset dbref
+    write |$!repName not found - cannot collect scom dbrefs and get descriptions|
+    return object DBREF()
+  else
+    var !scomcoll coll all scom for $!repName
+    --find our bore
+    do !i from 1 to !scomcoll.size()
+      !thisSize = !scomcoll[!i].dbref().para[1].real()
+
+      if (!thisSize.eq(!this.size)) then
+        --we have found the scom corresponding with our input bore so return it
+        return !scomcoll[!i].dbref()
+      endif
+    enddo
+  endif
+
+  return object DBREF()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getClearanceValuesForBore
+--
+-- Description: <get the open/closed end clearances for the bore>
+--
+----------------------------------------------------------------------
+define method .getClearanceValuesForBore()
+
+  !cateRef = !this.dbref
+
+  var !frmwclosedendcoll coll all data with dkey eq 'CEND' for $!cateRef
+  var !frmwclosed eval pproperty for all from !frmwclosedendcoll
+  var !frmwopenendcoll coll all data with dkey eq 'OEND' for $!cateRef
+  var !frmwopen eval pproperty for all from !frmwopenendcoll
+  var !frmwclroptcoll coll all data with dkey eq 'CLGE' for $!cateRef
+  var !frmwclropt eval pproperty for all from !frmwclroptcoll
+
+  !this.frmwclosedend = !frmwclosed[1].after(|( |).before(| )|).real()
+  handle ANY
+  elsehandle NONE
+    !this.frmwclosedenddbref = !frmwclosedendcoll[1].dbref()
+    !this.frmwopenend = !frmwopen[1].after(|( |).before(| )|).real()
+    !this.frmwopenenddbref = !frmwopenendcoll[1].dbref()
+    !this.frmwclropt = !frmwclropt[1].after(|( '|).before(|' )|)
+    !this.frmwclroptdbref = !frmwclroptcoll[1].dbref()
+  endhandle
+
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      getMaterialAndPropconData
+--
+-- Description: <get the bore specific material and property data>
+--
+----------------------------------------------------------------------
+define method .getMaterialAndPropconData()
+
+  !cateRef = !this.dbref
+
+  var !borepipematcoll coll all data with purp eq 'PIPE' for $!cateRef
+  !this.pipematdbref = !borepipematcoll[1].dbref()
+  !this.pipemat = !this.pipematdbref.ppro.after(|( '|).before(|' )|)
+
+  var !borepropcoll collect all data with purp eq 'PROP' for $!cateRef
+  !this.propdbref = !borepropcoll[1].dbref()
+  !this.prop = !this.propdbref.ppro.after(|( '|).before(|' )|)
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getShopFlag
+--
+-- Description: <get the iso shop flag for this bore>
+--
+----------------------------------------------------------------------
+define method .getShopFlag()
+
+  !cateRef = !this.dbref
+
+  var !isofdatacoll coll all data with dkey eq 'SHOP' for $!cateRef
+  !this.shopflagdbref = !isofdatacoll[1].dbref()
+  !this.shopflag = !this.shopflagdbref.ppro.after(|( '|).before(|' )|).trim().boolean()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getTrunnionBoreData
+--
+-- Description: <get the trunnion bore data for this bore>
+--
+----------------------------------------------------------------------
+define method .getTrunnionBoreData()
+
+  !cateRef = !this.dbref
+
+  var !trundeflengthcol collect all data with dkey eq 'DEFL' for $!cateRef
+  var !trunminlengthcol collect all data with dkey eq 'MINL' for $!cateRef
+  var !trunmaxlengthcol collect all data with dkey eq 'MAXL' for $!cateRef
+
+  var !trundeflength eval pprop for all from !trundeflengthcol
+  var !trunminlength eval pprop for all from !trunminlengthcol
+  var !trunmaxlength eval pprop for all from !trunmaxlengthcol
+
+  !this.trundeflendbref = !trundeflengthcol[1].dbref()
+  handle ANY
+  elsehandle NONE
+    !this.trunminlendbref = !trunminlengthcol[1].dbref()
+    !this.trunmaxlendbref = !trunmaxlengthcol[1].dbref()
+
+    !this.trundeflength = !trundeflength[1].after(|( '|).before(|' )|).trim().real()
+    !this.trunminlength = !trunminlength[1].after(|( '|).before(|' )|).trim().real()
+    !this.trunmaxlength = !trunmaxlength[1].after(|( '|).before(|' )|).trim().real()
+
+    var !fixeditemcol collect all data with desc eq 'FIXED-ITEMS' for $!cateRef
+    var !fixeditem eval pprop for all from !fixeditemcol
+
+    !borearray = ARRAY()
+    !fixedarray = ARRAY()
+
+    do !k index !fixeditem
+
+      !split = !fixeditem[!k].after(|( '|).before(|' )|).split(',')
+      !borearray.append(!split[1])
+      !fixeditemarray = ARRAY()
+      do !m index !split
+        if (!m.geq(2)) then
+          !fixeditemarray.append(!split[!m])
+          !fixedarray[!k][!m - 1] = !split[!m]
+        endif
+
+      enddo
+
+    enddo
+
+    !this.trunfixeditemborearray = !borearray
+    !this.trunfixeditemarray = !fixedarray
+
+    !tempfixarray = ARRAY()
+    do !j index !fixeditemcol
+      !tempfixarray[!j] = !fixeditemcol[!j].dbref()
+    enddo
+    !this.trunfixeditemdbrefarray = !tempfixarray
+
+  endhandle
+
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      getAltBores
+--
+-- Description: <DESCRIPTION>
+--
+----------------------------------------------------------------------
+define method .getAltBoreData()
+
+  !cateRef = !this.dbref
+
+  --set temporary object alt values to unset
+  !this.altexpr = ARRAY()
+  !this.altexprdbref = ARRAY()
+  !this.altdespardbref = ARRAY()
+  !this.altdesparval = ARRAY()
+  !this.altdesparnumber = ARRAY()
+
+  var !altexprDataColl coll all DATA with purpose eq 'ALTE' for $!cateRef
+  do !dataString values !altexprDataColl
+    !data = !dataString.dbref()
+    !this.altexprdbref.append(!data)
+    !this.altexpr.append(!data.ppro.after(|( '|).before(|' )|))
+  enddo
+
+  if (!this.altexpr.size().gt(0)) then
+
+    --now create multi-dimensional array of altdespars (may be more than one for each altexpr)
+    !altdesparvalmultiarray = object ARRAY()
+    !altdesparnumbermultiarray = object ARRAY()
+    !altdespardbrefmultiarray = object ARRAY()
+
+    var !altDtse coll all DTSE with purpose eq 'ALTD' for $!cateRef
+    !currentaltdespardtse = !altDtse[1]
+    do !m index !this.altexpr
+      var !altdespardatacoll coll all data with punits eq 'ALTEXPR/$!m' for  $!currentaltdespardtse
+      var !altdesparvalues eval pprop for all from !altdespardatacoll
+      var !altdesparnumbers eval number for all from !altdespardatacoll
+      do !z index !altdespardatacoll
+        !altdesparvalmultiarray[!m][!z] = !altdesparvalues[!z].after(|( |).before(| )|)
+        !altdesparnumbermultiarray[!m][!z] = !altdesparnumbers[!z]
+        !altdespardbrefmultiarray[!m][!z] = !altdespardatacoll[!z].dbref()
+      enddo
+    enddo
+
+    !this.altdesparval = !altdesparvalmultiarray
+    !this.altdesparnumber = !altdesparnumbermultiarray
+    !this.altdespardbref = !altdespardbrefmultiarray
+
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getDespars
+--
+-- Description: <get all design parameters for this bore>
+--
+----------------------------------------------------------------------
+define method .getDespars()
+
+  !cateRef = !this.dbref
+
+   --get the standard despar entries
+  !this.despar = object ARRAY()
+  !this.despardbref = object ARRAY()
+  !this.desparnumber = object ARRAY()
+  !this.despardescription = object ARRAY()
+  !this.despartype = object ARRAY()
+
+  var !dpcoll coll all data with purp eq 'DESP' for $!cateRef
+  do !dataString values !dpcoll
+    !dataRef = !dataString.dbref()
+    !this.despar.append(!dataRef.ppro.after(|( '|).before(|' )|))
+    !this.despardbref.append(!dataRef)
+    !this.desparnumber.append(!dataRef.number)
+    !this.despardescription.append(!this.getDesparDescription(!dataRef.number))
+    !this.despartype.append(!this.getDesparType(!dataRef.number))
+  enddo
+
+  --get the user defined despar entries
+  !this.userdespmin = object ARRAY()
+  !this.userdespmax = object ARRAY()
+  !this.userdespnum = object ARRAY()
+  !this.userdespmindbref = object ARRAY()
+  !this.userdespmaxdbref = object ARRAY()
+
+  var !userdtsecoll coll all DTSE with purpose eq 'USER' for $!cateRef
+  if (!userdtsecoll.size().gt(0)) then
+    !userdtseref = !userdtsecoll[1]
+    var !userdespmincoll coll all data with dkey eq 'UMIN' for $!userdtseref
+    var !userdespmaxcoll coll all data with dkey eq 'UMAX' for $!userdtseref
+
+    var !userdespmin eval pproperty for all from !userdespmincoll
+    var !userdespmax eval pproperty for all from !userdespmaxcoll
+    var !userdespnum eval number for all from !userdespmincoll
+
+    !userdespmindbrefarray = ARRAY()
+    !userdespmaxdbrefarray = ARRAY()
+
+    do !n index !userdespmin
+      !userdespmin[!n] = !userdespmin[!n].after(|( '|).before(|' )|)
+      !userdespmax[!n] = !userdespmax[!n].after(|( '|).before(|' )|)
+      !userdespmindbrefarray[!n] = !userdespmincoll[!n].dbref()
+      !userdespmaxdbrefarray[!n] = !userdespmaxcoll[!n].dbref()
+    enddo
+
+    !this.userdespmin = !userdespmin
+    !this.userdespmax = !userdespmax
+    !this.userdespnum = !userdespnum
+    !this.userdespmindbref = !userdespmindbrefarray
+    !this.userdespmaxdbref = !userdespmaxdbrefarray
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getDesparDescription
+--
+-- Description: <get the despar description from the correct dataset for this bore>
+--
+----------------------------------------------------------------------
+define method .getDesparDescription(!number is REAL) is STRING
+
+  !scomRef = !this.scomdbref
+  var !despColl coll all data with purp eq 'DESP' and number eq $!number for dtref of $!scomRef
+  if (!despColl.size().gt(0)) then
+    !desp = !despColl[1]
+    !dtitle = !desp.dbref().dtitle
+    return !dtitle
+  else
+    return 'Unset'
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getDesparType
+--
+-- Description: <get the despar type from the correct dataset for this bore>
+--
+----------------------------------------------------------------------
+define method .getDesparType(!number is REAL) is STRING
+
+  !scomRef = !this.scomdbref
+  var !despColl coll all data with purp eq 'DESP' and number eq $!number for dtref of $!scomRef
+  if (!despColl.size().gt(0)) then
+    !desp = !despColl[1]
+    !ptyp = !desp.dbref().ptyp
+    return !ptyp
+  else
+    return 'Unset'
+  endif
+
+endmethod

@@ -1,0 +1,149 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslotemplate.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Implement a spref on an element including copying template and contents
+--                          if necessary
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslotemplate(DBREF)              -
+--  deleteTemplate(DBREF)            -
+--  newTemplate(DBREF)               -
+--  readAttribute(STRING)            REAL
+--  save(DBREF)                      STRING
+--
+define object ASLOTEMPLATE
+
+member .mSpref is DBREF
+member .mIsTemplate is BOOLEAN
+member .mLastChanged is DATETIME
+member .mProperties is COMPROP
+
+endobject
+--------------------------------------------------
+define method .aslotemplate(!aSpref is DBREF)
+-- Constructor
+!this.mSpref =  !aSpref
+if (not !this.mSpref.badref() and !this.mSpref.catref.badref() and not !this.mSpref.tmpref.badref() ) then
+    !this.mIsTemplate = true
+    !this.mLastChanged = object DATETIME( !aSpref.tmpref.lastmodified )
+else
+    !this.mIsTemplate = false
+    !this.mLastChanged = object DATETIME( )
+endif
+
+if (not !aSpref.badref() ) then
+    !this.mProperties.initialise(!aSpref)
+endif
+
+endmethod
+------------------------------------------------------------------------
+define method .save(!aElement is DBREF) is STRING
+-- Public method
+-- Modify element spref and handle templates
+!rError = object STRING()
+!vReference = !!ce
+if (!this.mIsTemplate) then
+    if (!aElement.spref.badref() or  !aElement.spref ne !this.mSpref or !aElement.mcount eq 0 )  then
+        !this.deleteTemplate(!aElement)
+        !this.newTemplate(!aElement)
+    else
+-- Check if TMPL member is more recent than SPREF
+        do !vMember values !aElement.members
+            skip if (!vMember.type ne 'TMPL' )
+            !vDateTime = object DATETIME( !vMember.lastmodified )
+            if (!vDateTime le !this.mLastChanged ) then
+                !this.deleteTemplate(!aElement)
+                !this.newTemplate(!aElement)
+            endif
+            break
+        enddo
+    endif
+else
+    if (!aElement.mcount gt 0) then
+        !this.deleteTemplate(!aElement)
+    endif
+endif
+
+if (not !this.mSpref.badref() ) then
+    !aElement.spref = !this.mSpref
+    handle (41,52)
+--    Trying to put a reference of illegal type.
+        !vType = !aElement.type
+        !vGpart = !this.mSpref.type
+        !rError = 'Problem with setting spref of ' & !vType & ' to a ' & !vGpart
+    elsehandle NONE
+        !this.mProperties.setProperties(!aElement)
+    endhandle
+endif
+!!ce = !vReference
+
+return !rError
+
+endmethod
+------------------------------------------------------------------------
+define method .deleteTemplate(!aElement is DBREF)
+-- Private method
+-- Remove template and elements underneath
+
+do !vMember values !aElement.members
+    !vType = !vMember.type
+    !!ce =  !vMember
+    unlock ce
+    delete $!vType
+enddo
+
+return
+endmethod
+------------------------------------------------------------------------
+define method .newTemplate(!aElement is DBREF)
+-- Private method
+-- Create template and copy elements underneath
+
+if (!this.mIsTemplate) then
+    !vTemplate = !this.mSpref.tmpref
+    !!ce = !aElement
+    NEW TMPL COPY $!vTemplate
+endif
+
+return
+endmethod
+------------------------------------------------------------------------
+define method .readAttribute(!aAttribute is STRING) is REAL
+-- Public  method
+-- Find out attribute value
+!rValue = 0mm
+
+if (!this.mIsTemplate) then
+    if (not !this.mSpref.tmpref.badref() ) then
+        !rValue = !this.mSpref.tmpref.ldpr.$!aAttribute
+        handle  (2,207)
+        -- Required property not found for element
+        endhandle
+    endif
+else
+    if (not !this.mSpref.catref.badref() ) then
+        !rValue = !this.mSpref.catref.rpro.$!aAttribute
+        handle  (2,207)
+        -- Required property not found for element
+        endhandle
+    endif
+endif
+
+return $!rValue
+
+endmethod

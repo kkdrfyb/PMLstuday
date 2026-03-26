@@ -1,0 +1,882 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           mdsConnection.pmlobj
+--  Type:           Object Definition
+--  Group:
+--  Keyword:
+--  Module:
+--  Replaces:
+--  Author:         Carl Purseglove
+--  Created:        09/01/2015
+--
+--  Description:    Object to create a connection between steelwork elements on a framework
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  badref()                         BOOLEAN
+--  calculateEndatuZdist()           REAL                calculates the ZDIST to set on the ENDATU
+--  checkEnd()                       -                   Checks that the connection object has the correct end set in the object member this.end
+--  createConnection()               -                   Creates the connection elements
+--  createEndatu()                   -                   Creates an endatu at the owning gensec
+--  createFixing()                   -                   Creates a fixing underneath the endatu
+--  createHanci()                    -                   Creates a hanci at the owning gensec
+--  mdsConnection(DBREF)             -                   Constructor to create an empty connection
+--  mdsConnection(DBREF,DBREF)       -                   Constructor to create a connection to a pick
+--  mdsConnection(DBREF,DBREF,STRING) -                   Constructor to create a connection to a pick from a specified end of a GENSEC
+--  nearestHstiffPline(DBREF,POSITION,DIRECTION) STRING              Returns the closest pline on the connected hstiff
+--  reconnect()                      -                   reconnects the fixing
+--  removeSpref()                    -                   Hopefully a temporary method to remove a spref from a fixing so a BEHIND command can be used properly
+--  setCutBack(REAL)                 -                   sets cut back on fixing
+--  setDesp(REAL,REAL)               -                   Sets a single design parameter
+--  setEndatuClosestConnectedPline() -                   Returns the closest pline on the connected element
+--  setEndatuPosLine(STRING)         -                   sets posline on Endatu
+--  setHanciClosestConnectedPline()  -                   Returns the closest pline on the connected element
+--  setHanciPosLine(STRING)          -                   sets posline on Hanci
+--  setJline(STRING)                 -                   sets Jline on fixing
+--  setSpref(DBREF,ARRAY)            -                   Sets the SPREF for the joint on the FIXING
+--  setYDir(DIRECTION)               -                   Sets the Y direction on the ENDATU
+--  whichEnd()                       STRING
+--  whichEnd(DBREF,DBREF)            STRING              Determines whether to use start or end of gensec for connection
+--
+
+define object MDSCONNECTION
+  member .memberID is STRING
+  member .gensec is DBREF
+  member .end is STRING
+  member .connectedElement is DBREF
+  member .endatu is DBREF
+  member .hanci is DBREF
+  member .fixing is DBREF
+  member .dimension is ARRAY
+  member .jointSpref is DBREF
+  member .jointDesp is ARRAY
+  member .jointYDir is DIRECTION
+  member .jointJline is STRING
+  member .jointCutback is REAL
+  member .jointPosLine is STRING
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsConnection
+--
+-- Description: Constructor to create a connection to a pick
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R      DBREF      Gensec that the connection is on
+--    2    R      DBREF      Element being connected to
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsConnection(!gensec is DBREF, !pick is DBREF)
+  !this.gensec = !gensec
+  !this.connectedElement = !pick
+  !this.dimension = !gensec.:MDSDimNum
+  !this.createConnection()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsConnection
+--
+-- Description: Constructor to create a connection to a pick from a specified end of a GENSEC
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R      DBREF      Gensec that the connection is on
+--    2    R      DBREF      Element being connected to
+--    3    R      STRING     End of the gensec to connect to
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsConnection(!gensec is DBREF, !pick is DBREF, !end is STRING)
+  !this.gensec = !gensec
+  !this.connectedElement = !pick
+  !this.dimension = !gensec.:MDSDimNum
+  !this.end = !end
+  !this.createConnection()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsConnection
+--
+-- Description: Constructor to create an empty connection or to populate an object for an existing connection
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R      DBREF      Gensec that the connection is on or endatu that is being set up for modification
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsConnection(!element is DBREF)
+  if (!element.type.eq('GENSEC')) then
+    !this.gensec = !element
+    !this.createConnection()
+  elseif (!element.type.eq('ENDATU')) then
+    !this.endatu = !element
+    !this.fixing = !element.members[1]
+    !this.gensec = !element.owner
+    !this.connectedElement = !element.ownref
+
+    if (!this.gensec.joie.eq(!this.fixing)) then
+      !this.end = 'END'
+    else
+      !this.end = 'START'
+    endif
+    !this.memberID = !this.gensec.name.after('/STRU-')
+    !this.dimension = !this.gensec.:MDSDimNum
+
+    --store for modification
+    !this.jointSpref = !this.fixing.spref
+    !this.jointDesp = !this.fixing.desp
+
+    !this.jointYDir = !this.endatu.yDir
+    !this.jointPosLine = !this.endatu.posl
+    !this.jointJline = !this.fixing.jline
+    !this.jointCutback = !this.fixing.cutBack
+  elseif (!element.type.eq('HANCI')) then
+    !this.hanci = !element
+    !this.gensec = !element.owner
+    !this.jointPosLine = !this.hanci.posl
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createConnection
+--
+-- Description: Creates the connection elements
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createConnection()
+
+  !this.memberID = !this.gensec.name.after('/STRU-')
+
+  if (!this.end.unset()) then
+    !this.end = !this.whichEnd(!this.gensec,!this.connectedElement)
+  endif
+  if (!this.connectedElement.set()) then
+    if (!this.connectedElement.type.neq('HSTIFF')) then
+
+      !this.createEndatu()
+      !this.createFixing()
+      !this.mdsConnection(!this.endatu)
+
+    else
+
+      !this.createHanci()
+
+    endif
+  else
+    if (!this.endatu.set()) then
+      --create hierarchy but with ownref unset on endatu/compref unset on hanci
+      --this is for when a gensec or hstiff is locked or DAC returned a problem and the connection is created but not connected to anything
+      !this.createEndatu()
+      !this.createFixing()
+      !this.mdsConnection(!this.endatu)
+    else
+      !this.createHanci()
+    endif
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createEndatu
+--
+-- Description: Creates an endatu at the owning gensec
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createEndatu()
+
+  !!ce = !this.gensec
+  new ENDATU
+  !this.endatu = !!ce
+  if (!this.connectedElement.set()) then
+    --DAC/Locked check on the element to support is required
+    !dacCheck = object MDSDAC(!this.connectedElement, 'DACISS', '')
+    if (!dacCheck.result) then
+      if (!this.connectedElement.hardType eq 'GENSEC') then
+        !this.endatu.ownref = !this.connectedElement
+
+        -- Position the ENDATU
+        !dist = !this.calculateEndatuZdist()
+        !!ce = !this.endatu
+        zdist $!dist
+
+      endif
+    else
+      --If element has failed locked/DAC check then return
+      !errorText = 'Error connecting $!this.gensec.namn to $!this.connectedElement.namn ' & !dacCheck.errorText
+      !!alert.error(!errorText)
+      !this.connectedElement = object DBREF()
+    endif
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createHanci
+--
+-- Description: Creates a hanci at the owning gensec
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createHanci()
+
+  !!ce = !this.gensec
+  new HANCI
+  !this.hanci = !!ce
+  if (!this.connectedElement.set()) then
+    --DAC/Locked check on the element to support is required
+    !dacCheck = object MDSDAC(!this.connectedElement, 'DACISS', '')
+    if (!dacCheck.result) then
+      if (!this.connectedElement.type eq 'HSTIFF') then
+        !!ce.compref = !this.connectedElement
+
+        --set hanci position to pose or poss of support gensec
+        if (!this.end.eq('START')) then
+          !!ce.pos = !this.gensec.poss.wrt(world)
+        else
+          !!ce.pos = !this.gensec.pose.wrt(world)
+        endif
+
+        --get closest pline on hstiff to connect to
+        !this.setHanciClosestConnectedPline()
+
+        --calculate hanpos which should be on pline along hstiff
+        !hanciposl = !this.hanci.posl
+
+        !!ce = !this.connectedElement
+        var !plineEndPos ppli $!hanciposl end wrt /*
+        var !plineStartPos ppli $!hanciposl start wrt /*
+        !hstiffLine = object LINE(!plineStartPos.position(), !plineEndPos.position())
+        !!ce = !this.hanci
+        !!ce.hanpos = !hstiffLine.near(!this.hanci.pos.wrt( /* )).wrt( /* )
+      endif
+    else
+      --If element has failed locked/DAC check then return
+      !errorText = 'Error connecting $!this.gensec.namn to $!this.connectedElement.namn ' & !dacCheck.errorText
+      !!alert.error(!errorText)
+      !this.connectedElement = object DBREF()
+    endif
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createFixing
+--
+-- Description: Creates a fixing underneath the endatu
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createFixing()
+  !!ce = !this.endatu
+
+  new FIXING
+  -- cref GENSEC not necessary - setting JOIS or JOIE will do it automatically
+
+  jline NA
+  !this.fixing = !!ce
+  if (!this.end.eq('START')) then
+    !this.gensec.joistart = !this.fixing
+  else
+    !this.gensec.joiend = !this.fixing
+  endif
+
+  --Position the fixing if there is a connected element
+  if (!this.connectedElement.set()) then
+    !this.setEndatuClosestConnectedPline()
+    reconnect
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      whichEnd
+--
+-- Description: Determines whether to use start or end of gensec for connection
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .whichEnd(!firstGensec is DBREF, !secondGensec is DBREF) is STRING
+
+  !lineSecondGensec = object LINE(!secondGensec.poss, !secondGensec.pose)
+  !nearestPointStartOnLine = !lineSecondGensec.near(!firstGensec.poss)
+  !nearestPointEndOnLine = !lineSecondGensec.near(!firstGensec.pose)
+
+  !distStartToLine = !firstGensec.poss.distance(!nearestPointStartOnLine)
+  !distEndToLine = !firstGensec.pose.distance(!nearestPointEndOnLine)
+
+  if (!distStartToLine.gt(!distEndToLine)) then
+    return 'END'
+  else
+    return 'START'
+  endif
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      whichEnd
+--
+-- Description: Determines whether to use start or end of gensec for connection
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .whichEnd() is STRING
+
+  !supportMembers = object MDSSUPPORTMEMBERS(!this.gensec)
+  !datum = !supportMembers.datum
+  !pvP9 = object POINTVECTOR(!datum.ppos[9], !datum.pdir[9].wrt( /* ))
+  !pv1 = !pvP9
+  !pv2 = !pvP9
+  !pv2.direction = !pvP9.direction.opposite()
+  !pinStart = !this.gensec.posstart.wrt( /* )
+  !pinEnd = !this.gensec.posend.wrt( /* )
+  !pv1 = !pv1.through(!pinStart)
+  !pv2 = !pv2.through(!pinEnd)
+  !dist1 = !pvP9.position.distance(!pv1.position)
+  !dist2 = !pvP9.position.distance(!pv2.position)
+
+  --Determine which end to use
+  if (!dist1.real().gt(!dist2.real())) then
+    return 'START'
+  elseif (!dist1.real().eq(!dist2.real())) then
+    -- If p9 direction is perpendicular to the section direction, the plane distance may be equal.
+    -- Then check simple distance from the anci pos.
+    !dist1 = !pvP9.position.distance(!pinStart)
+    !dist2 = !pvP9.position.distance(!pinEnd)
+    if (!dist1.real().geq(!dist2.real())) then
+      return 'START'
+    else
+      return 'END'
+    endif
+  else
+    return 'END'
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkEnd
+--
+-- Description: Checks that the connection object has the correct end set in the object member this.end
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkEnd()
+
+  if (!this.gensec.jois.eq(!this.fixing)) then
+    !this.end = 'START'
+  elseif (!this.gensec.joie.eq(!this.fixing)) then
+    !this.end = 'END'
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      badRef
+--
+-- Description: Checks whether a connection point has been set
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .badref() is BOOLEAN
+  if (!this.connectedElement.badref()) then
+    return true
+  else
+    return false
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setHanciClosestConnectedPline
+--
+-- Description: Returns the closest pline on the connected element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setHanciClosestConnectedPline()
+
+  if (!this.end.eq('START')) then
+    !position = !this.gensec.poss.wrt( /* )
+    !dir = !this.gensec.drns.wrt( /* )
+  else
+    !position = !this.gensec.pose.wrt( /* )
+    !dir = !this.gensec.drne.wrt( /* )
+  endif
+
+  !pline = !this.nearestHstiffPline(!this.hanci, !position, !dir)
+
+  !this.setHanciPosLine(!pline)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      nearestHstiffPline
+--
+-- Description: Returns the closest pline on the connected hstiff
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .nearestHstiffPline(!joint is DBREF, !sectionPos is POSITION, !dir is DIRECTION) is STRING
+
+  -- Find current units and set the distance unit to metric
+
+  !currentUnits = !!kgetSetUnits()
+  !nearestPline = STRING()
+  !refe = !!ce
+
+  -- Initialise Variables
+  !distChk = 0
+
+  !position = !sectionPos
+
+  !!ce = !joint
+  goto compref
+
+  -- get plines
+  !allPlines = plnam
+  !plines = ARRAY()
+
+  -- Filter the P-Lines by direction
+  do !pline indices !allPlines
+
+    !currentPline = !allPlines[!pline]
+
+    var !plineDir ppli $!currentPline dir wrt /*
+    --!plineDir = !gensec.getPlineDir(!allPlines[!pline])
+    if (!plineDir.direction().eq(!dir)) then
+      !plines.append(!allPlines[!pline])
+    endif
+  enddo
+
+  -- construct line of section
+  !poss = poss wrt worl
+  !pose = pose wrt worl
+  var !sectionLine const line join $!poss to $!pose
+  var !sectionDir const dir $!sectionLine
+  var !plane const plane $!sectionDir thro $!position
+
+  --loop thro ppline list and evaluate which is closest
+  !i = 1
+  do !pline indices !plines
+
+    --var !valid plco $!plines[$!pline]
+    --var !type :MDSSuppType of STRU of $!joint
+    --skip if(!valid.upcase().neq('ANY') and !type.neq('FT28'))
+
+    !poss = plstart $!plines[$!pline] wrt worl
+    !pose = plend $!plines[$!pline] wrt worl
+    var !line const line join $!poss to $!pose
+    var !inter const pos inter $!line $!plane
+    !dist = !!kstrReal('Const dist $!inter to $!position')
+    if(!i.eq(1)) then
+      !distChk = !dist
+      !nearestPline = !plines[!pline]
+    else
+      if(!dist.lt(!distChk)) then
+        !nearestPline = !plines[!pline]
+        !distChk = !dist
+      endif
+    endif
+    !i = !i + 1
+  enddo
+
+  -- Reset units
+  !!kRestoreUnits(!currentUnits)
+
+  !!ce = !refe
+
+  if (!nearestPline.unset()) then
+    -- To account for joint on CHS
+    !!alert.message('Nearest pline taken as NA')
+    !nearestPline = 'NA'
+  endif
+
+  return !nearestPline
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setEndatuClosestConnectedPline
+--
+-- Description: Returns the closest pline on the connected element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setEndatuClosestConnectedPline()
+  if (!this.end.eq('START')) then
+    !position = !this.gensec.poss.wrt( /* )
+  else
+    !position = !this.gensec.pose.wrt( /* )
+  endif
+
+  if (!this.connectedElement.type.eq('HSTIFF')) then
+    !this.setEndatuPosLine('NAR')
+  else
+    !this.setEndatuPosLine(!!mdsNearestPline(!this.fixing, !position, ''))
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setSpref
+--
+-- Description: Sets the SPREF and design parameters for the joint on the FIXING
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setSpref(!spref is DBREF, !desp is ARRAY)
+
+  if (!this.fixing.badref().not()) then
+    !this.fixing.spref = !spref
+    !this.fixing.desp = !desp
+    !this.jointSpref = !spref
+    !this.jointDesp = !desp
+  endif
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      setDesp
+--
+-- Description: Sets a single design parameter
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setDesp(!num is REAL, !desp is REAL)
+
+  if (!this.fixing.badref().not()) then
+    if (!this.fixing.spre.string().unset().not()) then
+      !ref = !!ce
+      !!ce = !this.fixing
+      desp num $!num $!desp
+      !this.jointDesp[!num] = !desp
+      !!ce = !ref
+    endif
+
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setYDir
+--
+-- Description: Sets the Y direction on the ENDATU
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setYDir(!yDir is DIRECTION)
+  if (!this.endatu.badref().not()) then
+    !this.endatu.yDir = !yDir
+    !this.jointYDir = !yDir
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      reconnect
+--
+-- Description: reconnects the fixing
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .reconnect()
+
+  if (!this.connectedElement.set() AND !this.fixing.badref().not() AND !this.connectedElement.type.neq('HSTIFF')) then
+
+    -- Reconnect Endatu
+    !dist = !this.calculateEndatuZdist()
+    !!ce = !this.endatu
+    zdist $!dist
+    !this.checkEnd()
+
+    -- Reconnect Fixing
+    !ce = !!ce
+    !!ce = !this.fixing
+    reconn recalc
+    handle ANY
+      !!alert.error('Unable to reconnect the connection for $!<this.gensec.name>')
+    endhandle
+
+    !!ce = !ce
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setJline
+--
+-- Description: sets Jline on fixing
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setJline(!just is STRING)
+  if (!this.fixing.badref().not()) then
+    !this.fixing.jline = !just
+
+    !this.jointJline = !just
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setCutBack
+--
+-- Description: sets cut back on fixing
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setCutBack(!cutBack is REAL)
+  if (!this.fixing.badref().not()) then
+    !this.fixing.cutBack = !cutBack
+
+    !this.jointCutback = !cutBack
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      calculateEndatuZdist
+--
+-- Description: calculates the ZDIST to set on the ENDATU
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--     REAL       ZDistance for ENDATU
+--
+------------------------------------------------------------------------
+define method .calculateEndatuZdist() is REAL
+  !dist = 0
+  if (!this.end.eq('START')) then
+    !position = !this.gensec.poss.wrt( /* )
+  else
+    !position = !this.gensec.pose.wrt( /* )
+  endif
+
+  --revisit If we can use zdist on HSTIFF then the commented out sections for dirStart can be reinstated
+  --if !this.connectedElement.type.eq('HSTIFF') then
+  --calculate start direction for hstiff as doesn't have drns attribute
+  --!vector = object POINTVECTOR(!this.connectedElement.posstart,E)
+  --!vector = !vector.towards(!this.connectedElement.posend)
+  --!dirStart = !vector.direction
+  --else
+  --!dirStart = !this.connectedElement.drns
+  --endif
+
+  !pv = object POINTVECTOR(!this.connectedElement.poss, !this.connectedElement.drns)
+  --!pv = object POINTVECTOR(!this.connectedElement.poss, !dirStart)
+  !pv = !pv.through(!position)
+  !checkPos = !pv.position
+
+  if (!checkPos.wrt( /* ).eq(!this.connectedElement.poss.wrt( /* ))) then
+    !leaveAtStart = TRUE
+  else
+    !dir = !this.connectedElement.poss.wrt( /* ).direction(!checkPos.wrt( /* ))
+    !leaveAtStart = !dir.neq(!this.connectedElement.drns)
+  endif
+  --!leaveAtStart = !dir.neq(!dirStart)
+
+  if (!leaveAtStart.not()) then
+    pin 1 at poss of $!<this.connectedElement>
+    pin 1 dir zdir of $!<this.connectedElement>
+    --pin 1 dir $!dirStart
+    pin 2 at $!position
+    pin 3 copy pin 1 through pin 2
+    var !distS const dist pin 1 to pin 3
+    !dist = !distS.real()
+
+    -- Calculate length of beam and make sure it doesn't go off the end
+    !!ce = !this.connectedElement
+    pin 1 at poss
+    pin 2 at pose
+    pin 1 dir drns
+    --pin 1 dir $!dirStart
+    var !maxDist const dist pin 1 to pin 2
+
+    if (!dist.gt(!maxDist.real())) then
+      !dist = !maxDist.real()
+    endif
+
+  endif
+  !!mdsResetPins(1,3)
+
+  return !dist
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      removeSpref
+--
+-- Description: Hopefully a temporary method to remove a spref from a fixing so a BEHIND command can be used properly
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .removeSpref()
+  if (!this.fixing.badref().not()) then
+    !this.fixing.spref = nulref
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setEndatuPosLine
+--
+-- Description: sets posline on Endatu
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setEndatuPosLine(!just is STRING)
+  if (!this.endatu.badref().not()) then
+    !this.endatu.posl = !just
+    !this.jointPosLine = !just
+  endif
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      setHanciPosLine
+--
+-- Description: sets posline on Hanci
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setHanciPosLine(!just is STRING)
+  if (!this.hanci.badref().not()) then
+    !this.hanci.posl = !just
+  endif
+endmethod

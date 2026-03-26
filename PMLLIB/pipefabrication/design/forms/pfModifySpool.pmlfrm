@@ -1,0 +1,2255 @@
+--------------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            pfModifySpool.pmlfrm
+--   Type:          Form Definition
+--   Group:         Pipe Fabrication
+--     Keyword:     PF
+--   Module:        Design
+--   Replaces:
+--
+-- Author:          DoHyoung Kim (Bright)
+-- Created:         Tuesday 6th December 2012
+--
+-- Description:     Form for pipe spool modification
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  callFabricationCheck()           -                   callback for fabrication check form
+--  callWeldHandling()               -                   callback for weld handling form
+--  checkExistSplitLimits(DBREF,DBREF) BOOLEAN
+--  clearAll()                       -                   clear all aids and unenhance all elements
+--  createMultipleSpool()            -                   create multiple spool
+--  createSpoolBreakWithWeld(DBREF,BOOLEAN) -
+--  drawSpoolBreak(DBREF,BOOLEAN,BOOLEAN) -                   draw a spool break at the position decided by the given information
+--  drawSpoolBreak(DBREF,REAL,BOOLEAN) -                   draw a spool break at the position decided by the given information
+--  drawSpoolBreaksAroundComponent(DBREF) -                   draw spool breaks around the given component
+--  firstComponentSelected(ARRAY)    ANY                 callback called when the first component is selected to create/delete a spool break
+--  getNextSpoolColour()             COLOUR              return the next available colour for a spool limit
+--  getSpoolBreakCandidates(DBREF)   -
+--  hideEndExcesses()                -                   hide all end excess values
+--  hideFeedExcesses()               -                   hide all feed excess values
+--  hideLooseComponents()            -                   unenhance all loose components
+--  hideSpoolLimits()                -                   hide all spool limits
+--  modifyComponentAttributes()      -                   modify component attributes
+--  onActionSetSpoolLimit(ARRAY)     -                   create a spool limit between piping components
+--  onEscapeSetSpoolLimit()          -                   clean up screen after modifying a spool break
+--  onInitialize()                   -                   initialize form
+--  onQuit()                         -                   quit form
+--  pfModifySpool()                  -                   constructor
+--  quitEDG()                        -                   quit all pending EDG processes
+--  refreshEndExcesses()             -                   refresh end excess information
+--  refreshFeedExcesses()            -                   refresh feed excess information
+--  refreshLooseComponents()         -                   refresh loose component information
+--  refreshSpoolLimits()             -                   refresh spool break information
+--  secondComponentSelected(ARRAY)   ANY                 callback called when the second component is selected to create/delete spool break
+--  setEndExcess()                   -                   set an end excess value
+--  setFeedExcess()                  -                   set a feed excess value
+--  setMachineInsertionDirection()   -                   set user defined machine insertion direction
+--  setSpoolLimit(STRING)            -                   initiate an EDG process for setting spool limits
+--  showEndExcesses()                -                   display all end excesses of the current element
+--  showEndExcesses(DBREF,BOOLEAN)   BOOLEAN             display all end excesses of the given pipe element
+--  showFeedExcesses()               -                   display all feed excesses of the current element
+--  showFeedExcesses(DBREF,BOOLEAN)  BOOLEAN             display all feed excesses of the given pipe element
+--  showLooseComponents()            -                   display all loose components in the current element
+--  showLooseComponents(DBREF,BOOLEAN) BOOLEAN             display all loose components in the given pipe element
+--  showSpoolLimits()                -                   display all spool limits of the current element
+--  showSpoolLimits(DBREF,BOOLEAN,BOOLEAN) -                   display all spool limits of the given pipe element
+--  trackCE()                        -                   track current element
+--
+--------------------------------------------------------------------------------
+
+import 'PipeFabricationAddin'
+handle ANY
+endhandle
+
+-- Define form
+setup form !!pfModifySpool dialog dock varchars
+
+  !this.formTitle  = 'Modify Spool'
+  !this.initCall   = |!this.onInitialize()|
+  !this.quitCall   = '!this.onQuit()'
+
+  path right
+  para .paraCurrentPipe text 'Pipe: <none>' wid 41
+
+  path down
+  -- Fix for Issue 94932 (SI-56444) wording changed
+  frame .frmEndExcess foldup 'User End & Feed Excess' at xmin.paraCurrentPipe anchor l+t+r width 41
+    button .btnShowEndExcess  linkl 'Show User End Excess'   callback '!this.showEndExcesses()'
+    button .btnSetEndExcess   linkl 'Set User End Excess'    callback '!this.setEndExcess()'
+    button .btnShowFeedExcess linkl 'Show User Feed Excess'  callback '!this.showFeedExcesses()'
+    button .btnSetFeedExcess  linkl 'Set User Feed Excess'  callback '!this.setFeedExcess()'
+  exit
+
+  frame .frmLooseComponent foldup 'Components Attributes' anchor l+t+r width.frmEndExcess
+    button .btnShowLooseComponents linkl 'Show Loose Components'       callback '!this.showLooseComponents()'
+    button .btnModifyComponents    linkl 'Modify Component Attributes' callback '!this.modifyComponentAttributes()'
+  exit
+
+  frame .frmSpoolLimit foldup 'Spool Limits' anchor l+t+r width.frmEndExcess
+    button .btnShowSpoolLimits linkl 'Show Spool Limits'  callback '!this.showSpoolLimits()'
+    button .btnSetSpoolLimit linkl   'Add/Remove Spool Limits - No Welds'    callback |!this.setSpoolLimit('')|
+    button .btnSetSpoolLimiWithWeld linkl 'Add/Remove Spool Limits - Welds' callback |!this.setSpoolLimit('WELD')|
+  exit
+
+  frame .frmInsertionDirection foldup 'Machine Insertion Direction' anchor l+t+r width.frmEndExcess
+    button .btnSetMachineInsertionDirection linkl 'Set Machine Insertion Directions' callback '!this.setMachineInsertionDirection()'
+  exit
+
+  frame .frmSpoolMerge foldup 'Multiple Spools' anchor l+t+r width.frmEndExcess
+    button .btnSpoolMerge linkl 'Create Multiple Spool' callback '!this.createMultipleSpool()'
+  exit
+
+  button .btnFabricationCheck linkl 'Fabrication Check...' callback '!this.callFabricationCheck()'
+  button .btnWeldHandling linkl 'Weld Handling...' callback '!this.callWeldHandling()'
+
+  button .btnClearScreen linkl 'Clear All' callback '!this.clearAll()'
+
+  track 'DESICE' call '!this.trackCE()'
+
+  member  .aidNoForEndExcess          is REAL
+
+  member  .aidNoForFeedExcess         is REAL
+
+  member  .aidNoForLoose              is REAL
+
+  member  .aidNoForSpoolLimit         is REAL
+
+  member  .pipeRef                    is DBREF
+
+  member  .colours                    is ARRAY
+
+  member  .colourIndex                is REAL
+
+  member  .fieldColour                is COLOUR
+
+  member  .undo                       is UNDOABLE
+
+  member  .spoolBreaks                is ARRAY
+
+  member  .pickMode                   is BOOLEAN
+
+  member  .breakMode                  is STRING
+
+  member  .replaceSplitType           is BOOLEAN
+
+  -- array for storing enhanced elements
+  member  .endExcessComponents        is ARRAY
+
+  member  .feedExcessComponents       is ARRAY
+
+  member  .looseComponents            is ARRAY
+
+  member  .spoolLimitsComponents      is ARRAY
+exit
+
+--------------------------------------------------------------------------------
+--
+-- Method:      pfModifySpool
+--
+-- Description: constructor
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .pfModifySpool()
+
+  !this.aidNoForEndExcess   = !!aidNumbers.add('PF - End Excess')
+  !this.aidNoForFeedExcess  = !!aidNumbers.add('PF - Feed Excess')
+  !this.aidNoForLoose       = !!aidNumbers.add('PF - Loose Component')
+  !this.aidNoForSpoolLimit  = !!aidNumbers.add('PF - Spool Limit')
+
+  !this.colours.append(object COLOUR('steelblue'))
+  !this.colours.append(object COLOUR('blue'))
+  !this.colours.append(object COLOUR('green'))
+  --!this.colours.append(object COLOUR('steelblue'))
+  --!this.colours.append(object COLOUR('deeppink'))
+  --!this.colours.append(object COLOUR('cyan'))
+  --!this.colours.append(object COLOUR('mauve'))
+  !this.colours.append(object COLOUR('deeppink'))
+  --!this.colours.append(object COLOUR('brown'))
+  !this.colours.append(object COLOUR('white'))
+
+  !this.colourIndex = 1
+
+  !this.fieldColour = object COLOUR('darkgrey')
+
+  !this.pickMode = false
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      onInitialize
+--
+-- Description: initialize form
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .onInitialize()
+
+  !this.trackCE()
+  !this.clearAll()
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      onQuit
+--
+-- Description: clear all aid elements and quit all pending EDG processes
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .onQuit()
+
+  !this.clearAll()
+
+  !this.quitEDG()
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      quitEDG
+--
+-- Description: quit all pending EDG processes
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .quitEDG()
+  if (!this.pickMode) then
+    return
+  endif
+
+  !!edgCntrl.remove('PF - Set End Excess')
+  !!edgCntrl.remove('PF - Set Feed Excess')
+  !!edgCntrl.remove('PF - Set Spool Limit')
+  !!edgCntrl.remove('PF - Reset Spool Limit')
+  !!edgCntrl.remove('PF - Machine Insert Direction')
+  !!edgCntrl.remove('PF - Machine Insertion Direction')
+
+  !this.pickMode = false
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      trackCE
+--
+-- Description: track pipe element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .trackCE()
+  if (!this.pickMode) then
+    return
+  endif
+
+  -- check db type
+  !active  = false
+  if (!!ce.dbType eq 'DESI') then
+    !pipeRef = PIPE OF CE
+    handle ANY
+      !pipeRef = object DBREF()
+    endhandle
+
+    if !pipeRef.set() then
+      !active = true
+    endif
+  endif
+
+  !this.btnShowEndExcess.active = !active
+  !this.btnShowFeedExcess.active = !active
+  !this.btnShowLooseComponents.active = !active
+  !this.btnShowSpoolLimits.active = !active
+
+  if (!active) then
+    !this.pipeRef = !pipeRef
+    !this.paraCurrentPipe.val = 'Pipe: ' + !pipeRef.namn
+
+    !this.showEndExcesses()
+    !this.showFeedExcesses()
+
+    !this.onEscapeSetSpoolLimit()
+    !this.showLooseComponents()
+    !this.showSpoolLimits()
+  else
+    !this.pipeRef = object DBREF()
+    !this.paraCurrentPipe.val = 'Pipe: <none>'
+  endif
+
+
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      showEndExcesses
+--
+-- Description: show all end excesses of the current element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .showEndExcesses()
+  !this.quitEDG()
+
+  if !this.pipeRef.badref().not() then
+    !result = !this.showEndExcesses(!this.pipeRef, true)
+    if !result then
+      if !this.btnShowEndExcess.val then
+        !this.btnShowEndExcess.tag = 'Hide User End Excess'
+      else
+        !this.btnShowEndExcess.tag = 'Show User End Excess'
+      endif
+    endif
+  else
+    !this.hideEndExcesses()
+    !this.btnShowEndExcess.active = false
+  endif
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      hideEndExcesses
+--
+-- Description: clear all information for end excess values
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .hideEndExcesses()
+  do !part values !this.endExcessComponents
+    UNENHANCE $!part
+  enddo
+
+  !this.endExcessComponents.clear()
+
+  !!aidNumbers.hide(!this.aidNoForEndExcess)
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      showEndExcesses
+--
+-- Description: display all end excess values of the given pipe element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       pipe element
+--    2   R      BOOLEAN     if true, no message box is displayed
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return true if excess value exists in the given pipe element
+--------------------------------------------------------------------------------
+define method .showEndExcesses(!item is DBREF, !silent is BOOLEAN) is BOOLEAN
+
+  !this.hideEndExcesses()
+
+  !saveCe = !!ce
+
+  !!ce = PIPE
+  handle ANY
+    return
+  endhandle
+
+  !pieces = object ARRAY()
+
+  !parts = !!collectAllFor('TUBI BEND FTUB', '', !!ce)
+  do !part values !parts
+
+    !found = false
+    do !j indices !pieces
+      if !pieces[!j][3].findFirst(!part).set() then
+        !found = true
+        break
+      endif
+    enddo
+
+    if !found.not() then
+      !arriveBoundary = object DBREF()
+      !leaveBoundary = object DBREF()
+      !tubeParts = object ARRAY()
+      !!pfGetTubeParts(!part, !arriveBoundary, !leaveBoundary, !tubeParts)
+
+      if !arriveBoundary.set() and !leaveBoundary.set() and !tubeParts.empty().not() then
+        !piece = object ARRAY()
+        !piece[1] = !arriveBoundary
+        !piece[2] = !leaveBoundary
+        !piece[3] = !tubeParts
+        !pieces.append(!piece)
+      endif
+    endif
+  enddo
+
+  !endExcessExists = false
+
+  !showEndExcess = !this.btnShowEndExcess.val
+
+  do !i indices !pieces
+    !arriveBoundary = !pieces[!i][1]
+    !leaveBoundary = !pieces[!i][2]
+
+    !arriveExcess = !arriveBoundary.lexcess
+    !leaveExcess = !leaveBoundary.aexcess
+
+    if !arriveExcess.gt(0mm) or !leaveExcess.gt(0mm) then
+      if !showEndExcess then
+        !tubeParts = !pieces[!i][3]
+        if !arriveExcess.gt(0mm) then
+          !excessString = !arriveExcess.string(!!distanceFmt)
+          !position = !tubeParts.first().aPosition.wrt(world)
+          AID TEXT NUM $!this.aidNoForEndExcess 'Arrive : $!excessString' AT $!position
+        endif
+
+        if !leaveExcess.gt(0mm) then
+          !excessString = !leaveExcess.string(!!distanceFmt)
+          !position = !tubeParts.last().lPosition.wrt(world)
+          AID TEXT NUM $!this.aidNoForEndExcess 'Leave : $!excessString' AT $!position
+        endif
+
+        do !part values !tubeParts
+          ENHANCE $!part COL $!!<gphColOpt.highlight.code>
+
+          if (!this.endExcessComponents.findFirst(!part).unset()) then
+            !this.endExcessComponents.append(!part)
+          endif
+        enddo
+      endif
+
+      !endExcessExists = true
+    endif
+  enddo
+
+  if !endExcessExists.not() then
+    !this.btnShowEndExcess.active = false
+  endif
+
+  if (!this.btnShowEndExcess.val.not() and !this.btnShowSpoolLimits.val) then
+    !this.showSpoolLimits()
+  endif
+
+  !!ce = !saveCe
+  handle any
+  endhandle
+
+  return !endExcessExists
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      setEndExcess
+--
+-- Description: set end excess
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .setEndExcess()
+  !this.quitEDG()
+  !!fmSys.loadForm('pfEndExcess').setEndExcess()
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      showSpoolLimits
+--
+-- Description: display all spool limits of the current pipe element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .showSpoolLimits()
+  !this.quitEDG()
+
+  if !this.pipeRef.badref().not() then
+    !this.showSpoolLimits(!this.pipeRef, true, true)
+    if (!this.btnShowSpoolLimits.val) then
+      !this.btnShowSpoolLimits.tag = 'Hide Spool Limits'
+    else
+      !this.btnShowSpoolLimits.tag = 'Show Spool Limits'
+    endif
+  else
+    !this.hideSpoolLimits()
+    !this.btnShowSpoolLimits.active = false
+  endif
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      showSpoolLimits
+--
+-- Description: display all spool limits of the given pipe element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       pipe element
+--    2   R      BOOLEAN     if true, a spool is enhanced with next available colour
+--    3   R      BOOLEAN     if true, a plane is displayed
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .showSpoolLimits(!pipeRef is DBREF, !byColour is BOOLEAN, !byPlane is BOOLEAN)
+
+  !this.hideSpoolLimits()
+
+  if !this.btnShowSpoolLimits.val.not() then
+    return
+  endif
+
+  using namespace 'Aveva.Piping.Implementation.PipeFabrication.FabricationCheck'
+
+  !!fmSys.currentDocument().view.refresh()
+
+  !pipe = object PFPIPEPML(!pipeRef.name)
+  !pipeSpools = !pipe.pipeSpools()
+
+  -- highlight field parts
+  !branRefs = !!collectAllFor('BRAN', '', !pipeRef)
+  do !branRef values !branRefs
+    do !memberRef values !branRef.members
+      !shop = !memberRef.shop
+      handle ANY
+        !shop = false
+      endhandle
+
+      if !shop.not() then
+        ENHANCE $!memberRef COLOUR $!<this.fieldColour>
+
+        if (!this.spoolLimitsComponents.findFirst(!memberRef).unset()) then
+          !this.spoolLimitsComponents.append(!memberRef)
+        endif
+
+        -- mark information for spool limit
+        if (!memberRef.hardType eq 'WELD' and !memberRef.sType eq 'FWS' and !memberRef.desp[1] eq 0.001mm) then
+          AID TEXT NUM $!this.aidNoForSpoolLimit '<WELD>' AT $!<memberRef.pos>
+        endif
+      else
+        -- mark information for spool limit
+        !spoolLimitByNoneWeld = !memberRef.asfbreak or !memberRef.lsfbreak
+        handle any
+          !spoolLimitByNoneWeld = false
+        endhandle
+
+        if (!spoolLimitByNoneWeld) then
+          AID TEXT NUM $!this.aidNoForSpoolLimit '<BREAK>' AT $!<memberRef.pos>
+        endif
+      endif
+    enddo
+  enddo
+
+  -- enhance spools
+  !this.colourIndex = 1
+  do !i indices !pipeSpools
+
+    !pipeSpool = !pipeSpools[!i]
+
+    !arriveBoundaryNames = !pipeSpool.arriveBoundaries()
+    !leaveBoundaryNames = !pipeSpool.leaveBoundaries()
+
+    !arriveBoundaries = object ARRAY()
+    !leaveBoundaries = object ARRAY()
+
+    do !name values !arriveBoundaryNames
+      !arriveBoundaries.append(!name.dbref())
+    enddo
+
+    do !name values !leaveBoundaryNames
+      !leaveBoundaries.append(!name.dbref())
+    enddo
+
+    !allComponents = object ARRAY()
+    !namesList = !pipeSpool.allComponents()
+    do !names values !namesList
+      do !name values !names
+        !allComponents.append(!name.dbref())
+      enddo
+    enddo
+
+    -- highlight all components
+    if !byColour then
+      !colour = !this.getNextSpoolColour()
+      do !partRef values !allComponents
+        ENHANCE $!partRef COLOUR $!colour
+
+        if (!this.spoolLimitsComponents.findFirst(!partRef).unset()) then
+          !this.spoolLimitsComponents.append(!partRef)
+        endif
+      enddo
+    endif
+
+    -- draw boundary planes
+    if !byPlane then
+
+      do !j indices !arriveBoundaries
+
+        !arriveBoundary = !arriveBoundaries[!j]
+        !leaveBoundary = !leaveBoundaries[!j]
+
+        if !arriveBoundary.type.eq('BRAN') then
+
+          !href = !arriveBoundary.href
+          if !href.unset() then
+            -- connected to an external model
+            !this.drawSpoolBreak(!arriveBoundary, true, true)
+            handle ANY
+              !!alert.error(!!error.text)
+            endhandle
+          else
+            if !href.type.eq('BRAN') then
+              !this.drawSpoolBreak(!arriveBoundary, true, true)
+            else
+              if !allComponents.findFirst(!href).set() then
+                -- internally connected
+              else
+                !this.drawSpoolBreak(!arriveBoundary, false, true)
+                handle ANY
+                  !!alert.error(!!error.text)
+                endhandle
+              endif
+            endif
+          endif
+
+          if !arriveBoundary.tGeom then
+            !!ce = !arriveBoundary
+            var !tubeShop HEADTUBE SHOP
+            same
+            if (!tubeShop.boolean().not()) then
+              !this.drawSpoolBreak(!arriveBoundary, true, true)
+              handle ANY
+                !!alert.error(!!error.text)
+              endhandle
+            endif
+          endif
+        else
+          !index = !allComponents.findFirst(!arriveBoundary)
+          if !index.set() then
+            !this.drawSpoolBreak(!arriveBoundary, true, true)
+            handle ANY
+              !!alert.error(!!error.text)
+            endhandle
+          else
+            !this.drawSpoolBreak(!arriveBoundary, false, true)
+            handle ANY
+              !!alert.error(!!error.text)
+            endhandle
+          endif
+        endif
+
+        if !leaveBoundary.type.eq('BRAN') then
+          !tref = !leaveBoundary.tref
+          if !tref.unset() then
+            -- connected to an external model
+            !this.drawSpoolBreak(!leaveBoundary, false, true)
+            handle ANY
+              !!alert.error(!!error.text)
+            endhandle
+          else
+            if !tref.type.eq('BRAN') then
+              !this.drawSpoolBreak(!leaveBoundary, false, true)
+              handle ANY
+                !!alert.error(!!error.text)
+              endhandle
+            else
+              -- Fix for Issue 95233 (SI-56589)
+              --if !allComponents.findFirst(!tref) then
+              if !allComponents.findFirst(!tref).set() then
+                -- internally connected
+              else
+                !this.drawSpoolBreak(!leaveBoundary, false, true)
+              handle ANY
+                !!alert.error(!!error.text)
+              endhandle
+              endif
+            endif
+          endif
+        else
+          !index = !allComponents.findFirst(!leaveBoundary)
+          if !index.set() then
+            !this.drawSpoolBreak(!leaveBoundary, false, true)
+            handle ANY
+              !!alert.error(!!error.text)
+            endhandle
+          else
+            !this.drawSpoolBreak(!leaveBoundary, true, true)
+            handle ANY
+              !!alert.error(!!error.text)
+            endhandle
+          endif
+        endif
+
+      enddo
+    endif
+  enddo
+
+  if !this.btnShowLooseComponents.val and !this.looseComponents.set() then
+    do !partRef values !this.looseComponents
+      ENHANCE $!<partRef> COL $!!<gphColOpt.highlight.code>
+    enddo
+  endif
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      drawSpoolBreak
+--
+-- Description: display a plane at the given position of the given element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       component
+--    2   R      REAL        ppoint number
+--    3   R      BOOLEAN     true if the spool is not a real spool limit
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .drawSpoolBreak(!partRef is DBREF, !ppoint is REAL, !alreadyExists is BOOLEAN)
+
+  !position = !partRef.ppos[!ppoint]
+  !direction = !partRef.pdir[!ppoint]
+  !outDiameter = !partRef.pod[!ppoint]
+  if !outDiameter.eq(0) then
+    !outDiameter = !partRef.ppbo[!ppoint].real()
+    if !outDiameter.eq(0) then
+      !outDiameter = !partRef.owner.phod
+      if !outDiameter.eq(0) then
+        !outDiameter = !partRef.owner.ptod
+        if !outDiameter.eq(0) then
+          !outDiameter = 100mm
+        endif
+      endif
+    endif
+  endif
+
+  !size = !outDiameter * 3
+
+  !pointVector = object POINTVECTOR(!position, !direction)
+  !plane = !pointVector.plane()
+
+  !gphPlane = object GPHPLANE(!plane)
+  !gphPlane.x = !size
+  !gphPlane.y = !size
+  !gphPlane.filled(!alreadyExists)
+  !gphPlane.draw(!this.aidNoForSpoolLimit, false)
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      drawSpoolBreak
+--
+-- Description: display a plane at the given position of the given element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       component
+--    2   R      BOOLEAN     if true, the spool limit is displayed at the arrive position of the given component
+--    3   R      BOOLEAN     true if the spool is not a real spool limit
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .drawSpoolBreak(!partRef is DBREF, !arrive is BOOLEAN, !alreadyExists is BOOLEAN)
+
+  if !arrive then
+    if !partRef.type.eq('BRAN') then
+      !position    = !partRef.hpos
+      !direction   = !partRef.hdir
+      !outDiameter = !partRef.phod
+    elseif !partRef.type.eq('TUBI') then
+      !position    = !partRef.aPosition
+      !direction   = !partRef.ori.ydir()
+      !outDiameter = !partRef.param[2]
+    else
+      !position    = !partRef.aPosition
+      !direction   = !partRef.adir
+      !outDiameter = !partRef.pod[!partRef.arrive]
+      if !outDiameter.eq(0) then
+        !outDiameter = !partRef.ppbo[!partRef.arrive].real()
+        if !outDiameter.eq(0) then
+          !outDiameter = !partRef.owner.phod
+          if !outDiameter.eq(0) then
+            !outDiameter = !partRef.owner.ptod
+            if !outDiameter.eq(0) then
+              !outDiameter = 100mm
+            endif
+          endif
+        endif
+      endif
+   endif
+  else
+    if !partRef.type.eq('BRAN') then
+      !position    = !partRef.tpos
+      !direction   = !partRef.tdir
+      !outDiameter = !partRef.ptod
+    elseif !partRef.type.eq('TUBI') then
+      !position    = !partRef.lPosition
+      !direction   = !partRef.ori.ydir()
+      !outDiameter = !partRef.param[2]
+    else
+      !position    = !partRef.lPosition
+      !direction   = !partRef.ldir
+      !outDiameter = !partRef.pod[!partRef.leave]
+      if !outDiameter.eq(0) then
+        !outDiameter = !partRef.ppbo[!partRef.leave]
+        if !outDiameter.eq(0) then
+          !outDiameter = !partRef.owner.phod
+          if !outDiameter.eq(0) then
+            !outDiameter = !partRef.owner.ptod
+            if !outDiameter.eq(0) then
+              !outDiameter = 100mm
+            endif
+          endif
+        endif
+      endif
+    endif
+  endif
+
+  !size = !outDiameter * 3
+
+  !pointVector = object POINTVECTOR(!position, !direction)
+  !plane = !pointVector.plane()
+
+  !gphPlane = object GPHPLANE(!plane)
+  !gphPlane.x = !size
+  !gphPlane.y = !size
+  !gphPlane.filled(!alreadyExists)
+  !gphPlane.draw(!this.aidNoForSpoolLimit, false)
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      hideSpoolLimits
+--
+-- Description: hide all spool limits
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .hideSpoolLimits()
+  do !part values !this.spoolLimitsComponents
+    UNENHANCE $!part
+    handle (2,121)
+    endhandle
+  enddo
+
+  !this.spoolLimitsComponents.clear()
+
+  !!aidNumbers.hide(!this.aidNoForSpoolLimit)
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      getNextSpoolColour
+--
+-- Description: return next available colour for a spool
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .getNextSpoolColour() is COLOUR
+  !colour = !this.colours[!this.colourIndex]
+  !this.colourIndex = !this.colourIndex + 1
+  if !this.colourIndex.gt(!this.colours.size()) then
+    !this.colourIndex = 1
+  endif
+  return !colour
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      clearAll
+--
+-- Description: clear all aid elements and unenhance all elements. reset all button titles
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .clearAll()
+  UNENHANCE ALL
+  AID CLEAR ALL
+
+  !this.btnShowEndExcess.tag = 'Show User End Excess'
+  !this.btnShowFeedExcess.tag = 'Show User Feed Excess'
+  !this.btnShowLooseComponents.tag = 'Show Loose Components'
+  !this.btnShowSpoolLimits.tag = 'Show Spool Limits'
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      showLooseComponents
+--
+-- Description: display all loose components of the current element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .showLooseComponents()
+  !this.quitEDG()
+
+  if !this.pipeRef.badref().not() then
+    !result = !this.showLooseComponents(!this.pipeRef, true)
+    if !result then
+      if !this.btnShowLooseComponents.val then
+        !this.btnShowLooseComponents.tag = 'Hide Loose Components'
+      else
+        !this.btnShowLooseComponents.tag = 'Show Loose Components'
+      endif
+    endif
+  else
+    !this.hideLooseComponents()
+    !this.btnShowLooseComponents.active = false
+  endif
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      showLooseComponents
+--
+-- Description: display all loose components of the given element
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       pipe element
+--    2   R      BOOLEAN     if true, message box is displayed
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return false if no loose component exists
+--------------------------------------------------------------------------------
+define method .showLooseComponents(!pipeRef is DBREF, !silent is BOOLEAN) is BOOLEAN
+
+  !this.hideLooseComponents()
+
+  !hasLooseParts = false
+
+  !showLooseComponents = !this.btnShowLooseComponents.val
+
+  !branchRefs = !!collectAllFor('BRAN', '', !pipeRef)
+  do !branchRef values !branchRefs
+    do !partRef values !branchRef.members
+
+      !loose = !partRef.loose
+      handle ANY
+        !loose = false
+      endhandle
+
+      if !loose then
+        if !showLooseComponents then
+          -- highlight
+          ENHANCE $!<partRef> COL $!!<gphColOpt.highlight.code>
+
+          -- display text 'Loose'
+          AID TEXT NUM $!this.aidNoForLoose 'Loose' AT $!<partRef.pos>
+
+          if (!this.looseComponents.findFirst(!partRef).unset()) then
+            !this.looseComponents.append(!partRef)
+          endif
+        endif
+
+        !this.looseComponents.append(!partRef)
+
+        !hasLooseParts = true
+      endif
+    enddo
+  enddo
+
+  if !hasLooseParts.not() then
+    !this.btnShowLooseComponents.active = false
+  endif
+
+  if (!this.btnShowLooseComponents.val.not() and !this.btnShowSpoolLimits.val) then
+    !this.showSpoolLimits()
+  endif
+
+  return !hasLooseParts
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      hideLooseComponents
+--
+-- Description: hide all loose components
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .hideLooseComponents()
+  do !part values !this.looseComponents
+    UNENHANCE $!part
+  enddo
+
+  !this.looseComponents.clear()
+  !!aidNumbers.hide(!this.aidNoForLoose)
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:      hideFeedExcesses
+--
+-- Description: hide all feed excess values
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .hideFeedExcesses()
+  do !part values !this.feedExcessComponents
+    UNENHANCE $!part
+  enddo
+
+  !this.feedExcessComponents.clear()
+  !!aidNumbers.hide(!this.aidNoForFeedExcess)
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      showFeedExcesses
+--
+-- Description: display all feed excess values
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .showFeedExcesses()
+  !this.quitEDG()
+
+  if !this.pipeRef.badref().not() then
+    !result = !this.showFeedExcesses(!this.pipeRef, true)
+    if !result then
+      if !this.btnShowFeedExcess.val then
+        !this.btnShowFeedExcess.tag = 'Hide User Feed Excess'
+      else
+        !this.btnShowFeedExcess.tag = 'Show User Feed Excess'
+      endif
+    endif
+  else
+    !this.hideFeedExcesses()
+    !this.btnShowFeedExcess.active = false
+  endif
+
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:      showFeedExcesses
+--
+-- Description: display all feed excess values of the given pipe element
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       pipe element
+--    2   R      BOOLEAN     if false, no message box is displayed
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return false if no feed excess exists
+--------------------------------------------------------------------------------
+define method .showFeedExcesses(!pipeRef is DBREF, !silent is BOOLEAN) is BOOLEAN
+  !this.hideFeedExcesses()
+
+  !hasFeedExcess = false
+
+  !showFeedExcess = !this.btnShowFeedExcess.val
+
+  !branchRefs = !!collectAllFor('BRAN', '', !pipeRef)
+  do !branchRef values !branchRefs
+
+    !bendRef = object DBREF()
+    !components = object ARRAY()
+    !feedExcess = 0mm
+
+    !memberRefs = !!collectAllFor('BRAN MEM', '', !branchRef)
+    do !partRef values !memberRefs
+      !partType = !partRef.type
+      if !partType.eq('BEND') then
+
+        if !bendRef.set() and !feedExcess.gt(0mm) then
+          if !showFeedExcess then
+            -- display feed excess
+            !position = !bendRef.lpos.midPoint(!partRef.apos)
+            !feedString = 'Feed : ' + !feedExcess.string(!!distanceFmt)
+            AID TEXT NUM $!this.aidNoForFeedExcess '$!feedString' AT $!position
+
+            -- highlight components between bends
+            do !component values !components
+              ENHANCE $!component COL $!!<gphColOpt.highlight.code>
+              if (!this.feedExcessComponents.findFirst(!component).unset()) then
+                !this.feedExcessComponents.append(!component)
+              endif
+            enddo
+          endif
+
+          !hasFeedExcess = true
+        endif
+
+        !feedExcess = !partRef.usefed
+        if !feedExcess.gt(0mm) then
+          !bendRef = !partRef
+        else
+          !bendRef = object DBREF()
+        endif
+        !components.clear()
+
+      else
+        !components.append(!partRef)
+      endif
+    enddo
+
+  enddo
+
+  if !hasFeedExcess.not() then
+    !this.btnShowFeedExcess.active = false
+    return false
+  endif
+
+  if (!this.btnShowFeedExcess.val.not() and !this.btnShowSpoolLimits.val) then
+    !this.showSpoolLimits()
+  endif
+
+  return true
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:      setFeedExcess
+--
+-- Description: start an EDG process for setting feed excess value
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return false if no feed excess exists
+--------------------------------------------------------------------------------
+define method .setFeedExcess()
+
+  !this.quitEDG()
+  !!fmSys.loadForm('pfFeedExcess').setFeedExcess()
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      setSpoolLimit
+--
+-- Description: initiate an EDG process for setting spool limits
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      mode for spool limits
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .setSpoolLimit(!mode is STRING)
+
+  !this.breakMode = !mode
+
+  !this.quitEDG()
+
+  !this.pickMode = true
+
+  !packet = object EDGPACKET()
+  !packet.action = |!!pfModifySpool.onActionSetSpoolLimit(!this.return)|
+  !packet.escape = |!!pfModifySpool.onEscapeSetSpoolLimit()|
+
+  !elementFilter = |TYPE of OWNER of OWNER eq 'PIPE'|
+
+  --!packet.definePosition('Pick part or <ESC> to finish')
+  !packet.pickPacket.picks.append(object EDGPICKTYPE())
+  !packet.pickPacket.picks.append(object EDGPICKTYPE())
+  !packet.pickPacket.picks[1].stdElement('Pick first component or <ESC> to finish')
+  !packet.pickPacket.picks[1].action = '!!pfModifySpool.firstComponentSelected(!this.return)'
+  !packet.pickPacket.picks[1].pick.input[3] = !elementFilter
+
+  if !this.breakMode.neq('WELD') then
+    !packet.pickPacket.picks[1].pick.input[5] = |false|
+  endif
+
+  !packet.pickPacket.picks[1].pick.modifiable = false
+
+  !packet.pickPacket.picks[2].stdElement('Pick second component or <ESC> to finish')
+  !packet.pickPacket.picks[2].action = '!!pfModifySpool.secondComponentSelected(!this.return)'
+  !packet.pickPacket.picks[2].pick.input[3] = !elementFilter
+  --!packet.pickPacket.picks[2].pick.input[5] = |TRUE|
+  !packet.pickPacket.picks[2].pick.modifiable = false
+
+  --!packet.pickPacket.picks[1].pick.input[3] = |TYPE EQ 'TUBING'|
+  --!packet.pickPacket.picks[1].pick.input[6] = |FACET|
+  --!packet.pickPacket.picks[1].pick.input[5] = true
+  --!packet.pickPacket.picks[1].pick.modifiable = false
+  !packet.description = 'PF - Set Spool Limit'
+  !packet.remove = false
+
+  !!edgCntrl.add(!packet)
+
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:      componentSelected
+--
+-- Description: highlight the coupling component picked by EDG
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       EDG data
+-- Return:
+--   [Data Type] [Description]
+--    ANY         the coupling component
+--------------------------------------------------------------------------------
+define method .firstComponentSelected(!data is ARRAY) is ANY
+
+  !item = !data[1].item
+
+  if !data[1].type.eq('TUBING') then
+    if !data[1].tubing.eq('LEAVE') or !data[1].tubing.eq('HEAD') then
+      !partRef = ILEAVE TUB OF $!item
+    else
+      !partRef = IARRIVE TUB OF $!item
+    endif
+
+    -- reject if the tube length is shorter than 1mm
+    !itlength = !partRef.itlength
+    handle ANY
+      !itlength = 0mm
+    endhandle
+
+    if !itlength.lt(1mm) then
+      return
+    endif
+
+  else
+    !partRef = !item
+  endif
+
+  !partType = !partRef.type
+
+  if !partType.eq('BEND') and !partRef.actncuts.gt(0) then
+    !!alert.message('Cannot set a spool limit at a mitre bend!')
+    return
+  endif
+
+  if !partType.eq('ATTA') and !partRef.spkbrk.not() then
+    !!alert.message('Cannot set a spool limit at an offline ATTA!')
+    return
+  endif
+
+  if !partType.neq('TUBI') then
+    !offline = !partRef.loffline
+    handle ANY
+      !offline = false
+    endhandle
+    if !offline then
+      !!alert.message('Cannot set a spool limit at an offline component!')
+      return
+    endif
+
+    !shop = !partRef.shop
+    handle ANY
+      !shop = false
+    endhandle
+    if !shop.not() then
+      !!alert.message('Cannot (re)set a spool limit at a filed component!')
+      return
+    endif
+  endif
+
+  if !this.breakMode.neq('WELD') then
+
+    !asfbreak = !partRef.asfbreak
+    handle ANY
+      !!alert.message('Selected component does not have attributes ASFBR and LSFBR!')
+      return
+    endhandle
+
+    !this.drawSpoolBreaksAroundComponent(!partRef)
+
+  else
+
+    !this.getSpoolBreakCandidates(!partRef)
+    if !this.spoolBreaks.empty() then
+      return
+    endif
+
+    do !i indices !this.spoolBreaks
+      !this.drawSpoolBreak(!this.spoolBreaks[!i][1], !this.spoolBreaks[!i][2], !this.spoolBreaks[!i][3])
+    enddo
+
+  endif
+
+  ENHANCE $!<partRef> COL $!!<gphColOpt.aids.code>
+  return !data[1]
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      drawSpoolBreaksAroundComponent
+--
+-- Description: draw spool breaks around the given component
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       a component
+--    2   R      BOOL        if true, the spool break information is saved into member variable
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .drawSpoolBreaksAroundComponent(!partRef is DBREF)
+  !asfbreak = !partRef.asfbreak
+  handle any
+    return
+  endhandle
+  !lsfbreak = !partRef.lsfbreak
+  handle any
+    return
+  endhandle
+
+  !arrive = !partRef.arrive
+  !leave = !partRef.leave
+
+  !this.drawSpoolBreak(!partRef, !arrive, !asfbreak)
+  handle ANY
+    !!alert.error(!!error.text)
+  endhandle
+
+  !this.drawSpoolBreak(!partRef, !leave, !lsfbreak)
+  handle ANY
+    !!alert.error(!!error.text)
+  endhandle
+
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:      secondComponentSelected
+--
+-- Description: callback called when the second component is selected for creating/deleting a spool break
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       EDG data
+-- Return:
+--   [Data Type]   [Description]
+--    EDGPICKDATA   EDG pick data
+--------------------------------------------------------------------------------
+define method .secondComponentSelected(!data is ARRAY) is ANY
+  !item = !data[1].item
+
+  if !data[1].type.eq('TUBING') then
+    if !data[1].tubing.eq('LEAVE') or !data[1].tubing.eq('HEAD') then
+      !partRef = ILEAVE TUB OF $!item
+    else
+      !partRef = IARRIVE TUBE OF $!item
+    endif
+  else
+    !partRef = !item
+  endif
+
+  ENHANCE $!<partRef> COL $!!<gphColOpt.highlight.code>
+
+  return !data[1]
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      onEscapeSetSpoolLimit
+--
+-- Description: callback called when the EDG process for creating/deleting a spool break is escaped
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+define method .onEscapeSetSpoolLimit()
+  !this.pickMode = false
+  !this.quitEDG()
+
+  UNENHANCE ALL
+  !this.hideSpoolLimits()
+  if !this.btnShowSpoolLimits.tag.subString(1, 4).eq('Hide') then
+    !this.showSpoolLimits(!this.pipeRef, true, true)
+    handle ANY
+    endhandle
+  endif
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      onActionSetSpoolLimit
+--
+-- Description: set a spool limit at the picked coupling component
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       EDG data
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .onActionSetSpoolLimit(!data is ARRAY)
+
+  if !data[1][1].item.eq(!data[1][2].item) and $
+     !data[1][1].type.eq(!data[1][2].type) and $
+     !data[1][1].tubing.eq(!data[1][2].tubing) then
+    -- same component selected twice - just let's restart
+    !this.onEscapeSetSpoolLimit()
+    return
+  endif
+
+  !partRef1 = !data[1][1].item
+  !partRef2 = !data[1][2].item
+
+  if !data[1][1].type.eq('TUBING') then
+    if !data[1][1].tubing inset ('LEAVE', 'HEAD') then
+      !partRef1 = ILEAVE TUB OF $!partRef1
+    else
+      !partRef1 = IARRIVE TUBE OF $!partRef1
+    endif
+  endif
+
+  if !data[1][2].type.eq('TUBING') then
+    if !data[1][2].tubing inset ('LEAVE', 'HEAD') then
+      !partRef2 = ILEAVE TUB OF $!partRef2
+    else
+      !partRef2 = IARRIVE TUBE OF $!partRef2
+    endif
+  endif
+
+  -- check whether there is split limit
+  if (!this.checkExistSplitLimits(!partRef1, !partRef2)) then
+    return
+  endif
+
+  if !partRef1.type.eq('TUBI') then
+    !position1 = !partRef1.apos.midPoint(!partRef1.lpos)
+    !adir = !partRef1.lpos.direction(!partRef1.apos)
+    !ldir = !adir.opposite()
+  else
+    !position1 = !partRef1.pos
+    !adir = !partRef1.adir
+    !ldir = !partRef1.ldir
+  endif
+
+  if !partRef2.type.eq('TUBI') then
+    !position2 = !partRef2.itpos
+  else
+    !position2 = !partRef2.pos
+  endif
+
+  if !this.breakMode.eq('WELD') then
+    -- create a spool break with WELD
+
+    -- find the nearest break position
+    !dotValues = object ARRAY()
+    do !i indices !this.spoolBreaks
+
+      !partRef    = !this.spoolBreaks[!i][1]
+      !objectType = !this.spoolBreaks[!i][2].objectType()
+
+      if !objectType.eq('REAL') then
+        !ppoint = !this.spoolBreaks[!i][2]
+        !dotValues.append(!position1.direction(!position2).dot(!partRef.pdir[!ppoint]))
+      else
+        !arrive = !this.spoolBreaks[!i][2]
+        if !arrive then
+          !dotValues.append(!position1.direction(!position2).dot(!adir))
+        else
+          !dotValues.append(!position1.direction(!position2).dot(!ldir))
+        endif
+      endif
+
+    enddo
+
+    !sortedIndices = !dotValues.sortedIndices()
+    !data = !this.spoolBreaks[!sortedIndices.last()]
+
+    !partRef  = !data[1]
+    !arrive   = !data[2]
+    !exists   = !data[3]
+    !limitRef = !data[4]
+
+    !!aidNumbers.hide(!this.aidNoForSpoolLimit)
+    !this.drawSpoolBreak(!partRef, !arrive, !exists.not())
+
+    if !exists then
+
+      if !limitRef.type.eq('WELD') then
+
+        ENHANCE $!<limitRef> COL $!!<gphColOpt.highlight.code>
+        !res = !!alert.confirm('OK to remove?')
+        if !res.eq('YES') then
+
+          !this.undo.description('Delete Spool Limit')
+          !this.undo.add()
+
+          !!ce = !limitRef
+          DELETE WELD
+          handle ANY
+            !!alert.error(!!error.text)
+          endhandle
+
+          !this.undo.endUndoable()
+
+        endif
+      else
+        !!alert.message('Cannot reset the spool limit of field component!')
+      endif
+
+    else
+      if (!this.replaceSplitType) then
+        !res = 'YES'
+      else
+        !res = !!alert.confirm('OK to add?')
+      endif
+
+      if !res.eq('YES') then
+
+        !this.undo.description('Set Spool Limit')
+        !this.undo.add()
+
+        var !mode mode
+
+        if !partRef.type.eq('TUBI') then
+          !forward = !arrive
+
+          if !arrive then
+            !prevRef = PREV OF $!partRef
+            handle ANY
+              -- no previous component. this means we are at the head of branch
+              !partRef = !partRef.owner
+            elsehandle NONE
+              -- previous component exists
+              !partRef = !prevRef
+            endhandle
+          else
+            !nextRef = NEXT OF $!partRef
+            handle ANY
+              -- no next component. this means we are at the tail of branch
+              !partRef = !partRef.owner
+            elsehandle NONE
+              -- next component exists
+              !partRef = !nextRef
+            endhandle
+          endif
+        else
+          !forward = !arrive.not()
+        endif
+
+        !this.createSpoolBreakWithWeld(!partRef, !forward)
+        handle ANY
+        endhandle
+        $!mode
+
+        !this.undo.endUndoable()
+
+      endif
+    endif
+  else
+
+    -- create a spool break by ASFBREAK or LSFBREAK
+
+    !dot1 = !position1.direction(!position2).dot(!adir)
+    !dot2 = !position1.direction(!position2).dot(!ldir)
+
+    if !dot1.lt(!dot2) then
+      -- leave point
+      !arrive = false
+      !ppoint = !partRef1.leave
+      !exists = !partRef1.lsfbreak
+    else
+      -- arrive point
+      !arrive = true
+      !ppoint = !partRef1.arrive
+      !exists = !partRef1.asfbreak
+    endif
+
+    !!aidNumbers.hide(!this.aidNoForSpoolLimit)
+
+    if !exists then
+
+      !this.drawSpoolBreak(!partRef1, !ppoint, !exists)
+
+      !res = !!alert.confirm('OK to remove?')
+      if !res.eq('YES') then
+
+        !this.undo.description('Delete Spool Limit')
+        !this.undo.add()
+
+        if !arrive then
+          !partRef1.asfbreak = false
+          handle ANY
+            !!alert.error(!!error.text)
+          endhandle
+        else
+          !partRef1.lsfbreak = false
+          handle ANY
+            !!alert.error(!!error.text)
+          endhandle
+        endif
+
+        !this.undo.endUndoable()
+
+      endif
+    else
+
+      !this.drawSpoolBreak(!partRef1, !ppoint, !exists)
+      if (!this.replaceSplitType) then
+        !res = 'YES'
+      else
+        !res = !!alert.confirm('OK to add?')
+      endif
+
+      if !res.eq('YES') then
+
+        !this.undo.description('Set Spool Limit')
+        !this.undo.add()
+
+        if !arrive then
+          !partRef1.asfbreak = true
+          handle ANY
+            !!alert.error(!!error.text)
+          endhandle
+        else
+          !partRef1.lsfbreak = true
+          handle ANY
+            !!alert.error(!!error.text)
+          endhandle
+        endif
+
+        !this.undo.endUndoable()
+
+      endif
+    endif
+  endif
+
+  !this.onEscapeSetSpoolLimit()
+
+endmethod
+
+define method .checkExistSplitLimits(!partRef1 is DBREF, !partRef2 is DBREF) is BOOLEAN
+  !this.replaceSplitType = false
+  -- check whether there is split limit
+  if (!this.breakMode eq 'WELD') then
+    !existSpoolLimit = !partRef1.asfbreak or !partRef1.lsfbreak or !partRef2.asfbreak or !partRef2.lsfbreak
+    handle any
+      !existSpoolLimit = false
+    endhandle
+
+    if (!existSpoolLimit.not()) then
+      return false
+    endif
+
+    !answer = !!alert.confirm(|A spool limit is already defined at this location using the 'No weld' option. Do you wish to replace this with a weld?|)
+    if (!answer ne 'YES') then
+      return true
+    endif
+
+    if (!partRef1.asfbreak) then
+      !partRef1.asfbreak = false
+    elseif (!partRef1.lsfbreak) then
+      !partRef1.lsfbreak = false
+    elseif (!partRef2.asfbreak) then
+      !partRef2.asfbreak = false
+    elseif (!partRef2.lsfbreak) then
+      !partRef2.lsfbreak = false
+    endif
+
+    !this.replaceSplitType = true
+  else
+    !branchMembers = !partRef1.owner.members
+    !fromIndex     = !partRef1.sequ
+    !toIndex       = !partRef2.sequ
+
+    if (!fromIndex gt !toIndex) then
+      !temp      = !fromIndex
+      !fromIndex = !toIndex
+      !toIndex   = !temp
+    endif
+
+--    if (!fromIndex eq !toIndex) then
+--      if (!fromIndex gt 1) then
+--        !fromIndex = !fromIndex - 1
+--      endif
+--
+--      if (!toIndex lt !branchMembers.size()) then
+--        !toIndex = !toIndex + 1
+--      endif
+--    endif
+
+    if (!fromIndex gt !toIndex) then
+      !step = -1
+    else
+      !step = 1
+    endif
+
+    !splitWeldRef  = object DBREF()
+    !splitEntryRef = object DBREF()
+    do !i from !fromIndex to !toIndex by $!step
+      !entry = !branchMembers[!i]
+
+      !existSpoolLimit = !entry.asfbreak or !entry.lsfbreak
+      handle any
+        !existSpoolLimit = false
+      endhandle
+
+      if (!existSpoolLimit) then
+        !splitEntryRef = !entry
+      endif
+
+      if (!entry.hardType eq 'WELD' and !entry.shop.not()) then
+        !splitWeldRef  = !entry
+      endif
+    enddo
+
+    if (!splitWeldRef.badref()) then
+      return false
+    endif
+
+    !existSplitWeld = !partRef1.lpos.distance(!splitWeldRef.apos) lt 0.002 or !partRef1.apos.distance(!splitWeldRef.lpos) lt 0.002
+    if (!existSplitWeld.not()) then
+      return false
+    endif
+
+    !answer = !!alert.confirm(|A spool limit is already defined at this location using a weld. Do you wish to replace this using the 'No weld' option?|)
+    if (!answer ne 'YES') then
+      return true
+    endif
+
+    !pickedTube = false
+    if (!splitWeldRef.tGeom) then
+      !pickedTube = true
+    endif
+
+    if (!partRef2.hardType eq 'TUBI') then
+      if (!splitWeldRef.sequ gt 1) then
+        !prevRef = !branchMembers[!splitWeldRef.sequ - 1]
+      else
+        !prevRef = !splitWeldRef.owner
+      endif
+    else
+      !prevRef = object DBREF()
+    endif
+
+    !saveCe = !!ce
+
+    if (!splitEntryRef.badref().not()) then
+      if (!splitEntryRef.asfbreak) then
+        !splitEntryRef.asfbreak = false
+      else
+        !splitEntryRef.lsfbreak = false
+      endif
+    endif
+
+    if (!existSplitWeld.not()) then
+      return false
+    endif
+
+    !!ce = !splitWeldRef
+    delete WELD
+    handle any
+      !!alert.error(!!error.text)
+      return true
+    endhandle
+
+    if (!prevRef.badref().not()) then
+      !partRef2 = il tube of $!prevRef
+    endif
+
+    !!ce = !saveCe
+    handle any
+    endhandle
+
+    !this.replaceSplitType = true
+  endif
+
+  return false
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      setMachineInsertionDirection
+--
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .setMachineInsertionDirection()
+  !this.quitEDG()
+  !!fmSys.loadForm('pfMachineInsertionDirection').setInsertionDirection()
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      refreshEndExcesses
+--
+-- Description: refresh end excess information
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .refreshEndExcesses()
+  !this.hideEndExcesses()
+  !this.refreshSpoolLimits()
+  if !this.btnShowEndExcess.tag.subString(1, 4).eq('Hide') then
+    !this.showEndExcesses(!this.pipeRef, true)
+    handle ANY
+    endhandle
+  endif
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      refreshFeedExcesses
+--
+-- Description: refresh feed excess information
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .refreshFeedExcesses()
+  !this.hideFeedExcesses()
+  !this.refreshSpoolLimits()
+  if !this.btnShowFeedExcess.tag.subString(1, 4).eq('Hide') then
+    !this.showFeedExcesses(!this.pipeRef, true)
+    handle ANY
+    endhandle
+  endif
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      refreshLooseComponents
+--
+-- Description: refresh loose component information
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .refreshLooseComponents()
+  !this.hideLooseComponents()
+  !this.refreshSpoolLimits()
+  if !this.btnShowLooseComponents.tag.subString(1, 4).eq('Hide') then
+    !this.showLooseComponents(!this.pipeRef, true)
+    handle ANY
+    endhandle
+  endif
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      refreshSpoolLimits
+--
+-- Description: refresh spool limit information
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .refreshSpoolLimits()
+  !this.hideSpoolLimits()
+  if !this.btnShowSpoolLimits.tag.subString(1, 4).eq('Hide') then
+    !this.showSpoolLimits(!this.pipeRef, true, true)
+    handle ANY
+    endhandle
+  endif
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      getSpoolBreakCandidates
+--
+-- Description: get spool break candidates
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .getSpoolBreakCandidates(!partRef is DBREF)
+
+  !this.spoolBreaks.clear()
+
+  !branRef = !partRef.owner
+  !partType = !partRef.type
+
+  -- get only valid components and tubes
+  !memberRefs = object ARRAY()
+  !memberRefs1 = !!collectAllFor('BRAN MEM', '', !branRef)
+  do !memberRef values !memberRefs1
+    if !memberRef.type.eq('TUBI') then
+      !itlength = !memberRef.itlength
+      handle ANY
+      elsehandle NONE
+        if !itlength.geq(1mm) then
+          !memberRefs.append(!memberRef)
+        endif
+      endhandle
+    elseif !memberRef.type.eq('ATTA') then
+      if !memberRef.spkbrk then
+        !memberRefs.append(!memberRef)
+      endif
+    else
+      !memberRefs.append(!memberRef)
+    endif
+  enddo
+
+  !index = !memberRefs.findFirst(!partRef)
+  if !index.unset() then
+    return
+  endif
+
+  -- find previous & next component
+  !count = !memberRefs.size()
+  if !index.gt(1) then
+    !prevRef = !memberRefs[!index - 1]
+  else
+    !prevRef = !branRef
+  endif
+
+  if !index.lt(!count) then
+    !nextRef = !memberRefs[!index + 1]
+  else
+    !nextRef = !branRef
+  endif
+
+  if !prevRef.type.eq('BRAN') or !prevRef.type.eq('TUBI') then
+
+    !candidate = object ARRAY()
+    !candidate[1] = !partRef
+    !candidate[2] = true
+    !candidate[3] = false
+    !candidate[4] = object DBREF()
+    !this.spoolBreaks.append(!candidate)
+
+  else
+
+    !candidate = object ARRAY()
+    !candidate[1] = !partRef
+    !candidate[2] = true
+    !candidate[3] = !prevRef.shop.not()
+    !candidate[4] = !prevRef
+    !this.spoolBreaks.append(!candidate)
+
+  endif
+
+  if !nextRef.type.eq('BRAN') or !nextRef.type.eq('TUBI') then
+
+    !candidate = object ARRAY()
+    !candidate[1] = !partRef
+    !candidate[2] = false
+    !candidate[3] = false
+    !candidate[4] = object DBREF()
+    !this.spoolBreaks.append(!candidate)
+
+  else
+
+    -- leave boundary is a component
+    !candidate = object ARRAY()
+    !candidate[1] = !partRef
+    !candidate[2] = false
+    !candidate[3] = !nextRef.shop.not()
+    !candidate[4] = !nextRef
+    !this.spoolBreaks.append(!candidate)
+
+  endif
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      createSpoolBreakWithWeld
+--
+-- Description: create spool-break with weld
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .createSpoolBreakWithWeld(!partRef is DBREF, !forward is BOOLEAN)
+
+  if !forward then
+    FORWARD
+  else
+    BACKWARD
+  endif
+
+  !creationPosition = ''
+  if !partRef.type.eq('BRAN') and !partRef.mcount().gt(0) then
+    !creationPosition = ' BEFORE 1'
+  endif
+
+  !!ce = !partRef
+
+  -- create weld component with the /WELDGAP spec
+  NEW WELD $!creationPosition
+  handle ANY
+    !!alert.error(!!error.text)
+  elsehandle NONE
+
+    -- select spec
+    SELECT WITH SPEC /WELDGAP STYPE FWS
+
+    -- set weld gap length as 0.001 to show the shape(if 0, the shape is not displayed)
+    DESP NUM 1 0.001mm
+
+    !newComponent = !!ce
+
+    -- change arrive/leave if mode is backward
+    if !forward.not() then
+      !arrive = !newComponent.arrive
+      !newComponent.arrive = !newComponent.leave
+      !newComponent.leave = !arrive
+    endif
+
+    CONNECT
+    handle ANY
+      -- (7, 3)
+      --!res = !!alert.confirm('Incompatible connection types. Force to connect?')
+      --if !res.eq('YES') then
+
+        FCONNECT
+        handle ANY
+          !!alert.error(!!error.text)
+          DELETE WELD
+        endhandle
+      --else
+      --  DELETE WELD
+      --endif
+    endhandle
+
+    ORIENTATE
+
+  endhandle
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      modifyComponentAttributes
+--
+-- Description: modify component attributes
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .modifyComponentAttributes()
+  !this.quitEDG()
+  !!fmSys.loadForm('pfComponentAttributes').show('FREE')
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      createMultipleSpool
+--
+-- Description: create multiple spool
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .createMultipleSpool()
+  !this.quitEDG()
+  !!pfCallMergeSpools()
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:      callFabricationCheck
+--
+-- Description: callback for fabrication check form
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .callFabricationCheck()
+  !this.quitEDG()
+  if (undefined(!!pfFabricationCheck)) then
+    pml load form !!pfFabricationCheck
+  endif
+
+  show !!pfFabricationCheck
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      callWeldHandling
+--
+-- Description: callback for weld handling form
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .callWeldHandling()
+  !this.quitEDG()
+  !!comcallform(|!!pfWeldHandling|)
+endmethod

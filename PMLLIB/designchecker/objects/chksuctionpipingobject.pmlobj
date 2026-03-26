@@ -1,0 +1,345 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkSuctionPipingObject.pmlobj
+--    Type:          Object Definition
+--    Group:         DC
+--      Keyword:     DC
+--    Module:        design
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:     object for checking suction piping
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkConnectionBetweenNozzleAndComp(DBREF,DBREF) BOOLEAN             check connection between nozzle and comp
+--  chkSuctionPipingObject(DBREF,ARRAY,CHKGETRULE) -                   constructor
+--  evaluateConnectWithEquipment(DBREF) DBREF               evaluate connect with equipment
+--  inputErrorMessage(DBREF,DBREF,DBREF,STRING,REAL,REAL,STRING) -
+--  inputErrorMessage(STRING,STRING) -                   input error message
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKSUCTIONPIPINGOBJECT
+    member .checkResult   is CHKRETURN
+    member .getRuleObject is CHKGETRULE
+    member .aidNumber     is REAL
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkSuctionPipingObject
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     ARRAY       check param
+--    3    R     CHKGETRULE  get rule object
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkSuctionPipingObject(!element is DBREF, !checkParam is ARRAY, !getRuleObject is CHKGETRULE)
+  -- initialise check result
+  !this.checkResult.passed = true
+  !this.checkResult.messages.clear()
+
+  !this.aidNumber = !!comGetAidNumber('SuctionPiping')
+  !this.getRuleObject = !getRuleObject
+
+  -- check branch is connected with a nozzle
+  !equipmentRef = !this.evaluateConnectWithEquipment(!element)
+  if (!equipmentRef.badRef()) then
+    return
+  endif
+
+  !nozzleRef = !element.tRef
+
+  -- check bore size & position between nozzle and connected reference
+  if (!this.checkConnectionBetweenNozzleAndComp(!nozzleRef, !element).not()) then
+    return
+  endif
+
+  -- check whether element is connected with given equipment
+  do !param values !checkParam
+    !minBoreSize    = !param[1]
+    !maxBoreSize    = !param[2]
+    !pumpAttName    = !param[3]
+    !pumpAttValue   = !param[4]
+    !minPipeLengthVal  = !param[5]
+
+    -- check bore range
+    !isValidBoreRange = !this.getRuleObject.elementHasProperBoreRange(!element, !minBoreSize, !maxBoreSize)
+    if (!isValidBoreRange.not()) then
+      if (!this.getRuleObject.result.messages.set()) then
+        !tipMessage = trim(substring(!!error.text, 8), 'LTRM')
+        !this.inputErrorMessage(!this.getRuleObject.result.messages.last(),!tipMessage)
+      endif
+      skip
+    endif
+
+    -- check min. pipe length
+    !isValidCondition = !this.getRuleObject.isValidInputVariables(!minPipeLengthVal)
+    skip if (!isValidCondition.not())
+
+    -- check whether element is connected with given equipment
+    if (!this.getRuleObject.isValidInputVariables(!pumpAttName) and !this.getRuleObject.isValidInputVariables(!pumpAttValue)) then
+      !isValidConnectionWithPump = !this.getRuleObject.compareCondition(!equipmentRef, !pumpAttName, !pumpAttValue)
+    else
+      !isValidConnectionWithPump = true
+    endif
+
+    skip if (!isValidConnectionWithPump.not())
+
+    !connectedFlangeRef = last flan of $!<element>
+    handle any
+      skip
+    endhandle
+
+    -- check whether component ref's origin is horizontal dir
+    !isHorizontalDir = !connectedFlangeRef.aDir.wrt( /* ).up.asin().abs() le 0.999
+    skip if (!isHorizontalDir.not())
+
+    -- get connected tube reference
+    !adjacentTubeRef = il tube of prev of $!connectedFlangeRef
+    handle any
+      !this.inputErrorMessage('Horizontal suction pipe must have a minimum straight run piece','Needs create straight run piece')
+      skip
+    endhandle
+
+    -- check min. pipe length
+    !fromPos  = !adjacentTubeRef.aPos
+    !toPos    = !connectedFlangeRef.pos
+    !midPos   = !fromPos.midPoint(!toPos)
+
+    !currentDistance = !fromPos.distance(!toPos)
+
+    if (!minPipeLengthVal.occurs('D') gt 0) then
+      !ratio = !minPipeLengthVal.substring(1, !minPipeLengthVal.length() - 1).real()
+      handle (2,441)
+        !this.inputErrorMessage('Invalid Min Length on Rule : ' & !minPipeLengthVal, 'Check Min Length')
+      endhandle
+
+      !minPipeLength = !ratio * !connectedFlangeRef.aOd
+    else
+      !minPipeLength = !minPipeLengthVal.real()
+      handle (2,441)
+        !this.inputErrorMessage('Invalid Min Length on Rule : ' & !minPipeLengthVal, 'Check Min Length')
+      endhandle
+    endif
+
+    skip if (!currentDistance ge !minPipeLength)
+
+    !this.inputErrorMessage(!element, !connectedFlangeRef, !nozzleRef, !minPipeLengthVal, !minPipeLength, !currentDistance, !minPipeLengthVal)
+  enddo
+endmethod
+-- End of method
+
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateConnectWithEquipment
+-- Description: evaluate connect with equipment
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+-- Return:
+--   [Data Type] [Description]
+--    DBREF      return to connected equipment reference
+--
+------------------------------------------------------------------------
+define method .evaluateConnectWithEquipment(!element is DBREF) is DBREF
+  !equipmentRef = object DBREF()
+
+  -- check branch is connected with a nozzle
+  if (!element.tRef.unset() or !element.tRef.badRef()) then
+    return !equipmentRef
+  endif
+
+  !unusedConnectWithNozzle = !element.tRef.hardType eq 'NOZZ'
+  handle (2,754)
+    return !equipmentRef
+  endhandle
+
+  !equipmentRef = EQUI of $!element.tRef
+  handle (2,111)
+    -- cannot move to equipment from element
+  endhandle
+
+  return !equipmentRef
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkConnectionBetweenNozzleAndComp
+-- Description: check connection between nozzle and comp
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       nozzle ref
+--    2    R     DBREF       branch ref
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .checkConnectionBetweenNozzleAndComp(!nozzleRef is DBREF, !branchRef is DBREF) is BOOLEAN
+  !nozzleSize = !nozzleRef.spref.answer
+  handle (2,754)
+    !this.inputErrorMessage('Connected nozzle has bad spref : ' & !nozzleRef.flnm, 'Input Spref')
+--    !!chkDrawElementVolume(!nozzleRef, !this.aidNumber, false)
+    return false
+  endhandle
+
+  var !mode mode
+
+  Forward
+
+  -- check bore size between nozzle and connected component
+  !connectedComponentRef  = last mem of $!<branchRef>
+  handle (2,113)
+    -- no connected fitting
+    return false
+  endhandle
+
+  $!<mode>
+
+  !connectedComponentSize = !connectedComponentRef.abore
+
+  !result = true
+  if (!nozzleSize.eq(!connectedComponentSize).not()) then
+    !this.inputErrorMessage('Size mis-match between nozzle and connected component', 'Check Bore Size')
+    !this.inputErrorMessage('-.Nozzle Size : ' & !nozzleSize & ' ,Connected Component Size : ' & !connectedComponentSize, '')
+    !this.inputErrorMessage('-.Nozzle Ref : ' & !nozzleRef.flnm, '')
+    !this.inputErrorMessage('-.Connected Component Ref :' & !connectedComponentRef.flnm, '')
+
+    !result = false
+  endif
+
+  -- check position between nozzle and connected component
+  !nozzlePos  = !nozzleRef.pos.wrt( /* )
+  !compPos    = !connectedComponentRef.pos.wrt( /* )
+
+  !distance = !nozzlePos.distance(!compPos)
+  if (!distance ge 1mm) then
+    !this.inputErrorMessage('Position mis-match between nozzle and connected component', 'Check Position')
+    !this.inputErrorMessage('-.Gap : ' & !distance.string(!!distanceFMT), '' )
+    !this.inputErrorMessage('-.Nozzle Ref :' & !nozzleRef.flnm, '')
+    !this.inputErrorMessage('-.Connected Component Ref :' & !connectedComponentRef.flnm, '')
+
+    -- draw current dimension
+    !!comDrawPartDimension(!nozzlePos, !compPos, !connectedComponentRef.lDir.wrt( /* ), 10mm, true, !this.aidNumber)
+    !result = false
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      error message
+--    2    R     STRING      tip message
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!errorMessage is STRING, !tipMessage is STRING)
+  !this.checkResult.passed = false
+
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('')
+  endif
+
+  !this.checkResult.messages.append(!errorMessage)
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('-.Tip : ' & !tipMessage)
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     DBREF       component ref
+--    3    R     DBREF       nozzle ref
+--    4    R     STRING      min distance value
+--    5    R     REAL        min distance
+--    6    R     REAL        current distance
+--    7    R     STRING      min pipe length val
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!element is DBREF, !componentRef is DBREF, !nozzleRef is DBREF, !minDistanceValue is STRING, !minDistance is REAL, !currentDistance is REAL, !minPipeLengthVal is STRING)
+  if (!minDistanceValue.occurs('D') gt 0) then
+    !ratio = !minPipeLengthVal.substring(1, !minPipeLengthVal.length() - 1)
+    !minDistOnRule = !ratio & ' x O.D'
+  else
+    !minDistOnRule = !minDistanceValue
+  endif
+
+  !difference = abs(!currentDistance - !minDistance)
+
+--  !dimStr = !currentDistance.string(!!distanceFMT)
+
+  !adjacentTubeRef = il tube of prev of $!componentRef
+  !fromPos  = !adjacentTubeRef.aPos
+  !toPos    = !componentRef.pos
+  !midPos   = !fromPos.midPoint(!toPos)
+
+--  !cylinderPos = !midPos.offset(!componentRef.aDir.wrt( /* ), !difference / 2)
+--  !leaveDir = !componentRef.aDir.wrt( /* )
+--  !diameter = !componentRef.aOd + 20mm
+--  AID CYLI NUMBER $!this.aidNumber AT $!cylinderPos ORI Z IS $!leaveDir HEIGHT $!minDistance DIAM $!diameter
+
+  -- draw current dimension
+  !plane = object PLANE(!componentRef.pos.wrt( /* ), !componentRef.ori.wrt( /* ))
+  !orthDir = !plane.direction()
+  !projectionLineLength = !componentRef.prop.fDia.real()
+  !!comDrawPartDimension(!fromPos, !toPos, !orthDir, !projectionLineLength, true, !this.aidNumber)
+
+  -- draw limit dimension
+--  !limitToPos = !fromPos.offset(!componentRef.aDir.wrt( /* ), !difference)
+--  !!comDrawPartDimension(!toPos, !limitToPos, !orthDir, !projectionLineLength + 70mm, false, !this.aidNumber + 1)
+
+  !this.checkResult.passed = false
+  !this.checkResult.messages.append('')
+  !this.checkResult.messages.append(|Length of this line is over minimum straight length.|)
+  !this.checkResult.messages.append('-.Tip : Needs to modify this line at least ' &  !minDistOnRule)
+  !this.checkResult.messages.append('-.Current Straight Length : ' & !currentDistance.string(!!distanceFMT) )
+  if (!minDistanceValue.occurs('D') gt 0) then
+    !this.checkResult.messages.append('-.Minimum Run Piece Length : ' & !minDistance.string(!!distanceFMT) )
+  endif
+  !this.checkResult.messages.append('-.Different : ' & !difference.string(!!distanceFMT))
+  !this.checkResult.messages.append('-.Related Element : ' & !componentRef.flnm)
+  !this.checkResult.messages.append('-.Nozzle Element : ' & !nozzleRef.flnm)
+
+--  !!chkAddMessageOnDesignView(!componentRef, !aidMessage, !componentRef.pos.wrt( /* ), !this.aidNumber, false)
+endmethod
+-- End of method

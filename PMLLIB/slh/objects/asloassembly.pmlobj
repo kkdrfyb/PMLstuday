@@ -1,0 +1,350 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            asloassembly.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  asloassembly(DBREF)              -
+--  buildList(DBREF)                 -
+--  calculateLowest(REAL)            REAL
+--  calculateSpacing(REAL)           REAL
+--  enhanceIndex(REAL,REAL)          -
+--  enhanceIndex(REAL,REAL,DRAWLIST) -
+--  enhanceRemaining(REAL)           -
+--  enhanceRemaining(REAL,DRAWLIST)  -
+--  findBelowVertical(REAL)          REAL
+--  findHighest()                    REAL
+--  findLongest()                    REAL
+--  findLongestVertical()            REAL
+--  findMost()                       REAL
+--  findMostHorizontal()             REAL
+--  findRemaining()                  ARRAY
+--
+define object ASLOASSEMBLY
+
+member .mSprefs is ARRAY
+member .mJustifications is ARRAY
+member .mDirections is ARRAY
+member .mPositions is ARRAY
+member .mSpacings is ARRAY
+member .mLengths is ARRAY
+member .mTable is ARRAY
+member .mCounts is ARRAY
+member .mUsed is ARRAY
+
+endobject
+--------------------------------------------------
+define method .asloassembly(!aSource is DBREF)
+-- Constructor
+
+    do !vProfile values !aSource.members
+-- Check members
+        if(!vProfile.type eq 'GENSEC' or !vProfile.type eq 'SCTN' ) then
+            if (not !vProfile.spref.badref() ) then
+                !this.buildList(!vProfile)
+            endif
+        endif
+-- Check templates
+        do !vTemplate values !vProfile.members
+            skip if (!vTemplate.type ne 'TMPL' )
+            do !vSection values !vTemplate.members
+                if(!vSection.type eq 'GENSEC' or !vSection.type eq 'SCTN' ) then
+                    if (not !vSection.spref.badref() ) then
+                        !this.buildList(!vSection)
+                    endif
+                endif
+            enddo
+        enddo
+    enddo
+
+
+-- Store number of profiles in table
+    do !vDbrefs values !this.mTable
+        !this.mCounts.append( !vDbrefs.size() )
+    enddo
+-- Set table elements to unused
+    if (!this.mTable.size() gt 0) then
+        do !vIndex from 1 to !this.mTable.size()
+            !this.mUsed[!vIndex] = false
+        enddo
+    endif
+
+endmethod
+--------------------------------------------------
+define method .buildList(!vProfile is DBREF)
+-- Private method
+-- Set value from element
+    !vStart = !vProfile.poss
+    !vEnd = !vProfile.pose
+    !vLength = !vStart.distance(!vEnd)
+    if(!vLength gt 0) then
+-- We have a valid element
+        !vDirection = !vStart.direction(!vEnd)
+-- Find other elements with same spref
+        !vSprefIndices = !this.mSprefs.find(!vProfile.spref)
+        if (!vSprefIndices.size() le 0 ) then
+            !this.mSprefs.append(!vProfile.spref)
+            !this.mJustifications.append(!vProfile.jusl)
+            !this.mDirections.append(!vDirection)
+            !this.mLengths.append(!vLength)
+            !this.mPositions.append(!vStart)
+            !this.mSpacings.append( object REAL() )
+            !vDbrefs[1] = !vProfile
+            !this.mTable.append(!vDbrefs)
+        else
+            !vMatched = false
+            do !vIndex values !vSprefIndices
+-- Find elements with same length and direction
+                if (!vLength eq !this.mLengths[!vIndex] and ( !vDirection  eq !this.mDirections[!vIndex] or !vDirection.opposite() eq !this.mDirections[!vIndex] ) )then
+                    !this.mTable[!vIndex].append(!vProfile)
+                    !vSpacing = !vStart.distance(!this.mPositions[!vIndex] )
+                    if( !this.mSpacings[!vIndex].unset() or !vSpacing lt  !this.mSpacings[!vIndex] ) then
+                         !this.mSpacings[!vIndex] = !vSpacing
+                    endif
+                    !vMatched = true
+                    break
+                endif
+            enddo
+            if (not !vMatched) then
+-- Element not found so add to end of table
+                !this.mSprefs.append(!vProfile.spref)
+                !this.mJustifications.append(!vProfile.jusl)
+                !this.mDirections.append(!vDirection)
+                !this.mLengths.append(!vLength)
+                !this.mPositions.append(!vStart)
+                !this.mSpacings.append( object REAL() )
+                !vDbrefs[1] = !vProfile
+                !this.mTable.append(!vDbrefs)
+            endif
+        endif
+    endif
+
+return
+
+endmethod
+--------------------------------------------------
+define method .findLongestVertical() is REAL
+-- Find elements that are the longest and also vertical
+    !vUp = U WRT WORLD
+    !vLength = 0
+    !vSelectedIndex = object REAL()
+    do !vIndex indices !this.mTable
+        skip if (!this.mUsed[!vIndex] )
+        skip if (!this.mDirections[!vIndex].angle(!vUp) gt 1 and !this.mDirections[!vIndex].opposite().angle(!vUp) gt 1)
+        if (!this.mLengths[!vIndex] gt !vLength) then
+            !vLength = !this.mLengths[!vIndex]
+            !vSelectedIndex = !vIndex
+        endif
+    enddo
+
+    if (!vSelectedIndex.set() ) then
+        !this.mUsed[!vSelectedIndex] = true
+    endif
+
+return !vSelectedIndex
+
+endmethod
+--------------------------------------------------
+define method .findMostHorizontal() is REAL
+-- Find elements that are the most numerous and also horizontal
+    !vUp = U WRT WORLD
+    !vCount = 0
+    !vSelectedIndex = object REAL()
+    do !vIndex indices !this.mTable
+        skip if (!this.mUsed[!vIndex] )
+        skip if (!this.mDirections[!vIndex].angle(!vUp) ne 90 )
+        if (!this.mCounts[!vIndex] gt !vCount ) then
+            !vCount = !this.mCounts[!vIndex]
+            !vSelectedIndex = !vIndex
+        endif
+    enddo
+
+    if (!vSelectedIndex.set() ) then
+        !this.mUsed[!vSelectedIndex] = true
+    endif
+
+return !vSelectedIndex
+
+endmethod
+--------------------------------------------------
+define method .findMost() is REAL
+-- Find elements that are the most numerous
+    !vCount = 0
+    !vSelectedIndex = object REAL()
+    do !vIndex indices !this.mTable
+        skip if (!this.mUsed[!vIndex] )
+        if (!this.mCounts[!vIndex] gt !vCount ) then
+            !vCount = !this.mCounts[!vIndex]
+            !vSelectedIndex = !vIndex
+        endif
+    enddo
+
+    if (!vSelectedIndex.set() ) then
+        !this.mUsed[!vSelectedIndex] = true
+    endif
+
+return !vSelectedIndex
+
+endmethod
+--------------------------------------------------
+define method .findHighest() is REAL
+-- Find elements that are the highest
+    !vLevel = object REAL()
+    !vSelectedIndex = object REAL()
+    do !vIndex indices !this.mTable
+        skip if (!this.mUsed[!vIndex] )
+        do !vDbref values !this.mTable[!vIndex]
+            !vVolume = !vDbref.wvol
+            skip if (!vVolume.unset() )
+            if (!vLevel.unset()  or !vVolume[6] gt !vLevel) then
+                !vLevel = !vVolume[6]
+                !vSelectedIndex = !vIndex
+            endif
+        enddo
+    enddo
+
+    if (!vSelectedIndex.set() ) then
+        !this.mUsed[!vSelectedIndex] = true
+    endif
+
+return !vSelectedIndex
+
+endmethod
+--------------------------------------------------
+define method .findLongest() is REAL
+-- Find elements that are the longest
+
+    !vLength = 0
+    !vSelectedIndex = object REAL()
+    do !vIndex indices !this.mTable
+        skip if (!this.mUsed[!vIndex] )
+        if (!this.mLengths[!vIndex] gt !vLength) then
+            !vLength = !this.mLengths[!vIndex]
+            !vSelectedIndex = !vIndex
+        endif
+    enddo
+
+    if (!vSelectedIndex.set() ) then
+        !this.mUsed[!vSelectedIndex] = true
+    endif
+
+return !vSelectedIndex
+
+endmethod
+--------------------------------------------------
+define method .findBelowVertical(!vLevel is REAL) is REAL
+-- Find elements that are below given level and also vertical
+    !vUp = U WRT WORLD
+    !vSelectedIndex = object REAL()
+    do !vIndex indices !this.mTable
+        skip if (!this.mUsed[!vIndex] )
+        if (!this.mDirections[!vIndex].angle( !vUp ) lt 1 or !this.mDirections[!vIndex].opposite().angle( !vUp ) lt 1 ) then
+-- Vertical
+            !vBelow = true
+            do !vDbref values !this.mTable[!vIndex]
+                if (!vLevel.unset() or ( !vDbref.poss.wrt(WORLD).up gt !vLevel and !vDbref.pose.wrt(WORLD).up gt !vLevel ) ) then
+                    !vBelow = false
+                    break
+                endif
+            enddo
+            if (!vBelow) then
+                !vSelectedIndex = !vIndex
+                break
+            endif
+        endif
+    enddo
+    if (!vSelectedIndex.set() ) then
+        !this.mUsed[!vSelectedIndex] = true
+    endif
+
+return !vSelectedIndex
+
+endmethod
+--------------------------------------------------
+define method .findRemaining() is ARRAY
+-- Find elements that all remaining
+    !vRemaining = object ARRAY()
+    do !vIndex indices !this.mTable
+        skip if ( !this.mUsed[!vIndex] )
+        !vRemaining.appendarray(!this.mTable[!vIndex] )
+    enddo
+
+return !vRemaining
+
+endmethod
+--------------------------------------------------
+define method .calculateSpacing(!vIndex is REAL) is REAL
+-- Find spacing between selected elements
+    !rSpacing  = !this.mSpacings[!vIndex]
+
+return !rSpacing
+
+endmethod
+--------------------------------------------------
+define method .calculateLowest(!vIndex is REAL) is REAL
+-- Find lowest element
+    !rHeight = object REAL()
+
+    do !vDbref values !this.mTable[!vIndex]
+        !vHeight = !vDbref.position.wrt(WORLD).up
+        if (!rHeight.unset() or !vHeight lt !rHeight) then
+            !rHeight = !vHeight
+        endif
+    enddo
+
+return !rHeight
+
+endmethod
+--------------------------------------------------
+define method .enhanceIndex(!vIndex is REAL, !vColour is REAL)
+-- Enhance all elements with colour (to be deleted at a later stage)
+    do !vDbref values !this.mTable[!vIndex]
+        enhance $!vDbref colour $!vColour
+    enddo
+
+endmethod
+--------------------------------------------------
+define method .enhanceIndex(!vIndex is REAL, !vColour is REAL, !aDrawlist is DRAWLIST)
+-- Enhance all elements with colour
+    do !vDbref values !this.mTable[!vIndex]
+        !aDrawlist.colour(!vDbref, !vColour)
+    enddo
+
+endmethod
+--------------------------------------------------
+define method .enhanceRemaining(!vColour is REAL)
+-- Enhance all elements with colour(to be deleted at a later stage)
+    do !vIndex indices !this.mTable
+        skip if ( !this.mUsed[!vIndex] )
+        do !vDbref values !this.mTable[!vIndex]
+            enhance $!vDbref colour $!vColour
+        enddo
+    enddo
+
+endmethod
+--------------------------------------------------
+define method .enhanceRemaining(!vColour is REAL, !aDrawlist is DRAWLIST)
+-- Enhance all elements with colour
+    do !vIndex indices !this.mTable
+        skip if ( !this.mUsed[!vIndex] )
+        do !vDbref values !this.mTable[!vIndex]
+            !aDrawlist.colour(!vDbref, !vColour)
+        enddo
+    enddo
+
+endmethod

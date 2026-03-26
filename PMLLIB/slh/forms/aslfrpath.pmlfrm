@@ -1,0 +1,1533 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslfrpath.pmlfrm
+--  Type:            Form Definition
+--  Group:           Undefined
+--  Keyword:         Undefined
+--  Module:          Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:09:42 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  active(BOOLEAN)                  -
+--  aftercellupdate()                -
+--  afterselectchange(ARRAY)         -
+--  aslfrpath()                      -
+--  beforecellupdate(ARRAY)          -
+--  close()                          -
+--  create()                         -
+--  delete()                         -
+--  display()                        ARRAY
+--  edgloop()                        -
+--  edit()                           -
+--  firstlineselected()              REAL
+--  hidechild(FORM)                  -
+--  insert(BOOLEAN)                  -
+--  insert(REAL)                     -
+--  lastlineselected()               REAL
+--  list()                           -
+--  load(DBREF)                      -
+--  new()                            -
+--  pickloop()                       -
+--  radshow()                        -
+--  redo(BOOLEAN)                    -
+--  relshow()                        -
+--  saveaction(STRING)               -
+--  splitshow()                      -
+--  track()                          -
+--  undo(BOOLEAN)                    -
+--  update()                         -
+--
+import 'GridControl'
+handle any
+endhandle
+
+-- Define form
+using namespace 'Aveva.Core.Presentation'
+
+setup form !!aslfrpath dialog docking right
+
+!this.formtitle = 'Contour editor'
+!this.icontitle = 'RPATH'
+!this.cancelcall = '!this.close()'
+
+ member .mRpath is DBREF
+ member .mOrigin is POSITION
+ member .mNumber is REAL
+ member .mCurrent is DBREF
+ member .mCount is REAL
+ member .mUndoText is STRING
+ member .mRedoTexts is ARRAY
+ member .mRedoNombres is ARRAY
+ member .mRedoIndice is REAL
+ member .mUndoable is UNDOABLE
+ member .mForm is FORM
+ member .mPlane is PLANE
+ member .mShown is BOOLEAN
+ member .mGrid is NETGRIDCONTROL
+
+ -- buffer
+ member .mXposValue is REAL
+ member .mYPosValue is REAL
+ member .mRadiusValue is REAL
+
+ member .mIsSelectionDone is BOOLEAN
+ member .mCellValue is STRING
+ member .mColumnNumber is REAL
+ member .mRowNumber is REAL
+ member .mDateTime is DATETIME
+
+path right
+vdist 0.2
+hdist 0.2
+
+    paragraph .gRadioText at x 0.1 ymin  text |Pick position to| width 10
+    toggle .gPickNew |to create after| call |!this.new()| tagwidth 10
+    toggle .gPickModify |to modify|  call |!this.edit()| tagwidth 10
+
+-- Undo
+    button .gUndo tooltip |Undo| at xmax + 1 ymin pixmap width 16 heig 16 callback |!this.undo(true)|
+-- Redo
+    button .gRedo tooltip |Redo| pixmap width 16 heig 16 callback |!this.redo(true)|
+    button .gUpdate |Update| tooltip |Update editor with current positions|  callback |!this.load(!this.mRpath)|
+-- Buffer for creating
+    paragraph .gLabel at x 0.1 ymax+0.2 text |New vertex|
+     text .gXpos '' tooltip |Type X value for point| at x 8 ymin call |!this.confirm()| width 9 is REAL FORMAT !!distancefmt
+     text .gYpos '' tooltip |Type Y value for point|   call |!this.confirm()| at xmax+0.2 ymin width 9 is REAL FORMAT  !!distancefmt
+     text .gRadius '' tooltip |Type radius value for point| at xmax+0.2 ymin width 9 is REAL FORMAT  !!distancefmt
+     text .gZpos '' tooltip |Type Z value for point]|   call |!this.confirm()| at xmax+0.2 ymin width 9 is REAL FORMAT  !!distancefmt
+     button .gZLock toggle || pixmap width 16  height 16  callback |!this.setlocks()|
+
+     button .gFirst pixmap width 16 heig 16 tooltip |Insert Before First| callback |!this.insert(1)| at x 0.1 ymax+1
+     path down
+     button .gBefore pixmap width 16 heig 16 tooltip |Create new point from fields before selected| callback |!this.insert(true)|
+
+     button .gDelete pixmap width 16 heig 16  tooltip |Copy selected into fields and then delete| callback |!this.delete()|
+       -- Create vertex by distance and direction
+    button .gFromPos tooltip|Define point relatively| pixmap width 16 heig 16  callback |!this.relshow()|
+
+   -- Create vertex with given radius of selected circle
+    button .gRadiusArc tooltip |Define arc using radius only| pixmap width 16 heig 16 callback |!this.radshow()|
+
+ -- Copy Loop
+    button .gCopyLoop tooltip |Copy Shape| pixmap width 16 heig 16 callback |!this.edgloop()|
+
+-- Split Loop
+    button .gSplitLoop tooltip |Split Shape| pixmap width 16 heig 16 callback |!this.splitshow()|
+
+     button .gAfter pixmap width 16 heig 16 tooltip |Create new point from fields after selected| callback |!this.insert(false)|
+     button .gLast pixmap width 16 heig 16 tooltip |Insert After Last| callback |!this.insert(0)|
+
+
+-- Grid control object for editing
+container .gVertices NoBox PMLNETCONTROL || at xmax.gFirst+0.1 ymin.gFirst-1  anchor all width 50 length 10
+--  menu .gridPopup popup
+--   !this.gridPopup.add( 'CALLBACK', 'Delete',           '!this.delete()')
+--   !this.gridPopup.add( 'CALLBACK', 'Copy',          '!this.copy()')
+--   !this.gridPopup.add( 'CALLBACK', 'Replace',       '!this.replace()')
+--   !this.gridPopup.add( 'CALLBACK', 'Insert After',  '!this.insert(false)')
+--   !this.gridPopup.add( 'CALLBACK', 'Insert Before', '!this.insert(true)')
+--   !this.gridPopup.add( 'CALLBACK', 'Insert Curve',  '!this.simplecurve()')
+track 'DBCHANGED' call '!this.track()'
+
+exit
+---------------------------------------------
+define method .aslfrpath()
+
+-- set icons
+!vPixmap = !!pml.getpathname('first.png')
+!this.gFirst.addPixmap(!vPixmap)
+!vPixmap = !!pml.getpathname('prev.png')
+!this.gBefore.addPixmap(!vPixmap)
+  !vPixmap = !!pml.getpathname('delete.png')
+!this.gDelete.addPixmap(!vPixmap)
+  !vPixmap = !!pml.getpathname('next16.png')
+!this.gAfter.addPixmap(!vPixmap)
+!vPixmap = !!pml.getpathname('last.png')
+!this.gLast.addPixmap(!vPixmap)
+!vPixmap = !!pml.getpathname('relative16.png')
+!this.gFromPos.addPixmap(!vPixmap)
+!vPixmap = !!pml.getpathname('radius.png')
+!this.gRadiusArc.addPixmap(!vPixmap)
+!vPixmap = !!pml.getpathname('copy16.png')
+ !this.gCopyLoop.addPixmap(!vPixmap)
+!vPixmap = !!pml.getpathname('cut16.png')
+!this.gSplitLoop.addPixmap(!vPixmap)
+!vPixmap = !!pml.getpathname('undo.png')
+!this.gUndo.addPixmap(!vPixmap)
+!vPixmap = !!pml.getpathname('redo.png')
+!this.gRedo.addPixmap(!vPixmap)
+
+!this.mRedoIndice = 0
+
+-- Set the GridControl Object and popup
+
+      using namespace 'Aveva.Core.Presentation'
+      !this.mGrid = object NETGRIDCONTROL()
+      !this.gVertices.control = !this.mGrid.handle()
+
+      !this.mGrid.addeventhandler('BeforeCellUpdate', !this, 'BeforeCellUpdate')
+--      !this.mGrid.addeventhandler('AfterCellUpdate', !this, 'AfterCellUpdate')
+--      !this.mGrid.addeventhandler('OnPopup', !this, 'rightClickGrid')
+      !this.mGrid.addeventhandler('AfterSelectChange', !this, 'AfterSelectChange')
+   -- Set grid parameters
+   !this.mGrid.editablegrid(TRUE)
+   !this.mGrid.setlabelvisibility(FALSE)
+   !this.mGrid.hidegroupbybox(TRUE)
+   !this.mGrid.erroricon(FALSE)
+   !this.mGrid.columnexcelfilter(FALSE)
+   !this.mGrid.singlerowselection(TRUE)
+   !this.mGrid.headersort(FALSE)
+   !this.mGrid.singlerowselection(FALSE)
+   !this.mGrid.fixedheaders(false)
+   !this.mGrid.bulkeditablegrid(TRUE)
+      !this.mGrid.setcolumnwidth(1, 25)
+      !this.mGrid.setcolumnwidth(2, 80)
+      !this.mGrid.setcolumnwidth(3, 80)
+      !this.mGrid.setcolumnwidth(4, 80)
+      !this.mGrid.setcolumnwidth(5, 80)
+   -- initialize variable value
+   !this.mIsSelectionDone = true
+   !this.gXpos.val = 0
+   !this.gYpos.val = 0
+   !this.gZpos.val = 0
+   !this.gRadius.val = 0
+
+
+   !this.gZLock.settooltip('Lock Z Value')
+
+  !vPixmap1 = !!pml.getpathname('lock.png')
+  !vPixmap2 = !!pml.getpathname('unlock.png')
+   !this.gZLock.addPixmap(!vPixmap1,!vPixmap2)
+
+endmethod
+---------------------------------------------
+-- Load methods
+---------------------------------------------
+define method .load(!vElement is DBREF)
+-- Load element
+-- Tidy EDG
+!this.close()
+
+-- Load gadgets
+
+!this.mRpath = !vElement
+
+
+if (not !this.mRpath.badref() ) then
+    if (!this.mRpath.lock) then
+          !!alert.error('Cannot modify contour')
+          !this.mRpath = object DBREF()
+          return false
+    else
+        !this.mRpath.lock = true
+        handle ANY
+              !!alert.error('Cannot modify contour')
+              !this.mRpath = object DBREF()
+              return false
+         elsehandle NONE
+              !this.mRpath.lock = false
+         endhandle
+    endif
+
+    !this.mNumber = 1
+    if (!this.mRpath.mCount ge 1) then
+         !this.mCurrent = !this.mRpath.members[1]
+        !this.gPickModify.val = true
+        !this.gPickNew.val = false
+    else
+        !this.mCurrent = object DBREF()
+        !this.gPickModify.val =false
+        !this.gPickNew.val = true
+    endif
+
+    -- Update List gadget
+    !this.list()
+
+    !this.gUndo.active = false
+    !this.gRedo.active = false
+
+    -- Save this plane
+
+    !vPlane = object PLANE()
+    !vPlane.orientation = !this.mRpath.owner.orientation
+    !vPlane.position = !this.mRpath.owner.position
+    !this.mPlane = !vPlane
+    !this.mShown = true
+    -- Set current datetime
+    !this.mDateTime = object DATETIME()
+
+endif
+
+endmethod
+--------------------------------------------------------------------------------
+define method .active(!vVisible is BOOLEAN)
+
+!this.gRadioText.visible = !vVisible
+!this.gPickNew.visible = !vVisible
+!this.gPickModify.visible = !vVisible
+!this.gUndo.visible = !vVisible
+!this.gRedo.visible = !vVisible
+!this.gLabel.visible = !vVisible
+!this.gXpos.visible = !vVisible
+!this.gYpos.visible = !vVisible
+!this.gZpos.visible = !vVisible
+!this.gZLock.visible = !vVisible
+
+!this.gRadius.visible = !vVisible
+
+!this.gFirst.visible = !vVisible
+!this.gBefore.visible = !vVisible
+!this.gDelete.visible = !vVisible
+!this.gFromPos.visible = !vVisible
+!this.gRadiusArc.visible = !vVisible
+!this.gCopyLoop.visible = !vVisible
+!this.gSplitLoop.visible = !vVisible
+!this.gAfter.visible = !vVisible
+!this.gLast.visible = !vVisible
+
+!this.gVertices.visible = !vVisible
+
+!this.gTLength.visible = !vVisible.not()
+!this.gLength.visible = !vVisible.not()
+!this.gLengthPick.visible = !vVisible.not()
+
+endmethod
+--------------------------------------------------------------------------------
+define method .display() is ARRAY
+--
+-- Clear Aid Text
+call !!clearaid('TEXT', 43801 )
+aid clear all 43800
+-- Display axes
+-- Draw Aid Arrow X
+!vArrow = object ARROW()
+!vArrow.pos = !this.mRpath.owner.position
+!vArrow.dir = !this.mRpath.owner.orientation.xdir()
+!vArrow.ratio = 0.2
+!vArrow.length = 1000mm
+call !!drawaidarrow(43800, !vArrow)
+!vTextePos = !this.mRpath.owner.position.offset(!this.mRpath.owner.orientation.xdir(), 1000mm)
+call !!drawaidtext('X', !vTextePos, 43800 )
+
+-- Draw Aid Arrow Y
+!vArrow.dir = !this.mRpath.owner.orientation.ydir()
+call !!drawaidarrow(43800, !vArrow)
+!vTextePos = !this.mRpath.owner.position.offset(!this.mRpath.owner.orientation.ydir(), 1000mm)
+call !!drawaidtext('Y', !vTextePos, 43800 )
+
+var !vMode mode
+forwards
+!vRows = object ARRAY()
+
+-- Fill List gadget with values
+!vSize = !this.mRpath.members.size()
+!vCount = 0
+if (!vSize gt 0) then
+    do !vIndex from 1 to !vSize
+-- Vertex
+        if (!this.mRpath.member[!vIndex].type eq 'POINTR' ) then
+            !vCount = !vCount + 1
+            !vRow = object ARRAY()
+            !vRow[1] = !vIndex.string()
+
+    -- X
+            !vRow[2] = !this.mRpath.member[!vIndex].position.east.string(!!distancefmt)
+    -- Y
+            !vRow[3]  = !this.mRpath.member[!vIndex].position.north.string(!!distancefmt)
+    -- Z
+            !vRow[5]  = !this.mRpath.member[!vIndex].position.up.string(!!distancefmt)
+    -- Radius
+           !vRow[4]  = !this.mRpath.member[!vIndex].fradius.string(!!distancefmt)
+    -- Add aid text
+           !vXYPosition = !this.mRpath.member[!vIndex].position.wrt(!this.mRpath.owner)
+           !vXYPosition.up = 0
+           if (!vIndex eq !this.mNumber ) then
+                 !vText =  !vIndex.string('D0') & '*'
+                 call !!drawaidtext(!vText, !vXYPosition.wrt(WORLD), 43801 )
+            else
+                 !vText = !vIndex.string('D0')
+                 call !!drawaidtext(!vText, !vXYPosition.wrt(WORLD), 43800 )
+
+           endif
+           !vRows.append(!vRow)
+       endif
+    enddo
+    if (!this.mNumber.unset() or !this.mNumber gt !this.mGrid.getnumberrows() or !this.mNumber gt !this.mRpath.mCount ) then
+        !this.mNumber = !vCount
+    endif
+    if (!this.mNumber gt 0) then
+        if (!this.mCurrent.badref() or !this.mCurrent.order ne !this.mNumber) then
+            !this.mCurrent = !this.mRpath.members[!this.mNumber]
+        endif
+    else
+        !this.mCurrent = object DBREF()
+    endif
+    !this.mCount = !vCount
+
+else
+    !this.mCount = 0
+endif
+$!vMode
+-- if distance and direction change arrow
+if (defined(!!aslfrpatheditorrel) and !!aslfrpatheditorrel.shown() ) then
+      !!aslfrpatheditorrel.arrow()
+endif
+
+return !vRows
+
+endmethod
+--------------------------------------------------------------------------------
+define method .list()
+--
+    !vRows = !this.display()
+    !this.mGrid.seteditablecolumn(1,false)
+-- Create headings
+    !vHeading[1] = 'No.'
+    !vHeading[2] = ' X   '
+    !vHeading[3] = ' Y   '
+    !vHeading[4] = 'Radius'
+    !vHeading[5] = ' Z    '
+
+   -- Bind data to grid
+   using namespace  'Aveva.Core.Presentation'
+   !vDataSource = object NETDATASOURCE('TableName', !vHeading, !vRows)
+   !this.mGrid.bindtodatasource(!vDataSource )
+   if (!this.mNumber gt 0) then
+        !this.mGrid.selectRow(!this.mNumber)
+   endif
+
+      !this.mGrid.setcolumnwidth(1, 25)
+      !this.mGrid.setcolumnwidth(2, 80)
+      !this.mGrid.setcolumnwidth(3, 80)
+      !this.mGrid.setcolumnwidth(4, 80)
+      !this.mGrid.setcolumnwidth(5, 80)
+
+   !this.mGrid.editablegrid(TRUE)
+   !this.mGrid.setlabelvisibility(FALSE)
+   !this.mGrid.hidegroupbybox(TRUE)
+   !this.mGrid.erroricon(FALSE)
+   !this.mGrid.columnexcelfilter(FALSE)
+   !this.mGrid.singlerowselection(TRUE)
+   !this.mGrid.headersort(FALSE)
+   !this.mGrid.singlerowselection(FALSE)
+   !this.mGrid.fixedheaders(false)
+
+      !this.update()
+
+endmethod
+--------------------------------------------------------------------------------
+define method .aftercellupdate()
+-- I don't think this is called and it must not do anything to the cell otherwise it crashes
+$P After Cell Update
+
+endmethod
+--------------------------------------------------------------------------------
+define method .beforecellupdate(!vUserTyping is ARRAY)
+  -- set format of grid value (metric/inch)
+!vDistance = object REAL( !vUserTyping[0], !!distancefmt )
+handle (2, 813)
+       !!alert.message('Please input NUMBER only')
+       !vUserTyping[3] = FALSE
+       !vUserTyping[4] = 'You need to input NUMBER'
+       return
+endhandle
+!vTag = !vUserTyping[1]
+-- Find row number that corresponds to this tag
+!vNumberofLines = !this.mGrid.getrows().size()
+do !vIndex from 1 to !vNumberofLines
+    if (!vTag eq !this.mGrid.getrowtag(!vIndex) ) then
+        !vRowNumber = !vIndex
+        break
+    endif
+enddo
+!vRow = !this.mGrid.getrow(!vRowNumber)
+
+!vColumnNumber = REAL()
+if (!vUserTyping[2] eq 'Vertex') then
+    !vColumnNumber = 1
+elseif (!vUserTyping[2] eq 'X') then
+    !vColumnNumber = 2
+elseif (!vUserTyping[2] eq 'Y') then
+    !vColumnNumber = 3
+elseif (!vUserTyping[2] eq 'Radius') then
+    !vColumnNumber = 4
+elseif (!vUserTyping[2] eq 'Z') then
+    !vColumnNumber = 5
+endif
+
+!vUserTyping[3] = true
+-- Check write access
+!vRefe = !!ce
+
+    -- Modify existing point
+    !vObjet = object ASLODBREF(!this.mRpath.members[!vRowNumber])
+    if (not !vObjet.modif() ) then
+        !!alert.error('Cannot modify ' & !this.mRpath.members[!vRowNumber].flnn )
+        !!ce = !vRefe
+        return
+    endif
+    -- Mark before making change
+    !this.saveaction('Modify Point')
+    -- Modify point
+    if (!vColumnNumber eq 4) then
+        !this.mRpath.members[!vRowNumber].fradius = !vDistance
+    else
+        !vPosition = !this.mRpath.members[!vRowNumber].position
+        if (!vColumnNumber eq 3) then
+            !vPosition.north = !vDistance
+        else
+            !vPosition.east = !vDistance
+        endif
+        !this.mRpath.members[!vRowNumber].position = !vPosition
+    endif
+
+!this.mRowNumber = !vRowNumber
+!this.mColumnNumber = !vColumnNumber
+!this.mCellValue = !vDistance.string(!!distancefmt)
+
+!this.display()
+
+endmethod
+
+--------------------------------------------------------------------------------
+define method .afterselectchange(!vSelectedRows is ARRAY)
+
+if (!this.mIsSelectionDone) then
+    !this.mIsSelectionDone = false
+else
+-- set Vertex number
+    if (!this.mRowNumber.set() and !this.mColumnNumber.set() ) then
+        !this.mGrid.setcellvalue(!this.mRowNumber, !this.mColumnNumber, !this.mCellValue )
+        handle (1000,0)
+    --        Bad callback: AFTERCELLUPDATE
+        endhandle
+    endif
+
+    if (!vSelectedRows[0].size() ge 1 ) then
+        !vTag = !vSelectedRows[0][1]
+-- Find row number that corresponds to this tag
+        !vNumberofLines = !this.mGrid.getrows().size()
+        do !vIndex from 1 to !vNumberofLines
+            if (!vTag eq !this.mGrid.getrowtag(!vIndex) ) then
+                !vRowNumber = !vIndex
+                break
+            endif
+        enddo
+    endif
+endif
+-- Update gadgets
+!this.update()
+
+endmethod
+--------------------------------------------------------------------------
+define method .firstlineselected() is REAL
+-- Return number of first line selected
+
+-- Save selected rows
+!vRows = !this.mGrid.getselectedrows()
+
+if (!vRows.size() le 0) then
+    !vIndex = object REAL()
+else
+    !vIndex = !vRows.first()[1].real()
+endif
+
+return !vIndex
+
+endmethod
+--------------------------------------------------------------------------
+define method .lastlineselected() is REAL
+-- Return number of last line selected
+
+-- Save selectioned rows
+!vRows = !this.mGrid.getselectedrows()
+
+if (!vRows.size() le 0) then
+    !vIndex = object REAL()
+else
+    !vIndex = !vRows.last()[1].real()
+endif
+
+return !vIndex
+
+endmethod
+--------------------------------------------------------------------------
+define method .update()
+-- Update gadgets
+
+!vFirst = !this.firstlineselected()
+!vLast = !this.lastlineselected()
+
+if (!vFirst.unset() ) then
+-- Nothing selected (possible but method not called)
+    !this.gPickNew.tag = ''
+    !this.gPickModify.tag = ''
+    !this.gLabel.val = ''
+    !this.gBefore.active = false
+    !this.gBefore.settooltip('No modification possible')
+    !this.gDelete.active = false
+    !this.gDelete.settooltip('No modification possible')
+    !this.gSplitLoop.active = false
+    !this.gSplitLoop.settooltip('No modification possible')
+    !this.gRadiusArc.active = false
+    !this.gRadiusArc.settooltip('No modification possible')
+    !this.gFromPos.active = false
+    !this.gFromPos.settooltip('No modification possible')
+    !this.gAfter.active = false
+    !this.gAfter.settooltip('No modification possible')
+elseif(!vLast eq !vFirst) then
+-- Single line selected
+    !this.gPickNew.tag = 'create after ' & !vFirst
+    !this.gPickModify.tag = 'modify ' & !vFirst
+    !this.gLabel.val = 'Type'
+    !this.gBefore.active = true
+    !this.gBefore.settooltip('Insert before' & ' ' & !vFirst)
+    !this.gDelete.active = true
+    !this.gDelete.settooltip('Delete ' & !vFirst)
+    !this.gSplitLoop.active = false
+    !this.gSplitLoop.settooltip('Split at ' & !vFirst )
+    !this.gRadiusArc.active = true
+    !this.gRadiusArc.settooltip('Insert arc between ' & !vLast & ' and ' & !vFirst)
+    !this.gFromPos.active = true
+    !this.gFromPos.settooltip('Distance and direction from ' & !vFirst)
+    !this.gAfter.active = true
+    !this.gAfter.settooltip('Insert Vertex after ' & !vFirst )
+else
+-- More than one line selected
+    if (!vFirst gt !vLast) then
+        !vSave = !vFirst
+        !vFirst = !vLast
+        !vLast = !vSave
+    endif
+    !this.gPickNew.tag = 'create after ' & !vLast
+    !this.gPickModify.tag = 'modify ' & !vFirst
+    !this.gLabel.val = 'Type'
+    !this.gBefore.active = true
+    !this.gBefore.settooltip('Insert before ' & !vFirst)
+    !this.gDelete.active = true
+    !this.gDelete.settooltip('Delete vertices between ' & !vFirst & ' and ' & !vLast)
+    !this.gSplitLoop.active = true
+    !this.gSplitLoop.settooltip('Split between ' & !vFirst & ' and ' & !vLast )
+    !this.gRadiusArc.active = true
+    !this.gRadiusArc.settooltip('Insert curve before ' & !vLast)
+    !this.gFromPos.active = true
+    !this.gFromPos.settooltip('Distance and direction from ' & !vFirst)
+    !this.gAfter.active = true
+    !this.gAfter.settooltip('Insert after ' & !vLast )
+endif
+
+endmethod
+--------------------------------------------------------------------------
+define method .delete()
+-- Delete line
+-- Save selectioned rows
+!vRows = !this.mGrid.getselectedrows()
+
+if (!vRows.size() le 0) then
+    return
+endif
+-- Select rows to delete
+!this.saveaction('Delete vertices')
+!vRefe = !!ce
+
+do !vRow values !vRows
+
+    !vVertex = !this.mRpath.members [!vRow[1].real() ]
+
+    !vObjet = object ASLODBREF(!vVertex)
+    if (not !vObjet.modif() ) then
+        !!alert.error('Cannot delete ' &  !vVertex.flnn )
+        !!ce = !vRefe
+        return
+    endif
+
+-- Navigate to vertex to be deleted
+
+    !!ce = !vVertex
+
+-- Delete vertex
+
+    delete pointr
+
+enddo
+
+--  Correct bug with templates
+REM CE ADD CE
+
+!vElementString = !this.mRpath.string()
+enhance $!vElementString colour clash
+
+-- Redisplay list
+if (not !vRefe.badref() ) then
+    !!ce = !vRefe
+endif
+
+!this.list()
+
+endmethod
+------------------------------------------------------------------------
+define method .insert(!vBefore is BOOLEAN)
+
+!vRows = !this.mGrid.getselectedrows()
+
+if (!vRows.size()  gt 0) then
+    if (!vBefore) then
+        !vNumber = !vRows[1][1].real()
+    else
+        !vNumber = !vRows.last()[1].real() + 1
+    endif
+    !this.insert(!vNumber)
+endif
+
+endmethod
+------------------------------------------------------------------------
+define method .insert(!vNumber is REAL)
+
+!vObjet = object ASLODBREF(!this.mRpath)
+if (not !vObjet.modif() ) then
+    !!alert.error('Cannot modify ' & !this.mRpath.flnn )
+    return
+endif
+!this.saveaction('Create Vertex')
+
+-- Find place to create vertex
+!vRefe = !!ce
+var !vMode mode
+forwards
+!vMessage = STRING()
+if (!this.mRpath.mCount eq 0) then
+    !!ce = !this.mRpath
+    NEW POINTR
+elseif (!vNumber gt 0 and !vNumber le !this.mRpath.mCount) then
+    !!ce = !this.mRpath
+    !vVertex = !this.mRpath.members[!vNumber]
+    new POINTR before $!vVertex
+else
+    !!ce = !this.mRpath
+    new POINTR  after last member
+endif
+
+--Add new vertex with values in buffer
+!this.mCurrent = !!ce
+-- Position
+if (!this.gXpos.val.set()) then
+     !vEast = !this.gXpos.val
+else
+     !vEast = 0
+endif
+if (!this.gYpos.val.set()) then
+     !vNorth = !this.gYpos.val
+else
+     !vNorth = 0
+endif
+!vPosition = object POSITION()
+!vPosition.origin = !this.mRpath
+!vPosition.north = !vNorth
+!vPosition.east = !vEast
+!vPosition.up = 0
+
+!!ce.position = !vPosition
+if (!this.gRadius.val.set()) then
+     !vRadius = !this.gRadius.val
+else
+     !vRadius = 0
+endif
+
+!!ce.fradius = !vRadius
+--  Correct bug with templates
+REM CE ADD CE
+
+!vElementString = !this.mRpath.string()
+enhance $!vElementString colour clash
+
+-- Now update list
+!this.mNumber = !this.mRpath.members.findfirst(!!ce)
+
+if (not !vRefe.badref() ) then
+    !!ce = !vRefe
+endif
+$!vMode
+!this.list()
+
+endmethod
+------------------------------------------------------------------------
+define method .radshow()
+
+!vMessage = object STRING()
+-- Check that a curve is sensible here
+-- First vertex must be POINSP not CURVE
+if (!this.mCount le 2) then
+   !!alert.error('Minimum of two points required to create curve')
+   return
+endif
+
+-- hide other forms
+show !!aslfrpatheditorrad
+
+!this.mForm = !!aslfrpatheditorrad
+
+!this.hidechild(!!aslfrpatheditorrad)
+!!aslfrpatheditorrad.gAccept.active = False
+
+!this.mCurrent = !this.mRpath.members[!vIndex]
+
+    !!aslfrpatheditorrad.calculate()
+    !vLength = !!aslfrpatheditorrad.mPrevious.distance( !!aslfrpatheditorrad.mNext)
+    !vDirection = !!aslfrpatheditorrad.mPrevious.direction( !!aslfrpatheditorrad.mNext)
+    !vPerp = !vDirection.orthogonal(!this.mPlane.orientation.zdir() )
+    !!aslfrpatheditorrad.mControl = !!aslfrpatheditorrad.previous.midpoint(!!aslfrpatheditorrad.mNext).offset(!vPerp, !vLength)
+    !!aslfrpatheditorrad.gValue.val = !vLength / 2 + 0.05
+-- set up EDG
+
+!!aslfrpatheditorrad.pick()
+
+!!aslfrpatheditorrad.confirm()
+
+endmethod
+
+------------------------------------------------------------------------
+
+define method .relshow()
+
+-- Check that there is at least one vertex
+!vRefe = !!ce
+!!ce = !this.mRpath
+
+if (!this.mCount lt 1) then
+    !!ce = !vRefe
+    return
+endif
+
+-- hide other forms
+show !!aslfrpatheditorrel
+
+!this.mForm = !!aslfrpatheditorrel
+
+!this.hidechild(!!aslfrpatheditorrel)
+
+!!aslfrpatheditorrel.setup()
+
+-- set up EDG
+
+!!aslfrpatheditorrel.pickdirection()
+
+!!ce = !vRefe
+
+endmethod
+------------------------------------------------------------------------
+define method .splitshow()
+
+-- Draw Aid Box
+
+!vLine = object LINE()
+!vStart = !this.firstlineselected()
+!vLine.startposition =  !this.mRpath.members[ !vStart ]
+!vEnd = !this.lastlineselected()
+!vLine.endposition = !this.mRpath.members[ !vEnd ]
+
+-- Aid box
+!vDirString = !vLine.direction().string()
+if (!vDirString.before('WRT').trim() eq 'U' or !vDirString.before('WRT').trim() eq 'D' ) then
+    !vOri = 'Z is ' & !vDirString.before('WRT').trim() & ' and X is N WRT ' & !vDirString.after('WRT')
+else
+    !vOri = 'Z is ' & !vDirString.before('WRT').trim() & ' and X is U WRT ' & !vDirString.after('WRT')
+endif
+
+!vLength = !vLine.length().string()
+
+!vPostexte = !vLine.proportion(0.5).string()
+aid clear box 43101
+handle ANY
+endhandle
+aid box number 43101 at $!vPostexte ori $!vOri filled on xlen $!vLength  ylen 1 zlen $!vLength
+
+    !vReponse = !!alert.confirm('OK to split shape')
+     if (!vReponse eq 'YES' ) then
+
+       !vRefe = !!ce
+
+     !vObjet = object ASLODBREF(!this.mLoop )
+    if (not !vObjet.modif() ) then
+        !!alert.error('Cannot modify element : ' & !this.mLoop.flnn )
+        !!ce = !vRefe
+        return
+    endif
+
+     !this.saveaction('Edge Creation')
+     var !vMode mode
+     forwards
+
+     !this.mLoop.members[!vStart].fradius = 0
+
+     !this.mLoop.members[!vEnd].fradius = 0
+
+-- Copy Element
+     !!ce = !this.mRpath
+
+     !vType = !!ce.type
+     NEW $!vType copy attributes of prev
+
+     -- Create first vertex
+     NEW POINSP
+     !vPave = !this.mRpath.members[!vStart]
+     copy $!vPave
+     frad 0
+     !vEndPave = !this.mRpath.members[!vEnd]
+     end
+
+-- Transfer vertices
+     !vIndice = !vStart + 1
+     !vTaille = !this.mRpath.mCount
+     !vApres = true
+     do
+         if (!vIndice gt !vTaille) then
+             !vApres = false
+             !vIndice = 0
+         elseif (!vIndice eq !vEnd) then
+              break
+         elseif (!vApres) then
+              !vPave = !this.mRpath.members[!vStart + 1]
+              include $!vPave after last member
+         else
+              !vPave = !this.mRpath.members[1]
+              include $!vPave after last member
+         endif
+         !vIndice = !vIndice + 1
+     enddo
+
+ -- Create last vertex
+     NEW POINSP
+     copy $!vEndPave
+     frad 0
+
+-- Update Counters
+     !this.mNumber = !this.mCurrent.owner.members.findfirst(!this.mCurrent)
+
+-- Update List
+     !this.list()
+
+     !!ce = !vRefe
+     handle ANY
+     endhandle
+     $!vMode
+
+endif
+
+aid clear box 43101
+handle ANY
+endhandle
+
+endmethod
+------------------------------------------------------------------------
+define method .hidechild(!vForm is FORM)
+
+-- Hide other of forms
+if (defined(!!aslfrpatheditorrad) and !vForm ne !!aslfrpatheditorrad and !!aslfrpatheditorrad.shown() ) then
+     !!aslfrpatheditorrad.hide()
+     !!aslfrpatheditorrad.dismiss()
+endif
+if (defined(!!aslfrpatheditorrel) and !vForm ne !!aslfrpatheditorrel and !!aslfrpatheditorrel.shown() ) then
+     !!aslfrpatheditorrel.hide()
+     !!aslfrpatheditorrel.dismiss()
+endif
+
+endmethod
+------------------------------------------------------------------------
+define method .edgloop()
+
+!!edgCntrl.remove('Rpath Editor')
+
+!vPacket = object EDGPACKET()
+
+!vPacket.definewrapper('ELEMENT','!!aslfrpath.pickloop()','Pick GENSEC or extrusion element')
+!vPacket.description = 'Rpath Editor'
+
+!!edgCntrl.add(!vPacket)
+
+return
+
+endmethod
+------------------------------------------------------------------------
+define method .pickloop()
+
+!vRefe = !!ce
+-- Check element
+     !vContour = !!edgGeomData.pickedItem
+     if (!vContour.badref() or ( !vContour.hardtype ne 'GENSEC' and !vContour.hardtype ne 'PANE' and !vContour.hardtype ne 'EXTR' and !vContour.hardtype ne 'REVO') ) then
+          !!alert.error('Not a GENSEC or extrusion element')
+          return
+     elseif (!vContour.hardtype eq 'GENSEC') then
+          !vSpine = SPINE 1 of $!vContour
+          if (!vSpine.mCount lt 3) then
+                !!alert.error('GENSEC must have a minimum of three vertices')
+                return
+          endif
+     elseif (!vContour.hardtype eq 'PANE' or !vContour.hardtype eq 'EXTR'  or !vContour.hardtype eq 'REVO' ) then
+          if (!this.mRpath eq !vContour) then
+                !!alert.error('Shape must be a different one')
+                return
+          endif
+     endif
+
+     !vReponse = !!alert.confirm('OK to replace shape completely with that of picked element')
+     if (!vReponse eq 'YES') then
+
+        !vObjet = object ASLODBREF(!this.mRpath)
+        if (not !vObjet.modif() ) then
+            !!alert.error('Cannot modify element : ' & !this.mRpath.flnn )
+            !!ce = !vRefe
+            return
+        endif
+
+          !this.saveaction('Shape Copy')
+
+          if (!vContour.hardtype eq 'GENSEC') then
+
+               do !vMember values !vContour.members
+                   if (!vMember.type eq 'SPINE') then
+                        !vSpine = !vMember
+                        break
+                   endif
+              enddo
+              !vPoints = ARRAY()
+
+            do !vElement values !vSpine.members
+
+                 if (!vElement.type eq 'CURVE') then
+                      !vPoint[1] = !vElement.ppos[6].wrt(!vContour).east
+                      !vPoint[2] = !vElement.ppos[6].wrt(!vContour).north
+                      !vPoint[3] = !vElement.ppos[5].distance(!vElement.ppos[7])
+                 else
+                      !vPoint[1] = !vElement.position.wrt(!vContour).east
+                      !vPoint[2] = !vElement.position.wrt(!vContour).north
+                      !vPoint[3] = REAL()
+                 endif
+
+                 !vPoints.append(!vPoint)
+
+            enddo
+
+          elseif (!vContour.hardtype eq 'HANDRA' or !vContour.hardtype eq 'STRFLT' or !vContour.hardtype eq 'PLTFRM' ) then
+-- rpaths
+               do !vMember values !vContour.members
+                   if (!vMember.type eq 'RPATH') then
+                        !vRpath = !vMember
+                        break
+                   endif
+              enddo
+              !vPoints = ARRAY()
+
+            do !vElement values !vRpath.members
+
+                 if (!vElement.type eq 'CURVE') then
+                      !vPoint[1] = !vElement.ppos[6].wrt(!vContour).east
+                      !vPoint[2] = !vElement.ppos[6].wrt(!vContour).north
+                      !vPoint[3] = !vElement.ppos[5].distance(!vElement.ppos[7])
+                 else
+                      !vPoint[1] = !vElement.position.wrt(!vContour).east
+                      !vPoint[2] = !vElement.position.wrt(!vContour).north
+                      !vPoint[3] = REAL()
+                 endif
+
+                 !vPoints.append(!vPoint)
+
+            enddo
+
+          else
+
+                  do !vMember values !vContour.members
+                       if (!vMember.type eq 'PLOO' or !vMember.type eq 'LOOP' ) then
+                            !vLoop = !vMember
+                            break
+                       endif
+                  enddo
+
+
+                !vPoints = ARRAY()
+
+                do !vVertex values !vLoop.members
+
+                     !vPosition = !vVertex.position
+                     !vPosition.up = 0
+
+                     !vPoint[1] = !vPosition.wrt(!this.mRpath.owner).east
+                     !vPoint[2] = !vPosition.wrt(!this.mRpath.owner).north
+
+                     if (!vVertex.fradius eq 0 ) then
+                          !vPoint[3] = REAL()
+                     else
+                          !vPoint[3] = !vVertex.fradius
+                     endif
+
+                     !vPoints.append(!vPoint)
+
+                enddo
+
+
+          endif
+
+          !vRefe = !!ce
+
+          !vSommets = !this.mRpath.members
+
+            !vPositionP = object POSITION()
+            !vPositionP.up = 0
+            !vPositionP.origin = !this.mRpath.owner
+            !vSommetsapres = ARRAY()
+            !vPointsapres = ARRAY()
+            !vPointsToBeCreated = ARRAY()
+            !vSommetsExact = ARRAY()
+            !vDebut = 1
+            !vExact = 0
+
+            -- Find matching vertices
+
+            do !vPoint values !vPoints
+
+                !vPositionP.east = !vPoint[1]
+                !vPositionP.north = !vPoint[2]
+                !vIndice = !vDebut
+            -- No remaining vertices
+                if (!vDebut gt !vSommets.size() ) then
+                    if (!vExact le 0 ) then
+                        !vPointsToBeCreated.append(!vPoint)
+                    else
+                        !vPointsapres[!vExact].append(!vPoint)
+                    endif
+                else
+                    do
+            -- Find vertex with the same position
+                        if (!vSommets[!vIndice].type eq 'CURVE') then
+                            !vPositionS = !vSommets[!vIndice].ppos[6]
+                        else
+                            !vPositionS = !vSommets[!vIndice].position
+                        endif
+                        if (!vPoint[3].unset() or !vPoint[3] eq 0) then
+                            !vType = 'POINTR'
+                        else
+                            !vType = 'CURVE'
+                        endif
+                        if (!vPositionS.distance(!vPositionP) lt 1 and !vType eq !vSommets[!vIndice].type ) then
+             -- Vertex found
+                            !vSommets[!vIndice].position = !vPositionP
+                            if (!vType eq 'CURVE') then
+                                !vSommets[!vIndice].radius = !vPoint[3]
+                            endif
+                            if (!vExact le 0 ) then
+                                !vExact = 1
+                            else
+                                if (!vIndice gt !vDebut) then
+                                    do !vIndice2 from !vDebut to !vIndice - 1
+                                        !vSommetsapres[!vExact].append(!vSommets[!vIndice2])
+                                    enddo
+                                endif
+                                !vExact = !vExact + 1
+                            endif
+                            !vSommetsExact[!vExact] = !vSommets[!vIndice]
+                            !vSommetsapres[!vExact] = ARRAY()
+                            !vPointsapres[!vExact] = ARRAY()
+                            !vSommets.remove(!vIndice)
+                            !vDebut = !vIndice
+                            break
+
+                        else
+            -- Vertex not found
+                            !vIndice = !vIndice + 1
+                            if (!vIndice gt !vSommets.size() ) then
+                                if (!vExact le 0) then
+                                    !vPointsToBeCreated.append(!vPoint)
+                                else
+                                    !vPointsapres[!vExact].append(!vPoint)
+                                endif
+                                break
+                            endif
+
+                        endif
+                    enddo
+                endif
+
+
+            enddo
+            if (!vExact gt 0 ) then
+                !vIndice = !vSommets.size()
+                if (!vIndice ge !vDebut) then
+                    do !vIndice2 from !vDebut to !vIndice
+                        !vSommetsapres[!vExact].append(!vSommets[!vIndice2])
+                    enddo
+                endif
+            endif
+            -- Position remaining vertices
+
+            if (!vExact gt 0 ) then
+                do !vIndice from 1 to !vExact
+                    !vNSommet = !vSommetsapres[!vIndice].size()
+                    !vNPoint = !vPointsapres[!vIndice].size()
+                    if (!vNSommet gt 0) then
+                        do !vIndice2 from 1 to !vNSommet
+                            if (!vIndice2 le !vNPoint) then
+                                !vSommet = !vSommetsapres[!vIndice][!vIndice2]
+                                !vPoint = !vPointsapres[!vIndice][!vIndice2]
+                                !vPositionP.east = !vPoint[1]
+                                !vPositionP.north = !vPoint[2]
+            --Create a vertex if type is wrong
+                                if ( !vSommet.type ne 'CURVE' and !vPoint[3].set() ) then
+                                    !!ce = !vSommet
+                                    NEW CURVE
+                                    !!ce.position = !vPositionP
+                                    !!ce.radius = !vPointsapres[!vIndice][!vIndice2][3]
+                                    !!ce.curtype = 'FILL'
+                                elseif (!vSommet.type eq 'CURVE' and !vPoint[3].unset()  ) then
+                                    !!ce = !vSommet
+                                    NEW POINTR
+                                    !!ce.position = !vPositionP
+                                else
+            -- Move vertices
+                                    !!ce = !vSommet
+                                    !vSommet.position = !vPositionP
+                                    if (!vPoint[3].set() ) then
+                                        !vSommet.radius = !vPoint[3]
+                                        !vSommet.curtype = 'FILL'
+                                    endif
+                                    !vIndice3 = !vSommets.findfirst(!vSommet )
+                                    !vSommets.remove(!vIndice3)
+                                endif
+                            endif
+
+                        enddo
+                    endif
+                    if (!vNPoint gt !vNSommet) then
+            -- Create new vertices
+                        if(!vNSommet eq 0) then
+                            !!ce = !vSommetsExact[!vIndice]
+                        endif
+                        do !vIndice2 from !vNSommet + 1 to !vNPoint
+                            if (!vPointsapres[!vIndice][!vIndice2][3].set() ) then
+                                NEW CURVE
+                            else
+                                NEW POINTR
+                            endif
+                            !vPositionP.east = !vPointsapres[!vIndice][!vIndice2][1]
+                            !vPositionP.north = !vPointsapres[!vIndice][!vIndice2][2]
+                            !!ce.position = !vPositionP
+                            if (!vPointsapres[!vIndice][!vIndice2][3].set() ) then
+                                !!ce.radius = !vPointsapres[!vIndice][!vIndice2][3]
+                                !!ce.curtype = 'FILL'
+                            endif
+
+                        enddo
+                    endif
+                enddo
+            endif
+            var !vMode mode
+            forwards
+            -- Add vertices yet to be done
+            do !vPoint values !vPointsToBeCreated
+                !!ce = !this.mRpath
+                if (!vExact gt 0 ) then
+                    !vSommet = !vSommetsExact[1]
+                    if (defined(!vPoint[3] ) and !vPoint[3].set() ) then
+                        NEW CURVE before $!vSommet
+                    else
+                        NEW POINTR before $!vSommet
+                    endif
+                else
+                    if (!!ce.mCount gt 0) then
+                        !vSommet = !!ce.members.last()
+                        if (defined(!vPoint[3] ) and !vPoint[3].set() ) then
+                            NEW CURVE after $!vSommet
+                        else
+                            NEW POINTR after $!vSommet
+                        endif
+                     else
+                        if (defined(!vPoint[3] ) and !vPoint[3].set() ) then
+                            NEW CURVE
+                        else
+                            NEW POINTR
+                        endif
+                     endif
+
+                endif
+                !vPositionP.east = !vPoint[1]
+                !vPositionP.north = !vPoint[2]
+                !!ce.position = !vPositionP
+                if (defined(!vPoint[3] ) and !vPoint[3].set() ) then
+                   !!ce.radius = !vPoint[3]
+                   !!ce.curtype = 'FILL'
+                endif
+            enddo
+            $!vMode
+            -- Tidy up by deleting extra vertices
+            if (!vSommets.size() gt 0) then
+                do !vSommet values !vSommets
+                    !!ce = !vSommet
+                    if (!vSommet.type eq 'POINTR') then
+                        delete POINTR
+                    else
+                        delete CURVE
+                    endif
+                enddo
+            endif
+
+            !!ce = !vRefe
+            handle ANY
+            endhandle
+          !this.mNumber = 1
+          !this.mCurrent = !this.mRpath.member[1]
+
+          !this.list()
+
+      endif
+
+if (not !vRefe.badref() ) then
+    !!ce = !vRefe
+endif
+
+!!edgCntrl.remove('Rpath Editor')
+
+endmethod
+------------------------------------------------------------------------
+define method .new()
+-- Pick Position for new vertex
+!this.gPickModify.val = false
+!this.gPickNew.val = true
+-- Don't do anything if using one of curve creation forms
+if (!this.mForm.set() ) then
+     return
+endif
+
+!!edgCntrl.remove('Rpath Editor')
+
+!vPacket = object EDGPACKET()
+
+!vPacket.definewrapper('POSITION','!!aslfrpath.create()','Pick Position to Create Vertex')
+!vPacket.description = 'Rpath Editor'
+
+
+!!edgCntrl.add(!vPacket)
+
+endmethod
+-----------------------------------------------------------------------------------------
+define method .create()
+-- Recover position from pick
+!vRefe = !!ce
+
+!vEast = !!edgGeomData.position.wrt(!this.mRpath.owner).east
+!vNorth = !!edgGeomData.position.wrt(!this.mRpath.owner).north
+
+if (!this.gZLock.val) then
+    !vUp = !!edgGeomData.position.wrt(!this.mRpath.owner).up
+else
+    !vUp = 0
+endif
+
+!vObjet = object ASLODBREF(!this.mRpath)
+if (not !vObjet.modif() ) then
+    !!alert.error('Cannot modify element:' & !this.mRpath.flnn )
+    !!ce = !vRefe
+    return
+endif
+
+!this.saveaction('Create New Point')
+
+!!ce = !this.mCurrent
+NEW POINTR
+
+!this.mCurrent = !!ce
+
+-- Update Form
+!!ce = !vRefe
+!this.list()
+
+endmethod
+------------------------------------------------------------------------
+define method .edit()
+-- Extract Rpath loop
+if (not !this.mRpath.badref()  ) then
+-- Change if there is nothing
+    if (!this.mCount lt 1) then
+          !this.new()
+          return
+    endif
+endif
+
+-- Don't do anything if using one of curve creation forms
+if (!this.mForm.set() ) then
+     !this.gRadio.val = 2
+     return
+endif
+
+-- Remove current event
+!!edgCntrl.remove('Rpath Editor')
+
+
+-- set radio gadget
+
+    !this.gPickModify.val = true
+    !this.gPickNew.val = false
+
+     !vPacket = object EDGPACKET()
+     !vPacket.definewrapper('POSITION','!!aslfrpath.move()','Pick New Position for Vertex')
+     !vPacket.description = 'Rpath Editor'
+
+     !!edgCntrl.add(!vPacket)
+
+
+endmethod
+------------------------------------------------------------------------
+define method .saveaction(!vAction is STRING)
+
+!vCode = 'LOOPEDITOR ' & !vAction
+
+!this.mUndoable = object UNDOABLE()
+!this.mUndoable.description(!vCode)
+!this.mUndoable.add()
+!this.mUndoable.undoaction('!!aslfrpath.undo(false)' )
+!this.mUndoable.redoaction('!!aslfrpath.redo(false)' )
+
+!this.mUndoText = !vAction
+!this.gUndo.settooltip( 'Undo:' & !vAction)
+!this.gRedo.settooltip('')
+!this.gUndo.active = true
+!this.gRedo.active = false
+
+!this.mDateTime = object DATETIME()
+
+endmethod
+------------------------------------------------------------------------
+define method .undo(!vUndo is BOOLEAN)
+
+!vRefe = !!ce
+!vMarkdb = markdb
+!vUndoTextes = !vMarkdb.invert()
+!vCode = 'LOOPEDITOR ' & !this.mUndoText
+-- Find last modification made in editor
+!vIndice = !vUndoTextes.findfirst(!vCode)
+!this.gUndo.settooltip('')
+!this.gUndo.active = false
+if (!vIndice.set() ) then
+-- Load this undo in the redo list
+    !this.mRedoIndice = !this.mRedoIndice + 1
+    !this.mRedoTexts[!this.mRedoIndice] = !this.mUndoText
+    !this.mRedoNombres[!this.mRedoIndice] = !vIndice
+    !this.gRedo.settooltip( 'Redo:' &  !this.mUndoText)
+    !this.gRedo.active = true
+-- Make the undo
+    if (!vUndo) then
+        undodb $!vIndice
+        handle (41,243)
+    -- Your current element has been deleted by another user
+            if (!this.mRpath.badref() and !vRefe.badref() ) then
+                !!ce = WORLD
+            elseif (!this.mRpath.badref() ) then
+                !!ce = !vRefe
+            else
+                !!ce = !this.mRpath
+            endif
+        elsehandle (43,28)
+--      No UNDO to REDO to, or modification made since UNDO
+        endhandle
+    endif
+
+-- Load undo button with previous undo
+    !vMarkdb = markdb
+    !vUndoTextes = !vMarkdb.invert()
+    do !vUndoTexte values !vUndoTextes
+        if (!vUndoTexte.matchwild('LOOPEDITOR*') ) then
+            !this.mUndoText = !vUndoTexte.after('LOOPEDITOR ')
+            !this.gUndo.settooltip('Undo:' &  !this.mUndoText)
+            !this.gUndo.active = true
+            break
+        endif
+    enddo
+
+endif
+
+if (not badref(!vRefe) ) then
+    !!ce = !vRefe
+endif
+
+!this.list()
+
+endmethod
+------------------------------------------------------------------------
+define method .redo(!vRedo is BOOLEAN)
+-- Redo
+!vRefe = !!ce
+!vIndice = !this.mRedoNombres[!this.mRedoIndice]
+if (!vRedo) then
+    redodb $!vIndice
+    handle (43,28)
+    -- No UNDO to REDO to, or modification made since UNDO
+        !this.gRedo.settooltip('')
+        !this.gRedo.active = false
+        !this.mRedoIndice = 0
+        return
+
+    endhandle
+endif
+-- Load undo button
+!this.mUndoText = !this.mRedoTexts[!this.mRedoIndice]
+!this.gUndo.settooltip( 'Undo:' &  !this.mUndoText)
+!this.gUndo.active = true
+-- Load redo button
+!this.mRedoIndice = !this.mRedoIndice - 1
+if (!this.mRedoIndice le 0) then
+    !this.gRedo.settooltip('')
+    !this.gRedo.active = false
+else
+    !this.gRedo.settooltip( 'Redo:' &  !this.mRedoTexts[!this.mRedoIndice])
+    !this.gRedo.active = true
+endif
+
+if (not badref(!vRefe) ) then
+    !!ce = !vRefe
+endif
+!this.list()
+
+endmethod
+--------------------------------------------------------------------------
+define method .track()
+-- Update form for changes made to current element
+!vUpdate = false
+!vElement = !this.mRpath
+var !vLastModified LASTM of $!vElement
+!vDateTime  = object DATETIME(!vLastModified)
+if (!vDateTime gt !this.mDateTime) then
+    !vUpdate = true
+endif
+if (not !vUpdate) then
+    do !vPointr values !this.mRpath.members
+    -- For each element in rpath check that has not been modified since last update
+        var !vLastModified LASTM of $!vPointr
+        !vDateTime  = object DATETIME(!vLastModified)
+        if (!vDateTime gt !this.mDateTime) then
+            !vUpdate = true
+            break
+        endif
+    enddo
+endif
+if (!vUpdate) then
+    !this.load(!this.mRpath)
+endif
+
+endmethod
+--------------------------------------------------------------------------
+define method .close()
+
+call !!clearaid('TEXT', 43801 )
+call !!clearaid('TEXT', 43802 )
+aid clear all 43800
+!!edgCntrl.remove('ASL Rpath editor')
+
+endmethod

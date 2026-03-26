@@ -1,0 +1,402 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+---------------------------------------------------------------------------------------------------------
+--
+-- File:                mdsabasymbols.pmlfrm
+--   Type:              Form Definition
+--   Group:             MDS ABA Automatic support fabrication drawings
+--     Keyword:         ABA
+--   Module:            Draft
+--   Replaces:
+--
+-- Author:              Karel Pleschner
+-- Created:             04/04/2005 11:43
+--
+--
+-- Description:
+-- Form Definition for Selecting the MDS Symbols
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  cloudRev()                       -
+--  getView(STRING)                  DBREF
+--  init()                           -
+--  mdsAbaSymbols()                  -
+--  place()                          -
+--  prompt(STRING)                   -
+--  symbType()                       -
+--  triangleRev()                    -
+--
+---------------------------------------------------------------------------------------------------------
+
+-- Kill existing form definition
+kill !!mdsabasymbols
+
+-- Define Form
+setup form  !!mdsabasymbols
+
+  option .symbType at x 0.5 y 0.2 callback '!This.SymbType()' width 23
+
+  view .view at xmin ymax+0.2 AREA
+    heigh 10 width 62
+  exit
+
+  paragraph .prompt at xmin ymax+0.3 width 64
+
+  text .scale  'Scale  ' at xmin ymax width 5 is REAL
+  text .rotate 'Rotate ' at xmin ymax width 5 is REAL
+  button .place 'Place' at xmax+1 ymin callback '!This.Place()' APPLY
+  button .cloudRev pixmap width 32 height 32 at xmax+2 ymax-size callback '!This.CloudRev()'
+  button .triangleRev pixmap width 32 height 32 at xmax ymin callback '!This.TriangleRev()'
+  text .revText 'Rev' at xmax+0.5 ymin width 2 is STRING
+
+  button .dismiss 'Dismiss' at xmax form-size ymin.place OK
+
+  -- Form members
+
+exit
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+--
+-- Form Methods Defined Below Here...
+--
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+define method .mdsAbaSymbols()
+
+
+  !dtext[1] = 'Coordinate Symbols (1)'
+  !dtext[2] = 'Coordinate Symbols (2)'
+  !dtext[3] = 'Coordinate Symbols (3)'
+  !dtext[4] = 'Anchorage Symbols (1)'
+  !dtext[5] = 'Anchorage Symbols (2)'
+  !dtext[6] = 'Anchorage Symbols (3)'
+  !this.symbType.dtext = !dtext
+
+  !this.formtitle = 'Supports Symbols'
+  !this.initcall = '!This.Init()'
+  !this.view.borders = false
+
+  !this.scale.val = 1.4
+  !this.rotate.val = 0
+
+  !cloud = !!pml.getPathName('revcloud32.png')
+  !triangle = !!pml.getPathName('revtriangle32.png')
+  !this.cloudRev.addPixmap(!cloud)
+  !this.triangleRev.addPixmap(!triangle)
+  !this.revtext.val = 'A'
+
+
+endmethod
+
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+
+define method .init()
+
+
+  !this.view.active = false
+
+  edit view !!mdsabasymbols.view AREA put /FANP-Symbols-Applic
+  handle ANY
+    return error 1 'Required symbols do not exist in library - contact your system administrator!'
+  endhandle
+
+  !this.symbType()
+  !this.prompt.val = ''
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+
+define method .symbType()
+
+  !selection = !this.symbType.val
+  if (!selection.leq(3)) then
+    !rect = rect 1 of /FANP-Symbols-Applic/Coord-Frame-$!selection
+  else
+    !selection = !selection - 3
+    !rect = rect 1 of /FANP-Symbols-Applic/Anch-Frame-$!selection
+  endif
+
+  !limit[1] = !rect.ptrf.xypo.east
+  !limit[2] = !rect.ptrf.xypo.north
+  !limit[3] = !rect.xlen + !rect.ptrf.xypo.east
+  !limit[4] = !rect.ylen + !rect.ptrf.xypo.north
+
+  !this.view.limits = !limit
+
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+
+define method .place()
+
+
+  !oldCE = !!ce
+
+  !scale = !this.scale.val
+  if (!scale.unset()) then
+    !this.scale.val = 1
+    !scale = 1
+  endif
+
+  !adeg = !this.rotate.val
+  if (!adeg.unset()) then
+    !this.rotate.val = 0
+    !adeg = 0
+  endif
+
+  view
+  handle ANY
+    !!alert.error('Cannot locate view to add symbols to')
+    return
+  endhandle
+
+  drwg
+  if (!!ce.function.neq('MDS')) then
+    !!alert.error('Selected drawing is not an MDS drawings')
+    return
+  endif
+
+  same
+
+  --  var !View collect all VIEW with sppurp eq 'USER' for $!Sheet
+  --   handle ANY
+  --   return error 1 '$!!Error.Text'
+  -- endhandle
+
+  --if !View.Unset() then
+  -- !!Alert.Error('Sheet $!Sheet does not contain MDS User View')
+  -- !!Fmsys.Refresh()
+  -- return
+  --endif
+
+  !viewRef = !!ce
+  !layer = object DBREF(!viewRef.name + '/USER_Labs')
+
+  if (!this.symbType.val.leq(3)) then
+    !actionType = 'COORD'
+    !prompt = 'Identify Ancillary or Hanger'
+    !type = 'ATTA HANG'
+  else
+    !actionType = 'ANCHOR'
+    !prompt = 'Identify Anchorage Plate or Section/Hanger connected to Anchorage Plate'
+    --!type = 'SBFI HANG SCTN'
+    !type = 'FIXING SBFI HANG SCTN'
+  endif
+
+  !this.prompt('Identify library symbol required')
+  !this.view.active = true
+  !tmrf = ref of ID SYTM@
+  handle ANY
+    !this.view.active = FALSE
+    !this.prompt('')
+    return
+  endhandle
+
+  !this.view.active = false
+  !this.prompt('')
+
+  -- loop
+  !!ce = !layer
+  do
+    !this.prompt(!prompt)
+    !ddnm = ref of ID $!type@
+    handle ANY
+      !this.prompt('')
+      break
+    endhandle
+    !this.prompt('')
+
+    if (!actionType.eq('COORD')) then
+      if (!ddnm.type.eq('HANG')) then
+        !ddnm = object DBREF('/' + !ddnm.name.part(2,'/'))
+      endif
+    else
+      if (!ddnm.type.neq('SBFI') and !ddnm.type.neq('FIXING')) then
+        skip if (undefined(!ddnm.:MDSAncRef[1]))
+        skip if (!ddnm.:MDSAncRef[1].badref())
+        --skip if !Ddnm.:MDSAncRef[1].Type.neq('SBFI')
+        skip if (!ddnm.:MDSAncRef[1].type.neq('SBFI') and !ddnm.:MDSAncRef[1].type.neq('FIXING'))
+        !ddnm = !ddnm.:MDSAncRef[1]
+      endif
+    endif
+
+
+
+    prompt load escape 'Position the Symbol with the cursor'
+    var !xypo shpos@
+    handle ANY
+      skip
+    endhandle
+
+    new SLAB
+    xyscale $!scale $!scale
+    adeg $!adeg
+    llead false
+    !!ce.ddnm = !ddnm
+    !!ce.tmrf = !tmrf
+    xypo $!xypo
+
+  enddo
+
+  !!ce = !oldCE
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+
+define method .cloudRev()
+
+  -- get view reference
+  !view = !this.getView('Pick VIEW where you want to place cloud')
+  if (!view.unset()) then
+    return
+  endif
+
+  -- jump to user layer
+  !!ce = object DBREF(!view.name + '/USER_Notes')
+  handle ANY
+    return error 1 'This VIEW does not contain the layer for user notes'
+  endhandle
+
+  -- create VNOTe and OUTLine
+  new VNOT
+  -- added this line so that the revision cloud does not obscure any model detail
+  -- RM 07/09/06
+  blnk FALSE
+  !vnot = !!ce
+  new OUTL
+  !outl = !!ce
+  -- create vertices
+  do
+    new VRTX bulge 0.85
+    def@
+    handle ANY
+      delete VRTX
+      break
+    endhandle
+  enddo
+
+  -- delete vnote if there is less then 2 vertices
+  if (!outl.memb.size().lt(2)) then
+    !!ce = !vnot
+    delete VNOT
+    return
+  endif
+
+  -- close outline if opened
+
+  if (!outl.memb.last().ptrf.neq(!outl.memb[1].ptrf)) then
+    new VRTX bulge 0.85
+    at ptrf of VRTX 1
+  endif
+
+  !!ce = !vnot
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+
+define method .triangleRev()
+
+  !layer = LAYER
+  handle ANY
+    !this.prompt('Pick VIEW or LAYER where you want to place symbol')
+    !layer = ref of id LAYE VIEW@
+    handle ANY
+      !this.prompt('')
+      return
+    endhandle
+    !this.prompt('')
+  endhandle
+
+  if (!layer.type.eq('LAYE')) then
+    if (!layer.name.split('/').last().neq('USER_Notes')) then
+      !!alert.error('Layer is not suitable for user notes')
+      return
+    endif
+  else
+    !layer = object DBREF(!layer.name + '/USER_Notes')
+    handle ANY
+      !!alert.error('This VIEW does not contain the layer for user notes')
+      return
+    endhandle
+  endif
+
+  !!ce = !layer
+  !tmrf = /MDS/ABA/TAGS/REVTRIANGLE
+  !support = object DBREF(!layer.owne.owne.darref.name.before('-AREA'))
+
+  prompt off
+  prompt load escape 'Input position of the symbol'
+  var !xypo shpos@
+  handle ANY
+    return
+  endhandle
+
+  new SLAB
+  !!ce.atex = !this.revText.val
+  !!ce.llead = FALSE
+  !!ce.ddnm = !support
+  !!ce.tmrf = !tmrf
+  blnk FALSE
+  end
+  blnk FALSE
+  same
+  at $!xypo
+
+endmethod
+
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+
+define method .getView(!prompt is STRING) is DBREF
+
+  !view = view
+  handle ANY
+    !this.prompt(!prompt)
+    !view = ref of id VIEW@
+    handle ANY
+      !view = nulref
+    endhandle
+    !this.prompt('')
+  endhandle
+
+  return !view
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+
+
+define method .prompt(!prompt is STRING)
+
+  if (!prompt.empty()) then
+    !this.prompt.val = ''
+    !this.prompt.background = !this.background
+    return
+  endif
+
+  prompt off
+  prompt load escape '$!prompt'
+  !this.prompt.background = 'white'
+  !this.prompt.val = !prompt
+
+endmethod

@@ -1,0 +1,530 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+------------------------------------------------------------------------------------------------
+--
+-- File:        pipingdefaults.pmlfrm
+--   Type:      Form Definition
+--   Group:     piping
+--   Keyword:   Default
+--   Module:    Design
+--   Replaces:
+--
+-- Author:    Tony Martin
+-- Created:  23/04/2012 09:24:27
+--
+--
+-- Description:
+-- Form Definition for Editing Pipe default values.
+-- Includes component creation and component selections values
+------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------
+-- Define Form
+layout Form !!pipingDefaults at xr0.6 yr0.07 VarChars dialog
+
+  import 'directionControl'
+  handle ANY
+    --q var !!error
+  endhandle
+  !!pipingDefaults.formtitle    = |Piping Settings|
+  !!pipingDefaults.initcall     = |!this.init()|
+
+  frame .componentEditorFormFrame 'Piping Application Options'
+    path down
+    -- Options Setting Frame
+    frame .createOptionsFrame   'Component Editor' height 9.4
+      -- Snap distance for picking
+      text   .snapDist      'Snap Dist.'  callback '!this.updateSettingsObject()' tooltip 'Snap distance <distance> or <val> * OD' width 10 is STRING
+      -- Minimum Tube Length
+      path down
+      text   .minTubeLength   'Min. Tube'             callback '!this.updateSettingsObject()' tooltip 'Minimum tube length <distance> or <val> * OD'  width 10 is STRING
+      toggle .align           'Auto align'            callback '!this.updateSettingsObject()'
+      toggle .createAdjacent  'Auto. Create'          callback '!this.updateSettingsObject()'
+      toggle .adjacentSpec    'Select Adjacent Out of Spec'  at xmin.align ymax     callback '!this.updateSettingsObject()'
+      toggle .skipConn        'Skip Connected Comps.'      callback '!this.updateSettingsObject()'
+      toggle .pDirection  'Multiple Slope Functionality' callback '!this.updateSettingsObject()'
+      option .table 'Non Standard Branch Connections' callback '!this.updateNSBC(' width 15
+
+    exit
+
+
+    --!this.NSBC.callback = '!this.updateNSBC('
+
+    -- Options Setting Frame
+    frame .selectOptionsFrame   'Selection' at xmax.createOptionsFrame+0.5 ymin.createOptionsFrame height to max.createOptionsFrame
+      -- Display Test
+      option .detailText      'Descriptions'     callback '!this.updateSettingsObject()' width 8
+      toggle .tagArrive       'Tag component'   callback '!this.updateSettingsObject()'
+      toggle .tagFixed        'Tag constraints' callback '!this.updateSettingsObject()'
+
+      frame .constraintFrame 'Constraints' width 20
+        toggle .autoConn     'Auto reconnect'     callback '!this.updateSettingsObject()'
+        toggle .connFree     'Reconn. free ends'  callback '!this.updateSettingsObject()'
+        toggle .ignorePos    'Ignore positioned'  callback '!this.updateSettingsObject()'
+      exit
+    exit
+
+    frame .pipespecs 'Pipe Editor' at xmin .createOptionsFrame ymax .createOptionsFrame width to max.createOptionsFrame
+      toggle .sortSpecification 'Sort Piping Specification List'   callback '!this.updateSettingsObject()'
+      toggle .autoCreateEnds 'Auto Create Gaskets and Flanges at Branch' callback '!this.updateSettingsObject()'
+    exit
+
+    frame .laserData 'Laser Data' at xmin .selectOptionsFrame ymax .createOptionsFrame width to max.selectOptionsFrame
+      toggle .roundLaserToOrthogonal 'Direction Rounding'   callback '!this.updateSettingsObject()' tooltip 'Round directions to orthogonal'
+      text .roundLaserTolerance 'Tolerance' callback '!this.updateSettingsObject()' width 12 is REAL format !!angleFmt
+    exit
+
+    -- Display options
+    frame .dirContFrame |Direction Display| at xmax.selectOptionsFrame+0.5 ymin.createOptionsFrame height to max.pipespecs
+      -- PML Container to host .net control
+      container .netDirContFrame NOBOX PMLNETCONTROL || height 8.5  wid 33
+      frame .isoModeFrame 'Default ISO mode' width to max.netDirContFrame
+        path right
+        button .iso1 toggle |1| pixmap "AvevaSharedIcons>ID_ISOVIEW_BOTTOM_RIGHT>32" callback |!this.setComponentEditorIsoMode(1)|
+        button .iso2 toggle |2| pixmap "AvevaSharedIcons>ID_ISOVIEW_TOP_RIGHT>32" callback |!this.setComponentEditorIsoMode(2)|
+        button .iso3 toggle |3| pixmap "AvevaSharedIcons>ID_ISOVIEW_TOP_LEFT>32" callback |!this.setComponentEditorIsoMode(3)|
+        button .iso4 toggle |4| pixmap "AvevaSharedIcons>ID_ISOVIEW_BOTTOM_LEFT>32" callback |!this.setComponentEditorIsoMode(4)|
+      exit
+    exit
+  exit
+
+  button .cancel 'Cancel' at xmax form-.25-size ymax+.25 width 8 cancel
+
+  using namespace 'Aveva.Model.Presentation'
+  -- .net direction controls
+  member .dirCont is DIRCONTROL
+
+  member .isoMode is REAL
+
+  member .projectType is STRING
+exit
+
+------------------------------------------------------------------------
+-- Method:      .pipingDefaults()
+-- Description: Constructor
+--
+
+------------------------------------------------------------------------
+--- default load method
+define method .pipingDefaults()
+  using namespace 'Aveva.Model.Presentation'
+
+  -- Configuration Info, options are DTXR = rText, DTXS = Stext, DTXT = Ttext, CATTEX = rText + Material Text
+  !display  = ARRAY()
+  !replace  = ARRAY()
+  !display.append('Full')
+  !replace.append('CATTEX')
+  !display.append('R Text')
+  !replace.append('DTXR')
+  !display.append('S Text')
+  !replace.append('DTXS')
+  !display.append('T Text')
+  !replace.append('DTXT')
+  !display.append('Cat-Ref')
+  !replace.append('CATR')
+  !this.detailText.dText  = !display
+  !this.detailText.rText  = !replace
+
+  !this.snapDist.validateCall = |!this.validateTextGadgets(|
+  !this.minTubeLength.validateCall = |!this.validateTextGadgets(|
+
+  -- get a list of available tapping tables to populate the tapping tables list
+  !this.getTableList(!this.table)
+
+  !this.setFormDefaults()
+
+  -- Add instances of .net control
+  !this.dirCont = object DIRCONTROL()
+  -- Add .net controls to PML containers
+  !this.netDirContFrame.control = !this.dirCont.handle()
+  -- reduce the direction control scale
+  !this.dirCont.setscale(0.9)
+  !this.dirCont.deactivate()
+
+endmethod
+
+------------------------------------------------------------------------
+-- Method:      .setup
+-- Description: Rebuild certain aspects of the form that are dependant
+-- on direction control
+--
+------------------------------------------------------------------------
+define method .setup()
+
+  !this.projectCoordinates()
+  !this.resetAllIsoModeButtons()
+  !this.dirCont.buildcontrol()
+  !this.dirCont.setIsoMode(!this.isoMode)
+  !this.setIsoModeButton()
+
+endmethod
+
+------------------------------------------------------------------------
+-- Method:      .setIsoModeButton
+-- Description: Sets the correct iso toggle
+------------------------------------------------------------------------
+define method .setIsoModeButton()
+
+  if(!this.isoMode.eq(1)) then
+    !this.iso1.val = TRUE
+  elseif(!this.isoMode.eq(2)) then
+    !this.iso2.val = TRUE
+  elseif(!this.isoMode.eq(3)) then
+    !this.iso3.val = TRUE
+  else
+    !this.iso4.val = TRUE
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+-- Method:      .resetAllIsoModeButtons
+-- Description: Resets all of the iso toggles
+------------------------------------------------------------------------
+define method .resetAllIsoModeButtons()
+
+    !this.iso1.val = FALSE
+    !this.iso2.val = FALSE
+    !this.iso3.val = FALSE
+    !this.iso4.val = FALSE
+
+endmethod
+
+------------------------------------------------------------------------
+-- Method:      .resetPreviousIsoModeButton
+-- Description: Resets the iso toggle that was previously activated
+------------------------------------------------------------------------
+define method .resetPreviousIsoModeButton()
+
+  if(!this.isoMode.eq(1)) then
+    !this.iso1.val = FALSE
+  elseif(!this.isoMode.eq(2)) then
+    !this.iso2.val = FALSE
+  elseif(!this.isoMode.eq(3)) then
+    !this.iso3.val = FALSE
+  else
+    !this.iso4.val = FALSE
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+-- Method:      .projectCoordinates
+-- Description: Determine co-ordinate system to set the isoMode frame
+-- tag correctly
+------------------------------------------------------------------------
+define method .projectCoordinates()
+
+  var !coordinates coord
+  if(!coordinates.eq('ENU')) then
+    if(!this.projectType.neq('MARINE')) then
+      !this.isoModeFrame.tag = 'North Direction'
+    else
+      !this.isoModeFrame.tag = 'East Direction'
+    endif
+  else
+    if(!this.projectType.neq('MARINE')) then
+      !this.isoModeFrame.tag = 'Y Direction'
+    else
+      !this.isoModeFrame.tag = 'X Direction'
+    endif
+  endif
+
+endmethod
+
+--update the session defaults stored in the global settings object (these can be saved)
+define method .updateSettingsObject()
+
+  --update the specific defaults for each application form (initially this is componenteditor only)
+  !this.updateComponentEditor()
+
+  -- update the defaults for the pipe editor form
+  !this.updatePipeEditor()
+
+  --save the changes to the !!pipingSettings object
+  !this.saveSettingsObject()
+
+  --run any post update actions on the forms
+  !this.componentEditorRefreshActions()
+
+endmethod
+
+--set the form gadget values
+define method .setFormDefaults()
+
+
+  !this.setComponentEditFrameGadgets()
+
+endmethod
+
+--save the current user defaults to their personal defaults file
+define method .saveSettingsObject()
+
+  !!pipingSettings.saveDefaults()
+
+endmethod
+
+define method .init()
+
+  -- Set toggles to default values
+  !this.setFormDefaults()
+  !this.setup()
+
+endmethod
+
+define method .validateTextGadgets(!gadget is GADGET, !dummyString is STRING)
+
+  --this value can either be a real or an expression of the form 2 * OD
+  --so first check whether or not we can convert the string in the gadget to a real value
+  !unusedTestReal = !gadget.val.real()
+  handle (2,441)
+
+    --if we are here then the supplied string cannot be converted to a real. Check if the supplied string is of the form 2 * OD
+    !inputString = !gadget.val
+
+    !before = !inputString.before('*')
+    !after = !inputString.after('*')
+
+    --before should be a real number
+    !unusedTestValue = !before.real()
+    handle (2,441)
+    	!!alert.warning(|Please enter a distance value or string of the form '<val> * OD'|)
+      return error 1 noalert
+    endhandle
+
+    if !after.upcase().trim().neq('OD') then
+    	!!alert.warning(|Please enter a distance value or string of the form '<val> * OD'|)
+      return error 1 noalert
+    endif
+
+    --if we get here reformat the gadget value so it is in the proper format
+    !formattedval = !before.trim() + ' * ' + !after.trim().upcase()
+    !gadget.val = !formattedval.trim()
+
+  endhandle
+
+endmethod
+
+define method .updateNSBC( !object is GADGET, !dummyAction is STRING)
+
+if !object.val.eq(1) then
+  !object.setToolTip('Non Standard Branch Connections are not enabled for this Project')
+elseif !object.val.eq(2) then
+   !object.setToolTip('Non Standard Branch Connections use tapping references from main branch Specification')
+elseif !object.val.eq(3) then
+   !object.setToolTip('No Restriction on Non Standard Branch Connection sizes')
+else
+   !text = !object.selection('dText')
+   !object.setToolTip('Non Standard Branch Connections all use Table $!text')
+endif
+
+if !object.val.leq(3) then
+  !!pipingSettings.nonStandardBranchTable =  !object.val.string()
+else
+  !!pipingSettings.nonStandardBranchTable =  !object.selection()
+endif
+
+!this.updateSettingsObject()
+endmethod
+
+------------------------------------------------------------------------
+-- Method:      .getTableList
+-- Description: gets a list of available tapping tables for use with NSBC
+-- connections. This needs to be run on startup to make sure that the
+-- current selection is available
+--
+------------------------------------------------------------------------
+define method .getTableList(!option is GADGET )
+
+   !dText[1] = 'Not Allowed'
+   !rText[1] = 'none'
+   !dText.append('From Specification')
+   !rText.append('spec')
+   !dText.append('No Restriction')
+   !rText.append('None')
+
+   var !coll coll all BRTAB with purp eq 'PTAP'
+   if !coll.set() then
+      do !a values !coll
+         !dText.append(!a.dbref().namn)
+         !rText.append(!a)
+      enddo
+   endif
+
+   !option.dText = !dText
+   !option.rText = !rText
+
+endmethod
+
+-- update the defaults for the pipe editor form
+define method .updatePipeEditor()
+
+if undefined (!!pipeEditor) then
+  pml load form !!pipeEditor
+endif
+
+!!pipingSettings.sortSpecification = !this.sortSpecification.val
+!!pipeEditor.sortSpecification = !this.sortSpecification.val
+!!pipingSettings.createHeadComponents = !this.autoCreateEnds.val
+!!pipingSettings.createTailComponents = !this.autoCreateEnds.val
+!!pipeEditor.createHeadComponents.val = !this.autoCreateEnds.val
+!!pipeEditor.createTailComponents.val = !this.autoCreateEnds.val
+
+!!pipeEditor.setupSpecifications()
+
+endmethod
+
+-------------------------------------------------------------------------------------
+--reserved area for individual piping form defaults setup-----------------start------
+-------------------------------------------------------------------------------------
+---
+---TAB 1
+---
+define method .updateComponentEditor()
+  --component creation members
+  !!pipingSettings.snapDist          = !this.snapDist.val
+  !!pipingSettings.minTube           = !this.minTubeLength.val
+  !!pipingSettings.autoAlign         = !this.align.val
+  !!pipingSettings.autoCreate        = !this.createAdjacent.val
+  !!pipingSettings.useAlternateSpec  = !this.adjacentSpec.val
+  !!pipingSettings.skipConnected     = !this.skipConn.val
+  !!pipingSettings.pointDirection    = !this.pdirection.val
+
+  --component selection members
+  !!pipingSettings.tagComponent      = !this.tagArrive.val
+  !!pipingSettings.tagConstraints    = !this.tagFixed.val
+  !!pipingSettings.autoReconnect     = !this.autoConn.val
+  !!pipingSettings.reconnectFreeEnds = !this.connFree.val
+  !!pipingSettings.ignorePositioned  = !this.ignorePos.val
+
+  --generic option members
+  !!pipingSettings.descriptions      = !this.detailText.selection('rText')
+  --component editor display options
+  !!pipingSettings.isoMode           = !this.isoMode
+  !!pipingSettings.sortSpecification = !this.sortSpecification.val
+  !!pipingSettings.roundLaserToOrthogonal = !this.roundLaserToOrthogonal.val
+  !!pipingSettings.roundLaserTolerance = !this.roundLaserTolerance.val
+
+endmethod
+---
+---TAB 2
+---
+---
+---TAB 3...etc
+---
+-------------------------------------------------------------------------------------
+--reserved area for individual piping form defaults setup-----------------end--------
+-------------------------------------------------------------------------------------
+-------------------------------------------------------------------------------------
+--reserved area for individual piping form post update actions------------start------
+-------------------------------------------------------------------------------------
+---
+---TAB 1
+---
+define method .componentEditorRefreshActions()
+  --if the componenteditor form is both defined and shown then refresh the defaults in real time
+  if (defined (!!componenteditor)) then
+    if !!componenteditor.shown() then
+    	!!componenteditor.readOptions()
+    	!!componenteditor.setupoptions()
+      -- Only tag if we're in create or re-select mode
+      if !!componenteditor.currentTask.eq('SELECTCOMPONENT') then
+        !!componenteditor.tag()
+      elseif !!componenteditor.currentTask.eq('RESELECT') then
+        !!componenteditor.tagReselect()
+      endif
+    	!!componenteditor.setIsoMode()
+    endif
+  endif
+
+endmethod
+---
+---TAB 2
+---
+---
+---TAB 3...etc
+---
+-------------------------------------------------------------------------------------
+--reserved area for individual piping form post update actions------------end--------
+-------------------------------------------------------------------------------------
+-------------------------------------------------------------------------------------
+--reserved area for tabbed frame member setup-----------------------------start------
+-------------------------------------------------------------------------------------
+define method .setComponentEditFrameGadgets()
+---
+---TAB 1
+---
+  --component creation members
+  !this.snapDist.val            = !!pipingSettings.snapDist
+  !this.minTubeLength.val       = !!pipingSettings.minTube
+  !this.align.val               = !!pipingSettings.autoAlign
+  !this.createAdjacent.val      = !!pipingSettings.autoCreate
+  !this.adjacentSpec.val        = !!pipingSettings.useAlternateSpec
+  !this.skipConn.val            = !!pipingSettings.skipConnected
+
+  !this.sortSpecification.val   = !!pipingSettings.sortSpecification
+  !this.autoCreateEnds.val      =!!pipingSettings.createHeadComponents
+
+  !this.roundLaserToOrthogonal.val = !!pipingSettings.roundLaserToOrthogonal
+  !this.roundLaserTolerance.val    = !!pipingSettings.roundLaserTolerance
+
+  --component selection members
+  !this.tagArrive.val           = !!pipingSettings.tagComponent
+  !this.tagFixed.val            = !!pipingSettings.tagConstraints
+  !this.autoConn.val            = !!pipingSettings.autoReconnect
+  !this.connFree.val            = !!pipingSettings.reconnectFreeEnds
+  !this.ignorePos.val           = !!pipingSettings.ignorePositioned
+  !this.pDirection.val          = !!pipingsettings.pointDirection
+  --generic option members
+  !this.detailText.select('rText',!!pipingSettings.descriptions)
+
+  !this.projectType = !!Module().ProjectType
+  !this.isoMode = !!pipingSettings.isoMode
+  !this.dirCont.setIsoMode(!!pipingSettings.isoMode)
+  !this.setIsoModeButton()
+
+  !NSBCSetting = !!pipingSettings.nonStandardBranchTable
+  !test = !NSBCSetting.real()
+  handle NONE
+    !this.table.val = !test
+  elsehandle ANY
+    !this.table.select('rText', !NSBCSetting.dbref().string())
+    handle ANY
+      !!alert.error('Unable to find previously defined Specification $!NSBCSetting')
+    endhandle
+  endhandle
+
+endmethod
+---
+---TAB 2
+---
+---
+---TAB 3...etc
+---
+-------------------------------------------------------------------------------------
+--reserved area for tabbed frame member setup-----------------------------end--------
+-------------------------------------------------------------------------------------
+-------------------------------------------------------------------------------------
+--reserved area for tabbed frame gadget callbacks-------------------------start------
+-------------------------------------------------------------------------------------
+---
+---TAB 1
+---
+define method .setComponentEditorIsoMode(!isoMode is REAL)
+
+  !this.resetPreviousIsoModeButton()
+  !this.isoMode = !isoMode
+  !this.dirCont.setIsoMode(!isoMode)
+  !this.updateSettingsObject()
+
+endmethod
+---
+---TAB 2
+---
+---
+---TAB 3...etc
+---
+-------------------------------------------------------------------------------------
+--reserved area for tabbed frame gadget callbacks-------------------------end--------
+-------------------------------------------------------------------------------------

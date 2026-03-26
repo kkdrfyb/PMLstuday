@@ -1,0 +1,465 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:         steelworkclasssettingspanel.pmlobj
+-- Type:         Object Definition
+-- Group:        General Application
+-- Keyword:      STRU
+-- Module:       Structural
+-- Author:       Steve Bentley
+-- Created:      Fri Nov 29 11:00:00 2014
+--
+-- Description:  Common object for array of Specs matching array of classes
+--
+-- The Principle is:
+-- Saving
+-- When create a PANEL record its Class and write the ref of the newly created element to file.
+-- Restoring
+-- When Class gadget is changed, read the file and set the default profile to same as the matching element
+-- If unset then just leave default profile as is
+
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  compileFile()                    ARRAY               Prepare text array for saving to user file
+--  dbRefToString(DBREF)             STRING              Safely return a string
+--  findClass(STRING)                REAL
+--  getClass()                       STRING              Return the current class
+--  getDisplayClass()                STRING              Return the class string to display
+--  getMaterial()                    DBREF               Return the current material
+--  getMaterial(REAL)                DBREF
+--  getProfile()                     DBREF               Return the current profile
+--  getProfile(REAL)                 DBREF
+--  globalInstance()                 -                   create a global instance of the object
+--  restore()                        -                   restore
+--  save()                           -                   Save
+--  setClass(REAL)                   -                   Set the class
+--  setData(STRING)                  -                   [To be used by .net Code / CIE] Set default values for this Class
+--  setInitialElements()             -                   Set initial parallel array of elements
+--
+
+define object STEELWORKCLASSSETTINGSPANEL
+
+  member .index is REAL
+  member .class is STRING
+  member .classes is ARRAY
+  member .profiles is ARRAY
+  member .materials is ARRAY
+  member .thickness is ARRAY
+
+endobject
+-- End of object definition for steelworkClassSettingsPanel
+
+------------------------------------------------------------------------
+--
+-- Method:      setInitialElements()
+--
+-- Description: Set initial parallel array of elements
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .setInitialElements()
+
+  !elementType = object ELEMENTTYPE('PANEL')
+  !attribute = object ATTRIBUTE('STRUCL')
+  !this.classes = !attribute.validValues(!elementType)
+  if (!this.classes.size() eq 0) then
+    -- Default option if user has not defined a class
+    !this.classes[1] = '<unset>'
+  endif
+
+  !this.profiles = ARRAY()
+  !this.materials = ARRAY()
+  !this.thickness = ARRAY()
+
+  do !unused values !this.classes
+    !this.profiles.append('=0/0')
+    !this.materials.append('=0/0')
+    if (!!isImperialLength('DIST')) then
+      !this.thickness.append(4inch)
+    else
+      !this.thickness.append(100mm)
+    endif
+  enddo
+
+--  if (!this.classes.size() gt 0) then
+--    !this.index = 1
+--    !this.class = !this.classes.first()
+--  endif
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      globalInstance()
+--
+-- Description: create a global instance of the object
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .globalInstance()
+
+  -- Create new global instance of this object
+  !!steelworkClassSettingsPanel = object STEELWORKCLASSSETTINGSPANEL()
+  !!steelworkClassSettingsPanel.setInitialElements()
+  !!steelworkClassSettingsPanel.restore()
+  handle ANY
+  endhandle
+
+endmethod
+-- End of method definition for .globalInstance()
+
+------------------------------------------------------------------------
+--
+-- Method:      setData()
+--
+-- Description: [To be used by .net Code / CIE] Set default values for this Class
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Class
+--
+------------------------------------------------------------------------
+define method .setData(!class is STRING)
+
+  if (!class.unset() or !class.empty()) then
+    !class = '<unset>'
+  endif
+
+  !index = !this.classes.findFirst(!class)
+  if (!index.unset()) then
+    return
+  else
+      !this.index = !index
+      !this.class = !class
+      if (!!steelworkSelectPanelSpec.spec.unset()) then
+        !this.profiles[!index]       = '=0/0'
+      else
+        !this.profiles[!index]       = !this.dbRefToString(!!steelworkPanelSettings.getCurrentProfileReference())
+      endif
+      if (!!steelworkSelectPanelMaterial.matref.unset()) then
+        !this.materials[!index]       = '=0/0'
+      else
+        !this.materials[!index]      = !this.dbRefToString(!!steelworkPanelSettings.getMaterial())
+      endif
+      !this.thickness[!index]      = !!steelworkPanelThickness.thickness
+      -- q var !index !class !this.profiles[!index] !this.materials[!index] !this.thickness[!index]
+  endif
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      compileFile()
+--
+-- Description: Prepare text array for saving to user file
+--
+-- Return:
+--   [Data Type] [Description]
+--   ARRAY        Array containing the strings to save to file
+--
+------------------------------------------------------------------------
+define method .compileFile()is ARRAY
+
+ !saveCommands = ARRAY()
+  var !clock CLOCK
+  !saveCommands.append(|-- AVEVA - Structural Panel Specs serialisation file - | & !clock)
+  !saveCommands.append(|-- ------------------------------------------------------------------|)
+  !saveCommands.append(|                                        |)
+  !saveCommands.append(|-- Saved Structural Panel Sprefs:           |)
+  do !index indices !this.classes
+
+    !saveCommands.append('!index = !!steelworkClassSettingsPanel.classes.findFirst(|' & !this.classes[!index] & '|)' )
+    !saveCommands.append('if (!index.set()) then')
+
+    !saveCommands.append('  !!steelworkClassSettingsPanel.profiles[!index]= |' & !this.profiles[!index].string() & '|' )
+    !saveCommands.append('  !!steelworkClassSettingsPanel.materials[!index]= |' & !this.materials[!index].string() & '|' )
+    !saveCommands.append('  !!steelworkClassSettingsPanel.thickness[!index]= ' & !this.thickness[!index].string() )
+
+    !saveCommands.append('endif')
+    !saveCommands.append(|                                        |)
+  enddo
+  !saveCommands.append(|!!steelworkClassSettingsPanel.class = '| & !!steelworkClassSettingPanel.value() & |'| )
+  !saveCommands.append(|-- End of File.                         |)
+
+  return !saveCommands
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      dbRefToString
+--
+-- Description: Safely return a string from a DBREF
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element reference
+-- Return:
+--   [Data Type] [Description]
+--    STRING      DBREF as string
+--
+------------------------------------------------------------------------
+define method .dbRefToString(!element is DBREF) is STRING
+
+  if (!element.badref()) then
+    return '=0/0'
+  else
+    return !element.string()
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      save()
+--
+-- Description: Save
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .save()
+
+  -- save the units to file
+  !saveCommands =  !this.compileFile()
+  !project      = CURRENT PROJECT
+  !file = object FILE('%AVEVA_DESIGN_USER%/' + !project.code().lowcase() + '-structural-class-panel-defaults.pmldat')
+
+  -- write commands to file
+  !file.writefile('OVERWRITE',!saveCommands)
+  !file.close()
+
+  return
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      restore()
+--
+-- Description: restore
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .restore()
+
+  -- save the units to file
+  !project      = CURRENT PROJECT
+
+  !fileName = '%AVEVA_DESIGN_USER%/' & !project.code().lowcase() & '-structural-class-panel-defaults.pmldat'
+
+  -- Make a file object
+  !file = object FILE(!fileName)
+
+  if (!file.exists()) then
+    !!runMacro(!fileName, '')
+    handle ANY
+    endhandle
+  endif
+
+--  !this.index = !this.findClass(!this.class)
+--  q var !this.index
+--  if (!this.index.unset()) then
+--    !this.class = !this.classes.first()
+--    !this.index = 1
+--  else
+--    !this.class = !this.classes[!this.index]
+--  endif
+
+  return
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      findClass()
+--
+-- Description: Search for a class
+--
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       STRING       Name of class
+-- Return:
+--   [Data Type] [Description]
+--    REAL        Index to class or unset if not found
+--
+------------------------------------------------------------------------
+define method .findClass(!class is STRING) is REAL
+
+  if (!class.unset() or !class.empty()) then
+    return !this.classes.findFirst('<unset>')
+  endif
+
+  return !this.classes.findFirst(!class)
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      getClass()
+--
+-- Description: Return the current class
+--
+-- Return:
+--   [Data Type] [Description]
+--    REAL        Current class
+--
+------------------------------------------------------------------------
+define method .getClass() is STRING
+
+  if (!this.class eq '<unset>') then
+    return ''
+  else
+    return !this.class
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getDisplayClass()
+--
+-- Description: Return the class string to display
+--
+-- Return:
+--   [Data Type] [Description]
+--    REAL        Current class string
+--
+------------------------------------------------------------------------
+define method .getDisplayClass() is STRING
+
+    return !this.class
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      getProfile()
+--
+-- Description: Return the current profile
+--
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       Profile
+--
+------------------------------------------------------------------------
+
+define method .getProfile() is DBREF
+
+  if (!this.index.set()) then
+    return !this.getProfile(!this.index)
+  else
+    return object DBREF()
+  endif
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      getProfile()
+--
+-- Description: Return the profile at a given index
+--
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       REAL        Index to profile
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       Profile
+--
+------------------------------------------------------------------------
+
+define method .getProfile(!index is REAL) is DBREF
+
+  !profile = object DBREF(!this.profiles[!index])
+  handle any
+    !profile = object DBREF()
+  endhandle
+  return !profile
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      getMaterial()
+--
+-- Description: Return the material at a given index
+--
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       REAL        Index to material
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       Material
+--
+------------------------------------------------------------------------
+define method .getMaterial(!index is REAL) is DBREF
+
+  !material = object DBREF(!this.materials[!index])
+  handle any
+    !material = object DBREF()
+  endhandle
+  return !material
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      getMaterial()
+--
+-- Description: Return the current material
+--
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       Material
+--
+------------------------------------------------------------------------
+define method .getMaterial() is DBREF
+
+  if (!this.index.set()) then
+    return !this.getMaterial(!this.index)
+  else
+    return object DBREF()
+  endif
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      setClass()
+--
+-- Description: Set the class
+--
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       REAL        Index to class
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       Class
+--
+------------------------------------------------------------------------
+define method .setClass(!index is REAL)
+
+  !this.index = !index
+  !this.class = !this.classes[!index]
+
+endmethod
+-- End of method definition

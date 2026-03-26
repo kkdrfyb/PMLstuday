@@ -1,0 +1,155 @@
+-----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            laserPipeCommand.pmlcmd
+--   Type:          command
+--   Group:         Laser
+--
+--   Keyword:       laser
+--   Module:        design
+--   Replaces:
+--
+--  Author:          Undefined
+--  Created:         Fri Jul 27 10:31:19 2012
+
+--
+--  Description:     Command object for laser pipe operations
+--
+----------------------------------------------------------------------
+
+setup command !!laserPipeCommand
+
+exit
+
+------------------------------------------------------------------------
+--
+-- Method:      laserPipeCommand
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .laserPipeCommand()
+  -- initialise events and command key
+  !this.key     = 'AVEVA.Laser.PipeCommand'
+  !this.execute = 'execute'
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      execute
+--
+-- Description: General callback for the user interface interaction
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .execute(!args is ARRAY)
+   -- Test the current element is a piping component or a branch if not then proceed no further
+   !element                                    = !!ce
+
+   if     (!element.type eq 'PIPE') then
+      -- If there is only one branch use it else use will need to select the appropriate branch
+      if     (!element.members.size() eq 1) then
+         !element                              = !element.members[1]
+
+      elseif (!element.members.size() eq 0) then
+         !!alert.message('The current pipe does not have a branch on which to set head or tail')
+         return
+
+      else
+         !!alert.message('The current pipe has multiple branches.  Please select branch on which to select the head or tail.')
+         return
+      endif
+
+   elseif (!element.type eq 'BRAN') then
+      -- Hit a branch element continue
+
+   elseif (!element.ahlist.findFirst('BRAN').unset()) then
+      !!alert.message('Current element not a piping element.  Please select branch on which to set head tail.')
+      return
+
+   else
+      -- Hit the piping element get the parent as we need to set it's head or tail
+      !element                                 = !element.owner
+   endif
+
+   if (!args.size() gt 0) then
+      -- Initialise Variables
+      !packet                                  = object EDGPACKET()
+      !packet.definePosition('')
+      !packet.pickpacket.picks[1].pick.stdPpoint()
+      !packet.pickpacket.picks[1].positioning  = false
+      !packet.pickpacket.picks[1].prompt       = 'Pick DPoint to set branch'
+      !packet.action                           = '!!laserPipeCommand.edgSetBranch(!this.return[1], !!ce, |$!args[0]|)'
+      !packet.remove                           = true
+
+      -- Start EDG
+      !!edgCntrl.add(!packet)
+
+   endif
+endmethod
+
+-----------------------------------------------------------------------
+--
+-- Method:      .edgSetBranch
+--
+-- Description: Having picked a tie-in on the XGEOM and set the head
+-- and tail of current branch
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .edgSetBranch(!data        is ANY,   $
+                            !element     is DBREF, $
+                            !branchEnd   is STRING)
+
+   !xgeom                   = !data.item
+   handle ANY
+      return
+   endhandle
+
+   -- Traverse the DPSE for the D-Point
+   do !member values !xgeom.members
+      if (!member.type eq 'DPSE') then
+         do !dpoint values !member.members
+            if (!dpoint.number eq !data.pPoint) then
+               !position    = !dpoint.position.wrt(World)
+               !orientation = !dpoint.orientation.wrt(World)
+            endif
+         enddo
+      endif
+   enddo
+
+   !undo                    = object UNDOABLE()
+   !undo.description('Modifying BRAN head or tail.')
+   !undo.add()
+
+   if     (!branchEnd eq 'pointToHead') then
+      !element.hpos         = !position
+      !element.hdir         = !orientation.zDir()
+
+   elseif (!branchEnd eq 'pointToTail') then
+      !element.tpos         = !position
+      !element.tdir         = !orientation.zDir()
+
+   endif
+
+   !undo.endUndoable()
+
+endmethod

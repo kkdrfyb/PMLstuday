@@ -1,0 +1,171 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    mdsModifyAT.pmlfnc
+--   Type:    Function Definition
+--   Group:   Multi Discipline Supports Application
+--     Keyword:   MDS
+--   Module:    model
+--   Replaces:
+--
+-- Author:    R Martin
+-- Created:   04/11/13
+--
+--
+-- Description:
+-- Modify mode initialisation for AT type ancillaries. Sets up the mdsSupportEditor form in modify mode.
+-- Is also used to initialise LTs and GTs
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         STRING      'Modify' is passed if the support already exists
+--     2     R         STRING      Name of support as a string
+--     3     R         STRING      SoftType name
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+define function !!mdsModifyAT(!softType is STRING, !support is DBREF)
+
+  -- Set Units
+  !currentUnits = !!kgetsetunits()
+
+  -- Set name
+  if (!support.name.substring(1,1).eq('=')) then
+    !!mdsSupportEditor.name.val = 'unset'
+  else
+    !!mdsSupportEditor.name.val = !support.namn
+  endif
+
+  --create the mdsSupport object that will be assigned to mdsSupportEditor
+  !name = !support.name
+  !mdsSupport = object MDSSUPPORT()
+  !mdsSupport.modify = TRUE
+  !mdsSupport.position  = TRUE
+  !mdsSupport.bpnum     = 2
+  !mdsSupport.softType  = !softType
+  !mdsSupport.type      = !!mdsSoftTypeList(!softType)
+  !mdsSupport.datum     = anci 1 of supc 1 of $!support
+  handle(2,113)
+    !mdsSupport.datum   = luanci 1 of lug 1 of $!support
+  endhandle
+
+  !anciComponent = object DBREF()
+  if (!mdsSupport.datum.stype.substring(1,2).eq('AC')) then
+    --This may be a lug
+    !mdsSupport.datum = luanci 1 of lug 1 of $!support
+    handle(2,113)
+      --Or apparently it isn't a lug
+    elsehandle none
+      !anciComponent  = anci 1 of supc 1 of $!support
+    endhandle
+  endif
+
+  !mdsSupport.atta.append(!mdsSupport.datum)
+
+  -- Set the direction of the datum SUPPORT for the support object
+  if (!mdsSupport.type.eq('CTSUPP')) then
+    !pa = 'p1'
+    !pl = 'p2'
+  else
+    !pa = 'pa'
+    !pl = 'pl'
+  endif
+
+  !mdsSupport.pADir  = $!pa Dir of $!mdsSupport.datum wrt world
+  !mdsSupport.pLDir  = $!pl Dir of $!mdsSupport.datum wrt world
+  !mdsSupport.p9dir  = P9 dir of $!mdsSupport.datum wrt world
+
+  !ppoints = !mdsSupport.datum.ppls
+  if (!ppoints.findFirst(10).set()) then
+    !mdsSupport.p10dir = !mdsSupport.datum.pdir[10].wrt( WORLD )
+  endif
+
+  if (!ppoints.findFirst(11).set()) then
+    !mdsSupport.p11dir = !mdsSupport.datum.pdir[11].wrt( WORLD )
+  endif
+
+  -- Store section name and matref for each member
+  !storeMat = ARRAY()
+  !storeMat = !!mdsstoremat(!name)
+  !mdsSupport.material = !storeMat
+
+  -- set the connection object for using :mdsancref
+  !mdsSupport.plateconns = object MDSBPLATECONN(!mdsSupport)
+
+  -- Store support object in form
+  !!mdsSupportEditor.support = !mdsSupport
+
+  -- Set distance gadget
+  !!ce = !!mdsSupportEditor.support.datum
+  !!mdsDistance(!!mdsSupportEditor)
+
+  -- Store Atta reference in form
+  if (!!mdsUniqueNames()) then
+    !!mdsSupportEditor.support.atta.appendarray(!mdsSupport.referenceAtta())
+  else
+    do !count from 211 to 259
+      var !num ($!count - 210)
+      !anciName = !name & '.' & !num
+      !!ce = !anciName.dbref()
+      handle ANY
+        skip
+      endhandle
+      !!mdsSupportEditor.support.atta.append(!!ce)
+    enddo
+    !!mdsSupportEditor.support.atta.unique()
+  endif
+
+  -- Add marker text markers at P9 of ATTAS
+  !!mdsaidtext(!!mdsSupportEditor)
+
+  -- Store Packing Pieces in the Support Object
+  -- Derived from the 'ANCIs' :MDSPackRef references in the support.atta array
+  !!mdspackattas(!!mdsSupportEditor.support)
+
+  -- Set dimensions toggle
+  !!mdsSupportEditor.graphicaldim = false
+  !!mdsSupportEditor.clearDimensionControls()
+  !!mdsSupportEditor.dimContDBref.clear()
+  using namespace 'Aveva.Supports.Presentation.DimensionControl'
+  -- Use dummy string to pass stype, as it will be done in addSuppToTab
+  !nullString = ''
+  !!mdsSupportEditor.addSuppToTab(!mdsSupport.datum,!nullString,!!mdsSupportEditor.dimCont1,!!mdsSupportEditor.fDimCont1)
+
+  -- add additional guides and lugs to tab if they exist
+  if (!mdsSupport.datum.:mdsLinkRef.set()) then
+    do !linkRef values !mdsSupport.datum.:mdsLinkRef
+      if (!linkRef.badref().not() AND !mdsSupport.datum.owner.owner.eq(!linkRef.owner.owner)) then
+        !!mdsSupportEditor.addSuppToTab(!linkRef,!nullString)
+      endif
+    enddo
+  endif
+
+  -- add ancillary component to tab if exists
+  if (!anciComponent.badref().not()) then
+    !!mdsSupportEditor.addSuppToTab(!anciComponent,!nullString)
+  endif
+
+  -- Set the callbacks on the forms to the specific support type
+  !setupCallbacks = object MDSSUPPORTEDITORSETUP()
+  !setupCallbacks.setGadgetCallback(!!mdsSupportEditor,!softType)
+
+  -- The initial tab contains the create icons for the frameworks, turn them on
+  !!mdsSupportEditor.resetTabs(FALSE)
+
+  --restore units
+  !!kRestoreUnits(!currentUnits)
+
+  -- Finally show the form
+  !!kshowform(!!mdsSupportEditor)
+
+  -- Initialise the distance gadget with the correct value
+  !!mdsDistance(!!mdsSupportEditor)
+
+endfunction

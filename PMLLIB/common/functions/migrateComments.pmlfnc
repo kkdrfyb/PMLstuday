@@ -1,0 +1,162 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            migrateComments.pmlfnc
+--   Type:          Function Definition
+--   Group:         Commenting
+
+--     Keyword:     CMT
+--   Module:        common
+--   Replaces:
+--
+-- Author:          S.Palmqvist
+-- Created:         Thursday April 10 08:50:00 BST 2014
+--
+--
+-- Description:
+-- Function to move commenting worlds from DESI to XPRD databases
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--   [ARRAY]     [Array of old cmtwld DBREF objects that should be deleted by user]
+--
+------------------------------------------------------------------------
+
+--onerror GOLABEL /errorLable
+
+define function !!migrateComments() is ARRAY
+  $T8+
+  !out = ARRAY()
+  !ce = !!CE
+  !collXPRD = object COLLECTION()
+  !collXPRD.Type('WORL')
+  !expressionXPRD = object EXPRESSION( 'ATTRIBUTE DBTYPE EQ |XPRD|')
+  !collXPRD.Filter( !expressionXPRD )
+  !world = !collXPRD.Results()[1]
+  handle (2,752)
+    !!alert.Error('There are no XPRD databases available')
+    $T8-
+    return !out
+  endhandle
+
+  !path = '%AVEVA_DESIGN_USER%/migrateComments'
+  !pathRef = '%AVEVA_DESIGN_USER%/migrateComments/REF'
+  syscom |mkdir "$!path"|
+  syscom |mkdir "$!pathRef"|
+  !coll = object COLLECTION()
+  !coll.Type('CMTWLD')
+  !expression = object EXPRESSION( 'ATTRIBUTE DBTYPE EQ |DESI|')
+  !coll.Filter( !expression )
+  !cmtwlds = !coll.Results()
+  !extractName = object BLOCK('!cmtwlds[!Evalindex].Name')
+  !names = !cmtwlds.Evaluate(!ExtractName)
+  do !cmtwld value !cmtwlds
+    !checkName = !cmtwld.Attribute('NAME')
+    !fileName = !cmtwld.Attribute('NAMN')
+    if !checkName.SubString(1,1) eq '=' then
+      !cmtwld.Attribute('NAME') = '/' & !cmtwld.Attribute('NAME')
+      !fileName = !fileName.Replace('=','')
+      !fileName = !fileName.Replace('/','')
+    else
+      !cmtwld.Attribute('NAME') = !cmtwld.Attribute('NAME') & '_XPRD'
+    endif
+    -- Output elements
+    !filepath = '"' & !path & '/' & !fileName & '.dtl"'
+    alpha file $!filepath
+    output pass 1 $!cmtwld
+    alpha file end
+    -- Output references
+    !filepath = '"' & !pathRef & '/' & !fileName & '.dtl"'
+    alpha file $!filepath
+    output pass 2 $!cmtwld
+    alpha file end
+    if !checkName.SubString(1,1) eq '=' then
+      $!cmtwld
+      unname
+    else
+      !cmtwld.Attribute('NAME') = !checkName
+    endif
+  enddo
+
+  !!CE = !world
+  !dir = object FILE(!path)
+  !files = !dir.Files()
+  do !file value !files
+    $M $!file
+  enddo
+  !dirRef = object FILE(!pathRef)
+  !filesRef = !dirRef.Files()
+  do !fileRef value !filesRef
+    !linesRef = !fileRef.ReadFile()
+    do !lineRef value !linesRef
+      if !lineRef.Match('CELREF') neq 0 then
+        !lineRef = !lineRef.Replace('CELREF', 'CTHREF')
+      endif
+    enddo
+    !fileRef.WriteFile('OVERWRITE', !linesRef)
+    $M $!fileRef
+  enddo
+  do !name value !names
+    !newName = !name
+    if !name.substring(1,1) eq '=' then
+      !newName = '/' & !name
+    else
+      !newName = !name & '_XPRD'
+    endif
+    !newCmtwld = object DBREF(!newName)
+    !collThread = object COLLECTION()
+    !collThread.Scope(!newCmtwld)
+    !collThread.Type('CMTTHR')
+    !threads = !collThread.Results()
+    do !thread value !threads
+      !thread.CTHID = !thread
+    enddo
+  enddo
+  do !name value !names
+    !newName = !name
+    if !name.substring(1,1) eq '=' then
+      !newName = '/' & !name
+    else
+      !newName = !name & '_XPRD'
+    endif
+    !newCmtwld = object DBREF(!newName)
+    !collnewPost = object COLLECTION()
+    !collnewPost.Scope(!newCmtwld)
+    !collnewPost.Type('CMTPOS')
+    !newPosts = !collNewPost.Results()
+
+    !oldCmtwld = object DBREF(!Name)
+    !colloldPost = object COLLECTION()
+    !colloldPost.Scope(!oldCmtwld)
+    !colloldPost.Type('CMTPOS')
+    !oldPosts = !collOldPost.Results()
+    do !x from 1 to !newPosts.Size()
+      !post = !newPosts[!x]
+      $!post
+      !oldUser = !oldPosts[!x].STAUSER
+      STAUSER '$!oldUser'
+    enddo
+  enddo
+  syscom |rd /s/q "$!path"|
+  !!CE = !ce
+  !out = !cmtwlds
+  $T8-
+  return !out
+
+  label /errorLable
+  handle any
+    $T8-
+    alpha file end
+    handle any
+    endhandle
+    syscom |rd /s/q "$!path"|
+    !!CE = !ce
+    return error
+  endhandle
+endfunction

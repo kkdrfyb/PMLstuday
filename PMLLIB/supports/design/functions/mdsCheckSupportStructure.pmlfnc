@@ -1,0 +1,93 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdsCheckSupportStructure.pmlfnc
+--  Type:            Function Definition
+--  Group:           Multi Discipline Supports Application
+--  Keyword:         MDS
+--  Module:          DESIGN
+--  Author:          Grzegorz Regliñski
+--  Created:         02 07 2015
+--
+--  Description:     Check Support Structure in MDS Health Check
+--
+----------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]     [Description]
+--    1    R     DBREF          element
+--    2    R     CHKDEFINITION  dummy check
+-- Return:
+--   [Data Type] [Description]
+--    CHKRETURN  return to check result
+--
+------------------------------------------------------------------------
+define function !!mdsCheckSupportStructure(!element is DBREF, !dummyCheck is CHKDEFINITION) is CHKRETURN
+
+  !result = object CHKRETURN()
+  !result.passed = true
+
+  !supportName = !!mdsGetSuppName(!element)
+  if (!supportName eq 'ABORT') then
+    return !result
+  else
+    !supportRef = !supportName.dbRef()
+    handle any
+      return !result
+    endhandle
+  endif
+
+  !members = object MDSSUPPORTMEMBERS(!supportRef)
+
+  !errorMessages = ARRAY()
+
+  if (!members.datum.badref()) then
+    !checkResult = object MDSHEALTHCHECKRESULT(!supportRef, 'Datum')
+    !checkResult.title('Incomplete support : no datum ancillary')
+    !checkResult.details('Datum ancillary not found for framework support:')
+    !checkResult.details('Support Name: ' & !supportRef.name)
+    !checkResult.details('Expected Datum Ancillary Name: ' & !supportRef.name & '.1')
+    !errorMessages.append(!checkResult)
+  else
+
+    ---------------------------
+    -- VERIFY FRAMEWORK TYPE --
+    ---------------------------
+    !datumMembers = !members.datum.members
+    if (!datumMembers.set() and !datumMembers[1].set()) then
+      if (!datumMembers[1].spref.name.match('MDF-Structures').geq(1) and !members.stru.size().eq(0)) then
+        !checkResult = object MDSHEALTHCHECKRESULT(!supportRef, 'Frame')
+        !checkResult.title('Incomplete support : No STRU member.')
+        !checkResult.details('STRU not found for framework support:')
+        !checkResult.details('Support Name: ' & !supportRef.name)
+        !checkResult.details('Expected STRU Name: ' & !supportRef.name & '/STRU')
+        !errorMessages.append(!checkResult)
+      endif
+    endif
+
+    --------------------------
+    --- VERIFY HANGER TYPE ---
+    --------------------------
+    var !dtrefOwner owner of dtref of catref of $!members.datum
+    if (!dtrefOwner inset ('/MDS-DTSE-VH', '/MDS-DTSE-FH')) then
+      if (!members.hang.size().eq(0)) then
+        !checkResult = object MDSHEALTHCHECKRESULT(!supportRef, 'Hang')
+        !checkResult.title('Incomplete support : No HANG member.')
+        !checkResult.details('HANG element not found for hanger support:')
+        !checkResult.details('Support Name: ' & !supportRef.name)
+        !errorMessages.append(!checkResult)
+      endif
+    endif
+
+  endif
+
+  if (defined(!!mdsHealthCheckErrorMessages)) then
+    !!mdsHealthCheckErrorMessages.appendArray(!errorMessages)
+  else
+    !!mdsHealthCheckErrorMessages = !errorMessages
+  endif
+
+  return !result
+endfunction

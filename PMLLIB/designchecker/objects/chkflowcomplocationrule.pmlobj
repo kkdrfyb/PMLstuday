@@ -1,0 +1,348 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkFlowCompLocationRule.pmlobj
+--    Type:          Object Definition
+--    Group:         DC
+--      Keyword:     DC
+--    Module:        Design
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  analysisStandardDesignEntry(ARRAY) -                   analysis standard design entry
+--  calculateDistanceFromFlowComp(DBREF,DBREF,BOOLEAN) -                   calculate distance from flow comp
+--  chkFlowCompLocationRule()        -                   constructor
+--  chkFlowCompLocationRule(DBREF,STRING,STRING,ARRAY) -                   constructor
+--  evaluateBranchMemberProperties(DBREF,ARRAY) ARRAY               evaluate branch member properties
+--  evaluateConnectionData(DBREF)    ARRAY               evaluate connection data
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKFLOWCOMPLOCATIONRULE
+  member .designRef             is DBREF
+  member .prevMinRatioValue     is STRING
+  member .nextMinRatioValue     is STRING
+  member .prevMinLength         is REAL
+  member .nextMinLength         is REAL
+  member .prevEntry             is DBREF
+  member .nextEntry             is DBREF
+  member .componentSeq          is ARRAY
+  member .components            is ARRAY
+  member .directionTypeSequence is ARRAY
+  member .connectionSeq         is ARRAY
+  member .connectionComponents  is ARRAY
+  member .offsetFromIndex       is REAL
+  member .offsetToIndex         is REAL
+  member .limitCondition        is ARRAY
+  member .connectionCondition   is ARRAY
+--  member .udaNameForCondition   is STRING
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkFlowCompLocationRule
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkFlowCompLocationRule()
+--  !this.udaNameForCondition = ':DC_Condition'
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      chkFlowCompLocationRule
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       arrange ref
+--    2    R     STRING      prev min ratio val
+--    3    R     STRING      next min ratio val
+--    4    R     ARRAY       flow comp list
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkFlowCompLocationRule(!arrangeRef is DBREF, !prevMinRatioVal is STRING, !nextMinRatioVal is STRING, !flowCompList is ARRAY)
+--  !this.udaNameForCondition = ':DC_Condition'
+
+  !this.designRef = !arrangeRef
+
+  !chkGetRule = object CHKGETRULE()
+
+  !this.offsetFromIndex = -1
+  !this.offsetToIndex   = -1
+  !this.analysisStandardDesignEntry(!flowCompList)
+
+  !this.prevMinLength = !chkGetRule.evaluateMinLength(!flowCompList[1], !prevMinRatioVal)
+  !this.nextMinLength = !chkGetRule.evaluateMinLength(!flowCompList[1], !nextMinRatioVal)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      analysisStandardDesignEntry
+-- Description: analysis standard design entry
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       flow comp list
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .analysisStandardDesignEntry(!flowCompList is ARRAY)
+  !branches = !!collectAllFor('BRAN', '', !this.designRef)
+
+  do !branchRef values !branches
+    !branchProperties = !this.evaluateBranchMemberProperties(!branchRef, !flowCompList)
+    skip if (!branchProperties.unset())
+
+    !this.componentSeq.appendArray(!branchProperties)
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateBranchMemberProperties
+-- Description: evaluate branch member properties
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       branch ref
+--    2    R     ARRAY       flow comp list
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      return to evaluated branch member properties
+--
+------------------------------------------------------------------------
+define method .evaluateBranchMemberProperties(!branchRef is DBREF, !flowCompList is ARRAY) is ARRAY
+  !result = object ARRAY()
+
+  if (!flowCompList.set()) then
+    if (!flowCompList[1].owner ne !branchRef) then
+      return !result
+    endif
+  endif
+
+  !members = !branchRef.members
+  !flowCompIndex = -1
+
+  !this.components = !members
+
+  if (!branchRef.hRef.badRef().not()) then
+    !this.connectionSeq = !this.evaluateConnectionData(!branchRef.hRef.owner)
+  endif
+
+  !teeList = object ARRAY()
+  !bendCompList = object ARRAY()
+  do !i index !members
+    !entry        = !members[!i]
+    !elementType  = !entry.hardType
+    !insertString = !elementType
+
+    var !auxCondition desp of $!entry
+    if (!elementType eq 'VALV') then
+      !insertString = !insertString & '@' & !entry.sType
+    elseif (!elementType eq 'TEE') then
+      !insertString = !insertString & '@' & !entry.arrive & '@' & !entry.leave
+--      !auxCondition = !entry.$!this.udaNameForCondition
+
+--       $p >> tee aux condi : $!auxCondition
+      if (!auxCondition.empty().not()) then
+        !condition = !auxCondition & '@' & !i
+        !this.limitCondition.append(!condition.upcase().trim())
+      endif
+
+--      if (!entry.cRef.badRef().not()) then
+--        !this.evaluateConnectionData(!entry.cRef)
+--      endif
+
+      !teeList.append(!entry)
+    elseif (!elementType inset ('ELBO','BEND')) then
+      !insertString = 'BEND'
+--      !auxCondition = !entry.$!this.udaNameForCondition
+      if (!auxCondition.empty().not()) then
+        !condition = !auxCondition & '@' & !i
+        !this.limitCondition.append(!condition.upcase().trim())
+      endif
+      !bendCompList.append(!entry)
+    endif
+
+    if (!flowCompList.findFirst(!entry).set()) then
+      !insertString = 'FLOWCOMP'
+      !flowCompIndex = !i
+
+      -- check distance from flow component to prev component
+      if (!i eq 3 and !branchRef.tgeom) then
+        !this.calculateDistanceFromFlowComp(!entry, !branchRef, true)
+        !this.prevEntry = !branchRef
+      else
+        if (!i - 3 gt 0) then
+          !this.calculateDistanceFromFlowComp(!entry, !members[!i - 3], true)
+          !this.prevEntry = !members[!i - 3]
+        else
+          !this.prevMinLength = -1
+        endif
+      endif
+
+      -- check distance from flow component to next component
+      if (!i + 3 le !members.size()) then
+        !this.calculateDistanceFromFlowComp(!entry, !members[!i + 3], false)
+        !this.nextEntry = !members[!i + 3]
+      else
+        !this.prevMinLength = -1
+      endif
+    endif
+
+    !result.append(!insertString)
+  enddo
+
+  !isSamePlane = true
+  if (!bendCompList.size() gt 1) then
+    !isSamePlane = !bendCompList.first().aDir.wrt( /* ).isParallel(!bendCompList.last().lDir.wrt( /* ))
+  endif
+
+  if (!branchRef.hRef.badRef().not() and !members.first().hardType inset ('BEND','ELBO')) then
+    !isSamePlane = !branchRef.hRef.pDir[3].wrt( /* ).isParallel(!members.first().lDir.wrt( /* ))
+  else
+    if (!teeList.size() gt 0) then
+      !teeRef = !teeList[1]
+      if (!teeRef.cRef.badRef().not()) then
+        if (!teeRef.cRef.hardType eq 'BRAN') then
+          !firstRef = !teeRef.cRef.members[1]
+        else
+          !firstRef = !teeRef.cRef
+        endif
+        !isSamePlane = !teeRef.pDir[3].wrt( /* ).isParallel(!firstRef.aDir.wrt( /* ))
+      endif
+    endif
+  endif
+
+  if (!isSamePlane) then
+    !result.append('SamePlane')
+  else
+    !result.append('DiffPlane')
+  endif
+
+  if (!flowCompIndex gt 0) then
+    !this.offsetFromIndex = !flowCompIndex - 1
+    !this.offsetToIndex   = !result.size() - !flowCompIndex
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateConnectionData
+-- Description: evaluate connection data
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       branch ref
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      return to evaluated connection data
+--
+------------------------------------------------------------------------
+define method .evaluateConnectionData(!branchRef is DBREF) is ARRAY
+  !result = object ARRAY()
+
+--  !branchRef = !connectionRef.owner
+  !members = !branchRef.members
+
+  !this.connectionComponents = !members
+
+  do !i index !members
+    !entry        = !members[!i]
+    !elementType  = !entry.hardType
+    !insertString = !elementType
+
+    var !auxCondition desp of $!entry
+    handle (2,201)
+      !auxCondition = ''
+    endhandle
+
+    if (!elementType eq 'VALV') then
+      !insertString = !insertString & '@' & !entry.sType
+    elseif (!elementType eq 'TEE') then
+      !insertString = !insertString & '@' & !entry.arrive & '@' & !entry.leave
+--      !auxCondition = !entry.$!this.udaNameForCondition
+      if (!auxCondition.empty().not()) then
+        !condition = !auxCondition & '@' & !i
+        !this.connectionCondition.append(!condition.upcase().trim())
+      endif
+    elseif (!elementType inset ('ELBO','BEND')) then
+      !insertString = 'BEND'
+--      !auxCondition = !entry.$!this.udaNameForCondition
+      if (!auxCondition.empty().not()) then
+        !condition = !auxCondition & '@' & !i
+        !this.connectionCondition.append(!condition.upcase().trim())
+      endif
+    endif
+
+    !result.append(!insertString)
+  enddo
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      calculateDistanceFromFlowComp
+-- Description: calculate distance from flow comp
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       flow component entry
+--    2    R     DBREF       component reference
+--    3    R     BOOLEAN     flag for checking previous component
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .calculateDistanceFromFlowComp(!flowCompEntry is DBREF, !component is DBREF, !isPrevComp is BOOLEAN)
+  !flowCompPos = p0 pos of $!flowCompEntry wrt /*
+
+  if (!isPrevComp) then
+    if (!component.hardType eq 'BRAN') then
+      !componentPos = !component.hPos.wrt( /* )
+    else
+      !componentPos = pl pos of $!component wrt /*
+    endif
+    !storeKey     = 'prevMinLength'
+  else
+    !componentPos = pa pos of $!component wrt /*
+    !storeKey     = 'nextMinLength'
+  endif
+
+  !distance = !flowCompPos.distance(!componentPos)
+  !this.$!<storeKey> = !distance
+endmethod
+-- End of method

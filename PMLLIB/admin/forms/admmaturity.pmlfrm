@@ -1,0 +1,585 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            admmaturity.pmlfrm
+--    Type:          Form Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Fri Oct  4 12:33:38 2013
+--
+--  Description:     Define COR maturity levels
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  admMaturity()                    -                   Constructor Method
+--  applyCellUpdate(ARRAY)           -                   Update DB Element
+--  buildMaturityGrid()              -                   Build Maturity
+--  close()                          -                   Check that maturity code is set on closing the form
+--  deleteMaturity()                 -                   Delete Selected Maturity
+--  init()                           -                   Initialise Method
+--  newMaturity()                    -                   Create New Maturity
+--  reorderMaturity(STRING)          -                   Reorder Selected Maturity
+--  resetMatOwning()                 -                   Reset MATOWNER Attribute For Maturities
+--  setGadgets(ARRAY)                -                   Set Gadgets State
+--  updateMaturityGrid()             -                   Update Maturity Grid
+--
+
+import 'GridControl'
+handle any
+endhandle
+using namespace 'Aveva.core.presentation'
+
+setup form !!admMaturity resize
+
+  para  .para1 text 'Configure Maturity levels. Master database level is at the top of the list.'
+  frame .maturityGridFrame at xmin ymax+.25 anchor all width 64
+    container .maturityGridContainer nobox PmlNetControl 'NET' at xmin ymin dock fill height 8 width 64
+  exit
+
+  button .up   at xmax+1 ymin+2 anchor r pixmap "AvevaSharedIcons>ID_NUDGE_UP>32" height 32 width 32
+  button .down at xmin   ymax   anchor r pixmap "AvevaSharedIcons>ID_NUDGE_DOWN>32" height 32 width 32
+
+  button .newMaturity    'New' at xmin.maturityGridFrame ymax+4 anchor b+l width 8
+  button .deleteMaturity 'Delete' at xmax+1 ymin anchor b+l width 8
+
+  member .maturityGrid is NETGRIDCONTROL
+  member .attributes   is ARRAY
+  member .headings     is ARRAY
+  member .maturities   is ARRAY
+  member .locked       is BOOLEAN
+
+exit
+------------------------------------------------------------------------
+--
+-- Method:      .admMaturity()
+--
+-- Description: Constructor Method
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .admMaturity()
+
+  -- Form Properties
+  !this.formTitle = 'Maturity'
+  !this.initCall  = '!this.init()'
+  !this.quitCall = '!this.close()'
+
+  -- Callbacks
+  !this.up.callback   = '!this.reorderMaturity(|UP|)'
+  !this.down.callback = '!this.reorderMaturity(|DOWN|)'
+  !this.newMaturity.callback = '!this.newMaturity()'
+  !this.deleteMaturity.callback = '!this.deleteMaturity()'
+
+  -- Initialise NETGRIDCONTROL
+  using namespace 'Aveva.core.presentation'
+  !this.maturityGrid = object NETGRIDCONTROL()
+  !this.maturityGridContainer.control = !this.maturityGrid.handle()
+
+  -- Add Event Handlers
+  !this.maturityGrid.addEventHandler('AfterSelectChange', !this, 'SetGadgets')
+  !this.maturityGrid.addEventHandler('BeforeCellUpdate', !this, 'ApplyCellUpdate')
+
+  -- Maturity Grid Properties
+  !this.maturityGrid.columnExcelFilter(false)
+  !this.maturityGrid.displayNulrefAs('Nulref')
+  !this.maturityGrid.displayUnsetAs('Unset')
+  !this.maturityGrid.editableGrid(true)
+  !this.maturityGrid.fixedHeaders(true)
+  !this.maturityGrid.fixedRows(true)
+  !this.maturityGrid.headerSort(false)
+  !this.maturityGrid.outlookGroupStyle(false)
+  !this.maturityGrid.setLabelVisibility(false)
+  !this.maturityGrid.singleRowSelection(true)
+  !this.maturityGrid.updates(true)
+  !this.maturityGrid.unsetNameColumnImage()
+  handle any
+    -- handled in case this is ported to a version without this method
+  endhandle
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .init()
+--
+-- Description: Initialise Method
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .init()
+
+  -- Get Project Definition
+  !cor = object ADMENGINEERINGDATABASES()
+  !baseName = !cor.getBaseName()
+  !projectDef = !cor.getProjectDefinitionForBaseName(!baseName)
+
+  -- If Project Definition Exists, User Cannot Modify Maturity Elements
+  if (!projectDef.set()) then
+    if (!projectDef.maturf.set()) then
+      !this.newMaturity.active = false
+      !this.locked = true
+    endif
+  else
+    !this.newMaturity.active = true
+    !this.locked = false
+  endif
+
+  -- Set Gadgets Active State
+  !this.deleteMaturity.active = FALSE
+  !this.up.active = FALSE
+  !this.down.active = FALSE
+
+  -- Build The Maturity Grid
+  !this.buildMaturityGrid()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .buildMaturityGrid()
+--
+-- Description: Build Maturity
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .buildMaturityGrid()
+
+  -- Attributes
+  !this.attributes.clear()
+  !this.attributes.append('Name')
+  !this.attributes.append('DNAME')
+  !this.attributes.append('PRCODE')
+  !this.attributes.append('Description')
+
+  -- Headings
+  !this.headings.clear()
+  !this.headings.append('Name')
+  !this.headings.append('Display Name')
+  !this.headings.append('Code (Required)')
+  !this.headings.append('Description')
+
+  -- Collect All Maturity
+  !collection = object COLLECTION()
+  !collection.type('MATUR')
+  !maturityLevels = !collection.results()
+
+  -- insert sort array by maturity pointer
+  !inputArray = !maturityLevels
+  do
+    break if(!inputArray.empty())
+    !element = !inputArray.removeFirst()
+    !oldIndex = !maturityLevels.findFirst(!element)
+    if(badref(!element.matOwner)) then
+      !newIndex = 0
+    else
+      !newIndex = !maturityLevels.findFirst(!element.matOwner)
+      -- if index is unset there is a problem - leave it where it is
+      skip if(!newIndex.unset())
+    endif
+    skip if(!oldIndex eq !newIndex)
+    !maturityLevels.deleteFrom(!oldIndex,1)
+    if( !newIndex eq 0 ) then
+      !maturityLevels.append(!element)
+    else
+      !maturityLevels.insert(!newIndex, !element)
+    endif
+    !maturityLevels.compress()
+  enddo
+
+   -- copy array of DBREF to array of string references
+   !maturityLevels = !maturityLevels.invert()
+   !this.maturities.clear()
+   do !maturity values !maturityLevels
+     !this.maturities.append(!maturity.string())
+   enddo
+
+  -- Update The Maturity Grid
+  !this.updateMaturityGrid()
+
+  if (!this.locked eq FALSE) then
+    -- Select Row, Set Gadgets Inactive If Grid Empty
+    if (!this.maturityGrid.getRows().set()) then
+      !this.maturityGrid.selectRow(1)
+    else
+      !this.deleteMaturity.active = FALSE
+      !this.up.active = FALSE
+      !this.down.active = FALSE
+    endif
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .updateMaturityGrid()
+--
+-- Description: Update Maturity Grid
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .updateMaturityGrid()
+
+  -- Bind Data To The Maturity Grid
+  using namespace 'Aveva.core.presentation'
+  !nds = object NETDATASOURCE('Maturity', !this.attributes, !this.headings, !this.maturities)
+  !this.maturityGrid.bindToDataSource(!nds)
+  !this.maturityGrid.autoFitColumns()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .newMaturity()
+--
+-- Description: Create New Maturity
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .newMaturity()
+
+  -- Navigate To Last Member Of Maturity World
+  !maturityWorld = !!dbrAdminGetWorld('MATURITY')
+  !!ce = !maturityWorld
+  !members = !!ce.mem
+  if (!members.set()) then
+    !!ce = !members.last()
+  endif
+
+  -- Create New Maturity
+  NEW MATURITY
+  !ref = !!ce.string()
+
+  -- Add New Maturity To Maturity Array
+  !this.maturities.append(!ref)
+
+  -- Update Maturity Grid
+  !this.updateMaturityGrid()
+
+  -- Get Index Of Edited Element In Grid
+  !rows = !this.maturityGrid.getRows()
+  !index = 0
+  do !row values !rows
+    !index = !index + 1
+    break if !row[1].matchwild(!ref)
+  enddo
+
+  -- Add Maturity To Admin Elements Grid
+  !!adminElem.update('MATUR')
+
+  -- Re-select Row In Grid
+  !this.maturityGrid.selectRow(!index)
+
+  -- Set MATOWNER Attribute
+  if (!index gt 1) then
+    !!ce.attribute('MATOWNER') = !this.maturityGrid.getRowTag(!index - 1).dbref()
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .deleteMaturity()
+--
+-- Description: Delete Selected Maturity
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .deleteMaturity()
+
+  -- Navigate To Selected Maturity
+  !!ce = !this.maturityGrid.getSelectedRowTags()[1].dbref()
+
+  -- Delete Selected Maturity
+  DELETE MATURITY
+
+  var !maturities collect all MATUR
+  !this.maturities = !maturities
+
+  -- Update Maturity Grid
+  !this.updateMaturityGrid()
+
+  -- Set Gadgets To Inactive
+  !this.deleteMaturity.active = false
+  !this.up.active = false
+  !this.down.active = false
+
+   -- Update Admin Elements Grid
+  !!adminElem.update('MATUR')
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .reorderMaturity(!move is STRING)
+--
+-- Description: Reorder Selected Maturity
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .reorderMaturity(!move is STRING)
+
+  !selected = !this.maturityGrid.getSelectedRowTags()[1]
+
+  !maturities = !this.maturities
+  !index = !maturities.findFirst(!selected)
+
+  if (!move eq 'UP') then
+  	!temp = !maturities[!index]
+  	!maturities[!index] = !maturities[!index - 1]
+  	!maturities[!index - 1] = !temp
+  else
+  	!temp = !maturities[!index]
+  	!maturities[!index] = !maturities[!index + 1]
+  	!maturities[!index + 1] = !temp
+  endif
+  !this.maturities = !maturities
+
+  -- Update Maturity Grid
+  !this.updateMaturityGrid()
+
+  !this.resetMatOwning()
+
+   -- Update Admin Elements Grid
+  !!adminElem.update('MATUR')
+
+  -- Select Correct Row
+  if (!move eq 'UP') then
+  	!this.maturityGrid.selectRow(!index - 1)
+  else
+  	!this.maturityGrid.selectRow(!index + 1)
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .resetMatOwning()
+--
+-- Description: Reset MATOWNER Attribute For Maturities
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .resetMatOwning()
+
+  -- Store CE
+  !ref = !!ce
+
+  -- Loop Through Maturities And Set MATOWNER Ref
+  !index = 0
+  do !maturity values !this.maturities
+    !!ce = !maturity.dbref()
+    !index = !index + 1
+    if (!index eq 1) then
+      !!ce.attribute('MATOWNER') = nulref
+    elseif (!index gt 1) then
+      !!ce.attribute('MATOWNER') = !this.maturities[!index - 1].dbref()
+    endif
+  enddo
+
+  -- reorder maturity elements to match pointers
+  do !index indices !this.maturities
+    skip if( !index eq 1 )
+    !previous = !this.maturities[!index - 1].dbref()
+    !next     = !this.maturities[!index].dbref()
+    !!ce      = !previous.owner
+    REORDER $!next AFTER $!previous
+  enddo
+
+  -- Re-set CE
+  !!ce = !ref
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .setGadgets(!dummyArray is ARRAY)
+--
+-- Description: Set Gadgets State
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setGadgets(!dummyArray is ARRAY)
+
+  -- Define Variables
+  !selectedRows = !this.maturityGrid.getSelectedRows()
+  !allRows      = !this.maturityGrid.getRows()
+
+  -- If 1st Maturity, Make Up Arrow In-active.
+  -- If Last Maturity, Make Down Arrow In-active.
+  if (!this.locked eq false) then
+    if (!selectedRows.set()) then
+      !!ce = !this.maturityGrid.getSelectedRowTags()[1].dbref()
+      !this.deleteMaturity.active = TRUE
+      if (!selectedRows[1][1] eq !allRows[1][1]) then
+        !this.up.active   = FALSE
+        !this.down.active = TRUE
+      elseif (!selectedRows[1][1] eq !allRows[!allRows.size()][1]) then
+        !this.up.active   = TRUE
+        !this.down.active = FALSE
+      else
+        !this.up.active   = TRUE
+        !this.down.active = TRUE
+      endif
+    else
+      !this.up.active = FALSE
+      !this.down.active = FALSE
+      !this.deleteMaturity.active = FALSE
+    endif
+  else
+    !this.deleteMaturity.active = false
+    !this.up.active = FALSE
+    !this.down.active = FALSE
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .applyCellUpdate(!data is ARRAY)
+--
+-- Description: Update DB Element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .applyCellUpdate(!data is ARRAY)
+
+  -- Get Project Definition
+  !cor = object ADMENGINEERINGDATABASES()
+  !baseName = !cor.getBaseName()
+  !projectDef = !cor.getProjectDefinitionForBaseName(!baseName)
+
+  if (!data[2].upCase() eq 'PRCODE') then
+    -- validate code
+    !code      = !data[0]
+    if (!code.isLettersAndDigits().not()) then
+      !!alert.error('Maturity code is restricted to alphanumeric characters')
+      -- return to previous value
+      !code    = !data[1].dbref().attribute('PRCODE')
+      !data[0] = !code
+      !data[3] = FALSE
+    endif
+  endif
+
+  if( !data[3] ) then
+    -- Project Definition Set and Maturity Reference Set, user cannot modify code attribute
+    if (!projectDef.set()) then
+      if (!projectDef.maturf.set()) then
+        if (!data[2].upCase() eq 'PRCODE') then
+          !!alert.error('Maturity code cannot be modified once COR setup has been run')
+          !code = !data[1].dbref().prcode
+          !data[0] = !code
+          !data[3] = FALSE
+        endif
+      endif
+    elseif (!projectDef.unset() and !data[2].upCase() eq 'PRCODE') then
+          !collect = object COLLECTION()
+          !collect.addType('MATUR')
+          !results = !collect.results()
+          !codes = ARRAY()
+          do !x values !results
+            !codes.append(!x.prcode.upCase())
+          enddo
+          !codeExists = !codes.find(!data[0].upCase())
+          if (!codeExists.set()) then
+            !!alert.error('Maturity code already exists, code must be unique.')
+            !data[0] = ''
+            !data[3] = FALSE
+          endif
+    elseif(!data[2].upCase() eq 'NAME') then
+      -- validate the name
+      !name = !!checkName(!data[0],'NEW')
+      if( !name.unset() ) then
+        !data[0] = !data[1].dbref().name
+        !data[3] = FALSE
+      else
+        -- make sure that name has /
+        !data[0] = !name
+      endif
+    endif
+  endif
+
+  -- Update Element Attributes Via The Grid
+  !this.maturityGrid.doDabaconCellUpdate(!data)
+  !this.maturityGrid.autoFitColumns()
+
+  -- Update Admin Elements Grid
+  !!adminElem.update('MATUR')
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .close()
+--
+-- Description: Check that maturity code is set on closing the form
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .close()
+
+  -- Collect All Maturity Elements
+  !collect = object COLLECTION()
+  !collect.addType('MATUR')
+  !results = !collect.results()
+
+  -- If Code Attribute has not been set for at least one maturity alert the user
+  do !x values !results
+    if (!x.prcode.unset() or !x.prcode eq '') then
+      !!alert.message('Code attribute has not been set for at least one maturity.')
+      return
+    endif
+  enddo
+
+endmethod

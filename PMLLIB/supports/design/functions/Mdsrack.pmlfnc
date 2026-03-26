@@ -1,0 +1,269 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:  Mdsrack.pmlfnc
+--   Type:  Function Definition
+--   Group:  Multi Discipline Supports Application
+--     Keyword:  MDS
+--   Module:  design
+--   Replaces:          MRACK
+--
+-- Author:  I.osborne
+-- Created:  Tue May 06
+--
+--
+-- Description:
+-- Identify tube
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R          FORM       Name of form calling this function
+--     2     R         STRING      Text to determine if the new atta being created
+--                                 in this function is to be named e.g. 'NONAME'
+--
+-- Return:
+--    [Data Type]   [Description]
+--      BOOLEAN     Return False if passed element is not of the correct type
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsRack(!form is FORM, !dummytext is STRING, !preOrPost is STRING) is BOOLEAN
+
+  -- PREANCI is before ANCI created POSTANCI after ANCI created
+  if (!preOrPost.eq('PREANCI')) then
+    !currentunits = !!kgetsetunits()
+
+    !idComp = !!ce
+
+    -- Check to see if the type passed is the same as the purp of the spec
+    -- of the item selected.
+    if (!!ce.type.eq('CTRAY').or(!!ce.type.eq('CTSUPP'))) then
+      !trayType = 'CTRAY'
+      !specPurp = 'TRAY'
+    else
+      !trayType = 'FTUB'
+
+      !specPurp = purp of spec of spref
+      handle any
+        !specPurp = purp of spec of pspe of bran
+      endhandle
+
+    endif
+
+    if (!!ce.type.eq('ATTA')) then
+      !specPurp = purp of spec of lstu
+    endif
+
+    if (!specPurp neq 'TRAY')then
+      !!alert.error('Support could not be selected as the element is not a RACK straight or does NOT belong to a RACK/TRAY specification')
+      !!kRestoreUnits(!currentunits)
+      return false
+    endif
+
+    ---------------------------------------------------------
+    if (!!ce.type.eq('FTUB')) then
+
+      !current = !!ce
+      goto catref
+      cata
+      !cataName = !!ce.name
+      !!ce = !current
+      if (!cataName.match('VANTRUNK').gt(0) or !cataName.match('OGLAEND').gt(0)) then
+        -- !width is set in the below code
+        !width = 0
+        !height = 0
+
+      else
+        !paras = !!ce.catref.para
+        !ppointlist = ppls
+        if (!ppointlist.find(83).size() gt 0) then
+          !width = !!ce.ppos[83].distance(!!ce.ppos[84])
+        else
+          !width = !!ce.ppos[3].distance(!!ce.ppos[4])
+          handle (2,201)
+            --added this handle block to correctly set width if the tray has no P3 or p4 ppoint
+            !width = 0
+          endhandle
+          if (!width.real().lt(!paras[1])) then
+            !width = !paras[1]
+          endif
+        endif
+
+        var !sheight const dist p2 to plane p31
+        !height = !sheight.real()
+      endif
+    endif
+
+    !currcomp = !!ce
+
+    -- Set these variables BEFORE the support ATTA is created
+    if (!currcomp.type.neq('FTUB')) then
+      if (!currcomp.type.eq('BRAN')) then
+        head
+        !hdir = hdir wrt /*
+        ileave tube
+        !tori = ori wrt /*
+        !odir = !tori.string().after('/* ')
+        !ori  = 'ori Y is ' & !hdir & ' ' & !odir
+      endif
+    endif
+
+    !softTypeName = !!mdsSoftTypeList(!form.support.type)
+
+    !formName = '!!mdsSupportEditor'
+    !!mdsAncill.action.clear()
+
+    !name   = '!!mdsSupportEditor.support.stru.name'
+
+    !!mdsAncill.action[1] = |Call !!mdsCreateAncillary('$!softTypeName')|
+    !!mdsAncill.action[2] = |Call !!mdsCrAddPipe($!formName)|
+    !!mdsAncill.action[3] = |Call !!mdsRack($!formName ,$!name,'POSTANCI')|
+
+    !!kshowForm(!!mdsAncill)
+
+    !!mdsIAncill(!form.support.type, !idComp)
+    !!kRestoreUnits(!currentunits)
+    return true
+
+  elseif (!preOrPost.eq('POSTANCI')) then
+
+    !anci = !!ce
+
+    if (!!ce.compref.type.eq('CTRAY').or(!!ce.type.eq('CTSUPP'))) then
+      !trayType = 'CTRAY'
+      !specPurp = 'TRAY'
+    else
+      !trayType = 'FTUB'
+      !specPurp = purp of spec of spref
+      handle any
+        !specPurp = purp of spec of pspe of bran
+      endhandle
+    endif
+
+    !currcomp = !!ce.compref
+    if (!anci.styp.eq('RACK-REST')) then
+      if (!!ce.typ.eq('CTRAY')) then
+        !width = !!ce.own.trayw
+        !height = 0
+        despar n1 $!width
+        despar n2 $!height
+      else
+        !width = 20mm
+        !height = 10mm
+        despar n1 $!width
+        despar n2 $!height
+      endif
+    endif
+    Stext '$!form.name'
+    !xat = !!ce
+    if (!trayType.neq('CTRAY')) then
+      ori
+    endif
+
+    --revisit - do we need this ori section? if so needs reworking (ileave tube command fails)
+    if (!currcomp.type.neq('FTUB') and (!trayType.eq('FTUB'))) then
+      if (!currcomp.type.eq('BRAN')) then
+        head
+        !!ce = !xat
+        ori $!ori
+      else
+        !!ce  = !currcomp
+        !hdir = ldir wrt /*
+        ileave tube
+        !tori = ori wrt /*
+        !odir = !tori.string().after('/* ')
+        !ori  = 'ori Y is ' & !hdir & ' ' & !odir
+        !!ce = !xat
+        ori $!ori
+      endif
+      !!ce = !currcomp
+      !xce = !currcomp
+      !height = 0
+      !width  = !!mdstraywidth(!xat, !xce, !height)
+    endif
+
+    if (!anci.styp.eq('RACK-REST')) then
+      !height = 0
+      !width  = !!mdstraywidth(!xat, !currcomp, !height)
+      --set the atta despars. if these are not set then the create by clearance option will not work for cable trays
+      DESPAR $!width $!height
+    endif
+
+    !datum = !form.support.datum
+    if (!!ce.type.eq('CTSUPP')) then
+      move p2 PLANE p2 thro $!datum
+      !attaType = 'CTSUPP'
+      !attaName = !!ce.name
+    else
+      !attaType = 'ATTA'
+      if (!!ce.order.neq(1)) then
+        FCONN AND P30 IS P30 OF PREV
+        handle any
+          fconn
+          ori and p9 is $!form.support.p9dir
+        endhandle
+      endif
+
+      PLANE PL THRO $!datum
+      !attaName = !!ce.name
+      MTOC OFF
+    endif
+
+    -- Add atta to cross-bar 1
+    !newAtta = !!ce
+    !list = !form.support.bars[1]
+    !references = ''
+    do !i indices !list
+      !references = !references & ' ' & !list[!i].string()
+    enddo
+
+    -- Set atta reference to datum cross bar
+    !!ce = $!<name>-BAR-1
+    handle any
+    elsehandle NONE
+      if (!form.support.type.neq('SPECIAL')) then
+        :MdsAttaRef $!references !newAtta.string()
+      endif
+      same
+    endhandle
+
+    !softTypeName = !!mdsSoftTypeList(!form.support.type)
+    --!softType = !form.support.softType
+    if (!softTypeName inset('FT17', 'FT18', 'FT19')) then
+      if (!form.support.stru.mcount() neq 0) then
+        !formName = '!!' & !form
+        Call !!mdsAdjustTbar($!formName, 1)
+        !!mdsCreateFt(!softTypeName, 'DIMENSION')
+      endif
+    elseif (!softTypeName inset('FT03', 'FT04', 'FT05', 'FT06')) then
+      if (!form.support.stru.mcount() neq 0) then
+        !formName = '!!' & !form
+        Call !!mdsAdjustbar($!formName, 1)
+        !!mdsCreateFt(!softTypeName, 'DIMENSION')
+      endif
+    endif
+
+    !ref = !!ce
+    !!ce = !anci
+
+    --revisit Done temporarily to get past ori SUPVFA check, should work, set loffline so it passes the health check
+    loffline TRUE
+
+    -- Enhance atta using colour set for highlight
+    !colourList = ARRAY()
+    !colourList.append(!attaName.dbref())
+    Call !!kEnhanceList(!colourList)
+
+    refresh
+
+    !!ce = !ref
+
+  endif
+
+endfunction

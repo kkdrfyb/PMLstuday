@@ -1,0 +1,315 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:      mdsSetSuppPosOri.pmlfnc
+-- Type:      Function Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    design
+-- Replaces:
+--
+-- Author:    Neale Morris
+-- Created:   Tue July 16 2013
+--
+--
+-- Description:
+-- Function to position and orientate the initial position of the anci element
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R          FORM        Form holding pipe support data
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsSetSuppPosOri(!anci is DBREF, !softType is STRING)
+
+  -- If anci has already been positioned and orientated then return
+  if (!anci.posf and !anci.orif) then
+    return
+  endif
+
+  -- Substitute the dist bit with the update posdist function later
+  -- **************************************************************
+  -- Position at head and orientate it and move it along the tube by 200mm
+  -- or half its length if less
+  !!ce = !anci
+  if (!softType.substring(1,2) inset ('GT','ST') and defined(!!mdsSupportEditor) and !!mdsSupportEditor.shown() and !anci.:MDSLinkRef.set()) then
+    -- guide on ancillary case - set pos and ori from ancillary reference
+    !compRef = !anci.:MDSLinkRef.first()
+    if (!compRef.type.eq('PLAT')) then
+      -- trunnion base plate guides
+      POS AT $!compRef.lpos
+      ori and p11 is p3 of $!compRef
+    else
+      POS AT $!compRef
+      ori and p3 is p3 of $!compRef
+    endif
+    return
+  elseif (!softType.substring(1,2) inset ('LT') and defined(!!mdsSupportEditor) and !!mdsSupportEditor.shown() and !anci.:MDSLinkRef.set()) then
+    !compRef = !anci.:MDSLinkRef.first()
+    POS AT $!compRef
+    ori and p9 is opposite p9 of $!compRef
+    return
+  else
+    !compRef = !anci.compRef
+  endif
+
+  AT PH
+
+  if (!softType inset('FT46','FT45')) then
+    var !p0paLengthOfCompref const dist p0 of compref to pa of compref
+    var !p0plLengthOfCompref const dist p0 of compref to pl of compref
+
+    if (!p0paLengthOfCompref.real().neq(0)) then
+      !distanceOfAnci = !p0paLengthOfCompref.real() * -1
+    elseif (!p0plLengthOfCompref.real().neq(0)) then
+      !distanceOfAnci =!p0plLengthOfCompref.real()
+    endif
+
+  elseif (!softType inset('FT44', 'FT47')) then
+    !distanceOfAnci = 0mm
+
+  elseif (!softType.match('CT').gt(0) or !softType.match('DT').gt(0) or !softType.match('HVAC').gt(0) or !softType.match('RACK').gt(0) or !anci.compRef.type.eq('CTRAY')) then
+
+    var !trayLength const dist p1 of compref to p2 of compref
+    if (!trayLength.real().lt(200mm)) then
+      !distanceOfAnci = !trayLength.real() / 2
+    else
+      !distanceOfAnci = 200mm
+    endif
+  else
+    !tubeLengthOfCompref = itlength of il tube of compref
+    handle any
+      !distanceOfAnci = 0mm
+    elsehandle none
+      if (!tubeLengthOfCompref.lt(200mm)) then
+        !distanceOfAnci = !tubeLengthOfCompref / 2
+      else
+        !distanceOfAnci = 200mm
+      endif
+    endhandle
+
+    if (!!ce.compRef.type.neq('BRAN')) then
+      -- Add length of compref p0 to pl
+
+      if (!softType inset(|FT61|)) then
+
+        !prevRef = PREV OF $!<compRef>
+        handle ANY
+          !p0plLengthOfCompref = 0mm
+        elsehandle NONE
+          var !p0plLengthOfCompref const dist p0 of $!prevRef to pl of $!prevRef
+        endhandle
+      else
+        var !p0plLengthOfCompref const dist p0 of compref to pl of compref
+      endif
+    else
+      !p0plLengthOfCompref = 0mm
+
+    endif
+
+    !distanceOfAnci = !distanceOfAnci + !p0plLengthOfCompref.real()
+
+  endif
+
+  !needToReDefineAncillaryDir = FALSE
+
+  -- Get class for the ancillary
+  !class = /MDS/ATTA/DEFAULTS/$!<anci.styp>/SUPPORTCLASS
+  handle any
+    !mdsTrunFlag = false
+  elsehandle none
+    -- Check the class of the ancillary to see if it is a trunnion ancillary
+    !mdsTrunFlag = ((!anci.styp.eq('PIPE-REST-INLINE')) or (!class.rtext.upCase().match('TRUNNION').gt(0)))
+  endhandle
+
+  !tubeDir = !!mdsBopDir.getTubeDir(!anci, !softType)
+
+  -- set ancillary orientation (no need to orientate an ancillary associated with a hanger or FT30)
+  !hanger = !softType.match('FH').gt(0) or !softType.match('VH').gt(0)
+  if (!softType inset('VH61','VH62')) then
+    ori pl is pl of compref and p3 is d
+    handle (2,252)
+      ori pl is hdir of compref and p3 is d
+    endhandle
+  endif
+
+  if (not(!softType inset ('FT30')) and !hanger.not()) then
+    !isVerticalPipe = !tubeDir.dot(D).abs() gt 0.999
+    if (!mdsTrunFlag) then
+      --Special case for supporting a trunnion with a framework
+      ori p9 is pl of compref
+    elseif (!isVerticalPipe) then
+
+      if (!compRef.type.eq('CTRAY') or !softType.match('CT').gt(0) or !softType.match('RACK').gt(0)) then
+        !dir = !compRef.ori.zdir().opposite().wrt(world).string()
+      endif
+
+      if (!compRef.type.eq('CTRAY')) then
+        ori pa is pH and p9 is $!dir
+      elseif (!softType.match('CT').gt(0) or !softType.match('RACK').gt(0)) then
+        ori pa is pt and p9 is  $!dir
+      else
+        ori pa is pt and p9 is E
+      endif
+    else
+      !direction = D
+      if (!softType inset(|FT62|, |FT63|, |FT64|, |FT65|)) then
+        !direction = U
+      endif
+      if (!compRef.type.eq('CTRAY')) then
+        ori pa is ph and p9 is $!<direction>
+      else
+        ori pa is pt and p9 is $!<direction>
+      endif
+
+    endif
+  endif
+
+  if (!softType inset ('FT05','FT06','FT07')) then
+    !direction = P11 DIR WRT WORLD
+    !baseDir = !direction.opposite().string().before('WRT')
+    ORI AND P3 IS $!baseDir WRT WORLD
+  elseif (!softType inset ('CT03')) then
+    if (!!ce.compRef.type.eq('CTRAY')) then
+      !ftubDir = !!ce.compRef.ori.zdir().wrt(world).string()
+      --revisit This is a temporary fix as ORI on ANCI with COMPREF to CTRAY changes Y dir as well as Z dir which means P1 an P2 of ANCI point in wrong directions
+      --this leads to the ANCI being positioned in the wrong direction along the tray
+      !ori = ori
+      !oriString = !ori.string()
+      !zis= 'Z is '
+      !dirString = !zis & !ftubDir.before('WRT')
+      !partToReplace= !zis & !oriString.after(!zis).before('WRT')
+      !newOriString = 'ORI ' & !oriString.replace(!partToReplace,!dirString)
+      $!newOriString
+    else
+      !ftubDir = !!ce.compRef.ori.zdir().wrt(world).opposite().string()
+      ORI AND P3 IS $!ftubDir
+    endif
+  elseif (!softType inset ('FT41')) then
+    !!mdsMConn('3','U')
+  elseif (!softType inset(|FT47|)) then
+    !acon = TRUE
+    !lcon = TRUE
+    !halfLength = 0
+    !flangeDirection = !compRef.ppos[2].wrt(World).direction(!compRef.ppos[1].wrt(World))
+
+    if (!compRef.acon.match(|F|).neq(1).and(!anci.acon.match(|WF|).eq(1).not())) then
+      !acon = FALSE
+
+    endif
+
+    if (!compRef.lcon.match(|F|).neq(1).and(!anci.lcon.match(|WF|).neq(1))) then
+      !lcon = FALSE
+
+    endif
+
+    if (!acon) then
+      -- When the Arrive is a Flange type Connection
+      !prevRef = PREV OF $!<compRef>
+      handle any
+      elsehandle none
+        if (!prevRef.type.eq(|GASK|)) then
+          !!ce = !prevRef
+          !tLength = !!kStrReal(|CONST DIST PA TO PL|)
+          !halfLength = !tLength / 2
+
+        endif
+      endhandle
+
+    elseif (!lcon) then
+      !nextRef = NEXT OF $!<compRef>
+      handle any
+      elsehandle none
+        if (!nextRef.type.eq(|GASK|)) then
+          !!ce = !nextRef
+          !tLength = !!kStrReal(|CONST DIST PA TO PL|)
+          !halfLength = !tLength / 2
+
+        endif
+      endhandle
+    endif
+
+    if (!flangeDirection.neq(!tubeDir)) then
+      !halfLength = !halfLength * -1
+    endif
+    !distanceOfAnci = !distanceOfAnci + !halfLength
+  endif
+
+  !prevSupport = !!mdsSupportEditor.previousSupport
+  !!ce = !anci
+  if (!prevSupport.badref().not()) then
+    !distanceOfAnci = 200mm
+    if (!compRef.type.eq('CTRAY')) then
+      move along pt dist $!distanceOfAnci from $!<prevSupport>
+    else
+      move along ph dist $!distanceOfAnci from $!<prevSupport>
+    endif
+  else
+    if(!softType inset(|FT61|)) then
+
+        --if TEE/OLET just created then dist will be 0mm, if previously created then do not move
+        !prevRef = PREV OF $!<compRef>
+        handle ANY
+          !hpos = hpos of own of $!<compRef>
+          var !distance const dist p0 of $!<compRef> to $!<hpos>
+          if !distance.real().eq(0) then
+            dist $!distanceOfAnci from hpos of own of $!<compRef>
+          endif
+        elsehandle NONE
+          var !distance const dist p0 of $!<compRef> to pl of $!<prevRef>
+          if !distance.real().eq(0) then
+            move along ph dist $!distanceOfAnci from $!<prevRef>
+          endif
+        endhandle
+
+    elseif (!compRef.type eq 'BRAN') then
+      dist $!distanceOfAnci from hpos of $!<compRef>
+    elseif (!compRef.type.eq('CTRAY')) then
+      move along pt dist $!distanceOfAnci from $!<compRef>
+    else
+      move along ph dist $!distanceOfAnci from $!<compRef>
+    endif
+  endif
+
+  --Position SUPC at same position as primary ANCI, this is done by mdsposdist also but not on initial ancillary creation
+
+  if (!!mdsSupportEditor.support.datum.set()) then
+    !firstAnci = !!mdsSupportEditor.support.datum
+  else
+    !firstAnci = !!ce
+  endif
+
+  !!ce = SUPC OF $!<anci>
+  handle any
+    !!ce = LUG of $!<anci>
+  endhandle
+
+  pos ph at pa of $!firstAnci
+  pos pt at pl of $!firstAnci
+  pos ph at pa of same
+  pos pt at pl of same
+
+  !!ce = !anci
+
+  -- Need to check whether mdsbopdir has been shown and the ancillary direction has been re-defined
+  !isPreliminarySupport = !!mdsSoftTypeList(!!ce.:MDSSuppType).substring(1,2) eq 'PR'
+  !needToReDefineAncillaryDir = !!mdsBopDir.useBopDir(!anci, !anci.stype, !isPreliminarySupport)
+
+  if (!mdsTrunFlag.not() and !needToReDefineAncillaryDir) then
+    --if mdsbopdir has been shown and the ancillary direction was needed to be defined, apply the bopdir form
+    --need to make sure the correct anci element will be orientated
+    !!mdsBopDir.dirElement = !anci
+    !!mdsBopDir.apply(FALSE)
+  endif
+
+endfunction

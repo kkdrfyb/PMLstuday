@@ -1,0 +1,504 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdsnewdatum.pmlfnc
+--   Type:    Function Definition
+--   Group:   Multi Discipline Supports Application
+--     Keyword:   MDS
+--   Module:    design
+--   Replaces:
+--
+-- Author:    Wayne Dodwell
+-- Created:   Monday 17th August 1998
+--
+--
+-- Description:
+-- Change datum ancillary on framework type support
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsNewDatum(!form is FORM)
+
+  -- exit if unique naming is on - MDSSIE04
+  if (!!mdsUniqueNames()) then
+    !!alert.error(|Cannot change datum ancillary when unique support naming is On|)
+    return
+  endif
+
+  -- Check if datum ancillary has been created before proceeding.
+  if (!form.support.datum.unset()) then
+    !!alert.error(|Datum support ancillary has not been created|)
+    return
+  endif
+
+  !structureRef = !form.support.stru
+  !datumRef = !form.support.datum
+  !supportRef = SUPPORT OF $!<structureRef>
+
+  !collection = object COLLECTION()
+  !collection.scope(!structureRef)
+  !collection.type(|GENSEC|)
+  !gensecList = !collection.results()
+
+  !ancillaryList = !form.support.atta
+
+  if (!ancillaryList.size().eq(1)) then
+    !!alert.error('Unable to change the datum ancillary on the current support - ''$!<supportRef.name>'', as no other ancillary exists.')
+    return
+  endif
+
+  !softType = !!mdsSoftTypeList(!structureRef.:mdsSuppType)
+
+  !currentUnits = !!kGetSetUnits()
+
+  !supCompRef = !datumRef.owner
+
+  -- Get current ENHANCE Colour
+  !enhanceCol = !!gphColOpt.highlight().code
+
+  -- Identify NEW Datum ancillary
+  do
+    if (!ancillaryList.size().gt(1)) then
+      PROMPT OFF
+      PROMPT LOAD ESCAPE |Identify the new datum ancillary...|
+      ID ANCI @
+      handle (61,528)
+        PROMPT ON
+        return
+      endhandle
+
+      PROMPT DISMISS
+      PROMPT ON
+      !command = |skip|
+
+      !newDatumRef = !!ce
+
+    else
+      !command = |return|
+
+      !newDatumList = !ancillaryList
+      !newDatumList.remove(!ancillaryList.findFirst(!datumRef))
+      !newDatumRef = !newDatumList.first()
+    endif
+
+    !newSupCompRef = !newDatumRef.owner
+
+    if (!newDatumRef.eq(!datumRef)) then
+      if (!!alert.confirm(|The identified support ancillary is the existing datum ancillary, do you want to pick another?.|).eq('YES')) then
+        skip
+      endif
+
+      return
+    endif
+
+    -- Check if the new datum is a rotated ancillary which cannot be used
+    if (!structureRef.set() and !newDatumRef.:mdsRotated) then
+      !!alert.error(|The identified support ancillary cannot be used as the datum ancillary as it has been rotated|)
+      $!<command>
+    endif
+
+    -- Check if the Selected NEW DATUM ANCI is a HVAC or CABLE TRAY Element on a MDS Pipe Support.
+    -- ONLY REAL Pipes may be a DATUM ANCI on a "true" Multi Discipline MDS support
+    -- Added the check for a MDS Special type of support
+
+    !currentStyp = !datumRef.spref.styp
+    !newStyp = !newDatumRef.spref.styp
+
+    if (!structureRef.:mdsSuppType.eq(|SPECIAL|)) then
+
+      if ((!currentStyp.neq('HVAC-REST') and !currentStyp.neq('RACK-REST')) and !newStyp.eq('HVAC-REST') or !newStyp.eq('RACK-REST')) then
+        !!alert.error(|The datum ancillary may only be changed to another pipe on a special support where the existing datum ancillary belongs to a pipe|)
+        $!<command>
+      endif
+
+    else
+      if (!softType.match(|DT|).neq(1) and !newStyp.eq('HVAC-REST')) then
+        !!alert.error(|The datum ancillary may only be changed to another pipe on this type of support|)
+        $!<command>
+      endif
+    endif
+
+    -- Check to see if the identified ancillary is part of the Current Support
+    if (!ancillaryList.findFirst(!newDatumRef).unset()) then
+      !!alert.message('The identified ancillary does not belong to the current support  - ''$!<supportRef.name>'', identify another support ancillary.')
+      skip
+    endif
+
+    break
+  enddo
+
+  -- Check to see if the user wants to Change the DATUM ANCI
+  ENHANCE $!<newDatumRef> COL 2
+
+  !extraText = ||
+
+  if (!structureRef.:mdsSuppType.neq(|SPECIAL|)) then
+    !extraText = |Utilising the existing form dimensions may give unexpected results|
+  endif
+
+  !check = !!alert.confirm(|Are you sure you want to change the datum ancillary to the selected ancillary? $!<extraText>|)
+
+  if (!check.boolean().not()) then
+    UNENHANCE $!<newDatumRef>
+    ENHANCE $!<newDatumRef> COL $!<enhanceCol>
+    !!kRestoreUnits(!currentUnits)
+    return
+  endif
+
+  if (!structureRef.set()) then
+
+    -----------------------------------------------------------------------------
+    -- If the user Changes the DATUM ANCI,the Existing SREF ANCI is deleted and a NEW SREF ANCI is
+    -- CREATED next to the NEW DATUM ANCI on the support.
+    -- Therefore we CANNOT RESTORE the framework BACK to it's ORIGINAL dimensions.
+    -- Issue a warning to the user and DEACTIVATE the cancel gadget.
+    -- This WARNING is only be issued if the support is in modify mode.
+    if (!structureRef.:mdsSuppType.eq(|SPECIAL|)) then
+      !answer = !!alert.confirm(|The framework support structure will be recreated around the new datum ancillary with the existing form dimensions. Do you wish to continue?|)
+    else
+      !answer = |YES|
+    endif
+
+    if (!answer.boolean().not()) then
+      UNENHANCE $!<newDatumRef>
+      ENHANCE $!<newDatumRef> COL $!<enhanceCol>
+      !!kRestoreUnits(!currentUnits)
+      return
+    endif
+  endif
+
+  ---------------------------------------
+  -- Proceed with CHANGING the Datum ANCI
+  ---------------------------------------
+
+  -- Store Existing Data for Old DATUM and New DATUM ANCI
+  !newDatumName   = !newDatumRef.name
+  !newSupCompName = !newSupCompRef.name
+  !datumName      = !datumRef.name
+  !supCompName    = !supCompRef.name
+  !datumConfig    = !datumRef.:mdsCp1
+
+  -- Exchange Names of DATUM ANCI and Identified ANCI
+
+  !!ce = !newDatumRef
+  UNNAME
+  END
+  UNNAME
+
+  -- Old DATUM ANCI - Reset Attributes ONLY relevant to a DATUM ANCI
+  !datumRef.name = !newDatumName
+  !datumRef.owner.name = !newSupCompName
+
+  !datumRef.:mdsCP1 = ||
+
+  -- New DATUM ANCI
+  !newDatumRef.name = !datumName
+  !newDatumRef.owner.name = !supCompName
+
+  -- Set Existing DATUM ANCI attribute ':mdsCP1' at the New DATUM ANCI
+  !newDatumRef.:mdsCP1 = !datumConfig
+
+  if (!gensecList.set()) then
+    do !i indices !gensecList
+      !index = !gensecList[!i].:MdsAttaRef.findFirst(!newDatumRef)
+
+      if (!index.set()) then
+        !suppList = !gensecList[!i].:MdsAttaRef
+        !suppList.remove(!index)
+        !suppList.insert(1, !newDatumRef)
+        !gensecList[!i].:MdsAttaRef = !suppList
+
+        break
+
+      endif
+    enddo
+  endif
+
+  !ancillaryList.remove(!ancillaryList.findFirst(!newDatumRef))
+  !ancillaryList.insert(1, !newDatumRef)
+
+  !!ce = SUPPORT
+  REORDER $!<newSupCompRef> BEFORE $!<supCompRef>
+
+  !!ce = !newDatumRef
+
+  -- Update Support Object relevant to the New DATUM ANCI
+  !pLDir = !newDatumRef.ldir
+
+  !loopindex = !form.dimContDbref.size()
+  do
+    break if (!loopindex.lt(2))
+    !eventHandlerSuccess = true
+    !form.dimCont$!loopindex$n.removeEventHandler('onDimensionValueChanged',!form.eventHandlers[$!loopindex])
+    handle (1000,0)
+      !eventHandlerSuccess = false
+    endhandle
+    if (!eventHandlerSuccess) then
+      !form.eventHandlers.remove(!loopindex)
+    endif
+    !form.dimContDbref.remove(!loopindex)
+    !loopindex = !loopindex - 1
+  enddo
+
+  using namespace 'Aveva.Supports.Presentation.DimensionControl'
+  !nullString = ''
+  !tabIndex = 2
+  do !index index !ancillaryList
+    !form.addSuppToTab(!ancillaryList[!index],!nullString,!form.dimCont$!tabIndex,!form.fDimCont$!tabIndex)
+    !tabIndex = !tabIndex + 1
+    if (!ancillaryList[!index].:MDSPackRef.badref().not() and !form.support.stru.:MDSsupptype.neq('FT25')) then
+      !!mdsSupportEditor.addSuppToTab(!ancillaryList[!index].:MDSPackRef,'FT25',!form.dimCont$!tabIndex,!form.fDimCont$!tabIndex)
+      !tabIndex = !tabIndex + 1
+      if (undefined(!!createFtTwentyFive)) then
+        !!createFtTwentyFive = object MDSCREATEFTTWENTYFIVE()
+      endif
+    endif
+  enddo
+
+  !form.updateDistanceValue(!!mdsSupportEditor.distanceValue)
+
+  !form.support.datum  = !newDatumRef
+  !form.support.atta   = !ancillaryList
+  !form.support.pADir  = !newDatumRef.adir
+  !form.support.pLDir  = !newDatumRef.ldir
+  !form.support.p9Dir  = !newDatumRef.pdir[9]
+  !form.support.p10Dir = !newDatumRef.pdir[10]
+  !form.support.p11Dir = !newDatumRef.pdir[11]
+
+  -- Update Support Object Member '.packs' if New DATUM ANCI had a Packing Piece-(NOT Allowed on a DATUM ANCI)
+  -- DELETE Packing Piece attached to the New DATUM ANCI and UNSET attribute ':MDSPackRef' at the New DATUM ANCI
+  if (!structureRef.set()) then
+    if (!newDatumRef.:mdsPackRef.badRef().not()) then
+      !packRef = !newDatumRef.:mdsPackRef
+      !newDatumRef.:mdsPackRef = object DBREF()
+
+      !!ce = !packRef
+      DELETE $!<packRef.type>
+
+      !packIndex = !form.support.packs.findFirst(!packRef)
+      !form.support.packs.remove(!packIndex)
+
+      -- Move New DATUM ANCI through Structure Origin
+      !!ce = !newDatumRef
+      PLANE $!<pLDir> THRO $!<supportRef>
+
+    endif
+
+    -- Update Support Object Member '.bars' if New DATUM ANCI
+    -- is on a Different Cross Bar to the Existing DATUM ANCI
+    !barList = !form.support.bars
+
+    do !i indices !barList
+      if (!barList[!i].findFirst(!datumRef).set()) then
+        !datumBarIndex = !i
+        !datumBarList = !barList[!i]
+
+      endif
+
+      if (!barList[!i].findFirst(!newDatumRef).set()) then
+        !newDatumBarIndex = !i
+        !newDatumBarList = !barList[!i]
+
+      endif
+    enddo
+
+    -- Only Switch Support Object Member '.bars' indices if the ancillaries are on Different Cross Bars
+    if (!datumBarIndex.neq(!newDatumBarIndex)) then
+      !form.support.bars[!datumBarIndex] = !newDatumBarList
+      !form.support.bars[!newDatumBarIndex] = !datumBarList
+
+    endif
+  endif
+
+  !ce = !!ce
+  !!ce = !newDatumRef
+  !srefNames = ARRAY()
+  -- Copy over SSREFE elements
+  if (!form.support.stru.set()) then
+    do !ssrefe values !datumRef.members
+      !srefNames.append(!ssrefe.name)
+      NEW SSREFE COPY $!<ssrefe>
+    enddo
+    !!ce = !datumRef
+    delete ANCI mem
+
+    do !i indices !newDatumRef.members
+      !newDatumRef.members[!i].name = !srefNames[!i]
+    enddo
+  endif
+  !!ce = !ce
+
+  -- Clear AID text from graphical view for this Support
+
+  !!mdsClearTags()
+
+  --  Now Re-Add AID text first to the New DATUM ANCI and then All Other ancillaries on this Support
+  !!mdsAidText(!form)
+
+  ----------------------------------------------
+  -- Re Adjust the distance value for all the other ancillaries on the Support
+  -- set in UDA :mdsNudgeDist relevant to the NEW DATUM ANCI i.e (+ve or-ve)
+  --
+  -- Do this before regenerating the Structure if one exists, as the create
+  -- functions adjust the Stru position by the value set against the uda
+  -- :mdsNudgeDist at the new DATUM ANCI
+
+  -- Start from the new Datum ANCI
+  !!ce = !newDatumRef
+  do !index index !!mdssupporteditor.support.alignNudgeDistance
+    if (!!mdssupporteditor.support.alignNudgeDistance[!index][1].eq(!newDatumRef)) then
+      !alignNudgeDist = !!mdssupporteditor.support.alignNudgeDistance[!index][2]
+      if (!alignNudgeDist.string().match('-').eq(1)) then
+        !alignNudgeDist = !alignNudgeDist.abs()
+      else
+        !alignNudgeDist = -!alignNudgeDist
+      endif
+      move $!!mdssupporteditor.support.pldir dist $!alignNudgeDist
+      !!mdssupporteditor.support.alignNudgeDistance[!index][2] = 0
+      break
+    endif
+  enddo
+  !newDatumRef.:mdsNudgeDist = 0
+
+  PIN 1 AT $!<newDatumRef>
+  PIN 1 DIR $!<pLDir>
+
+  !ce = !!ce
+  !!ce = !form.support.stru
+  new stru copy prev
+  !copiedStru = !!ce
+  pos at $!newDatumRef
+  !!ce = !!ce
+
+  -- Calculate and Set the :mdsNudgeDist offset distance (+ve or -ve) for
+  -- each ANCI on the MDS Support from the NEW DATUM ANCI
+  do !i indices !ancillaryList
+
+    skip if (!ancillaryList[!i].eq(!newDatumRef))
+    skip if (!ancillaryList[!i].styp.substring(1,2) inset('BT') and !ancillaryList[!i].:mdslinkref.set() and !ancillaryList[!i].:mdslinkref.first().styp inset('ST09A','ST09B'))
+
+    !!ce = !ancillaryList[!i]
+    -- reset nudge alignment if exists
+    do !index index !!mdssupporteditor.support.alignNudgeDistance
+      if (!!mdssupporteditor.support.alignNudgeDistance[!index][1].eq(!!ce)) then
+        !alignNudgeDist = !!mdssupporteditor.support.alignNudgeDistance[!index][2]
+        if (!alignNudgeDist.string().match('-').eq(1)) then
+          !alignNudgeDist = !alignNudgeDist.abs()
+        else
+          !alignNudgeDist = -!alignNudgeDist
+        endif
+        move $!!mdssupporteditor.support.pldir dist $!alignNudgeDist
+        !!mdssupporteditor.support.alignNudgeDistance[!index][2] = 0
+        break
+      endif
+    enddo
+
+    if (!ancillaryList[!i].type.eq(|CTSUPP|)) then
+      PIN 2 COPY P2
+    else
+      PIN 2 COPY PL
+    endif
+
+    !dist = !!kStrReal(|CONST DIST PIN 1 TO PLANE PIN 2|)
+
+    if (!newDatumRef.compref.eq(!ancillaryList[!i].compref)) then
+      var !pinsDir CONS DIRE PIN 1 TO PIN 2
+    else
+      PIN 3 COPY PIN 2
+      PIN 3 THRO $!copiedStru
+      var !pinsDir CONS DIRE PIN 3 TO PIN 2
+    endif
+
+    !suppDir = !pinsDir.direction()
+    if (!suppDir.unset()) then
+      !suppDir = !pLDir
+    endif
+
+    if (!pLDir.neq(!suppDir)) then
+      !sign = |-|
+    else
+      !sign = ||
+    endif
+
+    !ancillaryList[!i].:mdsNudgeDist = $!<sign>$!<dist>
+  enddo
+
+  !ce = !!ce
+  !!ce = !copiedStru
+  delete stru
+  !!ce = !!ce
+
+  !!mdsResetPins(1,3)
+
+  -- ReGenerate Framework Structure Geometry using Existing
+  -- Dimensions, around the NEW DATUM ANCI Selected.
+
+  if (!structureRef.set() and !structureRef.:mdsSuppType.neq(|SPECIAL|)) then
+    -- Only ReGenerate if Framework and so on... has been Created
+    if (!structureRef.mcount().neq(0)) then
+
+      !!mdsCreateFt(!softType, |DIMENSION|)
+    endif
+  endif
+
+  -- if the ancillaries are associated with lugs then delete the existing lugs and rebuild them
+  -- the only way that lugs are associated with an ancillary is by name
+  !lugAncillaryList = object ARRAY()
+
+  do !i indices !ancillaryList
+    !compRef = !ancillaryList[!i].compRef
+    !branchRef = BRAN OF $!<compRef>
+
+    !collection.scope(!branchRef)
+    !collection.type(|OLET|)
+    !collection.filter(object EXPRESSION(|match(name, !structureRef.:mdsSuppType) gt 0|))
+    !oletList = !collection.results()
+
+    if (!oletList.set()) then
+      !lugAncillaryList.append(!ancillaryList[!i])
+
+      do !j indices !oletList
+        !!ce = !oletList[!j]
+        var !rule RULE
+        !referenceRef = !rule.after(|OF|).before(|)|).trim().dbRef()
+        handle none
+          !lugAncillaryList.append(!referenceRef)
+
+        endhandle
+
+        DELETE OLET
+
+      enddo
+    endif
+  enddo
+
+  -- remove duplicates
+  !lugAncillaryList.unique()
+
+  -- now loop round the ancillaries and add the lugs
+  do !i indices !lugAncillaryList
+    !!ce = !lugAncillaryList[!i]
+    !!mdsCreateLugs()
+  enddo
+
+  -- Reset Colours and Units
+  UNENHANCE $!<newDatumRef>
+  ENHANCE $!<newDatumRef> COL $!<enhanceCol>
+  !!kRestoreUnits(!currentUnits)
+
+  !!mdsAlignStopPos(!!mdsSupportEditor)
+  !!alert.message(|Datum Position is changed.|)
+
+endfunction

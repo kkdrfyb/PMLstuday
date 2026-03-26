@@ -1,0 +1,713 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File: mdssnipe.pmlobj
+--   Type: Object Definition
+--   Group: Multi Discipline Supports Application
+--   Keyword: MDS
+--   Module: design
+--   Replaces:
+--
+-- Author: K.Pleschner
+-- Created: 25.2.2007 15:48
+--
+--
+-- Description:
+-- Angle section snipe definition
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  autoname()                       -
+--  calculate()                      -
+--  checksize(REAL,STRING)           REAL
+--  closerend(DBREF,DBREF)           STRING
+--  create()                         -
+--  deletesnipe()                    -
+--  getedges()                       ARRAY
+--  loadsctn(DBREF,DBREF)            -
+--  loadsnipe(DBREF,DBREF)           -
+--  mdssnipe()                       -
+--  mdssnipe(DBREF)                  -
+--  mdssnipe(DBREF,DBREF)            -
+--  mdssnipe(DBREF,STRING,STRING)    -
+--  modify()                         -
+--  resolve()                        -
+--  setsize(REAL,REAL)               -
+--
+
+define object MDSSNIPE
+
+  member .stiff  is DBREF
+  member .sctn is DBREF
+  member .snipe is DBREF
+  member .end is STRING
+  member .pline is STRING
+  member .leng is REAL
+  member .widt is REAL
+  member .spref is DBREF
+  member .newSpref is DBREF
+  member .minsize is REAL
+
+endobject
+-- end of object definition
+
+
+
+-- default constructor
+--------------------------------------------------------------------------------------------------------------
+define method .mdssnipe()
+
+  !this.spref = /MDS/SNIPES
+  !this.newSpref= /MDS/E3D/SNIPES
+  !this.minsize = 10mm
+  !this.setsize(0,0)
+
+endmethod
+
+
+-- load existing snipe (no stiffener)
+-------------------------------------------------------------------------------------------------------------
+define method .mdssnipe(!snipe is DBREF)
+
+  !this.mdssnipe()
+  !this.loadsnipe(!snipe, nulref)
+
+endmethod
+
+
+-- method to load either existing snipe or section without snipe. Second argument is stiffener (can be nulref)
+--------------------------------------------------------------------------------------------------------------
+define method .mdssnipe(!snipeorsctn is DBREF,!stiff is DBREF)
+  --$P============line 64==================================method .mdssnipe(!snipeorsctn is DBREF,!stiff is DBREF)
+  --$P ********* q var !stiff.fullname !snipeorsctn.fullname
+  --q var !stiff.fullname !snipeorsctn.fullname
+  --$P
+  --$P
+  !this.mdssnipe()
+
+  if (!stiff.badref()) then
+    return error 1 'Stiffener is unset'
+  endif
+
+  --<wd>jul2007<mds12> -- MARINE element is HSTIFF and not HSTI
+  --    if !stiff.type.eq('SCTN').or(!stiff.type.eq('HSTI')).not() then
+  if (!stiff.type.eq('GENSEC').or(!stiff.type.eq('SCTN')).or(!stiff.type.eq('HSTIFF')).not()) then
+    return error 1 'Stiffener must be a linear section'
+  endif
+  --<wd>jul2007<mds12>
+
+  --<wd>jul2007<mds12> -- MARINE element HSTIFF element GTYPs added etc..
+  --    if !stiff.catr.gtyp.neq('ANG') then
+
+  if ((!stiff.catr.gtyp inset ('ANG','ANGL','EANG','UEAN')) eq FALSE) then
+    --         return error 1 'Stiffener must be of gtyp ANG'
+    return error 1 'Stiffener must be of gtyp ANG, ANGL, EANG or UEAN'
+  endif
+  --<wd>jul2007<mds12>
+
+  if (!snipeorsctn.type.eq('SCTN') or !snipeorsctn.type.eq('GENSEC')) then
+    !this.loadsctn(!snipeorsctn,!stiff)
+  elseif (!snipeorsctn.type.eq('FITT') or !snipeorsctn.type.eq('FIXING')) then
+    !this.loadsnipe(!snipeorsctn,!stiff)
+  else
+    return error 1 'Invalid argument 1 - must be either SCTN\GENSEC or FITT\FIXING'
+  endif
+
+endmethod
+
+
+-- load section then try to find out the matching snipe and stiffener
+----------------------------------------------------------------------------------------------
+define method .mdssnipe(!sctn is DBREF, !end is STRING, !pline is STRING)
+
+  !this.mdssnipe()
+
+  !this.sctn = !sctn
+  !this.stiff = nulref
+  !this.end = !end.trim().upcase()
+  !this.pline = !pline.trim().upcase()
+
+  if (!this.sctn.type.eq('SCTN')) then
+    !zdis = 'zdis'
+  else
+    !zdis = 'zdis of owner of owner'
+  endif
+
+  if (!this.end.eq('END')) then
+    !zdisexp = '( $!zdis neq 0 )'
+  else
+    !zdisexp = '( $!zdis eq 0 )'
+  endif
+
+  if (!this.sctn.type.eq('SCTN')) then
+    var !snipe collect all FITT with posli eq '$!this.pline' and $!zdisexp for $!sctn
+  else
+    var !snipe collect all FIXING with posli of OWNER eq '$!this.pline' and $!zdisexp for $!sctn
+  endif
+
+  if (!snipe.set()) then
+    !this.snipe = !snipe[1].dbref()
+    !this.setsize(!this.snipe.rpro.sl,!this.snipe.rpro.snwd)
+  endif
+
+  !endatus = !!kCollectAllFor('ENDATU', '', !sctn)
+  do !endatu values !endatus
+    if (!endatu.ownref.badref().not()) then
+      !stiff = !endatu.ownref
+    if (!this.end.eq(!this.closerend(!sctn,!stiff))) then
+      !this.stiff = !stiff
+        break
+    endif
+  endif
+  enddo
+endmethod
+
+
+-- load existing snipe
+-----------------------------------------------------------------------------------------------
+define method .loadsnipe(!snipe is DBREF,!stiff is DBREF)
+
+  if (!snipe.spre.neq(!this.spref) or !snipe.spre.neq(!this.newSpref)) then
+    return error 1 'It is not snipe!'
+  endif
+
+  if (!snipe.posli.eq('LBOA').or(!snipe.posli.eq('RTTA')).not()) then
+    return error 1 'Snipe is not correctly defined'
+  endif
+
+  if (!snipe.zdis.eq(0)) then
+    !this.end = 'START'
+  else
+    !this.end = 'END'
+  endif
+
+  !this.pline = !snipe.posl
+  !this.stiff = !stiff
+  !this.snipe = !snipe
+  !this.sctn  = !snipe.owner
+  !this.setsize(!snipe.rpro.sl,!snipe.rpro.snwd)
+
+  if (!this.stiff.badref()) then
+    !endatus = !!kCollectAllFor('ENDATU', '', !this.sctn)
+    do !endatu values !endatus
+      if (!endatu.ownref.badref().not()) then
+        !stiff = !endatu.ownref
+        if (!this.end.eq(!this.closerend(!this.sctn,!stiff))) then
+          !this.stiff = !stiff
+          break
+        endif
+      endif
+    enddo
+  endif
+
+
+endmethod
+
+
+-- load section without snipe
+----------------------------------------------------------------------------------------------
+define method .loadsctn(!sctn is DBREF, !stiff is DBREF)
+
+  if ((!sctn.catr.gtyp inset ('ANG','ANGL')) eq FALSE) then
+    return error 1 'Element must be of type ANG or ANGL'
+  endif
+
+  --<wd>jul2007<mds12> -- Determine the ANGLE when a MARINE HULL HSTIFF element is involved
+  --    !checkangl = !stiff.zdir.angle(!sctn.zdir)
+  if (!stiff.type.eq('SCTN')) then
+    !checkangl = !stiff.zdir.angle(!sctn.zdir)
+  elseif (!stiff.type.eq('GENSEC')) then
+    !stiffzdir = !this.stiff.poss.direction(!this.stiff.pose)
+    !sctnzdir = !this.sctn.poss.direction(!this.sctn.pose)
+    !checkangl = !stiffzdir.angle(!sctnzdir)
+  elseif (!stiff.type.eq('HSTIFF')) then
+    !checkangl = !stiff.ori.zdir().angle(!sctn.zdir)
+  endif
+  --<wd>jul2007<mds12>
+
+  if (!checkangl.between(89,91).not()) then
+    return error 1 'Section and stiffener are not perpendicular'
+  endif
+
+  !this.sctn = !sctn
+  !this.stiff = !stiff
+  !this.snipe = nulref
+  !this.setsize( object REAL(), object REAL())
+
+  !edge = !this.getedges()[1]
+  if (unset(!edge)) then
+    !!alert.error('Angle between sections is not valid')
+    return
+  endif
+
+  if (!edge.eq('RTTA').or(!edge.eq('LBOA'))) then
+    !pline = !edge
+  endif
+
+  !end = !this.closerend(!sctn,!stiff)
+  !zdis = 'zdis of owner of owner'
+
+  if (!this.end.eq('START')) then
+    !zdisexp = '( $!zdis eq 0 )'
+  else
+    !zdisexp = '( $!zdis neq 0 )'
+  endif
+
+  !this.pline = !pline
+  !this.end = !end
+
+  !allsnipe = ARRAY()
+
+  !steelworkUtill = object MDSSTEELWORKUTILS(!sctn)
+  if (!steelworkUtill.specVersion().eq(1)) then
+    var !allsnipe collect all FIXING with spref eq $!this.spref and $!zdisexp and posli of OWNER eq '$!pline' for $!this.sctn
+  elseif (!steelworkUtill.specVersion().eq(2)) then
+    var !allsnipe collect all FIXING with spref eq $!this.newSpref and $!zdisexp and posli of OWNER eq '$!pline' for $!this.sctn
+  endif
+
+  if (!allsnipe.size().gt(0)) then
+    !this.snipe = !allsnipe[1].dbref()
+    !this.setsize(!this.snipe.rpro.sl,!this.snipe.rpro.snwd)
+  endif
+
+endmethod
+
+
+-- return section and stiffener edges
+----------------------------------------------------------------------------------------------
+define method .getedges() is ARRAY
+
+  -- to determine the MDS 'ANGLE' section PLINE PKEY and the MAIN STRUCTURE 'ANGLE' STIFFENER
+  -- PLINE PKEY, referenced by the MDS section :MDSCONN attribute, to be used when considering the size of an AUTOMATICALLY
+  -- GENERATED MDS SNIPE (FITTING) on a MDS SUPPORT 'ANGLE' section supported/connected from a MAIN STRUCTURE 'ANGLE' STIFFENER.
+  --
+  -- [1] <STRING> pline on angle edge
+  -- [2] <STRING> pline on angle stiffener edge
+
+  -- Determine the Pline PKEY on the MDS Support 'ANGLE' section edge
+  !sctnpkey = object STRING()
+  !stiffpkey = object STRING()
+
+  !natPline = 'NAT'
+  !rttaPline = 'RTTA'
+  !lboaPline = 'LBOA'
+  !steelworkUtils = object MDSSTEELWORKUTILS(!this.sctn)
+
+  if (!steelworkUtils.specVersion().eq(2)) then
+    !natPline = 'NA'
+    !rttaPline = 'RBOT'
+    !lboaPline = 'LTOP'
+  endif
+
+  if (!this.sctn.type.eq('GENSEC')) then
+    !gensec= object MDSGENSEC(!this.sctn)
+    !sctnplorizdir = !gensec.getPlineDir(!natPline)
+    !sctnzdir = !this.sctn.poss.direction(!this.sctn.pose)
+  else
+    !sctnplorizdir = !this.sctn.plori.nat.zdir()
+    !sctnzdir = !this.sctn.zdir
+  endif
+
+  if (!this.stiff.type.eq('GENSEC')) then
+
+    !gensec= object MDSGENSEC(!this.stiff)
+    !stiffplorizdir = !gensec.getPlineDir(!natPline)
+    !stiffzdir = !this.stiff.poss.direction(!this.stiff.pose)
+  else
+    !stiffplorizdir = !this.stiff.plori.nat.zdir()
+    !stiffzdir = !this.stiff.ori.zdir()
+  endif
+
+  !sctnnatangl = !sctnplorizdir.angle(!stiffzdir)
+  if (!sctnnatangl.between(0,1).or(!sctnnatangl.between(179,180))) then
+    !sctnpkey = !rttaPline
+  elseif (!sctnnatangl.between(89,91) ) then
+    !sctnpkey = !lboaPline
+  endif
+
+  -- Determine the Pline PKEY on the 'ANGLE' STIFFENER edge
+  !stiffnatangl = !stiffplorizdir.angle(!sctnzdir)
+  if (!stiffnatangl.between(0,1).or(!stiffnatangl.between(179,180))) then
+    !stiffpkey = !rttaPline
+  elseif (!stiffnatangl.between(89,91) ) then
+    !stiffpkey = !lboaPline
+  endif
+
+  !result[1] = !sctnpkey
+  !result[2] = !stiffpkey
+
+
+  --$P****************
+  --q var !result
+
+  return !result
+  --<wd>aug2007 -- Modified PML Code
+  --*************************************************************************************************
+
+endmethod
+
+
+-- get section end closer to another section
+----------------------------------------------------------------------------------------------
+define method .closerend(!sctn is DBREF,!stiff is DBREF) is STRING
+
+  !sctnline = object LINE(!sctn.poss,!sctn.pose)
+  !stifline = object LINE(!stiff.poss,!stiff.pose)
+
+  !xsec = !sctnline.intersection(!stifline)
+
+  if (!xsec.distance(!sctn.poss).lt(!xsec.distance(!sctn.pose))) then
+    !end = 'START'
+  else
+    !end = 'END'
+  endif
+
+  return !end
+
+endmethod
+
+
+-- create snipe
+----------------------------------------------------------------------------------------------
+define method .create()
+
+  !!ce = !this.sctn
+
+   if (!!ce.type.eq('SCTN')) then
+    new fitt
+    if (!this.end.eq('END')) then
+      rule set ZDIS dynamic (cutl of owner)
+    else
+      rule set ZDIS dynamic ( 0 )
+    endif
+    !!ce.posli =  !this.pline
+
+  elseif  (!!ce.type.eq('GENSEC')) then
+    NEW JLDATUM
+    if (!this.end.eq('END')) then
+      rule set ZDIS dynamic (cutl of owner)
+    else
+      rule set ZDIS dynamic ( 0 )
+    endif
+    NEW PLDATUM
+    !!ce.posli =  !this.pline
+    NEW FIXING
+
+    if(!this.pline.eq('RBOT')) then
+      !gensec = object MDSGENSEC(!this.sctn)
+      !zdir = !gensec.getPlineDir('RBOT').opposite().wrt(PLDATUM)
+      !!ce.ori = Y is N WRT PLDATUM and Z is W WRT PLDATUM
+    endif
+  endif
+
+  --new fitt\FIXING
+  --<wd>may2007
+  -- Set the FUNCTION attribute to 'DUMMY' as the FITTING SPREF/CATREF reference is "unset"
+  -- The MDS ABA process does NOT TAG 'DUMMY' FITTINGS on the DRAWING or include them in the MATERIAL LIST
+  function 'DUMMY'
+  --<wd>may2007
+
+  !steelworkUtill = object MDSSTEELWORKUTILS(!this.sctn)
+  if (!steelworkUtill.specVersion().eq(1)) then
+    !!ce.spre = !this.spref
+  elseif (!steelworkUtill.specVersion().eq(2)) then
+    !!ce.spre = !this.newSpref
+  endif
+  !this.snipe = !!ce
+
+  -- give the name to the snipe
+  !this.autoname()
+  !this.modify()
+
+endmethod
+
+
+-- modify snipe
+----------------------------------------------------------------------------------------------
+define method .modify()
+
+  !!ce = !this.snipe
+
+  ddesp $!this.leng $!this.widt
+
+endmethod
+
+
+-- assign automatic name to the snipe FITT
+----------------------------------------------------------------------------------------------
+define method .autoname()
+
+  !gensec = !this.snipe.owner.owner.owner
+
+  if (!this.snipe.isnamed.or(!gensec.isnamed.not())) then
+    return
+  endif
+
+  do !snipeNumber to 4
+    !name = !gensec.name + '/S' & !snipeNumber
+    $!name
+    handle any
+      break
+    endhandle
+  enddo
+
+
+  !name = !gensec.name + '/Snipe-' + !this.end.substring(1,1) + !this.end.substring(2).lowcase()
+  !this.snipe.name = !name
+  handle ANY
+
+    --<wd>aug2007<mds12>
+    -- Regenerating SNIPES with the PURPOSE set to 'XGUI' may use a SNIPE "Name Already Used"
+    -- by an AUTOMATICALLY or a MDS FRMW TEMPLATE generated SNIPE on a MDS FRAMEWORK SUPPORT
+    -- So there may be a MAXIMUM of 4(FOUR) SNIPES at the START or the END of an ANGLE SCTN
+    -- when physically there can ONLY be 2(TWO). In this case the 2(TWO) SNIPES with
+    -- PURPOSE = 'XGUI' need to be DELETED
+    --<wd>aug2007<mds12>
+
+    !this.snipe.name = !name + '1'
+
+    --<wd>aug2007<mds12>
+    handle ANY
+      -- The current MDS SNIPE is UNNAMED, as the NAME already EXISTS, i.e. it is a "DUPLICATED" SNIPE NAME.
+      -- ALL MDS SNIPES are AUTOMATICALLY regenerated via the PML function "mdsrestoresnipe.pmlfnc", when
+      -- a MDS FRMW STD SUPPORT is RESIZED by selecting another MDS TEMPLATE or CREATING by CURSOR/DIMENSION/CLEARANCE
+    endhandle
+    --<wd>aug2007<mds12>
+
+  endhandle
+
+  --Name the JLDATU and PLDATU
+  !name = !gensec.name + '/S' & !snipeNumber
+  !this.snipe.owner.owner.name = !name
+  !name = !name + '/PLDAT'
+  !this.snipe.owner.name = !name
+
+endmethod
+
+
+-- calculate snipe
+----------------------------------------------------------------------------------------------
+define method .calculate()
+
+  if (!this.stiff.badref()) then
+    if (!this.pline inset ('RTTA','RBOT')) then
+      !snipsize = !this.sctn.para[2] - 25
+    elseif (!this.pline inset ('LBOA','LTOP')) then
+      !snipsize = !this.sctn.para[1] - 25
+    endif
+    -- make sure that !snipsize is in current units - params are always in MM!!
+    !snipsize = $!snipsize
+    !this.setsize(!snipsize,!snipsize)
+    return
+  endif
+
+  !edges = !this.getedges()
+  if ( unset(!edges[1]) or unset(!edges[2])) then
+    !!alert.error('Angle between sections is not valid')
+    return
+  endif
+
+  !angedg = !edges[1]
+  !stiffedg = !edges[2]
+
+  !snipsize = 0
+
+  !steelworkUtils = object MDSSTEELWORKUTILS(!this.sctn)
+
+  -- TOAX line of stiffener
+  if (!steelworkUtils.specVersion().eq(1)) then
+    !mline = object LINE(!this.stiff.plst.toax, !this.stiff.plen.toax)
+  elseif (!steelworkUtils.specVersion().eq(2)) then
+    !mline = object LINE(!this.stiff.plst.lbot, !this.stiff.plen.lbot)
+  endif
+
+  -- edge pline of angle section
+  !angline = object LINE(!this.sctn.plst.$!angedg, !this.sctn.plen.$!angedg)
+
+  -- edge pline of stiffener
+  !stline = object LINE(!this.stiff.plst.$!stiffedg, !this.stiff.plen.$!stiffedg)
+
+  -- size of stiffener
+  !stiffsize = !mline.distance(!stline)
+
+  --distance from edge of stiff to edge of angle
+  !m2 = !angline.distance(!stline)
+
+  -- distance from stiff. TOAX to edge of angle
+  !m3 = !mline.distance(!angline)
+
+  if ((!m2 + !m3) gt !stiffsize) then
+    -- edge of angle profile is "outside" of stiffener
+    !snipsize = 25mm + !m2
+  else
+    -- edge of angle profile is "within" stiffener
+    if (!m2.lt(25mm)) then
+      !snipsize = 25mm - !m2
+    endif
+  endif
+
+  --$P
+  --$P-----------------------------------------------------------------------------
+  --$P ** q var !mline !angline !stline !stiffsize
+  --q var !mline !angline !stline !stiffsize
+  --$P
+  --$P ** !this.checksize(!snipsize,!angedg) ** line 426 object method is !!mdssnipe.calculate()
+  --$P q var !stiff.fullname !this.sctn.fullname
+  --q var !this.stiff.fullname !this.sctn.fullname
+  --$P
+  --$P ** q var !m2 !m3 !snipsize !angedg !stiffedg **
+  --q var !m2 !m3 !snipsize !angedg !stiffedg
+  --$P<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<***********************************
+
+
+  !error = !this.checksize(!snipsize,!angedg)
+  if (!error.eq(1)) then
+    !snipsize = 0
+  elseif (!error.eq(2)) then
+    return error 1 'Snipe size is too big'
+  endif
+
+  !this.setsize(!snipsize,!snipsize)
+
+endmethod
+
+
+-- resolve snipe completely
+----------------------------------------------------------------------------------------------
+define method .resolve()
+
+  if (!this.sctn.badref().not().and(!this.stiff.badref().not()).not()) then
+    return error 1 'Snipe cannot be calculated'
+  endif
+
+  !joiref = !this.sctn.joi$!<this.end>
+  if (!joiref.badref().not()) then
+    return error 2 'Snipe cannot be created at the end where section is connected'
+  endif
+
+  !this.calculate()
+  handle 1
+    if (!this.snipe.badref().not()) then
+      !this.deletesnipe()
+    endif
+    return error 3 'Snipe could not be calculated - $!!error.text'
+  elsehandle ANY
+    return error 4 'Snipe could not be calculated - $!!error.text'
+  endhandle
+
+  !zerosize = !this.leng.eq(0).or(!this.widt.eq(0))
+  !snipeexist = !this.snipe.badref().not()
+  if (!zerosize) then
+    if (!snipeexist) then
+      !this.deletesnipe()
+      return
+    endif
+  else
+    if (!snipeexist) then
+      !this.modify()
+    else
+      !this.create()
+    endif
+  endif
+
+endmethod
+
+
+-- set snipe size
+----------------------------------------------------------------------------------------------
+define method .setsize(!leng is REAL, !widt is REAL)
+
+  !rleng = !leng
+  if (!leng.unset()) then
+    !rleng = 0
+  endif
+  !rwidt = !widt
+  if (!widt.unset()) then
+    !rwidt = 0
+  endif
+
+  -- round off value
+
+  if (!!isImperialLength('DIST').not()) then
+    !rleng = !rleng.nint()
+    !rwidt = !rwidt.nint()
+  else
+    !fmt = !!distancefmt
+    !fmt.denominator = 24
+    !sleng = !rleng.string(!fmt)
+    !swidt = !rwidt.string(!fmt)
+    !rleng = $!sleng
+    !rwidt = $!swidt
+  endif
+
+  !this.leng = !rleng
+  !this.widt = !rwidt
+
+endmethod
+
+
+-- check snipe size
+----------------------------------------------------------------------------------------------
+define method .checksize(!size is REAL,!pline is STRING) is REAL
+  -- return 1 if less than minimum
+  -- return 2 if greater than maximum
+  -- return 0 if size is OK
+  --$P****************line 520*************************************************************************
+  --$P ** check passed size against minimal size **
+  --q var !size !this.minsize
+
+  -- check passed size against minimal size
+  if (!size.lt(!this.minsize)) then
+    return 1
+  endif
+
+  -- compose maximum size of snipe - should not be greater than leg length minus angle thickness
+  if (!pline.eq('RTTA')) then
+    !maxsize = !this.sctn.para[2] - !this.sctn.para[3]
+  else
+    !maxsize = !this.sctn.para[1] - !this.sctn.para[3]
+  endif
+  -- make sure that MaxSize is in current units - params are always in MM!!
+  !maxsize = $!maxsize
+
+  --$P***************line 560**************************************************************************
+  --$P *** method.checksize(!size is REAL,!pline is STRING) is REAL..........................
+  --q var !size !maxsize
+  --$P=====================
+
+  if (!size.gt(!maxsize)) then
+    return 2
+  endif
+
+  return 0
+
+endmethod
+
+-- delete dnipe
+----------------------------------------------------------------------------------------------
+define method .deletesnipe()
+
+  !!ce = !this.snipe
+
+  if (!!ce.type.eq('FITT')) then
+    !this.snipe = nulref
+    delete $!!ce.type
+  elseif (!!ce.type.eq('FIXING')) then
+    !this.snipe = nulref
+    delete $!!ce.type
+    if (!!ce.type.eq('PLDATU')) then
+      delete $!!ce.type
+      if (!!ce.type.eq('JLDATU')) then
+        delete $!!ce.type
+      endif
+    endif
+  endif
+
+endmethod

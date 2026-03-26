@@ -1,0 +1,265 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File: Mdsadjuststeel.pmlfnc
+--   Type: Function Definition
+--   Group: Multi Discipline Supports Application
+--     Keyword: MDS
+--   Module: design
+--   Replaces:
+--
+-- Author: Neale Morris
+-- Created: Tuesday 26th March 2002
+--
+--
+-- Description:
+-- Function to reset the width of a stop over a piece of steel
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         FORM        Passing form
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
+define function !!mdsadjuststeel(!form is FORM)
+
+  -- Find current units and set the distance unit to metric
+  !currentunits = !!kgetsetunits()
+
+  !currentRef = !!ce
+
+  --find the active tab
+  do !i from 1 to !form.dimControls
+
+    if (!form.fdimcont$!<i>.selected) then
+      !currentTabIndex = !i
+      break
+    endif
+
+  enddo
+
+  --find the softtype of the active tab
+  !softType = !!mdssupporteditor.dimCont$!<currentTabIndex>.current()
+
+  --find the ancillary reference
+  !ancill = !!mdssupporteditor.dimContDbref[!currentTabIndex]
+
+  !ancillBore = !ancill.pod.value()
+
+  --------------------------------------------------------------------------------
+  -- Identify steelwork
+  if (!softType.eq('AN04')) then
+
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(2, 'Identify Structural Element to bolt guide to')
+    if (unset(!picked)) then
+      !!kRestoreUnits(!currentunits)
+      !!ce = !currentRef
+      return
+    endif
+
+    -- TBHL to TBHR for the cross centres
+    -- Also the flange thickness is needed
+    !steelworkUtils = object MDSSTEELWORKUTILS(!picked)
+    !cc = !steelworkUtils.gaugeLineA()
+
+    !flanThk = !steelworkUtils.flangeThickness()
+    handle any
+      !flanThk = 10
+    endhandle
+
+    var !prop coll all data with dkey eq 'SBFT' for dtre of $!ancill
+    var !ccprop coll all data with dkey eq 'BLEN' for dtre of $!ancill
+    var !num1 eval num for all from !ccprop
+    var !num2 eval num for all from !prop
+    !ancill.desp[!num1[1].real()] = !cc.real()
+    !ancill.desp[!num2[1].real()] = !flanThk.real()
+
+  elseif (!softType inset('GT46','GT49')) then
+
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(2, 'Identify Structural Element to set height to')
+    if (unset(!picked)) then
+      !!kRestoreUnits(!currentunits)
+      !!ce = !currentRef
+      return
+    endif
+
+    !sctn = !!ce
+
+    pin 9 copy p9 of $!ancill
+    pin 8 copy pin 9
+    pin 8 plane pin 8 clear 0 inf $!sctn
+    !dist = !!kStrReal('CONST DIST PIN 9 TO PIN 8')
+
+    !dkey = 'PTHK'
+    !dpnuma = !!mdsGetRefDesp(!dkey, !ancill)
+    !data = 'Plate thickness'
+
+
+    if (!softType inset('GT49')) then
+      !dpnumfwid =!!mdsGetRefDesp('FWID', !ancill)
+      !ancill.desp[!dpnumfwid.real()] = !ancillBore
+
+      if (!dist.neq(0)) then
+        var !pin9PosStr pos pin 9
+        var !pin8PosStr pos pin 8
+        !pin9Pos = object POSITION(!pin9PosStr)
+        !pin8Pos = object POSITION(!pin8PosStr)
+        !p9Dir = p9 dir of $!ancill
+        if (!pin9Pos.direction(!pin8Pos).neq(!p9Dir)) then
+          !dpnumhei =!!mdsGetRefDesp('HEI', !ancill)
+          !ancill.desp[!dpnumhei] = !ancill.desp[!dpnumhei] - !dist
+          !dist = 0
+        endif
+      endif
+
+      !dpnuma =!!mdsGetRefDesp('DIST', !ancill)
+      !data = 'Height'
+    endif
+
+    if (!softType inset('GT46')) then
+
+      !mdsattaobj  = object MDSREADPARSDATA()
+      !realbore = !ancill.attribute('ABORE').real().value()
+      !unusedMdsattadefs = !mdsattaobj.mdsdefsdata(!softType, !realbore)
+
+      !min = !mdsattaobj.userdps[$!dpnuma].min
+      !max = !mdsattaobj.userdps[$!dpnuma].max
+
+      if (!dist.nint() lt !min.nint()) then
+        !!alert.error(|$!data is less than the minimum allowed. Setting $!data to min of $!min|)
+        !dist = !min
+      elseif (!dist.nint() gt !max.nint()) then
+        !!alert.error(|$!data is greater than the maximum allowed. Setting $!data to max of $!max|)
+        !dist = !max
+      endif
+      !!mdssupporteditor.dimCont$!<currentTabIndex>.setDimensionValueByID(!dkey.lowcase(), !dist.real())
+    endif
+
+    !ancill.desp[!dpnuma.real()] = !dist.real()
+
+    !!mdsresetpins(8,9)
+
+  elseif (!softType inset ('AN11','AN10','ST06')) then
+
+    -- New Test to see if the Standard can be resized to include a BOX GTYPE
+    -- Identify beam to use as stop
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(3, 'Identify Structural Element or Box to use as stop')
+    if (unset(!picked)) then
+      !!kRestoreUnits(!currentunits)
+      !!ce = !currentRef
+      return
+    endif
+
+    if (!!ce.type inset ('SCTN','HSTIFF','GENSEC') and !softType inset ('AN11','AN10')) then
+      !steelworkUtils = object MDSSTEELWORKUTILS(!!ce)
+      !beamWidth = !steelworkUtils.width()
+
+      var !ccprop coll all data with dkey eq 'WID' for dtre of $!ancill
+      var !num1 eval num for all from !ccprop
+      !ancill.desp[!num1[1].real()] = !beamWidth.real()
+    endif
+
+    if (!!ce.type inset ('SCTN','HSTIFF','GENSEC') and !softType inset ('ST06')) then
+      !steelworkUtils = object MDSSTEELWORKUTILS(!!ce)
+      !beamWidth = !steelworkUtils.width()
+
+      var !prop coll all data with dkey eq 'SBFW' for dtre of $!ancill
+      var !num1 eval num for all from !prop
+      !ancill.desp[!num1[1].real()] = !width.real()
+    endif
+
+    if (!!ce.type inset ('BOX','RTUB') and !softType inset ('AN11','AN10')) then
+      !box = !!ce
+      pin 2 copy pl
+      pin 3 copy pl
+      pin 2 plane pin 2 clear 0 infront $!box
+      pin 3 plane pin 3 clear 0 behind $!box
+      !width = !!kStrReal('const dist pin 2 to pin 3')
+      var !ccprop coll all data with dkey eq 'WID' for dtre of $!ancill
+      var !num1 eval num for all from !ccprop
+      !ancill.desp[!num1[1].real()] = !width
+      !!mdsresetpins(2,3)
+    endif
+
+    if (!!ce.type inset ('BOX','RTUB') and !softType inset ('ST06')) then
+      !box = !!ce
+      pin 2 copy pl
+      pin 3 copy pl
+      pin 2 plane pin 2 clear 0 infront $!box
+      pin 3 plane pin 3 clear 0 behind $!box
+      !width = !!kStrReal('const dist pin 2 to pin 3')
+      var !prop coll all data with dkey eq 'SBFW' for dtre of $!ancill
+      var !num1 eval num for all from !prop
+      !ancill.desp[!num1[1].real()] = !width
+      !!mdsresetpins(2,3)
+    endif
+
+  elseif(!softType.subString(1,2).eq('ST') or !softType inset ('GT85','GT86A','GT86B','GT87A','GT87B','GT87C','GT87D')) then
+    !!mdsAlignStop(!ancill, object DBREF())
+    !!mdsDistance(!form)
+  else
+
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(2, 'Identify Structural Element to reset steelwork gap')
+    if (unset(!picked)) then
+      !!kRestoreUnits(!currentunits)
+      !!ce = !currentRef
+      return
+    endif
+
+    if (!ancill.stype.eq('AN06')) then
+      if ((!picked.gtype inset ('BEAM','TEE','DINI','DINT')) eq FALSE and (!picked.gtype inset ('PFI','PFT','TFI','TFT')) eq FALSE) then
+        !!alert.error('Anchor-Stop standard AN06 is not suitable for the identified type of structural section.')
+        !!kRestoreUnits(!currentunits)
+        !!ce = !currentRef
+        return
+      endif
+    endif
+
+    !steelworkUtils = object MDSSTEELWORKUTILS(!picked)
+    !steelwidth = !steelworkUtils.width()
+    handle any
+      !!kRestoreUnits(!currentunits)
+      !!alert.error('Unable to find member width property WIDT')
+      !!ce = !currentRef
+      return
+    endhandle
+
+    !desp = !!mdsGetRefDesp('SBFW', !ancill)
+    if (!desp.eq(0)) then
+      !desp = !!mdsGetRefDesp('SSMW', !ancill)
+    else
+      !dkey = 'SBFW'
+    endif
+    if (!desp.eq(0)) then
+      !desp = !!mdsGetRefDesp('WID', !ancill)
+      !dkey = 'WID'
+    else
+      !dkey = 'SSMW'
+    endif
+
+    !ancill.desp[!desp.real()] = !steelwidth.real()
+    --reset the dimension control to the correct value
+    !!mdssupporteditor.dimCont$!<currentTabIndex>.setDimensionValueByID(!dkey.lowcase(), !steelwidth.real())
+    handle any
+      -- in case when a dkey is not presented on Support Editor form
+    endhandle
+
+  endif
+
+  -- Reset Units
+  !!kRestoreUnits(!currentunits)
+  !!ce = !currentRef
+
+endfunction

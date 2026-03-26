@@ -1,0 +1,100 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: bocsetmarknos.pmlfnc
+--   Type:          Function Definition
+--   Group:         Integration Services
+--   Keyword: Bocad
+--   Module:        design
+--   Replaces:
+--
+-- Author:          D.Wilson,,,
+-- Created:         08/10/2009 14:13:48
+--
+--
+-- Description:
+--   Resolves the import/export mark numbers.
+-- Autoname
+-- Storage Area
+-- Specification
+-- Material
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Item refno
+--
+-- Return:
+--   [Data Type]  [Description]
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!bocsetmarknos( !ref is DBREF, !markMode is STRING ) is STRING
+
+   -- save starting point
+   !start = !!ce
+
+   -- Use AVEVA database reference number or External Mark Nr.
+   !resetEMark= false
+   !expRef = |$!ref|
+   if( !markMode eq |EXTERNAL| )then
+      -- Use :FABEMARK as refno
+      !test = ( :FABEMARK )
+      if( !test.length( ) gt 0 )then
+         -- Pre-pend '=' to make it look like a refno
+         !expRef = |=| + !test
+         -- Check if it is the AVEVA database reference number of this item
+         -- If there is a $ or _ in the string, it is definitely not a PDMS DBREF
+         !expRefRep = !expRef.replace( |_|, |Z| ).replace( |$$|, |Y| )
+         !testDBRef = !expRefRep.dbref( )
+         handle any
+            -- It is not - leave it.  It is an external refno or rubbish.
+            !!ce = !start
+            return !test
+         endhandle
+         -- Check this refers to CE
+         !validDBref = !testDBRef.set( )
+         handle any
+            !validDBref = false
+         endhandle
+         if( !validDBref )then
+            if( |$!expRef| ne |$!ref| )then
+               -- It does not. It must be a copy.
+               -- Reset Bocad Export variables as it has not been exported before.
+               !expRef = |$!ref|
+               -- Probably hasn't been exported before
+               !resetEMark = true
+            endif
+         endif
+      else
+         -- Probably hasn't been exported before
+         !resetEMark = true
+      endif
+   endif
+
+   !expRef = !expRef.after( |=| )
+   if( !resetEMark )then
+      -- Probably hasn't been exported before
+      :FABREVNO 0
+      handle ANY
+         -- DB is read only
+         !!bocVerFile.writeRecord( !ref.string( ) )
+         !!bocVerFile.writeRecord( |:FABREVNO 0| )
+         !!bocVerFile.writeRecord( |:FABTRANO 1| )
+         !!bocVerFile.writeRecord( |:FABEMARK '$!expRef'| )
+         !!ce = !start
+         return !expRef
+      endhandle
+      :FABTRANO 1
+      :FABEMARK |$!expRef|
+   endif
+
+   -- return to base
+   !!ce = !start
+   return !expRef
+
+endfunction

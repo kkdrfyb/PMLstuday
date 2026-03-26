@@ -1,0 +1,103 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+----------------------------------------------------------------------------------
+-- File:      mdsCreateFrameworkConnection.pmlfnc
+-- Type:      Function Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    Model
+-- Replaces:
+--
+-- Author:    Carl Purseglove
+-- Created:   14th January 2015
+--
+--
+-- Description:
+-- Used by all framework creation objects to create connections to other elements.
+--
+------------------------------------------------------------------------
+
+define function !!mdsCreateFrameworkConnection(!support is MDSSUPPORT, !section is DBREF, !connectTo is DBREF) is MDSSUPPORT
+
+  -- Retrieve which member is being connected from the support
+  !postfix = !section.name.after('/STRU-')
+  do !i indices !support.connections
+    -- Find and store the connection if one already exists for that member
+    if (!support.connections[!i].memberID eq !postfix) then
+      -- Store the connection and remove it from the supports objects as it will be re-created
+      !connection = !support.connections.remove(!i)
+      break
+    endif
+  enddo
+
+  if (!connectTo.set()) then
+    -- If we have an element to connect to, and it is a piece of steelwork, create a new connection
+    -- If it is a piece of civils, then set the dimensions to active as a connection is not required.
+    if (!connectTo.type.eq('GENSEC') or !connectTo.type.eq('HSTIFF')) then
+      !support.connections.append(object MDSCONNECTION(!section, !connectTo))
+      !activeDimensions = FALSE
+    else
+      !activeDimensions = TRUE
+    endif
+    -- If there isn't a new element to connect to and a connection occurred previously (create by dimensions)
+  elseif (defined(!connection)) then
+    -- If a connection exists but it isn't connected to anything (failed DACS check) then recreate the empty connection
+    if (!connection.connectedElement.badRef()) then
+      !newConn = object MDSCONNECTION()
+      if (!connection.endatu.set()) then
+        !newConn.endatu = !connection.endatu
+      elseif (!connection.hanci.set()) then
+        !newConn.hanci = !connection.hanci
+      endif
+      !newConn.mdsConnection(!section, !connectTo,!connection.end)
+      !support.connections.append(!newConn)
+      !activeDimensions = FALSE
+    else
+      -- Recreate the connection maintaining all the connection information (create by dimensions)
+      !newConn = object MDSCONNECTION(!section, !connection.connectedElement)
+      if (!connection.jointYdir.set()) then
+        !newConn.setYDir(!connection.jointYdir.string().before(' WRT').direction())
+      endif
+      !newConn.setSpref(!connection.jointSpref,!connection.jointDesp)
+      !newConn.setJline(!connection.jointJline)
+      !newConn.setEndatuPosLine(!connection.jointPosLine)
+      !newConn.setCutback(!connection.jointCutback)
+      !newConn.reconnect()
+      !support.connections.append(!newConn)
+      !activeDimensions = FALSE
+    endif
+  else
+    -- Create by dimensions when no connections exist
+    !activeDimensions = TRUE
+  endif
+
+  -- Disable the appropriate dimensions on the support editor if a connection has taken place
+  do !dimNum values !section.:MDSDimNum
+    !!mdsSupportEditor.dimCont1.setDimensionActive('dimension$!<dimNum>', !activeDimensions)
+    handle any
+      --handle any mismatch between the mdsdimnum stored number of dimensions to the actual number of gadgets in dimcontrol
+    endhandle
+  enddo
+
+  -- Disable or enable connection buttons on the support editor based on the above situations
+  !enabled = !!mdsSupportEditor.formSetup.config.$!<support.softtype>.match('deleteConnections').gt(0)
+  !!mdsSupportEditor.deleteConnections.active = !activeDimensions.not() AND !enabled
+  !enabled = !!mdsSupportEditor.formSetup.config.$!<support.softtype>.match('modifyConnection').gt(0)
+  !!mdsSupportEditor.modifyConnection.active = !activeDimensions.not() AND !enabled
+  !enabled = !!mdsSupportEditor.formSetup.config.$!<support.softtype>.match('forceConnect').gt(0)
+  !!mdsSupportEditor.forceConnect.active = !activeDimensions.not() AND !enabled
+
+  --revisit If we find a hstiff then disable modify connection and force connection buttons, do we want something more sophisticated
+  -- for the case where one member is connected to a HSTIFF, another to a GENSEC?
+  do !connectionsHstiffCheck values !support.connections
+    if (!connectionsHstiffCheck.connectedElement.set() and !connectionsHstiffCheck.connectedElement.type.eq('HSTIFF')) then
+      !!mdsSupportEditor.modifyConnection.active = FALSE
+      !!mdsSupportEditor.forceConnect.active = FALSE
+      break
+    endif
+  enddo
+
+  return !support
+endfunction

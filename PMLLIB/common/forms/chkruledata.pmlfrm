@@ -1,0 +1,917 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkRuleData.pmlfrm
+--    Type:          Form Definition
+--    Group:         DC
+--      Keyword:     DC
+--    Module:        Design
+--  Author:          Daniel(Jaehun.Choi)
+--  Created:         1 June, 2012
+--
+--  Description:     Modify Rules for Design Checker
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  appendRow()                      -
+--  apply()                          -                   apply
+--  changeCallback(ARRAY)            -                   callback to change cell value on grid
+--  checkMoveRuleData()              -                   check move rule data
+--  chkRuleData()                    -                   Constructor
+--  close()                          -                   close
+--  getSourceFileName(BOOLEAN)       STRING              get source fileName
+--  initForm()                       -                   initialise form
+--  initGridHeadingAndValueList()    -                   initialise grid heading and value list
+--  initRuleForRule(DBREF)           -                   initialise rules
+--  initRuleRefList(DBREF)           -                   initialise rule reference list
+--  inputValueCheck(ARRAY)           -                   callback to check input value
+--  insertRow()                      -                   insert row
+--  loadFromExcel()                  -                   load From Excel
+--  moveRuleWorld()                  -                   move rule world
+--  populateGridList(ARRAY)          -                   populate grid list
+--  populateList()                   -                   populate list
+--  removeSelectedRow()              -                   remove selected row(s)
+--  rightClickGrid(ARRAY)            -                   callback for right click on grid
+--  saveToExcel()                    -                   save To Excel
+--  setCurrentElement()              -                   set current element
+--  setFluidReferencesOnGrid(REAL)   -                   set fluid reference into grid
+--  showRuleParameters()             -                   show rule parameters
+--
+------------------------------------------------------------------------
+import 'GridControl'
+handle any
+endhandle
+
+import 'PMLFileBrowser'
+handle any
+endhandle
+
+--- form definition
+setup form !!chkRuleData dialog dock
+  !this.formTitle  = |Rule Data|
+  !this.initcall   = |!this.setCurrentElement()|
+
+  option .ruleList 'Rule'tagwidth 5 anchor t+l+r  at x1     ymax  callback |!this.showRuleParameters()| width 60
+  button .setCe    'CE'  anchor r+t    at xmax0.5   ymin    width 3  callback |!this.setCurrentElement()|
+
+  option .groupData 'Group' tagwidth 5 anchor t+l+r at x1 ymax0.2 callback   |!this.populateList()| width 60
+  path down
+
+  using namespace 'Aveva.Core.Presentation'
+  container .gridFrame PmlNetControl 'grid' anchor all width 73 height 12
+  path down
+
+  frame .frmApply panel  anchor l+r+b
+    button .btnApply    'Apply'    anchor r+b    at xmax form-10-size  y0    width 8 callback |!this.apply()|
+    button .btnDismiss  'Dismiss'  anchor r+b    at xmax+1             ymin  width 8 callback |!this.close()|
+  exit
+
+  member .headings              is ARRAY
+  member .valueListKeyForColumn is ARRAY
+  member .radioListKeyForColumn is ARRAY
+  member .grid                  is NETGRIDCONTROL
+  member .ruleRef               is DBREF
+  member .ruleRefList           is ARRAY
+  member .spreadLoader          is COMSPREADSHEETLOADER
+  member .checkDbWriteObject    is COMCHECKDBWRITE
+  member .getRuleObject         is CHKGETRULE
+
+  menu .gridPopup popup
+
+  !this.gridPopup.add( 'CALLBACK', 'Append Row', '!this.appendRow()' )
+  !this.gridPopup.add( 'CALLBACK', 'Insert Row', '!this.insertRow()' )
+  !this.gridPopup.add( 'CALLBACK', 'Remove Selected Row(s)', '!this.removeSelectedRow()' )
+  !this.gridPopup.add('separator')
+  !this.gridPopup.add( 'CALLBACK', 'Save to Excel...', '!this.saveToExcel()' )
+  !this.gridPopup.add( 'CALLBACK', 'Import from Excel...', '!this.loadFromExcel()' )
+  !this.gridPopup.add('separator')
+  !this.gridPopup.add( 'callback', 'Print Preview...', '!this.grid.printPreview()' )
+exit
+-- End of form definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkRuleData
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkRuleData()
+  -- create instance of grid control
+  using namespace 'Aveva.Core.Presentation'
+
+  -- add .net control to PML container for contents
+  !this.grid = object NETGRIDCONTROL()
+  !this.gridFrame.control = !this.grid.handle()
+
+ !this.gridFrame.popup = !this.gridPopup
+ !this.grid.addEventHandler('OnPopup', !this, 'rightClickGrid')
+ !this.grid.addEventHandler('AfterSelectChange',  !this, 'changeCallback')
+ !this.grid.addEventHandler('AfterCellUpdate', !this, 'inputValueCheck')
+
+ !this.checkDbWriteObject.showAlert = true
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      rightClickGrid
+-- Description: callback for right click on grid
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       selected cell data
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .rightClickGrid(!data is ARRAY)
+  !this.gridFrame.showPopup(!data[0], !data[1])
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputValueCheck
+-- Description: callback to check input value
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       data
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputValueCheck(!data is ARRAY)
+  if (!data.unset() or !this.valueListKeyForColumn.unset()) then
+    return
+  endif
+
+  !row = !data[0]
+  !col = !data[1]
+
+  !inputValue = !this.grid.getCell(!row, !col)
+
+  if (!inputValue.trim().empty()) then
+    !this.grid.setCellValue(!row, !col, '(unset)')
+  endif
+
+  !columnIndex  = !this.grid.getColumnPosition(!data[1])
+
+  !validKeyList = !this.valueListKeyForColumn[!columnIndex][2]
+  handle (2,779)(2,752)
+    return
+  endhandle
+
+  if (!validKeyList.findFirst(!inputValue).set()) then
+    return
+  endif
+
+  !!alert.error('Input Valid Value')
+  !this.grid.setCellValue(!row, !col, !validKeyList[1])
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      changeCallback
+-- Description: callback to change cell value on grid
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       data
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .changeCallback(!data is ARRAY)
+  if (!data.unset()) then
+    return
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      initRuleRefList
+-- Description: initialise rule reference list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       scanLevel
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initRuleRefList(!scanLevel is DBREF)
+  -- check current element has actual rule data ( applar )
+  !unusedFirstMember = first member of ce
+  handle (2,113)
+    !isMasterGroup = true
+  elsehandle none
+    !isMasterGroup = false
+  endhandle
+
+  !ruleDataList = !!collectAllFor('APPDAR', |purp eq 'DC'|, !scanLevel)
+  if (!ruleDataList.unset()) then
+    return
+  endif
+
+  if (!isMasterGroup) then
+    !ruleDataList.remove(1)
+  endif
+
+  !this.ruleRefList.clear()
+
+  --  summary rule data
+  !rules = object ARRAY()
+  do !ruleData values !ruleDataList
+    !ruleType = !ruleData.desc
+    !ruleMembers = !ruleData.members
+
+    skip if (!ruleType.empty())
+
+    !this.ruleRefList.append(!ruleData)
+    !rules.append('---' & !ruleType & '---')
+    do !ruleRef values !ruleMembers
+      skip if (!ruleRef.hardType eq 'APPDAR')
+
+      !rules.append(!ruleRef.desc)
+      !this.ruleRefList.append(!ruleRef)
+    enddo
+  enddo
+
+  !this.ruleList.dText = !rules
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      initForm
+-- Description: initialise form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initForm()
+  if (!!ce.hardType ne 'APPLDA') then
+    !this.grid.clearGrid()
+    !this.groupData.clear()
+    return
+  endif
+
+  !this.ruleRef = !!ce
+  !members = !this.ruleRef.members
+
+  !functions = !members.evaluate(object BLOCK('!members[!evalIndex].func'))
+  !this.groupData.dText = !functions
+
+  !this.formTitle = 'Rule Data for ' & !this.ruleRef.desc
+  !this.grid.editablegrid(true)
+
+  !this.initGridHeadingAndValueList()
+  !this.populateList()
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      initGridHeadingAndValueList
+-- Description: initialise grid heading and value list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initGridHeadingAndValueList()
+  if (!this.groupData.val lt 1) then
+    return
+  endif
+
+  !designData =  !this.ruleRef.members[!this.groupData.val].members
+  !this.headings = !designData.evaluate(object BLOCK('!designData[!evalIndex].dTitle'))
+  !valueList     = !designData.evaluate(object BLOCK('!designData[!evalIndex].dDprop'))
+
+  !this.valueListKeyForColumn.clear()
+  !this.radioListKeyForColumn.clear()
+
+  -- evaluate combobox list for specific column
+  do !i index !valueList
+    !data = !valueList[!i]
+
+    if (!designData[!i].dKey eq 'FLUI') then
+      -- load fluid reference
+      !this.setFluidReferencesOnGrid(!i)
+    endif
+
+    skip if (!data.unset())
+
+    !value = !data.substring(4).substring(-4).trim().upcase()
+
+    if (!value eq 'ON/OFF') then
+      !this.radioListKeyForColumn[!i] = !i
+    else
+      !list = !value.split(',')
+      skip if (!list.unset() or !list.size() eq 1)
+
+      !valueKey ='valueKey' & !i
+      !table[1] = !valueKey
+      !table[2] = !list
+
+      !this.valueListKeyForColumn[!i] = !table
+      !this.grid.createValueList(!valueKey, !list)
+    endif
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setFluidReferencesOnGrid
+-- Description: set fluid reference into grid
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     REAL        index
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setFluidReferencesOnGrid(!index is REAL)
+
+  !fluidList = !!collectAllFor('FLUI', '', WORLD)
+  !nameList  = !fluidList.evaluate(object BLOCK('!fluidList[!evalIndex].flnm'))
+
+  !nameList.insert(1,'*')
+
+  !valueKey ='valueKey' & !index
+  !table[1] = !valueKey
+  !table[2] = !nameList
+
+  !this.grid.createValueList(!valueKey, !nameList)
+  !this.valueListKeyForColumn[!index] = !table
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      populateList
+-- Description: populate list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .populateList()
+  if (!this.groupData.val eq 0) then
+    return
+  endif
+
+  !ruleSetRef = !this.ruleRef.members[!this.groupData.val]
+  handle (2,752)
+    return
+  endhandle
+
+  !contents = !this.getRuleObject.getRuleContents(!ruleSetRef)
+  !this.populateGridList(!contents)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      populateGridList
+-- Description: populate grid list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       table
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .populateGridList(!table is ARRAY)
+  -- Load grid
+  using namespace 'Aveva.Core.Presentation'
+  !nds          = object NETDATASOURCE('Design Checker Parameters', !this.headings, !table)
+  !this.grid.bindToDataSource(!nds)
+  !this.grid.autoFitColumns()
+
+  if (!this.valueListKeyForColumn.set()) then
+    -- update value list to specific column on grid
+    do !keyData values !this.valueListKeyForColumn
+      !key    = !keyData[1]
+      !column = !key.after('valueKey').real()
+
+      !this.grid.assignvaluelisttocolumn(!key, !column)
+      !this.grid.setEditableColumn(!column,true)
+    enddo
+  endif
+
+  -- update column for radio box ( on / off )
+  if (!this.radioListKeyForColumn.set()) then
+    !rows = !this.grid.getRows()
+    do !row index !rows
+      do !col values !this.radioListKeyForColumn
+        !this.grid.assignBiCheckBoxToColumn(!col)
+
+        !inputValue = !this.grid.getCell(!row, !col)
+        if (!inputValue.upcase().trim() inset ('ON','TRUE')) then
+          !this.grid.setCellValue(!row, !col, 'true')
+        else
+          !this.grid.setCellValue(!row, !col, 'false')
+        endif
+      enddo
+    enddo
+  endif
+endmethod
+-- End of method
+
+
+define method .insertRow()
+  if (!this.grid.getSelectedRows().size() eq 0) then
+    !!alert.message('Need to select one row')
+    return
+  endif
+
+  !currentRow = !this.grid.getSelectedRowTags()[1].real()
+  !contents = !this.grid.getRows()
+
+  !blankTable = object ARRAY()
+  do !unusedTempValue values !this.grid.getColumns()
+    !blankTable.append('')
+  enddo
+
+  !contents.insert(!currentRow, !blankTable)
+
+  !this.populateGridList(!contents)
+  !this.grid.updates()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      insertRow
+-- Description: insert row
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .appendRow()
+  !dataSet = !this.ruleRef.members[!this.groupData.val]
+  if (!dataSet.badRef()) then
+    !!alert.message('Cannot Append Row. Insert Heading data first')
+    return
+  endif
+
+  !memberSize = !dataSet.mCount
+  if (!memberSize eq 0) then
+    return
+  endif
+
+  !rowData = object ARRAY()
+  do !unusedI from 1 to !memberSize
+    !rowData.append(' ')
+  enddo
+
+  !data = !this.grid.getRows()
+  if (!data.unset()) then
+    !data = object ARRAY()
+  endif
+
+  !data.append(!rowData)
+
+  !this.populateGridList(!data)
+  !this.grid.updates()
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      removeSelectedRow
+-- Description: remove selected row(s)
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .removeSelectedRow()
+  if (!this.grid.getSelectedRows().size() eq 0) then
+    return
+  endif
+
+  if (!this.ruleRef.badRef()) then
+    return
+  endif
+
+  if (!!alert.confirm('YES to delete selected row(s)?') ne'YES') then
+    return
+  endif
+
+  !dataSetRef = !this.ruleRef.members[!this.groupData.val]
+  !members    = !dataSetRef.members
+
+  !selectedRow = !this.grid.getSelectedRowTags()
+  !rowIndices  = !selectedRow.evaluate(object BLOCK('!selectedRow[!evalIndex].real()'))
+  !rowIndices.sort()
+
+  do !i from !rowIndices.size() to 1 by -1
+    !rowIndex = !rowIndices[!i].real()
+    do !j index !members
+      !contents = !members[!j].members
+
+      skip if (!rowIndex gt !contents.size())
+
+      !!ce = !contents[!rowIndex]
+      if (!this.checkDbWriteObject.checkDbWrite(!!ce).not()) then
+        break
+      endif
+
+      delete vvalue
+      handle (2,500) (2,501) (2,502) (2,503) (2,504)
+        -- DAC errors
+        !!alert.error(!!error.text)
+        skip
+      elsehandle ANY
+        !!messageFile.error(162, 48)
+        skip
+      endhandle
+
+      same
+    enddo
+  enddo
+
+  !this.grid.deleteselectedrows()
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkMoveRuleData
+-- Description: check move rule data
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkMoveRuleData()
+  if (!!alert.confirm('Cannot locate a rule for Design Checker from current element. Go to first rule found?') eq 'YES') then
+    !saveCe = !!ce
+
+    !this.initRuleRefList(WORLD)
+    !this.moveRuleWorld()
+
+    if (!this.ruleList.dText.set()) then
+      !this.ruleList.val = 1
+      !this.populateList()
+    endif
+
+    !!ce = !saveCe
+    handle any
+    endhandle
+  else
+    return error 1 'Failed to locate a rule for Design Checker'
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setCurrentElement
+-- Description: set current element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setCurrentElement()
+  !element = !!ce
+
+  if (!element.hardType eq 'APPDAR'or !element.hardType eq 'APPLDW') then
+    if (!element.purp ne 'DC') then
+      -- if current element is not for DC, message for moving a first rule of DC will be occurred.
+      !this.checkMoveRuleData()
+    else
+      !this.initRuleRefList(!!ce)
+    endif
+  elseif (!element.hardType eq 'APPLDA') then
+    if (!element.purp ne 'DC') then
+      -- if current element is not for DC, message for moving a first rule of DC will be occurred.
+      !this.checkMoveRuleData()
+    endif
+
+    !this.initRuleForRule(!element)
+  else
+    if (!element.ahlist.findFirst('APPLDA').unset()) then
+      -- if current element is not for DC, message for moving a first rule of DC will be occurred.
+      !this.checkMoveRuleData()
+    else
+      APPLDA
+      !element = !!ce
+      !this.initRuleForRule(!element)
+    endif
+  endif
+
+  !this.ruleRef = !element
+
+  !this.initForm()
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      initRuleForRule
+-- Description: initialise rules
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initRuleForRule(!element is DBREF)
+  !this.initRuleRefList(!element.owner)
+
+  !ruleDesc = !this.ruleList.dText
+  !ruleIndex = !ruleDesc.findFirst(!element.desc)
+
+  if (!ruleIndex.set()) then
+   !this.ruleList.val = !ruleIndex
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      showRuleParameters
+-- Description: show rule parameters
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .showRuleParameters()
+  !ruleDesc = !this.ruleList.dText
+  !ruleIndex = !ruleDesc.findFirst(!this.ruleList.displayText())
+
+  if (!ruleIndex.unset()) then
+    return
+  endif
+
+  !!ce = !this.ruleRefList[!ruleIndex]
+  !this.initForm()
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      moveRuleWorld
+-- Description: move rule world
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .moveRuleWorld()
+  if (!this.ruleRefList.unset()) then
+    return
+  endif
+
+  !!ce = !this.ruleRefList[1].owner.owner
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      apply
+-- Description: apply
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .apply()
+  -- if there is no group data, it'll be return
+  if (!this.groupData.val eq 0) then
+    !!alert.message('Please select a valid Rule and Group')
+    return
+  endif
+  !members = !this.ruleRef.members[!this.groupData.val].members
+
+  !contents = !this.grid.getRows()
+  !blankTable = object ARRAY()
+  do !unusedTempValue values !this.grid.getColumns()
+    !blankTable.append('')
+  enddo
+
+  !data = object ARRAY()
+  do !rowData values !contents
+    skip if (!rowData eq !blankTable)
+    !data.append(!rowData)
+  enddo
+
+  do !i index !data
+    !rowData = !data[!i]
+
+    do !j index !members
+      !entries = !members[!j].members
+      if (!i gt !entries.size()) then
+        !!ce = !members[!j]
+        if (!this.checkDbWriteObject.checkDbWrite(!!ce).not()) then
+          break
+        endif
+
+        new vvalue after last mem
+        handle (2,500) (2,501) (2,502) (2,503) (2,504)
+          -- DAC errors
+          !!alert.error(!!error.text)
+          skip
+        elsehandle ANY
+          !!messageFile.error(162, 48)
+          skip
+        endhandle
+
+        !entry = ce
+        same
+      else
+        !entry = !entries[!i]
+      endif
+
+      !entry.validValue = |'$!rowData[$!j]'|
+    enddo
+  enddo
+
+  !this.populateGridList(!data)
+  !this.grid.updates()
+
+  !!alert.message('Update complete')
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getSourceFileName
+-- Description: get source fileName
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     isExport
+-- Return:
+--   [Data Type] [Description]
+--    STRING     return to source file name
+--
+------------------------------------------------------------------------
+define method .getSourceFileName(!isExport is BOOLEAN) is STRING
+   using namespace 'Aveva.Core.Presentation'
+
+  if (!isExport) then
+    !browserKey = 'saveToExcel'
+    !browserDesc = 'Export To Excel'
+  else
+    !browserKey = 'importFromExcel'
+    !browserDesc = 'Import From Excel'
+  endif
+
+  !browser = object PMLFILEBROWSER(!browserKey)
+
+  !pdmsUser = !!evarSplit('AVEVA_DESIGN_USER')[1]
+
+  --show Browser
+  !fileName =   'RuleData.xls'
+  !browser.show(!pdmsUser, !fileName, !browserDesc, false, 'Microsoft Office Excel Files (*.xls)|*.xls', 1)
+
+  if (!browser.file().empty()) then
+    !!alert.message('Cancel exporting to excel file')
+    return ''
+  endif
+
+  return !browser.file()
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      saveToExcel
+-- Description: save To Excel
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .saveToExcel()
+
+  !!exportToExcel(!this.grid, ||, |Save As|)
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      loadFromExcel
+-- Description: load From Excel
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .loadFromExcel()
+  -- check current group and rule reference
+  !currentGroup = !this.groupData.displayText()
+  if (!currentGroup.empty() or !currentGroup.occurs('---') gt 0 or !this.ruleRef.badRef()) then
+    !!alert.message('Need to Load Rule Data')
+    return
+  endif
+
+  !filePath = !this.getSourceFileName(false)
+
+  -- load data from spread sheet
+  !this.spreadLoader.setDataSource(!filePath)
+  !this.spreadLoader.loadDataSource()
+
+  !spreadHeadings = !this.spreadLoader.getHeadings()
+
+  -- compare headings
+  if (!this.headings ne !spreadHeadings) then
+    !!alert.error('No matching headings between current rule and spread sheet')
+    return
+  endif
+
+  -- update grid
+  !table = !this.spreadLoader.getRows()
+  !this.populateGridList(!table)
+
+  !!alert.message('Complete')
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      close
+-- Description: close
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .close()
+  !this.hide()
+endmethod
+-- End of method

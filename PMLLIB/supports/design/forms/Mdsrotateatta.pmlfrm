@@ -1,0 +1,612 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-------------------------------------------------------------------------------
+--
+-- File: Mdsrotateatta.pmlfrm
+--   Type:    Form Definition
+--   Group:   Multi Discipline Supports Application
+--     Keyword:   MDS
+--   Module:    Design
+--   Replaces:
+--
+-- Author:    I.osborne
+-- Created:   Tue Jul 22
+--
+--
+-- Description:
+-- Rotate single atta
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  cancel()                         -
+--  edgentry()                       -
+--  init()                           -
+--  mdsRotateAtta()                  -
+--  returnfromedg(ARRAY)             -
+--  rotate()                         -
+--  rotateOnly(FORM)                 -
+--
+
+-- Kill existing form definition
+Kill !!mdsRotateAtta
+
+-- Define Form
+setup form  !!mdsRotateAtta
+
+  !this.formtitle = |Rotate Ancillary|
+  !this.icontitle = ||
+  !this.callback = ||
+  !this.initCall = |!this.init()|
+  !this.formrevision = | $Revision: 1.1.19.1 $ |
+
+  -- Body of Form
+  para .nameLabel text 'Name:'
+  para .name at xmax.nameLabel+0.5 ymin width 22 lines 1
+
+  para .angleLabel at x0 Ymax+0.25 text 'Angle:'
+  text .angle  at xmin.name ymin.angleLabel width 12 is REAL
+  button .align 'Align' at xmax.angle+0.25 ymin.angle width 8 call |!this.edgentry()|
+
+  button .ok     |OK|  at xmax form-10-size ymax+0.5 width 8 call |!this.rotate()|
+  button .cancel |Cancel| at xmax+1 ymin width 8 call |!this.cancel()| CANCEL
+
+  -- Members
+  member .anci is DBREF
+  member .form is FORM
+  member .plane is PLANE
+
+exit
+
+--------------------------------------------------------------------------
+define method .mdsRotateAtta()
+
+endmethod
+
+--------------------------------------------------------------------------
+define method .init()
+
+  !this.angle.val = 0
+
+endmethod
+
+--------------------------------------------------------------------------
+define method .rotate()
+
+  !angle = !this.angle.val.real()
+  handle any
+    !!alert.error(|An invalid value has been entered for the angle|)
+    return
+  endhandle
+
+  -- We need to set a flag to tell the integrity checker that this anci has been rotated
+  -- and store its original direction so to set the flag back
+  !!ce = !this.anci
+
+  --Addition to allow for rotation of branch reinforcing
+  if (!!ce.styp inset (|BR07|, |BR08|, |BR09|)) then
+    !designParameter = !this.anci.desp
+
+    if (!!ce.styp.eq(|BR08|)) then
+      if (!designParameter[6].eq(1)) then
+        !this.anci.desp[6] = 0 mm
+        !this.anci.desp[7] = 1 mm
+        !this.anci.desp[13] = 2 mm
+
+      elseif (!designParameter[7].eq(1)) then
+        !this.anci.desp[6] = 1 mm
+        !this.anci.desp[7] = 0 mm
+        !this.anci.desp[13] = 1 mm
+
+      endif
+
+    else
+      if (!this.angle.val.lt(0)) then
+        !this.angle.val = -90
+
+        if (!designParameter[6].eq(1).and(!designParameter[12].eq(1))) then
+          !this.anci.desp[12] = 0 mm
+          !this.anci.desp[13] = 1 mm
+          !this.anci.desp[15] = 4 mm
+
+        elseif (!designParameter[7].eq(1).and(!designParameter[12].eq(1))) then
+          !this.anci.desp[6] = 1 mm
+          !this.anci.desp[7] = 0 mm
+          !this.anci.desp[15] = 1 mm
+
+        elseif (!designParameter[7].eq(1).and(!designParameter[13].eq(1))) then
+          !this.anci.desp[12] = 1 mm
+          !this.anci.desp[13] = 0 mm
+          !this.anci.desp[15] = 2 mm
+
+        elseif (!designParameter[6].eq(1).and(!designParameter[13].eq(1))) then
+          !this.anci.desp[6] = 0 mm
+          !this.anci.desp[7] = 1 mm
+          !this.anci.desp[15] = 3 mm
+
+        endif
+
+      else
+        !this.angle.val = 90
+
+        if (!designParameter[6].eq(1).and(!designParameter[12].eq(1))) then
+          !this.anci.desp[6] = 0 mm
+          !this.anci.desp[7] = 1 mm
+          !this.anci.desp[15] = 2 mm
+
+        elseif (!designParameter[7].eq(1).and(!designParameter[12].eq(1))) then
+          !this.anci.desp[12] = 0 mm
+          !this.anci.desp[13] = 1 mm
+          !this.anci.desp[15] = 3 mm
+
+        elseif (!designParameter[7].eq(1).and(!designParameter[13].eq(1))) then
+          !this.anci.desp[6] = 1 mm
+          !this.anci.desp[7] = 0 mm
+          !this.anci.desp[15] = 4 mm
+
+        elseif (!designParameter[6].eq(1).and(!designParameter[13].eq(1))) then
+          !this.anci.desp[12] = 1 mm
+          !this.anci.desp[13] = 0 mm
+          !this.anci.desp[15] = 1 mm
+
+        endif
+      endif
+    endif
+
+    return
+  endif
+
+  if (!!ce.:mdsRotated.not()) then
+    :mdsRotated true
+    if (!!ce.prop.desc inset ('AC18A')) then
+      :mdsRotDir p10 dir
+    elseif (!!ce.prop.desc inset ('AC27')) then
+      :mdsRotDir P7 DIR
+    else
+      :mdsRotDir P9 DIR
+      handle any
+        :mdsRotDir p10 dir
+      endhandle
+    endif
+  endif
+  ROTATE THROUGH CE ABOUT PL OF CE BY $!<this.angle>
+
+  --Rotate any referenced guides, lugs or stops
+  if (!!ce.:MDSLinkRef.set()) then
+    do !linkRef values !!ce.:MDSLinkRef
+      !!ce = !linkRef
+      handle NONE
+        rotate through ce about pl of ce by $!this.angle
+        same
+      elsehandle ANY
+      endhandle
+      !!ce = !this.anci
+    enddo
+  endif
+
+  -- For AT65 ONLY
+  -- Determine the ANGLE of PPOINT P10 ** FROM **:-
+  -- (a) -- the UP Direction for Horizontal Pipes  i.e. The default of 90 degrees is ALWAYS a default direction of WEST
+  -- (b) -- the NORTH Direction for Vertical Pipes i.e. The default of 90 degrees is ALWAYS a default direction of WEST
+  --revisit
+  if (!!ce.prop.desc inset ('AT65')) then
+    pin 1 at p0
+    !ldir = !!ce.ldir.wrt(/* )
+    if ((!ldir.up.eq(1)) or (!ldir.up.eq(-1)))then
+      -- Vertical Pipe
+      pin 1 dir NORTH
+    else
+      -- Horizontal Pipe
+      pin 1 dir UP
+    endif
+    pin 1 dist ( param 2 / 2 )
+    var !pin1str pin1 dir
+    !pin1dir = !pin1str.direction()
+    !p10dir  = !!ce.pdir[10]
+    !xangle  = !pin1dir.angle(!p10dir)
+    -- Check if P10 Direction is WEST(East -xxx) or EAST(East xxx) and Set DESPAR NUM 7
+    if (!p10dir.east.lt(0)) then
+      -- P10 direction is ON the WEST Side of UP or NORTH
+      !!ce.desp[7] = !xangle
+    else
+      -- P10 direction is ON the EAST Side of UP or NORTH
+      !xangle      = 180 - !xangle
+      if (!xangle.eq(180)) then
+        !xangle = 0
+      endif
+      !!ce.desp[7] = !xangle
+    endif
+  endif
+
+  if (!this.anci.owner.type.eq('TRUNNI')) then
+
+    -- Find baseplate/bearing plates
+    trunni
+    !membersOfBran = members
+    do !find values !membersOfBran
+      !!ce = !find
+      if (!!ce.styp inset ('AC18A','AC18B','AC30')) then
+        !basePlate = !!ce
+      elseif (!!ce.styp inset ('AC19A','AC19B')) then
+        !bearingPlate = !!ce
+      endif
+    enddo
+
+    !!ce = !this.anci
+
+    if (!!ce.styp inset ('AC18A','AC18B','AC30')) then
+      !!ce = !bearingPlate
+      handle NONE
+        rotate through ce about pl of ce by $!this.angle
+        --Rotate any referenced guides, lugs or stops
+        if (!!ce.:MDSLinkRef.set()) then
+          do !linkRef values !!ce.:MDSLinkRef
+            !!ce = !linkRef
+            handle NONE
+              rotate through ce about pl of ce by $!this.angle
+              same
+            elsehandle ANY
+            endhandle
+            !!ce = !bearingPlate
+          enddo
+        endif
+      elsehandle ANY
+      endhandle
+    elseif (!!ce.styp inset ('AC19A','AC19B')) then
+      !!ce = !basePlate
+      handle NONE
+        rotate through ce about pl of ce by $!this.angle
+        --Rotate any referenced guides, lugs or stops
+        if (!!ce.:MDSLinkRef.set()) then
+          do !linkRef values !!ce.:MDSLinkRef
+            !!ce = !linkRef
+            handle NONE
+              rotate through ce about pl of ce by $!this.angle
+              same
+            elsehandle ANY
+            endhandle
+            !!ce = !basePlate
+          enddo
+        endif
+      elsehandle ANY
+      endhandle
+    elseif (!!ce.styp inset ('GT11','GT12A','GT12B','ST07','ST08','AN05')) then
+      --Rotate any referenced guides, lugs or stops
+      if (!!ce.:MDSLinkRef.set()) then
+        do !linkRef values !!ce.:MDSLinkRef
+          !!ce = !linkRef
+          handle NONE
+            rotate through ce about pl of ce by $!this.angle
+            same
+          elsehandle ANY
+          endhandle
+          !!ce = !this.anci
+        enddo
+      endif
+      !!ce = !bearingPlate
+      handle NONE
+        rotate through ce about pl of ce by $!this.angle
+      elsehandle ANY
+      endhandle
+    endif
+
+  endif
+
+  !!ce = !this.anci
+
+  -- After we have rotated the anci check to see if it is in its original direction to set
+  -- the flag back to false
+  if (:MDSRotated) then
+    if (!!ce.prop.desc inset ('AC27')) then
+      !newDir = P7 DIR
+    else
+      !newDir = p9 dir
+      handle any
+        !newDir = p10 dir
+      endhandle
+    endif
+    !origDir = :MDSRotDir
+
+    if (!newDir.eq(!origDir)) then
+      :MDSRotated false
+      :MDSRotDir def
+    endif
+  endif
+  --revisit Update the STEXT to contain the ORIENTATION to be output on the Isometric Drawing
+  if (!this.anci.type.eq('ANCI')) then
+    !!mdstransport(!this.anci,!this.anci.name)
+  endif
+
+  -- Update the Graphical Aid Text
+  !!mdsaidtext(!this.form)
+  handle any
+  endhandle
+
+  -- If the component has associated lugs then rotate them as well.
+  !anciname = !this.anci.name
+  do !loop from 1 to 4
+    $!anciname$n/LUG$!loop
+    handle NONE
+      rotate about pl by $!this.angle
+    elsehandle ANY
+    endhandle
+  enddo
+
+  --revisit do we need this anymore for the sref?
+  !srefName = !anciname.before('/DATUM') & '/SREF'
+  $!srefName
+  handle ANY
+  elsehandle NONE
+    conn
+  endhandle
+
+  !!ce = !this.anci
+
+
+  -- Modify/Reinstate the Form Support Object Data if the DATUM anci has been Rotated
+  !support = !this.form.support
+  !angle   = !this.angle.val.real()
+  !!ce     = !support.datum
+  !support.padir  = pa dir wrt world
+  !support.pldir  = pl dir wrt world
+  !support.p9dir  = p9 dir wrt world
+  handle ANY
+    --Some trunnion datums do not have a p9
+  endhandle
+  !support.p10dir = p10 dir wrt world
+  handle ANY
+  endhandle
+  !support.p11dir = p11 dir wrt world
+  handle ANY
+  endhandle
+  ---
+  if (unset(!support.rotated)) then
+    !support.rotated = 0
+  endif
+  !olddeg = !support.rotated
+  !newdeg = !olddeg + !angle
+  if (!newdeg geq 360)then
+    !newdeg = !newdeg - 360
+  endif
+  !support.rotated = !newdeg
+  !this.form.support = !support
+
+  -- Need to re-create the framework if the datum has been moved as the framework should always follow the datum - important for FT70
+  if ((!this.anci.eq(!support.datum)) AND (!support.stru.set())) then
+    !createByDimension = false
+    do !dim values !this.form.dimcont1.getDimensionNames()
+      if (!dim.neq('distance') AND !this.form.dimcont1.getdimensionactive(!dim)) then
+        !createByDimension = true
+      endif
+    enddo
+    if (!createByDimension) then
+      !!mdsCreateFt(!support.softType, 'DIMENSION')
+    endif
+  endif
+
+
+endmethod
+
+--------------------------------------------------------------------------
+define method .rotateOnly(!form is FORM)
+
+  -- Check that Datum anci has been created
+  if (!form.support.datum.set().not())then
+    !!alert.message('Datum support ancillary has not been created')
+    return
+  endif
+
+  -- If a HVAC special then cannot rotate anci only if they are not round
+  if (!form.support.datum.styp.eq('HVAC-REST') and !form.support.datum.compref.ppconn[1].neq('CIRC')) then
+    !!alert.message('Non Circular HVAC supports cannot be rotated')
+    return
+  endif
+
+  --get all SUPPORT objects associated with this support
+  !supportMembers = object MDSSUPPORTMEMBERS(!form.support.datum)
+  if (!supportMembers.anci.size().gt(1) OR !form.support.datum.type.eq('TRANCI')) then
+    --revisit we need to make sure this scenario is correct for TT42, TT43 and TT44
+    -- navigate to the base plate on the bottom of a TT42, 43 and 44 trunnion to rotate it
+
+    if (!form.support.type.eq('TT42') or !form.support.type.eq('TT43') or !form.support.type.eq('TT44')) then
+      !!ce = !form.support.trunnion.basePlate
+    else
+      !set = false
+      if (!form.support.datum.type.eq('TRANCI')) then
+        var !plates collect all PLAT for $!<form.support.datum.owner>
+        if (!plates.size().eq(1) and !form.support.trunnion.tranci.stype.eq('PIPE-REST')) then
+          !!ce = !plates[1].dbref()
+          !set = true
+        endif
+      endif
+
+      if (!set.not()) then
+        -- Identify anci on current support only
+        prompt off
+        prompt load escape |Identify ancillary to rotate|
+        id tranci anci plat @
+        handle (61,528)
+          prompt dismiss
+          prompt on
+          return
+        endhandle
+        prompt dismiss
+        prompt on
+      endif
+
+    endif
+  elseif (!form.support.datum.type.eq('LUANCI')) then
+    !!ce = !supportMembers.luanci[1]
+  else
+    !!ce = !supportMembers.anci[1]
+  endif
+
+  -- if CE is a guide then rotate PLAT referenced to id
+  !hardType = !!mdsSoftTypeList(!!ce.stype)
+  if (!hardType.substring(1,2) inset ('GT')) then
+    do !linkRef values !!ce.:MdsLinkRef
+      if (!linkRef.type.eq('PLAT')) then
+        !!ce = !linkRef
+        break
+      endif
+    enddo
+  endif
+
+  if (!!mdsCheckAtta(!form).not()) then
+    !!alert.error('Identified ancillary is not part of this support')
+    return
+  endif
+
+  !this.anci = !!ce
+  !this.name.val = !this.anci.name
+  !this.form = !form
+
+  --set and fix angle of rotation for branch reinforcing
+  if (!!ce.styp eq 'BR08') then
+    !this.angle.val = 180
+    !this.angle.active = false
+  else
+    !this.angle.val = 90
+    !this.angle.active = true
+  endif
+
+  show !!mdsRotateAtta
+endmethod
+
+------------------------------------------------------------------------------------
+-- method to kick off an EDG pick
+define method .edgentry()
+
+
+  -- now we have found the end to be extended we need an EDG pick to find the plane we want to align with
+  prompt 'Pick a surface to align with'
+
+  -- simulate a blocking form
+  !this.form.setactive(false)
+  !this.setactive(false)
+
+  -- Define event packet
+  !packet = object EDGPACKET()
+  !packet.description = 'setclear'
+
+  -- Remember the element when the packet was first placed in the event system
+  !packet.initialisation = '!this.input[1] = !!ce'
+
+  -- set the callback to be run when the packet has found a surface
+  !formname = '!!' & !this.string()
+  !packet.action = '$!<formname>.returnfromedg(!this.return)'
+
+  -- Set the close sequence to reactivate the calling form ( This is run if the user presses escape)
+  !packet.close = '$!<formname>.setactive(true)'
+
+  !packet.remove = true $* set packet so that it deletes itself when it finished
+  !pickpacket = object EDGPICKPACKET()
+  !pickpacket.stdgraphic('Pick a surface to align with')
+  -- add the new picktype to the edgpacket currently defined
+  !packet.pickpacket = !pickpacket
+
+  -- Add event packet to the system
+  !!edgCntrl.add(!packet)
+
+endmethod
+------------------------------------------------------------------------------------------------
+
+------------------------------------------------------------------------------------------------
+-- method which deals with the return from the EDG event
+define method .returnfromedg(!input is ARRAY)
+
+  !!ce = !this.anci
+  -- first of all, tidy up
+  !this.form.setactive(true)
+  !this.setactive(true)
+  prompt dismiss
+
+  -- this method is called when the EDG returns from a valid pick
+
+  -- first of all check to see if we have found a plane as a result of picking a surface
+  !this.plane = !input[1].positiondata().plane
+  if (!this.plane.unset()) then
+    !!alert.error('Please identify a Surface - Not an Edge or PPoint')
+    return
+  endif
+
+  -- remember the item
+  -- item identified is !input[1].item
+  !unuseddir = !this.plane.orientation.zdir().wrt(/* )
+  !pv  = object POINTVECTOR()
+  !pv.position = !this.anci.position.wrt(/* )
+  !pv.direction = !this.anci.adir.wrt(/* )
+
+  !anciline  = !pv.plane().intersection(!this.plane)
+  handle any
+    !this.angle.val = 0
+  elsehandle none
+    !nearpos = !anciline.near(!this.anci.position.wrt(/* ))
+    !pv.direction = !this.anci.position.wrt(/* ).direction(!nearpos).wrt(/* )
+    if (!!ce.prop.desc inset ('AC18A')) then
+      !rotate = !this.anci.pdir[10].wrt(/* ).angle(!pv.direction)
+    else
+      !rotate = !this.anci.pdir[9].wrt(/* ).angle(!pv.direction)
+      handle any
+        !rotate = !this.anci.pdir[10].wrt(/* ).angle(!pv.direction)
+      endhandle
+    endif
+    if (!rotate.neq(0)) then
+      -- it seems that angle always returns a positive number now we need to sort out the sense
+      !arc = object ARC()
+
+      -- create an arc centred on the anci orientated around the anci
+      !arc.position = !this.anci.position.wrt(/* )
+      !z = !this.anci.adir.wrt(/* )
+      if (!!ce.prop.desc inset ('AC18A')) then
+        !x = !this.anci.pdir[10].wrt(/* )
+      else
+        !x = !this.anci.pdir[9].wrt(/* )
+        handle any
+          !x = !this.anci.pdir[10].wrt(/* )
+        endhandle
+      endif
+
+      !arc.orientation = z is $!z and x is $!x
+
+      -- set the radius as the distance between the anci and the point on the plane
+      !arc.radius = !this.anci.position.wrt(/* ).distance(!nearpos)
+      !arc.startangle = 0
+      !arc.endangle = !rotate
+      !arc.sense = TRUE
+      !pos1 = !arc.angleposition(!rotate)
+      !pos2 = !arc.angleposition(- !rotate)
+
+      -- solve the sense by rotating in both senses and seeing which is closest
+      if (!pos1.distance(!nearpos).lt(!pos2.distance(!nearpos))) then
+        !this.angle.val = -!rotate
+
+      else
+        !this.angle.val = !rotate
+
+      endif
+
+    else
+      !this.angle.val = 0
+
+    endif
+  endhandle
+
+  !string = !this.angle.val.string('d0')
+  !this.angle.val = !string.real()
+
+endmethod
+
+--Method added which deals with the cancel of the mdsroteatta
+--and reactivate the calling form icons
+define method .cancel()
+
+  !this.angle.clear()
+  !this.form.setactive(true)
+
+endmethod

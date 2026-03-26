@@ -1,0 +1,752 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            branchconnection.pmlobj
+--   Type:          Object Definition
+--   Group:         Specification
+--     Keyword:     Component Information Branch Connection
+--   Module:        Design
+--   Replaces:
+--
+-- Author:          neil.holmes
+-- Created:         Fri Jan 23 09:00:00 GMT 2004
+--
+--
+-- Description:
+--    Branch connection information
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  branchConnection(DBREF,STRING)   -                   Constructor
+--  briefDescription()               STRING              Returns the brief textual description of the connection
+--  connect(DBREF,STRING)            -                   Connect element to passed element and connection point
+--  connect(DBREF,STRING,BOOLEAN)    -
+--  connectToHeadTail(DBREF,DBREF)   -
+--  createEndComponents()            -                   if required this creates a gasket and flange at the head/tail
+--  createdAlready()                 BOOLEAN
+--  detailDescription()              ARRAY               Returns the detail textual description of the connection
+--  getCocoData()                    -
+--  getcomponents(ARRAY,STRING)      DBREF
+--  resolveConnections(STRING)       -
+--  setCocoData(COCODATA)            -
+--  updateElement()                  -                   Update element end with data position, direction, conn and bore
+--  updateEnd(STRING)                -
+--
+------------------------------------------------------------------------
+
+define object BRANCHCONNECTION
+
+  -- Branch Name
+  member .branch        is DBREF
+
+  -- End of branch
+  member .end           is STRING
+
+  -- Connection set
+  member .set           is BOOLEAN
+
+  -- Connection to other component
+  member .reference     is DBREF
+
+  -- Head/Tail of reference component
+  member .referenceEnd  is STRING
+
+  -- Connection Bore
+  member .bore          is BORE
+
+  -- Connection Position
+  member .position      is POSITION
+
+  -- Connection Direction
+  member .direction     is DIRECTION
+
+  -- Connection Type
+  member .connection    is STRING
+
+  -- Slope Reference
+  member .slopeReference is DBREF
+
+  -- connection type data for connecting ends
+  member .cocoData        is COCODATA
+
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      branchConnection
+--
+-- Description: Constructor
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element, either branch or below or only branch
+--    2   R      STRING      End to extract information from
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .branchConnection(!element is DBREF, !end is STRING)
+
+  -- Initialise Variable
+  !this.branch        = !element
+
+  -- Branch head information
+  if(!end.upcase() eq 'HEAD') then
+    !this.end            = 'Head'
+    !this.set            = !element.lHead
+    !this.reference      = !element.hReference
+    !this.referenceEnd   = !element.hEnd
+    !this.bore           = !element.hBore
+    !this.position       = !element.hPosition
+    !this.direction      = !element.hDirection
+    !this.connection     = !element.hConnection
+    !this.slopeReference = !element.sloref
+
+    -- Branch tail information
+  else
+    !this.end           = 'Tail'
+    !this.set           = !element.lTail
+    !this.reference     = !element.tReference
+    !this.referenceEnd  = !element.tEnd
+    !this.bore          = !element.tBore
+    !this.position      = !element.tPosition
+    !this.direction     = !element.tDirection
+    !this.connection    = !element.tConnection
+    !this.slopeReference = !element.sloref
+  endif
+
+endmethod
+-- End of method definition
+
+-----------------------------------------------------------------------
+--
+-- Method:     .getCocoData()
+--
+-- Description: initialise a new cocoData
+--
+-----------------------------------------------------------------------
+
+define method .getCocoData()
+
+  !this.cocoData = object COCODATA(TRUE,'','PIPE')
+
+endmethod
+-----------------------------------------------------------------------
+--
+-- Method:      .setCocoData(!cocoData is COCODATA)
+--
+-- Description: set the current object cocoData to the passed object
+--
+-----------------------------------------------------------------------
+
+define method .setCocoData(!cocoData is COCODATA)
+
+  !this.cocoData = !cocoData
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      branchConnection
+--
+-- Description: override mechanism to re-evaluate the attributes
+--
+-----------------------------------------------------------------------
+define method .updateEnd(!end is STRING)
+
+  !this.branchConnection(!this.branch, !end)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      briefDescription
+--
+-- Description: Returns the brief textual description of the connection
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .briefDescription() is STRING
+
+  -- Initialise variables
+  !description      = 'unset'
+
+  -- Unset end
+  if(!this.set.not()) then
+    !description    = 'undefined'
+
+    -- If component is connected, then return the connection
+  elseif (!this.reference.set()) then
+
+    if (!this.reference.badref()) then
+      !description = 'Unknown Reference'
+      return !description
+    endif
+
+    -- Named reference
+    if(!this.reference.isNamed) then
+      !description  = !this.reference.flnm
+
+    else
+      !type         = !this.reference.fullType
+      !description  = !type.substring(1,1) & !type.substring(2).lowcase() & ' ' & !this.reference.tysequence & ' of ' & !this.reference.owner.flnm
+    endif
+
+    if(!this.referenceEnd.set() and !this.referenceEnd.empty().not()) then
+      !description  = !this.referenceEnd & ' of ' & !description
+    endif
+
+    if(!description.length() gt 20) then
+      !description = !description.substring(1, 20) & '...'
+    endif
+
+    -- End is positioned
+  elseif (!this.position.wrt(World).near(N0, 0.1mm).not()) then
+    !description    = 'Positioned'
+
+  endif
+
+  -- Return
+  return !description
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      detailDescription
+--
+-- Description: Returns the detail textual description of the connection
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .detailDescription() is ARRAY
+
+  -- Initialise variables
+  -- Bore
+  !description[1]     = 'unset'
+  -- Connection Type
+  !description[2]     = 'unset'
+  -- Reference
+  !description[3]     = 'unset'
+  -- Direction
+  !description[4]     = 'unset'
+  -- Position information
+  !description[5]     = 'unset'
+  !description[6]     = 'unset'
+  !description[7]     = 'unset'
+
+ -- Unset end
+  if(!this.set.not()) then
+    !description[1]   = 'Undefined'
+    !description[2]   = ''
+    !description[3]   = 'Undefined'
+    !description[4]   = ''
+    !description[5]   = ''
+    !description[6]   = ''
+    !description[7]   = ''
+
+    -- Define detailed information
+  else
+
+    -- Bore
+    if (!!isImperialLength('BORE').not()) then
+      !description[1]   = 'Bore: ' & !this.bore.string()
+    else
+      !description[1]   = 'Bore: ' & !this.bore.string(!!boreFmt)
+    endif
+
+    -- Connection
+    !description[2]   = 'Connection Type: ' & !this.connection
+
+    -- Reference
+    if(!this.reference.set()) then
+
+      if (!this.reference.badref()) then
+        !name = 'Unknown Reference'
+      elseif(!this.reference.isNamed) then
+        !name         = !this.reference.flnm
+      else
+        !type         = !this.reference.fullType
+        !name         = !type.substring(1,1) & !type.substring(2).lowcase() & ' ' & !this.reference.tysequence & ' of ' & !this.reference.owner.flnm
+      endif
+      if(!this.referenceEnd.empty().not()) then
+        !name         = !this.referenceEnd & ' of ' & !name
+      endif
+      !name           = 'Connected to ' & !name
+    else
+      !name           = 'Unconnected'
+    endif
+
+    !description[3]   = !name
+
+    -- Direction
+    !direction        = 'Direction: ' & !this.direction.wrt(World)
+    !description[4]   = !direction.string().before('WRT').trim()
+
+    -- Position
+    !position         = !this.position.wrt(World)
+
+    var !coord coord
+    if(!coord.eq('ENU'))then
+      if(!position.east ge 0) then
+        !x              = 'E'
+      else
+        !x              = 'W'
+      endif
+      if(!position.north ge 0) then
+        !y              = 'N'
+      else
+        !y              = 'S'
+      endif
+      if(!position.up ge 0) then
+        !z              = 'U'
+      else
+        !z              = 'D'
+      endif
+    else
+      if(!position.east ge 0) then
+        !x              = 'X'
+      else
+        !x              = '-X'
+      endif
+      if(!position.north ge 0) then
+        !y              = 'Y'
+      else
+        !y              = '-Y'
+      endif
+      if(!position.up ge 0) then
+        !z              = 'Z'
+      else
+        !z              = '-Z'
+      endif
+    endif
+    !description[5]   = 'Position:   ' & !x & ' ' & !position.east.abs().string(!!distanceFmt)
+    !description[6]   = '                ' & !y & ' ' & !position.north.abs().string(!!distanceFmt)
+    !description[7]   = '                ' & !z & ' ' & !position.up.abs().string(!!distanceFmt)
+
+  endif
+
+  -- Return
+  return !description
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      updateElement
+--
+-- Description: Update element end with data position, direction, conn and bore
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .updateElement()
+
+  -- Initialise Variables
+  !reference    = !!ce
+  !!ce          = !this.branch
+
+  -- Branch head information
+  if(!this.end.upcase() eq 'HEAD') then
+    !!ce.hBore = !this.bore
+    handle ANY
+    elsehandle NONE
+      SELECT HSTU
+    endhandle
+
+    HPOSITION $!<this.position>
+    HDIRECTION $!<this.direction>
+    HCONNECTION $!<this.connection>
+    handle ANY
+    endhandle
+    LHEAD TRUE
+
+    -- Branch tail information
+  else
+    !!ce.tBore = !this.bore
+    handle ANY
+    endhandle
+    TPOSITION $!<this.position>
+    TDIRECTION $!<this.direction>
+    TCONNECTION $!<this.connection>
+    handle ANY
+    endhandle
+    LTAIL TRUE
+  endif
+
+  -- Return to reference
+  !!ce  = !reference
+
+endmethod
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      connect(!element is DBREF, !connectionPoint is STRING)
+--
+-- Description: overload of the original connect method in case its used
+-- somewhere else apart from pipeeditor
+--
+--
+------------------------------------------------------------------------
+define method .connect(!element is DBREF, !connectionPoint is STRING)
+
+ !this.connect(!element,!connectionPoint,FALSE)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      connect
+--
+-- Description: Connect branch to passed element and connection point
+-- but create appropriate flanges/gask if possible
+--
+--
+------------------------------------------------------------------------
+define method .connect(!element is DBREF, !connectionPoint is STRING,!create is BOOLEAN )
+
+  -- Initialise Variables
+  !reference  = !!ce
+  !!ce        = !this.branch
+  !resolve = false
+  -- Create connection
+  if(!element.type eq 'BRAN') then
+    -- we are connecting the current branch to the passed element
+    CONNECT P$!<this.end> TO P$!<connectionPoint> OF $!<element>
+    handle (42,64)
+       !!alert.error('Unable to select hstu for $!!ce.hBore bore')
+       !resolve = TRUE
+    elsehandle none
+       !resolve = TRUE
+    endhandle
+  else
+    -- we are not connecting to a branch
+    CONNECT P$!<this.end> TO $!<connectionPoint> OF $!<element>
+    handle (42,94) (7,40)
+      -- this is probably due to model editor blob
+      Tpos pos of $!<element>
+      tdir p1 of $!<element>
+      !!ce.tBore = !element.lBore
+      !!ce.tconn = 'BWD'
+    elsehandle (42,64)
+      !!alert.error('Unable to select hstu for $!!ce.hBore bore')
+    endhandle
+  endif
+  if (!this.end.eq('Head')) then
+    !this.connection = !this.branch.hCon
+    !this.bore = !this.branch.hBore
+  else
+    !this.connection = !this.branch.tCon
+    !this.bore = !this.branch.tBore
+  endif
+
+  if (!create.and(!element.owner.neq(!this.branch))) then
+    if (!this.createdAlready().not()) then
+      !this.createEndComponents()
+    endif
+  endif
+  if (!resolve) then
+    -- we only need to resolve the inconsistent connectivity across branches
+    !this.resolveConnections(!this.end.upcase())
+  endif
+
+  !!ce = !reference
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:     .createdAlready() is BOOLEAN
+--
+-- Description: crude method to see if the first and last components
+-- are gasket/flange combinations to avoid creating duplicates
+-- does not check to see if the gasket/flanges are near the head/tail
+-- because you may be reconnecting and re-using them
+--
+------------------------------------------------------------------------
+define method .createdAlready() is BOOLEAN
+
+  if (!this.branch.members.size().eq(0).or(!this.branch.members.size().lt(2))) then
+    return FALSE
+  endif
+
+  if (!this.end.eq('Head')) then
+    if (!this.branch.members[1].type.eq('GASK').not().and(!this.branch.members[2].type.eq('FLAN').not())) then
+      return FALSE
+    endif
+  else
+    if (!this.branch.members[!this.branch.members.size()].type.eq('GASK').not().and(!this.branch.members[!this.branch.members.size() - 1].type.eq('FLAN').not())) then
+      return FALSE
+    endif
+  endif
+
+  --!!alert.error('Branch already has gasket and flange members at the $!this.end - no components Created')
+  return TRUE
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:     .createEndComponents()
+--
+-- Description: if required this creates a gasket and flange at the head/tail
+-- this should only be called if the requirement is toggled on.
+--
+------------------------------------------------------------------------
+define method .createEndComponents()
+
+  if (!this.cocoData.unset()) then
+    !this.getCocoData()
+  endif
+
+  -- first of all get the list of available connections via the connection
+  !target = !this.cocoData.getconnections(!this.connection)
+  if (!this.connection.substring(1,1).eq('F')) then
+    -- its a flange
+    !gasket = !this.getcomponents(!target,'GASK')
+    if (!gasket.unset()) then
+      !!alert.error('Cannot find a compatible Gasket to connect to $!this.end')
+      return
+    endif
+
+    !target = !this.cocoData.getconnections(!gasket.ppcon[2])
+    !flange = !this.getcomponents(!target,'FLAN')
+    if (!flange.unset()) then
+      !!alert.error('Cannot find a compatible Flange to connect to $!this.end')
+      return
+    endif
+
+    -- we have found a gasket and flange so we can now connect it
+    !this.connectToHeadTail(!gasket,!flange)
+  else
+    -- cannot connect so do nothing
+    return
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:     .connectToHeadTail(!gasket is DBREF,!flange is DBREF )
+--
+-- Description: creates the appropriate gasket and flange and connects
+-- them to the appropriate end
+--
+--
+------------------------------------------------------------------------
+define method .connectToHeadTail(!gasket is DBREF,!flange is DBREF )
+
+  !!ce = !this.branch
+  if (!this.end.eq('Head')) then
+    Forwards
+    !end = 'PH'
+  else
+    backwards
+    tail
+    !end = 'PT'
+  endif
+
+  new gask spref $!gasket
+  handle ANY
+    --q var !!error
+  endhandle
+  sel lstu
+  handle ANY
+    --q var !!error
+  endhandle
+  conn to $!end
+  handle ANY
+    -- q var !!error
+  endhandle
+  new flange spref $!flange
+  handle ANY
+    --q var !!error
+  endhandle
+  sel lstu
+  handle ANY
+    --q var !!error
+  endhandle
+  connect
+  handle ANY
+    -- q var !!error
+  endhandle
+
+  -- return to forwards mode
+  forwards
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:     .getcomponents(!target is ARRAY,!type is STRING ) is DBREF
+--
+-- Description: Rather crudely collects a load of gaskets or flanges
+-- and tries to match a p1 with the passed target set of connections
+--
+--
+------------------------------------------------------------------------
+define method .getcomponents(!target is ARRAY,!type is STRING ) is DBREF
+
+  var !z coll all spco with gtype of catref eq '$!type' for $!!pipeeditor.branch.pspe
+  -- now we have got here we are only looking for a flange
+  if (!type.eq('GASK')) then
+    !char = 'G'
+  else
+    !char = 'F'
+  endif
+  do !string values !target
+    if (!string.substring(1,1).eq(!char)) then
+      do !a values !z
+        if (!a.dbref().catref.ppcon[1].eq(!string).and( !a.dbref().catref.ppbor[1].eq(!this.bore))) then
+          !return = !a.dbref()
+          return !return
+        endif
+      enddo
+    endif
+  enddo
+
+  return object DBREF()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:     .getcomponents(!target is ARRAY,!type is STRING ) is DBREF
+--
+-- Description: Rather crudely collects a load of gaskets or flanges
+-- and tries to match a p1 with the passed target set of connections
+--
+--
+------------------------------------------------------------------------
+define method .resolveConnections(!newBranchEnd is STRING)
+
+
+    if !newBranchEnd.eq('HEAD') then
+       -- we can either be connecting to the tail of the href or the  head of the href but its should already be connected
+       if !this.branch.hEnd.eq('TAIL') then
+          -- we are connecting to a tail
+      	  -- we must check pl of last mem of branch we are connecting to
+      	  -- hconn must be set to this
+          !ltlen = !this.branch.hRef.members[!this.branch.hRef.members.size()].ltlen
+          handle any
+            -- if this fails the branch href is not set or there are no members
+            return
+          endhandle
+          if !ltlen.gt(1) then
+            return
+          endif
+          !lastLeave = !this.branch.hRef.members[!this.branch.hRef.members.size()].lconn
+          !this.branch.hConn = !lastLeave
+          !firstArrive = !this.branch.members[1].aconn
+          handle any
+            return
+          endhandle
+      	  -- we must also get the tcon of the branch we are connecting to
+      	  -- this must be set to the pa of the first mem of our branch
+          !this.branch.hRef.tCon = !firstArrive
+      	  handle ANY
+            -- added to stop a premature return
+          endhandle
+       else
+          -- we are connecting the head of the new branch to the head of the previous one
+          -- we must check the pa of the first mem of the branch we are connecting to
+          -- tconn must be set to this
+          !atlen = !this.branch.hRef.members[1].atlen
+          handle any
+            -- if this fails the branch href is not set or there are no members
+            return
+          endhandle
+          if !atlen.gt(1) then
+            -- there is tube between the head and the first component so there is no adjacent component
+            return
+          endif
+          !lastLeave = !this.branch.hRef.members[1].aconn
+          !this.branch.hConn = !lastLeave
+          !firstArrive = !this.branch.members[1].aconn
+          handle any
+            return
+          endhandle
+      	  -- we must also get the tcon of the branch we are connecting to
+      	  -- this must be set to the pa of the first mem of our branch
+          !this.branch.hRef.hCon = !firstArrive
+      	  handle ANY
+            -- added to stop a premature return
+          endhandle
+        endif
+    elseif !newBranchEnd.eq('TAIL') then
+      if !this.branch.tEnd.eq('HEAD') then
+      -- we are connecting the tail of the current branch to the head of the original branch
+      --
+        !atlen = !this.branch.tref.members[1].atlen
+          handle any
+            -- if this fails the branch href is not set or there are no members
+            return
+          endhandle
+          if !atlen.gt(1) then
+            -- there is tube between the head and the first component so there is no adjacent component
+            return
+          endif
+          !lastLeave = !this.branch.tref.members[1].aconn
+          !this.branch.tConn = !lastLeave
+          !firstLeave = !this.branch.members[!this.branch.members.size()].lconn
+          handle any
+            return
+          endhandle
+      	  -- we must also get the tcon of the branch we are connecting to
+      	  -- this must be set to the pa of the first mem of our branch
+          !this.branch.tref.hCon = !firstLeave
+      	  handle ANY
+            -- added to stop a premature return
+          endhandle
+       else
+         -- we are connecting the tail of the current branch to the tail of the original branch
+         !ltlen = !this.branch.tref.members[!this.branch.tref.members.size()].ltlen
+          handle any
+            -- if this fails the branch href is not set or there are no members
+            return
+          endhandle
+          if !ltlen.gt(1) then
+            -- there is tube between the last component and the tail so there is no adjacent component
+            return
+          endif
+          !lastLeave = !this.branch.tref.members[!this.branch.tref.members.size()].lconn
+          !this.branch.tconn = !lastLeave
+          !firstLeave = !this.branch.members[!this.branch.members.size()].lconn
+          handle any
+            return
+          endhandle
+      	  -- we must also get the tcon of the branch we are connecting to
+      	  -- this must be set to the pa of the first mem of our branch
+          !this.branch.tref.tCon = !firstLeave
+      	  handle ANY
+            -- added to stop a premature return
+          endhandle
+       endif
+   endif
+
+endmethod
+-- End of object definition

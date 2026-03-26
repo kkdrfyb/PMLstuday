@@ -1,0 +1,476 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslotemplatebuilder.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslotemplatebuilder(DBREF,REAL,ARRAY) -
+--  aslotemplatebuilder(REAL)        -
+--  findParameter(STRING)            REAL
+--  findPlate(STRING)                REAL
+--  findPoint(REAL)                  REAL
+--  findProfile(STRING)              REAL
+--  findValue(STRING)                REAL
+--  includePoint(BOOLEAN,REAL)       -
+--  parameterIsUsed(STRING)          BOOLEAN
+--  parameterUsedByPoint(STRING)     BOOLEAN
+--  plateName(STRING)                STRING
+--  pointUsed(REAL)                  BOOLEAN
+--  profileName(STRING)              STRING
+--  removePlate(STRING)              -
+--  removeProfile(STRING)            -
+--  setParameter(STRING,STRING,BOOLEAN,STRING,REAL) -
+--  setParameter(STRING,STRING,BOOLEAN,STRING,REAL,REAL,REAL,STRING) -
+--  setParameter(STRING,STRING,BOOLEAN,STRING,REAL,STRING) -
+--  setPlate(STRING,BOOLEAN,DIRECTION,ARRAY,STRING,STRING) -
+--  setProfile(STRING,BOOLEAN,DBREF,STRING,REAL,REAL,REAL) -
+--  setProfile(STRING,BOOLEAN,DBREF,STRING,REAL,REAL,REAL,REAL,REAL) -
+--  setProfile(STRING,BOOLEAN,DBREF,STRING,REAL,REAL,REAL,REAL,REAL,REAL,REAL) -
+--  useParameter(STRING)             -
+--  useParameter(STRING,REAL)        -
+--  useParameters(ARRAY)             -
+--  usePoints(ARRAY)                 -
+--
+define object ASLOTEMPLATEBUILDER
+
+member .mParameters is ARRAY
+member .mPoints is ARRAY
+member .mProfiles is ARRAY
+member .mPlates is ARRAY
+
+endobject
+--------------------------------------------------
+define method .aslotemplatebuilder(!aNumberOfPoints is REAL)
+-- Constructor
+do !vIndex from 1 to !aNumberOfPoints
+    !this.mPoints.append( object ASLOTEMPLATEPOINT( !vIndex ) )
+enddo
+
+endmethod
+--------------------------------------------------
+define method .aslotemplatebuilder(!aSource is DBREF, !aNumberOfPoints is REAL, !aReservedDkeys is ARRAY)
+-- Constructor
+!this.mParameters = object ARRAY()
+!this.mPlates = object ARRAY()
+!this.mPoints = object ARRAY()
+!this.mProfiles = object ARRAY()
+
+do !vIndex from 1 to !aNumberOfPoints
+    !this.mPoints.append( object ASLOTEMPLATEPOINT( !vIndex ) )
+enddo
+
+do !vMember values !aSource.members
+-- Load profiles
+    if(!vMember.type eq 'GENSEC'  ) then
+        !this.mProfiles.append( object ASLOTEMPLATEPROFILE(!vMember ) )
+    elseif(!vMember.type eq 'PANE' ) then
+        !this.mPlates.append( object ASLOTEMPLATEPLATE(!vMember ) )
+    elseif (!vMember.type eq 'DDSE') then
+-- Load parameters
+        do !vDdat values !vMember.members
+            skip if (!vDdat.type ne 'DDAT' )
+            skip if (!aReservedDkeys.findfirst( !vDdat.dkey ).unset() )
+            !this.mParameters.append(object ASLOTEMPLATEPARAMETER(!vDdat ) )
+        enddo
+    elseif (!vMember.type eq 'DPSE') then
+-- Load points
+        do !vDPCA values !vMember.members
+            skip if (!vDPCA.type ne 'DPCA' )
+            skip if (!vDPCA.number.unset() )
+            !vIndex = !vDPCA.number
+            !this.mPoints[!vIndex].setPosition( !vDPCA.position )
+        enddo
+    endif
+enddo
+
+endmethod
+---------------------------------------------
+define method .usePoints(!aPoints is ARRAY )
+-- Use list of points
+do !vIndex values !aPoints
+    do !vIndice indices !this.mPoints
+        if (!vIndex eq !this.mPoints[!vIndice].mNumber ) then
+            !this.mPoints[!vIndice].use()
+            break
+        endif
+    enddo
+enddo
+
+endmethod
+---------------------------------------------
+define method .includePoint(!aInclude is BOOLEAN, !aPoint is REAL)
+-- Include/Exclude single point
+if (!aInclude) then
+    if (!this.findPoint(!aPoint).unset() ) then
+        !this.mPoints.append(!aPoint)
+        !vSize = !this.mPoints.size()
+        !this.mPoints[!vSize].use()
+    endif
+else
+    !vIndex = !this.findPoint(!aPoint)
+    if (!vIndex.set() ) then
+        !this.mPoints[!vIndex].unuse()
+    endif
+endif
+endmethod
+--------------------------------------------------
+define method .setParameter(!aDtitle is STRING, !aDkey is STRING, !aInclude is BOOLEAN, !aPurpose is STRING, !aValue is REAL)
+-- Store values of parameters
+!this.setParameter( !aDtitle, !aDkey, !aInclude, !aPurpose, !aValue, object REAL(), object REAL(), 'DIST' )
+
+endmethod
+--------------------------------------------------
+define method .setParameter(!aDtitle is STRING, !aDkey is STRING, !aInclude is BOOLEAN, !aPurpose is STRING, !aValue is REAL, !aPtype is STRING)
+-- Store values of parameters
+!this.setParameter( !aDtitle, !aDkey, !aInclude, !aPurpose, !aValue, object REAL(), object REAL(), !aPtype  )
+
+endmethod
+--------------------------------------------------
+define method .setParameter(!aDtitle is STRING, !aDkey is STRING, !aInclude is BOOLEAN, !aPurpose is STRING, !aValue is REAL, !aMinimum is REAL, !aMaximum is REAL, !aPtype is STRING)
+-- Store values of parameters
+!vFound = false
+do !vIndex indices !this.mParameters
+    if (!this.mParameters[!vIndex].mDkey eq !aDkey) then
+        !vFound = true
+        break
+    endif
+enddo
+if (!vFound) then
+    if (!aInclude) then
+        !this.mParameters[!vIndex].mDtitle = !aDtitle
+        !this.mParameters[!vIndex].mPurpose = !aPurpose
+        !this.mParameters[!vIndex].mPtype = !aPtype
+        !this.mParameters[!vIndex].mValue = !aValue
+        !this.mParameters[!vIndex].mMinimum = !aMinimum
+        !this.mParameters[!vIndex].mMaximum = !aMaximum
+        !this.mParameters[!vIndex].mUsed = true
+    else
+        !this.mParameters[!vIndex].mUsed = false
+    endif
+else
+    !this.mParameters.append( object ASLOTEMPLATEPARAMETER(!aDtitle, !aDkey, !aPurpose, !aPtype, !aValue, !aMinimum, !aMaximum) )
+    !vIndex = !this.mParameters.size()
+    if (not !aInclude) then
+        !this.mParameters[!vIndex].mUsed = false
+    endif
+endif
+
+endmethod
+--------------------------------------------------
+define method .setProfile(!aLname is STRING, !aInclude is BOOLEAN, !aSpref is DBREF, !aJustification is STRING, !aBangle is REAL, !aStartValue is REAL, !aEndValue is REAL)
+-- Store values of parameters
+!vFound = false
+do !vIndex indices !this.mProfiles
+    if (!this.mProfiles[!vIndex].mLname eq !aLname) then
+        !vFound = true
+        break
+    endif
+enddo
+if (!vFound) then
+    if (!aInclude) then
+        !this.mProfiles[!vIndex].mSpref = !aSpref
+        !this.mProfiles[!vIndex].mJustification = !aJustification
+        !this.mProfiles[!vIndex].mBangle = !aBangle
+        !this.mProfiles[!vIndex].setStartPoint( !aStartValue )
+        !this.mProfiles[!vIndex].setEndPoint( !aEndValue )
+        !this.mPoints[!aStartValue].use()
+        !this.mPoints[!aEndValue].use()
+    else
+        !this.mProfiles[!vIndex].remove()
+    endif
+else
+    if (!aInclude) then
+        !this.mProfiles.append( object ASLOTEMPLATEPROFILE(!aLname, !aSpref, !aJustification, !aBangle, !aStartValue, !aEndValue) )
+    endif
+endif
+endmethod
+--------------------------------------------------
+define method .profileName(!aLname is STRING) is STRING
+-- Find unique name
+!rLname = !aLname
+if (!this.findProfile(!aLname).set() ) then
+    !vIndex = 1
+    do
+        !rLname = !aLname & '-' & !vIndex
+        if (!this.findProfile(!rLname).set() ) then
+            !vIndex = !vIndex + 1
+        else
+            break
+        endif
+    enddo
+endif
+
+return !rLname
+
+endmethod
+--------------------------------------------------
+define method .findProfile(!aLname is STRING) is REAL
+-- Does profile already exist in list
+!rIndex = object REAL()
+do !vIndex indices !this.mProfiles
+    if (!this.mProfiles[!vIndex].mLname eq !aLname) then
+        !rIndex = !vIndex
+        break
+    endif
+enddo
+
+return !rIndex
+
+endmethod
+--------------------------------------------------
+define method .plateName(!aLname is STRING) is STRING
+-- Find unique name
+!rLname = !aLname
+if (!this.findPlate(!aLname).set() ) then
+    !vIndex = 1
+    do
+        !rLname = !aLname & '-' & !vIndex
+        if (!this.findPlate(!rLname).set() ) then
+            !vIndex = !vIndex + 1
+        else
+            break
+        endif
+    enddo
+endif
+
+return !rLname
+
+endmethod
+--------------------------------------------------
+define method .findPlate(!aLname is STRING) is REAL
+-- Does plate already exist in list
+!rIndex = object REAL()
+do !vIndex indices !this.mPlates
+    if (!this.mPlates[!vIndex].mLname eq !aLname) then
+        !rIndex = !vIndex
+        break
+    endif
+enddo
+
+return !rIndex
+
+endmethod
+--------------------------------------------------
+define method .setProfile(!aLname is STRING, !aInclude is BOOLEAN, !aSpref is DBREF, !aJustification is STRING, !aBangle is REAL, !aFirst is REAL, !aSecond is REAL, !aThird is REAL, !aFourth is REAL)
+-- Store values of parameter
+!aFifth = object REAL()
+!aBendRadius = object REAL()
+!this.findProfile(!aLname, !aInclude, !aSpref, !aJustification, !aBangle, !aFirst, !aSecond, !aThird, !aFourth, !aFifth, !aBendRadius)
+
+endmethod
+--------------------------------------------------
+define method .setProfile(!aLname is STRING, !aInclude is BOOLEAN, !aSpref is DBREF, !aJustification is STRING, !aBangle is REAL, !aFirst is REAL, !aSecond is REAL, !aThird is REAL, !aFourth is REAL, !aFifth is REAL, !aBendRadius is REAL)
+-- Store values of parameters
+!vIndex = !this.findProfile(!aLname)
+!vList[1] = !aFirst
+!vList[2] = !aSecond
+!vList[3] = !aThird
+!vList[4] = !aFourth
+!vList[5] = !aFifth
+!vRadii[1] = 0
+!vRadii[2] = !aBendRadius
+!vRadii[3] = 0
+!vRadii[4] = !aBendRadius
+!vRadii[5] = 0
+if (!vIndex.set() ) then
+    if (!aInclude) then
+        !this.mProfiles[!vIndex].mSpref = !aSpref
+        !this.mProfiles[!vIndex].mJustification = !aJustification
+        !this.mProfiles[!vIndex].mBangle = !aBangle
+        !this.mProfiles[!vIndex].mStartPoint = !aFirst
+        !this.mProfiles[!vIndex].mEndPoint = !aSecond
+        !this.mProfiles[!vIndex].mPoints = !vList
+        !this.mProfiles[!vIndex].mRadii = !vRadii
+    else
+        !this.mProfiles[!vIndex].remove()
+    endif
+else
+    if (!aInclude) then
+        !this.mProfiles.append( object ASLOTEMPLATEPROFILE(!aLname, !aSpref, !aJustification, !aBangle, !vList, !aBendRadius ) )
+    endif
+endif
+
+endmethod
+--------------------------------------------------
+define method .removePlate(!aLname is STRING)
+-- Remove plate from list of plates
+do !vIndex indices !this.mPlates
+    if (!aLname eq !this.mPlates[!vIndex].mLname ) then
+        !this.mPlates[!vIndex].mToBeDeleted = true
+        break
+    endif
+enddo
+
+endmethod
+--------------------------------------------------
+define method .removeProfile(!aLname is STRING)
+-- Remove plate from list of plates
+do !vIndex indices !this.mProfiles
+    if (!aLname eq !this.mProfiles[!vIndex].mLname ) then
+        !this.mProfiles[!vIndex].mToBeDeleted = true
+        break
+    endif
+enddo
+
+endmethod
+--------------------------------------------------
+define method .setPlate(!aLname is STRING, !aInclude is BOOLEAN, !aDirection is DIRECTION, !aStringPoints is ARRAY, !aDkey is STRING, !aJustification is STRING)
+-- Store values of parameters
+!vFound = object REAL()
+!vPoints = object ARRAY()
+do !vPoint values !aStringPoints
+    !vPoints.append( !vPoint.real() )
+enddo
+do !vIndex indices !this.mPlates
+    if (!this.mPlates[!vIndex].mLname eq !aLname) then
+        !vFound = !vIndex
+        break
+    endif
+enddo
+-- Update plate element
+if (!vFound.set()) then
+    if (!aInclude) then
+        !this.mPlates[!vFound].mThicknessDkey = !aDkey
+        !this.useParameter( !aDkey )
+        !this.mPlates[!vFound].mDirection = !aDirection
+        !this.mPlates[!vFound].mPoints = !vPoints
+        !this.mPlates[!vFound].mToBeDeleted = false
+        !this.usePoints(!vPoints)
+    else
+        !this.mPlates[!vFound].remove()
+    endif
+else
+    if (!aInclude) then
+        !this.mPlates.append( object ASLOTEMPLATEPLATE(!aLname, !aDkey, !aDirection, !aJustification, !vPoints) )
+    endif
+endif
+
+endmethod
+--------------------------------------------------
+define method .useParameter(!aDkey is STRING)
+-- Set parameter as used
+!vIndex = !this.findParameter( !aDkey )
+if (!vIndex.set() ) then
+    !this.mParameters[!vIndex].use()
+endif
+
+endmethod
+--------------------------------------------------
+define method .useParameters(!aPoints is ARRAY)
+-- Set parameter as used from list of points
+do !vIndex values !aPoints
+    if (!vIndex.set() ) then
+        do !vDkey values !this.mPoints[!vIndex].mParameters
+            !this.useParameter( !vDkey )
+        enddo
+    endif
+enddo
+
+endmethod
+--------------------------------------------------
+define method .useParameter(!aDkey is STRING, !aIndex is REAL)
+-- Set parameter in list of parameters
+!this.useParameter( !aDkey )
+!this.mPoints[!aIndex].useParameter(!aDkey)
+
+endmethod
+--------------------------------------------------
+define method .parameterIsUsed(!aDkey is STRING) is BOOLEAN
+-- Is parameter in list of parameters
+!vIndex = !this.findParameter( !aDkey )
+if (!vIndex.set() ) then
+    !rFlag = !this.mParameters[!vIndex].mUsed
+else
+    !rFlag = false
+endif
+
+return !rFlag
+
+endmethod
+--------------------------------------------------
+define method .parameterUsedByPoint(!aDkey is STRING) is BOOLEAN
+-- Is parameter in list of parameters used by a used point
+!rFlag = false
+do !vPoint values !this.mPoints
+    skip if (not !vPoint.mUsed)
+    if (!vPoint.mParameters.findfirst(!aDkey).set() ) then
+        !rFlag = true
+        break
+    endif
+enddo
+
+return !rFlag
+
+endmethod
+--------------------------------------------------
+define method .findParameter(!aDkey is STRING) is REAL
+-- Is parameter in list of parameters
+!rIndex = object REAL()
+
+do !vIndex indices !this.mParameters
+    !vParameter = !this.mParameters[!vIndex]
+    if (!vParameter.mDkey eq !aDkey) then
+        !rIndex = !vIndex
+        break
+    endif
+enddo
+
+return !rIndex
+
+endmethod
+--------------------------------------------------
+define method .pointUsed(!aIndex is REAL) is BOOLEAN
+-- For given index find number
+!rUsed = false
+!vIndex = !this.findPoint(!aIndex)
+if (!vIndex.set() and !this.mPoints[!vIndex].mUsed ) then
+    !rUsed = true
+endif
+
+return !rUsed
+
+endmethod
+--------------------------------------------------
+define method .findPoint(!aIndex is REAL) is REAL
+-- For given index find number
+!rIndex = object REAL()
+do !vIndex indices !this.mPoints
+-- find matching ppoint
+    if (!this.mPoints[!vIndex].mNumber eq !aIndex ) then
+        !rIndex = !vIndex
+        break
+    endif
+enddo
+
+return !rIndex
+
+endmethod
+--------------------------------------------------
+define method .findValue(!aDkey is STRING) is REAL
+-- Return parameter default value
+!rDistance = 0
+
+do !vParameter values !this.mParameters
+    if (!vParameter.mDkey eq !aDkey) then
+        !rDistance = !vParameter.mValue
+    endif
+enddo
+
+return !rDistance
+
+endmethod

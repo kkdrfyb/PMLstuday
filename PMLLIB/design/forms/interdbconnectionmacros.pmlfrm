@@ -1,0 +1,379 @@
+-------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            interdbconnectionmacros.pmlfrm
+--  Author:          <AUTHOR>
+--  Created:         <DATE>
+--    Type:          Form Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--
+--  Description:  Inter DB connection macro management form
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  afterSelectChange(ARRAY)         -                   Empty method, ready to be called by the control
+--  deleteMacro()                    -                   List inter DB connection macros
+--  fillList()                       -                   Fill the grid with data
+--  formatGrid()                     -                   Format the appearance of the grid control
+--  init()                           -                   Initialisation Method
+--  interDBConnectionMacros()        -
+--  listMacros()                     -                   List inter DB connection macros
+--  quitCall()                       -                   Quit Call Method - Runs when a user closes the form with the red cross
+--  rightClickGrid(ARRAY)            -                   Show the context menu on the control
+--  runMacro()                       -                   List inter DB connection macros
+--
+------------------------------------------------------------------------
+
+layout form !!interDBConnectionMacros dialog resize
+
+  -- Load the explorer .NET gadget
+  import 'GridControl'
+  handle ANY
+    -- Handle all errors, in case its already been loaded
+  endhandle
+  using namespace 'Aveva.Core.Presentation'
+
+  -- Specify the container that will hold the grid control .NET gadget
+  container .gridFrame NOBOX PMLNETCONTROL 'grid' anchor all width 60 height 16
+
+  button .run     |Run Macro|    at xmin ymax+0.1 anchor B+L call |!this.runMacro()|    width 10
+  button .delete  |Delete Macro| at xmin ymax+0.3 anchor B+L call |!this.deleteMacro()| width 10
+  button .dismiss at xmax form-size ymin |Cancel| anchor B+R width 8 CANCEL
+
+  member .grid      is NETGRIDCONTROL
+  member .macroList is ARRAY
+
+exit
+
+-----------------------------------------------------------------------------------------------------
+--
+--  Method:      Constructor
+--
+--  Description: Constructor method
+--
+-----------------------------------------------------------------------------------------------------
+define method .interDBConnectionMacros()
+
+  -- Set the form title and the initialisation call
+  !this.formTitle     = |Inter-DB Macros|
+  !this.iconTitle     = |IDB MACROS|
+  !this.callback      = |!this.listMacros()|
+  !this.quitCall      = |!this.quitCall()|
+
+  -- Specify the namespace before using the .NET gadget
+  using namespace 'Aveva.Core.Presentation'
+
+  -- Create an instance of the control
+  !this.grid = object NETGRIDCONTROL()
+  !this.gridFrame.control = !this.grid.handle()
+
+  -- Format the appearance of the grid
+  !this.formatGrid()
+
+  -- Apply the event handlers
+  !this.grid.addeventhandler('OnPopup', !this, 'rightClickGrid')
+  !this.grid.addeventhandler('AfterSelectChange', !this, 'afterSelectChange')
+
+  -- Create a popup menu object
+  !this.newMenu(|gridPopup|)
+  !this.gridPopup.add( 'callback', 'Export to Excel...', '!!exportToExcel(!this.grid, ||, |Save As|)' )
+  !this.gridPopup.add( 'callback', 'Print Preview...', '!this.grid.printpreview()' )
+
+endmethod
+
+-----------------------------------------------------------------------------------------------------
+--
+-- Method:      .init
+--
+-- Description: Initialisation Method
+--
+-----------------------------------------------------------------------------------------------------
+define method .init()
+
+  -- Fill the grid with data
+  !this.fillList()
+
+endmethod
+
+-----------------------------------------------------------------------------------------------------
+--
+-- Method:      .quitCall
+--
+-- Description: Quit Call Method - Runs when a user closes the form with the red cross
+--
+-----------------------------------------------------------------------------------------------------
+define method .quitCall()
+
+endmethod
+
+-----------------------------------------------------------------------------------------------------
+--
+-- Method:      .fillList
+--
+-- Description: Fill the grid with data
+--
+-----------------------------------------------------------------------------------------------------
+define method .fillList()
+
+  -- Specify the namespace before using the .NET gadget
+  using namespace  'Aveva.Core.Presentation'
+
+  -- Create headings
+  !headings[1] = 'No.'
+  !headings[2] = 'Macro no.'
+  !headings[3] = 'To Database'
+  !headings[4] = 'From Database'
+  !headings[5] = 'File'
+
+  -- Bind data to grid
+  !nds = object NETDATASOURCE('interdbmacros', !headings, !this.macroList, '')
+  !this.grid.bindToDataSource(!nds)
+  !this.grid.setColumnVisibility('Macro no.',false)
+  !this.grid.autoFitColumns()
+
+endmethod
+
+-----------------------------------------------------------------------------------------------------
+--
+-- Method:      .formatGrid
+--
+-- Description: Format the appearance of the grid control
+--
+-----------------------------------------------------------------------------------------------------
+define method .formatGrid()
+
+  -- Set grid parameters
+  !this.grid.columnExcelFilter(false)
+  !this.grid.outlookGroupStyle(false)
+  !this.grid.fixedHeaders(false)
+  !this.grid.headerSort(true)
+  !this.grid.fixedRows(false)
+  !this.grid.columnSummaries(false)
+  !this.grid.singleRowSelection(true)
+  !this.grid.editableGrid(false)
+  !this.grid.setLabelVisibility(false)
+--  !this.grid.setColumnVisibility('2',false)
+
+endmethod
+
+-----------------------------------------------------------------------------------------------------
+--
+-- Method:      .rightClickGrid
+--
+-- Description: Show the context menu on the control
+--
+-----------------------------------------------------------------------------------------------------
+define method .rightClickGrid(!data is ARRAY)
+
+  !this.gridFrame.popup = !this.gridPopup
+  !this.gridFrame.showPopup(!data[0], !data[1])
+
+endmethod
+
+-----------------------------------------------------------------------------------------------------
+--
+-- Method:      .afterSelectChange
+--
+-- Description: Empty method, ready to be called by the control
+--
+-----------------------------------------------------------------------------------------------------
+define method .afterSelectChange(!unusedData is ARRAY)
+
+
+endmethod
+
+-----------------------------------------------------------------------------------------------------
+--
+-- Method:      .listMacros
+--
+-- Description: List inter DB connection macros
+--
+-----------------------------------------------------------------------------------------------------
+define method .listMacros()
+
+  !sessionData    = CURRENT SESSION
+  !teams          = !sessionData.user().teamList()
+  !macros         = MACROS
+  !this.macroList = ARRAY()
+  !fromList       = ARRAY()
+  !toList         = ARRAY()
+  !rawList        = ARRAY()
+
+  -- get writable databases
+  !project = CURRENT PROJECT
+  !mdb     = !project.currentSession().mdb()
+  !current = !mdb.current()
+  !mode    = !mdb.mode()
+  !dbList  = ARRAY()
+  do !index indices !mode
+    if( !mode[!index] eq 'RW' ) then
+      !dbList.append(!current[!index].name)
+    endif
+  enddo
+
+  -- Loop through the list of macros
+  do !i indices !macros
+
+    !tableRow = ARRAY()
+
+    -- check for deleted DB
+    if (!macros[!i].from.name.unset()) then
+        !macros[!i].from.name = 'Unknown'
+    endif
+    if (!macros[!i].to.name.unset()) then
+        !macros[!i].to.name = 'Unknown'
+    endif
+
+    -- Get to DB information
+    !toDb   = !macros[!i].to.name
+    !dbTeam = !macros[!i].to.team.name
+    handle any
+      skip
+    endhandle
+
+    -- See if the user is a member of this team
+    !matchTeam = false
+    if (!sessionData.user().access.upcase() eq 'FREE') then
+      !matchTeam = true
+    else
+      do !team values !teams
+        -- See if the users team matched the macros TO TEAM
+        if (!team.name eq !dbTeam) then
+          !matchTeam = true
+          break
+        endif
+      enddo
+    endif
+
+    -- Ignore macro if not matched
+    skip if (!matchTeam.not())
+
+    -- Get macro information
+    !file     = !macros[!i].filename
+    !from[!i] = !macros[!i].from.name
+    !to[!i]   = !toDb
+
+    -- Get From DB description
+    if (!!sessionSettings.showAs eq |DESC|) then
+      if( !macros[!i].from.description.trim().empty().not() ) then
+        -- Show from DB description
+        !from[!i] = !macros[!i].from.description
+      endif
+      if( !macros[!i].to.description.trim().empty().not() ) then
+        -- Show from DB description
+        !to[!i]   = !macros[!i].to.description
+      endif
+    endif
+
+    -- Create display texts
+    if (!from[!i].trim().empty()) then
+      !from[!i] = ' - '
+    endif
+    if (!to[!i].trim().empty()) then
+      !to[!i]   = ' - '
+    endif
+
+    -- Append text to list of macros
+    !tableRow[1] = !macros[!i].number.string()
+    !tableRow[2] = !to[!i]
+    !tableRow[3] = !from[!i]
+    !tableRow[4] = !file
+
+    !rawList.append( !tableRow )
+    !fromList.append( !from[!i] )
+    !toList.append( !to[!i] )
+
+  enddo
+
+  VAR !sort SORT  !toList ASCII ASCEND !fromList ASCII ASCEND
+
+  !rowCount       = 0
+  !this.macroList = ARRAY()
+  do !index values !sort
+    !rowCount = !rowCount + 1
+    !row      = ARRAY()
+    !row[1]   = !rowCount.string()
+    !row.appendArray(!rawList[!index.real()])
+    !this.macroList.append(!row)
+  enddo
+
+  -- update table
+  !this.fillList()
+
+endmethod
+
+-----------------------------------------------------------------------------------------------------
+--
+-- Method:      .deleteMacro
+--
+-- Description: List inter DB connection macros
+--
+-----------------------------------------------------------------------------------------------------
+define method .deleteMacro()
+
+  -- Check that an IDB macro has been selected
+  !selected = !this.grid.getSelectedRows()
+  if( !selected.empty() ) then
+    return
+  endif
+
+  -- Get the macro number from hidden column 2
+  !macNumb   = !selected[1][2]
+  !macroName = !selected[1][5]
+
+  -- Confirm action
+  !answer = !!alert.confirm('OK to delete connection macro number ' + !macNumb + ': ' + !macroName)
+
+  -- Check user answer
+  if (!answer.boolean()) then
+
+    -- User said YES
+    DELETE MACRO $!macNumb
+
+    -- Update the form
+    !this.listMacros()
+    handle (1,25)
+      !!alert.error('User is not in the correct team to delete the selected macro')
+    elsehandle any
+      !!alert.error(!!error.text)
+    endhandle
+
+  endif
+
+endmethod
+-----------------------------------------------------------------------------------------------------
+--
+-- Method:      .runMacro
+--
+-- Description: Run selected inter DB connection macros
+--
+-----------------------------------------------------------------------------------------------------
+define method .runMacro()
+
+  -- Check that an IDB macro has been selected
+  !selected = !this.grid.getSelectedRows()
+  if( !selected.empty() ) then
+    return
+  endif
+
+  -- Get name of macro to run
+  !macroName = !selected[1][5]
+
+  !undoConnections = object UNDOABLE()
+  !undoConnections.description('Inter DB Macro Connections')
+  !undoConnections.add()
+  -- run connection macro
+  !!runMacro(!macroName, '')
+  handle any
+    !!alert.error(!!error.text)
+  endhandle
+  !undoConnections.endUndoable()
+
+endmethod

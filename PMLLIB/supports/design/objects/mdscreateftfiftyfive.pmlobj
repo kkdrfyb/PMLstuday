@@ -1,0 +1,600 @@
+----------------------------------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           mdscreateftfiftyfive.pmlobj
+--  Type:           Object Definition
+--  Group:
+--  Keyword:
+--  Module:
+--  Replaces:
+--  Author:         Joe Wyatt
+--  Created:        05/06/2014
+--
+--  Description:    Object to create FT55 supports
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createStru()                     BOOLEAN             Method for creating framework once pick is made
+--  createft55(STRING)               BOOLEAN             Create FT55 framework support
+--  mdsCreateFtFiftyFive()           -                   Constructor
+--
+----------------------------------------------------------------------------------------------------
+define object MDSCREATEFTFIFTYFIVE
+
+  member .currentUnits is COMUNITS
+  member .form         is FORM
+  member .support      is MDSSUPPORT
+  member .datum        is DBREF
+  member .stru         is DBREF
+  member .name         is STRING
+  member .softType     is STRING
+  member .selection    is STRING
+  member .pick1        is DBREF
+  member .template     is DBREF
+  member .datumDir     is STRING
+  member .struDir      is STRING
+endobject
+
+----------------------------------------------------------------------------------------------------
+--
+-- Method:      mdsCreateFtFiftyFive
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+----------------------------------------------------------------------------------------------------
+define method .mdsCreateFtFiftyFive()
+
+  --constructor
+  !this.softType = STRING()
+  !this.currentUnits = object COMUNITS()
+
+  !this.form       = !!mdsSupportEditor
+  !this.support    = !this.form.support
+  !this.selection  = !!mdsSetSteel.size.selection('Rtext')
+  !this.datum      = !this.support.datum
+  !this.stru       = !this.support.stru
+  !this.name       = !this.stru.name
+  !this.softType   = !this.support.softType
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createft55
+--
+-- Description: Create FT55 framework support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createft55(!method is STRING) is BOOLEAN
+
+  -- Find current units and set the distance unit to metric
+  !currentUnits = !!kGetSetUnits()
+
+  -- Initialise variables
+  call !!mdsResetPins(1,10)
+  !idType     = 'Tube'
+
+  -------------------------------------------------------------------------------------------------------
+  --Find an appropriate template which is valid for the dimensions of the support and bore of the pipe
+  !continue = !!mdsSelectTemplate(!this.selection, !currentUnits)
+  if (!continue[3] eq FALSE) then
+    --If a template could not be found, display the error message and return
+    !!alert.error(!continue[2])
+    !this.form.restoreDims()
+    return FALSE
+  endif
+  --Set the same template if it is valid, or set the new template if a new valid template was found.
+  !this.selection = !continue[1]
+  -------------------------------------------------------------------------------------------------------
+
+  -- Does the support have attached/Associated supports
+  if (!!mdsgetconnectedsupp(!this.stru)) then
+    !!kRestoreUnits(!currentUnits)
+    !this.form.restoreDims()
+    return false
+  endif
+
+  if (!this.support.mirror) then
+    !this.datumDir = 'pl'
+  else
+    !this.datumDir = 'pa'
+  endif
+
+  -- copy the correct structure according to bore size
+  !bore = !this.datum.abore
+  !templatesName = !!mdsOptions.templates.val
+  !this.template = $!templatesName/$!this.softType/$!this.selection
+  handle any
+    !!mdsResetPins(1,9)
+    !!alert.error('Could not find MDS GENSEC template $!templatesName/$!this.softType/$!this.selection. This should be located under APPLDW $!templatesName. Please update your projects or contact Administrator.')
+    !this.form.restoreDims()
+    return FALSE
+  elsehandle none
+    var !sctn coll all sctn for $!this.template
+    if (!sctn.set()) then
+      !!mdsResetPins(1,9)
+      !this.form.restoreDims()
+      !!alert.error('Template $!templatesName/$!this.softType/$!this.selection contains SCTN elements, it should contain GENSEC based templates only. Please update your projects or contact Administrator.')
+      return FALSE
+    endif
+  endhandle
+
+  -- Check that the bore is appropriate for the frame
+  if (!bore.leq(!this.template.:mdsmaxbore.bore() ) and !bore.geq(!this.template.:mdsminbore.bore() )) then $* its suitable
+    -- do nothing
+  else
+    !!alert.message('Steelwork Size is not suitable for this pipe bore')
+    !this.form.restoreDims()
+    return false
+  endif
+
+  --Start Creation Mode
+  if (!method.eq('CURSOR') or !this.form.support.position.not()) then
+    do
+      PROMPT OFF
+      if (!method.eq('CURSOR')) then
+        PROMPT LOAD ESCAPE |Identify $!idType to support|
+      else
+        PROMPT LOAD ESCAPE |Identify $!idType to support or <ESC> to continue|
+      endif
+      ID $!idType @
+      handle (61,528)
+        PROMPT ON
+        !!ce = !this.stru
+        !!kRestoreUnits(!currentUnits)
+        --This allows the user to still see the create form even if they choose not to pick an elbow during initial create
+        if (!method.eq('CURSOR')) then
+          return false
+        else
+          return true
+        endif
+      endhandle
+      PROMPT DISMISS
+      PROMPT ON
+      !this.pick1 = !!ce
+
+      !success = !this.createStru()
+      handle any
+        call !!mdsResetPins(1,10)
+        !!alert.message('Identified $!idType is unsuitable for Support')
+        !success = FALSE
+      endhandle
+      if (!success) then
+        break
+      endif
+    enddo
+
+  else
+
+    !ce = !!ce
+    !despars = !this.datum.members[1].despar
+    !!ce = !ce
+
+    !dim1 = !despars[2]
+    !dim2 = !this.form.dimCont1.getDimensionValueById('dimension1')
+    !dim3 = !despars[3]
+
+    if (!this.softType.eq('FT55A')) then
+
+      -- locate pin 6 using dim 1 and dim 2
+      pin 6 copy p0 of $!this.datum
+      pin 6 dir u wrt /*
+      pin 6 dist $!dim1
+      pin 6 dir p9 of $!this.datum
+      pin 6 dist $!dim2
+
+      !!ce = !this.stru
+
+      var !struDir dir p9 of $!this.datum
+      !p9Dist = !this.datum.desp[10]
+      pin 9 copy p9 of $!this.datum
+      pin 9 dist $!p9Dist
+
+    elseif (!this.softType.eq('FT55B')) then
+
+      -- locate pin 6 using dim 1 and dim 2
+      pin 6 copy p0 of $!this.datum
+      pin 6 dir p9 of $!this.datum
+      pin 6 dist $!dim1
+      pin 6 dir $!this.datumDir of $!this.datum
+      pin 6 dist $!dim2
+      pin 9 copy p9 of $!this.datum
+
+      var !struDir dir $!this.datumDir of $!this.datum
+
+    elseif (!this.softType.eq('FT55C')) then
+
+      -- locate pin 6 using dim 1 and dim 2
+      pin 6 copy p0 of $!this.datum
+      pin 6 dir u wrt /*
+      pin 6 dist $!dim1
+      pin 6 dir P9 OF $!this.datum
+      pin 6 dist $!dim2
+
+      var !struDir dir P9 of $!this.datum
+      pin 9 at P9 of $!this.datum
+
+      PIN 9 DIR TO P0 OF $!this.datum
+      VAR !p9Dist CONST DIST PIN 9 TO P0 OF $!this.datum
+      !bDist = ( !p9Dist.real()) / 3
+      PIN 9 DIST $!bDist
+
+    elseif (!this.softType.eq('FT55D')) then
+
+      -- locate pin 6 using dim 1 and dim 2
+      pin 6 copy p0 of $!this.datum
+      pin 6 dir u wrt /*
+      pin 6 dist $!dim1
+      pin 6 dir p9 of $!this.datum
+      pin 6 dist $!dim2
+
+      var !struDir dir p9 of $!this.datum
+      pin 9 at p9 of $!this.datum
+    endif
+    !this.struDir = !struDir
+  endif
+
+  -- Navigate to Stru
+  !!ce = !this.stru
+  -- Pins now in position create Framework
+  delete stru mem
+  handle (41,66) (2,113) (2,113)
+  endhandle
+  :mdscheck $!this.template.:mdscheck
+  :mdsframirror $!this.template.:mdsframirror
+
+  -- Temporarily Position Structure at Datum Atta
+  at pin 9
+  new frmw $!this.name/MAIN
+  !frmwsupport = !!ce
+
+  -- Copy required template/s
+  !!ce         = !this.template
+  !frmw        = !!kCollectAllFor('FRMW', '', !!ce)
+  !frameformat = before(!frmw[1].name, '-FRMW')
+
+  -- Navigate back to support and create template elements
+  !!ce = !frmwsupport
+  copy attrib of $!frmw[1]
+  copy mem of $!frmw[1] rename $!frameformat $!this.name
+
+  -- Set stru description for template recognition
+  !desc = desc of /MDS/$!this.softType/$!this.selection
+  !mdsBars = :mdsbars of /MDS/$!this.softType/$!this.selection
+
+  -- Position and Orientate Structure
+  !!ce = !this.stru
+  desc '$!desc'
+  :mdsbars $!mdsBars
+
+  if (!method.eq('CURSOR')  or !this.support.position.not()) then
+    var !dir from pin 9 to pin 6
+    var !dir2 dir pin 6
+    ori z is $!dir and y is $!this.struDir
+
+    !temp = !dir.direction()
+    !temp2 = !dir2.direction()
+    !angle = !temp.angle(!temp2)
+
+    -- create a pin at the midpoint between pin 9 and pin 6
+    pin 10 copy pin 9
+    pin 10 dir to pin 6
+    var !barDist cons dist pin 10 to pin 6
+
+    -- find the od of the picked component
+    var !tempod pl od of $!this.pick1
+    handle (2,252)
+      var !tempod phod of $!this.pick1
+    endhandle
+    !od = !tempod.real()
+    -- adjust the centre point based upon the angle and od of the picked pipe
+    !adjust = ( !od / 2 ) / sin ( !angle )
+    !bDist = ( !barDist.real() - !adjust ) / 2
+    pin 10 dist $!bDist
+
+    -- get the dim1 and dim2 values
+    pin 1 copy pin 6 through p0 of $!this.datum
+
+    var !dimA const dist pin 1 to p0 of $!this.datum
+    var !dimB const dist pin 6 to pin 1
+    !dim1 = !dimA.real()
+    !dim2 = !dimB.real()
+    !dim3 = !od
+  else
+    var !dir from pin 9 to pin 6
+    var !dir2 dir pin 6
+    orientation z is $!dir and y is $!this.struDir
+    !temp = !dir.direction()
+    !temp2 = !dir2.direction()
+    !angle = !temp.angle(!temp2)
+    !od = !dim3
+
+    -- create a pin at the midpoint between pin 9 and pin 6
+    pin 10 copy pin 9
+    pin 10 dir to pin 6
+    var !barDist cons dist pin 10 to pin 6
+    !adjust = ( !od / 2 ) / sin ( !angle )
+    !bDist = ( !barDist.real() - !adjust ) / 2
+    pin 10 dist $!bDist
+  endif
+
+  move from pin 9 to pin 6 through pin 10
+
+  -- Move the STRU to the Offset Position relative to the setting in the UDA
+  -- :MdsNudgeDist of the DATUM ATTA only.
+  !nudgeDist = !this.datum.:MDSNudgeDist
+  if (!nudgeDist.neq(0)) then
+    if (!nudgeDist.string().match('-').eq(1)) then
+      !nudgeDist = !nudgeDist.abs()
+    else
+      !nudgeDist = -!nudgeDist
+    endif
+    move $!this.support.pldir dist $!nudgeDist
+  endif
+
+  -- navigate to the first angle section in the framework and extend through pin 6 at the supported elbow
+  !mem1 = $!this.name-BAR-1
+  !mem2 = $!this.name-BAR-2
+  !!ce = !mem1
+  !gensec = object MDSGENSEC(!!ce)
+  !gensec.extend('END','PIN',6)
+
+  pin 6 dIR D WRT /*
+  PIN 1 AT POSEND
+  PIN 1 DIR TO POSSTART
+  PIN 1 PLANE PIN 6 THROUGH pin 6
+  --  extend end through pin 1
+  !gensec.extend('END','PIN',1)
+  var !dir pin 6 dir
+  Drnend $!dir
+
+  !mem1.:mdsattaref[1] = !this.datum
+
+  !!ce = !mem2
+  !gensec = object MDSGENSEC(!!ce)
+  !gensec.extend('END', !this.datum.ppos[0].wrt( /* ))
+
+  if (!this.softType.neq('FT55C')) then
+    PIN 1 AT POSEND
+    PIN 1 DIR TO POSSTART
+    if (!this.softType.eq('FT55A')) then
+      PIN 2 copy pin 9
+    else
+      PIN 2 copy p9 of $!this.datum
+    endif
+    PIN 1 PLANE PIN 2 THROUGH p0 of $!this.datum
+    --    extend end through pin 1
+    !gensec.extend('END','PIN',1)
+    var !dir pin 2 dir
+    Drnend $!dir
+  endif
+
+  -------------------------------------------------------------------
+  ---------- CODE FOR THE NEGATIVE JOINTS ---------------------------
+  -------------------------------------------------------------------
+  VAR !opDir P9 DIR OF $!this.datum WRT /*
+  VAR !datDir PL DIR OF $!this.datum WRT /*
+
+  --Top FIXING joint
+  !!ce = !mem1.joie
+  if (!this.softType.eq('FT55B')) then
+    ori Y is $!opDir WRT /* and Z is $!datDir WRT /*
+  else
+    ori Y is $!datDir WRT /* and Z is $!opDir WRT /*
+  endif
+  AT PIN 6
+  --pos U ( ATTRIB POSE[3 ] OF GENSEC 1  ) N ( ATTRIB POSE[2 ] OF GENSEC 1  ) E ( 0 )
+  DESP $!od 1000mm
+
+  --Bottom FIXING joint
+  !!ce = !mem2.joie
+  ori Y is $!opDir WRT /* and Z is $!datDir WRT /*
+  AT P0 of $!this.datum
+  --if (!this.softType.neq('FT55C')) then
+  --  pos U ( ATTRIB POSE[3 ] OF GENSEC 2  ) N ( ATTRIB POSE[2 ] OF GENSEC 2  ) E ( 0 )
+  --endif
+
+
+  -- SET DESPARS
+  var !datod pl od of $!this.datum
+  if (!this.softType.eq('FT55A')) then
+    var !platethk desp[10] of $!this.datum
+    !odtemp = !datod.real() + !platethk.real() + !platethk.real()
+  elseif (!this.softType.eq('FT55B')) then
+    var !datod cons dist p9 of $!this.datum to p0 of $!this.datum
+    !odtemp = !datod.real() + !datod.real()
+  else
+    --FT54C and FT54D
+    !odtemp = !datod.real()
+  endif
+
+  !datod = !odtemp.string()
+  DESP $!datod 1000mm
+
+
+  -- set position flag to true (the support has been positioned)
+  !this.form.support.position = true
+
+  --Update dimension in gadget and set despars on stru
+  !this.form.dimCont1.setDimensionValueById('dimension1', !dim2)
+  !ssrefe = !this.datum.members[1]
+  !!ce = !ssrefe
+  desp $!dim2 $!dim1 $!dim3
+  !!ce = !this.stru
+
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+  CALL !!mdsResetPins(1,10)
+
+  return TRUE
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      createStru
+--
+-- Description: Method for creating framework once pick is made
+--
+----------------------------------------------------------------------
+define method .createStru() is BOOLEAN
+
+  if (!this.softType.eq('FT55B')) then
+
+    -- create support elements
+    pin 6 copy pl
+    pin 6 through p0 of $!this.datum
+    PIN 6 dir $!this.datumDir of $!this.datum
+    var !upDir dir from p0 of $!this.datum to pin 6
+    var !struDir dir $!this.datumDir of $!this.datum
+    handle any
+      call !!mdsResetPins(1,10)
+      !!alert.message('Ancillary position is unsuitable')
+      return FALSE
+    endhandle
+
+    if (!this.form.dimCont1.getDimensionValueById('dimension1') neq 0) then
+      !dist = !this.form.dimCont1.getDimensionValueById('dimension1')
+    else
+      call !!mdsResetPins(1,10)
+      !!alert.error('Dimension 1 value must be entered')
+      return FALSE
+    endif
+    pin 6 dist $!dist
+
+    -- Position p9 of the datum so it faces the pipe
+    !!ce = !this.datum
+    ori and p9 is $!upDir
+
+    PIN 9 COPY P9 OF $!this.datum
+
+  elseif (!this.softType.eq('FT55C')) then
+    -- Set the offline flag to false to pass health check
+    !!ce = !this.datum
+    LOFFLINE TRUE
+    -- Need to move the ANCI and SUPC through the centreline of the tee, we can do this by reference to the picked elbow
+    MOVE THROUGH P0 OF $!this.pick1
+    handle (2,360)
+      MOVE THROUGH P1 OF $!this.pick1
+    endhandle
+    SUPC
+    MOVE PT THROUGH P0 OF $!this.pick1
+    handle (2,360)
+      MOVE PT THROUGH P1 OF $!this.pick1
+    endhandle
+    MOVE PH THROUGH P0 OF $!this.pick1
+    handle (2,360)
+      MOVE PH THROUGH P1 OF $!this.pick1
+    endhandle
+
+    -- orientate p9 orthogonally towards the pipe
+    !!ce = !this.datum
+    pin 5 copy p0 dir up
+    pin 5 through pl of $!this.pick1
+    handle (2,252)
+      PIN 5 THROUGH PH OF $!this.pick1
+    endhandle
+    pin 5 dir to pl of $!this.pick1
+    handle (2,252)
+      pin 5 dir to ph of $!this.pick1
+    endhandle
+
+    var !p9dir dir pin 5
+    ori and p9 is $!p9Dir
+    !!ce = !this.pick1
+
+    var !struDir dir p9 of $!this.datum
+
+    if (!this.form.dimCont1.getDimensionValueById('dimension1') neq 0) then
+      !dist = !this.form.dimCont1.getDimensionValueById('dimension1')
+    else
+      call !!mdsResetPins(1,10)
+      !!alert.error('Dimension 1 value must be entered')
+      return FALSE
+    endif
+
+    pin 6 copy pl
+    handle (2,252)
+      pin 6 at ph
+      pin 6 dir hdir
+    endhandle
+    pin 6 dir p9 of $!this.datum
+    pin 6 at pin 5
+    pin 6 dist $!dist
+
+    PIN 9 COPY P9 OF $!this.datum
+
+    PIN 9 DIR TO P0 OF $!this.datum
+    VAR !p9Dist CONST DIST PIN 9 TO P0 OF $!this.datum
+    !bDist = ( !p9Dist.real()) / 3
+    PIN 9 DIST $!bDist
+
+  else
+    --FT55A and FT55D
+
+    -- create support elements
+    pin 6 copy pl
+    handle (2,252)
+      pin 6 at ph
+      pin 6 dir hdir
+    endhandle
+
+    -- get the direction from the datum origin to the elbow origin of pick1
+    PIN 5 AT P0 OF $!this.datum
+    PIN 5 THROUGH Pl OF $!this.pick1
+    handle (2,252)
+      PIN 5 THROUGH PH OF $!this.pick1
+    endhandle
+    pin 5 dir to pin 6
+
+    var !struDir dir from PIN 5 to pin 6
+
+    pin 6 dir pin 5
+    pin 6 at pin 5
+
+    if (!this.form.dimCont1.getDimensionValueById('dimension1') neq 0) then
+      !dist = !this.form.dimCont1.getDimensionValueById('dimension1')
+    else
+      call !!mdsResetPins(1,10)
+      !!alert.error('Dimension 1 value must be entered')
+      return FALSE
+    endif
+    pin 6 dist $!dist
+
+    -- Position p9 of the datum so it faces the origin of the elbow
+    !!ce = !this.datum
+    ori and p9 is $!struDir
+
+    PIN 9 COPY P9 OF $!this.datum
+
+    -- allows us to align the frame with the outside of the support clamp
+    VAR !p9Dist desp[10]
+
+    if (!this.softType.neq('FT55A')) then
+      pin 9 dist $!p9Dist
+    endif
+  endif
+
+  !this.struDir = !struDir
+
+  return TRUE
+
+endmethod

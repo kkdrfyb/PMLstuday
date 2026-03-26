@@ -1,0 +1,141 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File: MdsAbaAncDims.pmlfnc
+--   Type: Form
+--   Group: Multi Discipline Supports Application
+--     Keyword: MDS
+--   Module: Draft MDS using ABA
+--   Replaces:
+--
+-- Author: Steve Robinson
+-- Created: Wednesday 5th June 2002
+--
+--
+-- Description:
+-- Function to Add MDS Framework Ancillary Dimensions to ABA Drawing
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        DBREF         DBREF of the Current View
+--     2     R        STRING        STRING of Pen Options
+--     3     R        DBREF         DBREF of MDS Support(Framework or Hanger)
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+-- Define Function
+
+define function !!mdsabaancdims(!view is DBREF,!params is STRING,!mdsobject is MDSABASUPPORT)
+
+  !support = !mdsobject.support
+
+  -- exit if lighting support
+  if (!support.type.eq('STRU')) then
+    if (!support.:mdssupptype.eq(!!mdslsuppdefs.type)) then
+      return
+    endif
+  endif
+
+  -- Setup dimensioning object and dimension view
+  !ce = !!ce
+  !!ce = !support
+
+  !type = 'DIMENSIONS'
+
+  -- dtf 22.07.05 return if the plan view
+  !dirofview = !view.dir
+  if (!dirofview.eq(!mdsobject.mdsdata.lookdowndir)) then
+    return
+  endif
+
+  /FRA/TEMPLATES
+  handle ANY
+    -- The variable !struancdimsflag appears to be set so the MDSABADIMATTA object is only
+    -- used for projects containing the /FRA/TEMPLATES element. It is not clear why this has been done
+    !struancdimsflag = FALSE
+  elsehandle NONE
+    !struancdimsflag = TRUE
+  endhandle
+
+  -- Check if MDS Support is a MDS GROUP
+  if (!mdsobject.mdsdata.mdsgroup) then
+    -- MDS "GROUP" Support comprises of a MASTER MDS FRAMEWORK STRUCTURE Support plus ONE or MORE MDS HANGER Supports
+    -- The MDS GROUP MAIN members are held in the OBJECT member ".maingroupmem"
+
+    !maingroupmem = !mdsobject.mdsdata.maingroupmem
+    do !mainmem values !maingroupmem
+      -- Setup dimensioning objects and ADD DIMENSIONS to the View for EACH member of the MDS GROUP
+      !!ce = !mainmem
+      !members = !!mdsabasupportmem(!!ce)
+      !!ce = !ce
+      !pipedimensionobject = object MDSABADIMPIPE(!members,!view)
+      !pipedimensionobject.dimension(!params,!type,!mdsobject)
+
+      if (!mainmem.type.neq('STRU')) then
+        if (!mainmem.cref.type.eq('HANG')) then
+          !hang = !mainmem.cref
+          !hangdimensionobject = object MDSABADIMHANG(!hang,!view)
+          --!hangdimensionobject.dimension(!params)
+          !hangdimensionobject.dimension(!params,!mdsobject)
+        endif
+      elseif (!support.type.eq('STRU') and !struancdimsflag ) then
+        !!ce = !support
+        !members = !!mdsabasupportmem(!!ce)
+        !!ce = !ce
+        !attadimensionobject = object MDSABADIMATTA(!members,!view)
+        !attadimensionobject.dimension(!params,!mdsobject)
+      endif
+    enddo
+
+  else
+    -- "INDIVIDUAL" MDS FRAMEWORK STRUCTURE or MDS HANGER Support elements are stored in !members
+    -- Setup dimensioning object and ADD COORDINATES to the View
+    !members = !mdsobject.mdsdata.members
+
+    -- The code below using the variable "!pipedimensionobject" was causing duplicate overall dimensions
+    -- and duplicate co-ordinates on MDS hanger support MDS ABA drawing views.
+    -- Therefore the "if" statement has been added to exclude this code when the support is a MDS HANGER
+
+    -- This "if" statement is NOT DIMENSIONING the PIPE POSITIONS or CENTRELINE HEIGHTS etc...
+    if (!mdsobject.mdsdata.supptype.eq('FRAME')) then
+
+      !pipedimensionobject = object MDSABADIMPIPE(!members,!view)
+      !pipedimensionobject.dimension(!params,!type,!mdsobject)
+
+      if (!struancdimsflag ) then
+        !attadimensionobject = object MDSABADIMATTA(!members,!view)
+        !attadimensionobject.dimension(!params,!mdsobject)
+      endif
+
+    else
+
+       if (!mdsobject.mdsdata.supptype.eq('ANCILL')) then
+
+        !attadimensionobject = object MDSABADIMATTA(!members,!view)
+        !attadimensionobject.dimension(!params,!mdsobject)
+
+      elseif (!mdsobject.mdsdata.supptype.eq('HANG')) then
+
+        if (!support.cref.type.eq('HANG')) then
+          !hang = !support.cref
+          !hangdimensionobject = object MDSABADIMHANG(!hang,!view)
+          !hangdimensionobject.dimension(!params,!mdsobject)
+        endif
+
+      endif
+
+    endif
+
+  endif
+
+endfunction
+-- End of Function - !!mdsabaancdims.pmlfnc

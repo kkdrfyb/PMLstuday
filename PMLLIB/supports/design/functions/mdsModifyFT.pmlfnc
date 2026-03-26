@@ -1,0 +1,580 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    mdsModifyFT.pmlfnc
+--   Type:    Function Definition
+--   Group:   Multi Discipline Supports Application
+--     Keyword:   MDS
+--   Module:    model
+--   Replaces:
+--
+-- Author:    R Martin
+-- Created:   04/11/13
+--
+--
+-- Description:
+-- modify mode initialisation for FT type frameworks. Sets up the mdsSupportEditor form in modify mode.
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         STRING      'Modify' is passed if the support already exists
+--     2     R         STRING      Name of support as a string
+--     3     R         STRING      SoftType name
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+define function !!mdsModifyFT(!softType is STRING, !support is DBREF) is BOOLEAN
+
+  -- Set Units
+  !currentUnits = !!kgetsetunits()
+
+  -- Set name
+  if (!support.name.substring(1,1).eq('=')) then
+    !!mdsSupportEditor.name.val = 'unset'
+  else
+    !!mdsSupportEditor.name.val = !support.namn
+  endif
+
+  --create the mdsSupport object that will be assigned to mdsSupportEditor
+  !name = !support.name
+  !mdsSupport = object MDSSUPPORT()
+  !mdsSupport.modify = TRUE
+  !mdsSupport.position  = TRUE
+  !mdsSupport.bpnum     = 2
+  !mdsSupport.softType  = !softType
+  !mdsSupport.type      = !!mdsSoftTypeList(!mdsSupport.softType)
+  !mdsSupport.stru      = stru 1 of $!support
+  !mdsSupport.fieldWeld = !mdsSupport.stru.:mdsOrigin
+
+  if (!softType eq 'FT22') then
+    !!mdsSupportEditor.method = 'MODIFY'
+
+    !mdsSupport.rotatecur = FALSE
+    !mdsSupport.handedcur = FALSE
+    !mdsSupport.mirror    = FALSE
+
+    !!mdsSupportEditor.clearDimensionControls()
+    !!mdsSupportEditor.dimContDBref.clear()
+    using namespace 'Aveva.Supports.Presentation.DimensionControl'
+    !!mdsSupportEditor.addSuppToTab(!mdsSupport.stru,!mdsSupport.type,!!mdsSupportEditor.dimCont1,!!mdsSupportEditor.fDimCont1)
+
+    if (!mdsSupport.type.neq(!softType)) then
+      !!mdsSupportEditor.fDimCont1.tag = !replacementName
+    endif
+
+    -- Store support object in form
+    !!mdsSupportEditor.support = !mdsSupport
+
+    !!mdsSupportEditor.graphicaldim = false
+
+    -- Store compensation data
+    !!mdsSupportEditor.support.compensation = !!mdsCompplateDflts.compensatingPlates(!!mdsSupportEditor)
+
+    -- Store backup of support object
+    !!mdsSupportEditor.backup = !!mdsSupportEditor.support
+
+    -- Set the callback on the dimension control
+    !!mdsSupportEditor.netDimCont1.callback =  |!!mdssizeft22('FT22','','SIZE')|
+
+    -- Set the callbacks on the forms to the specific support type
+    !setupCallbacks = object MDSSUPPORTEDITORSETUP()
+    !setupCallbacks.setGadgetCallback(!!mdsSupportEditor,!softType)
+
+    -- The initial tab contains the create icons for the frameworks, turn them on
+    !!mdsSupportEditor.resetTabs(true)
+
+    --restore units
+    !!kRestoreUnits(!currentUnits)
+
+    -- Finally show the form
+    !!kshowform(!!mdsSupportEditor)
+    return true
+  endif
+
+  !ssrefe = $!name/SREF.1
+
+  -- The support datum is either an anci or a lug if we don't have either we haven't got a datum
+  !mdsSupport.datum   = anci 1 of supc 1 of $!support
+  handle (2,113)
+    -- no anci so it should be a luanci
+    !mdsSupport.datum   = luanci 1 of lug 1 of $!support
+    handle any
+      !!alert.error('Cannot find datum for Support $!support')
+      return false
+    endhandle
+  endhandle
+
+  !mdsSupport.atta.append(!mdsSupport.datum)
+  !suppElements = object MDSSUPPORTMEMBERS(!mdsSupport.datum)
+  !mdsSupport.atta.appendArray(!suppElements.anci)
+  !mdsSupport.atta.appendArray(!suppElements.refsupp)
+  !mdsSupport.atta.unique()
+
+  -- Set the direction of the datum supp for the support object
+  if (!mdsSupport.type.eq('CTSUPP')) then
+    !pa = 'p1'
+    !pl = 'p2'
+  else
+    !pa = 'pa'
+    !pl = 'pl'
+  endif
+
+  !replacementName = !!mdsGetReplacementName(!softType)
+
+  !mdsSupport.pADir  = $!pa Dir of $!mdsSupport.datum wrt world
+  !mdsSupport.pldir  = $!pl Dir of $!mdsSupport.datum wrt world
+  !mdsSupport.p9dir  = P9 dir of $!mdsSupport.datum wrt world
+  if (not(!softType inset ('FT30'))) then
+    !mdsSupport.p10dir = P10 dir of $!mdsSupport.datum wrt world
+    !mdsSupport.p11dir = P11 dir of $!mdsSupport.datum wrt world
+  endif
+
+  -- Always add ANCI to datum cross bar
+  if (!mdsSupport.bars.empty())then
+    !mdsSupport.bars[1][1] = !mdsSupport.datum
+  else
+    !mdsSupport.bars[1].append(!mdsSupport.datum)
+  endif
+
+  if  (!mdsSupport.datum.:mdscp1.lowcase().eq('unset') and !mdsSupport.softType ne 'SPECIAL') then
+    !!alert.error('The Support $!name was NOT successfully completed by the MDS Application and cannot be MODIFIED. You should DELETE the Support and RECREATE it to Continue.')
+    unenhance all
+    !!kRestoreUnits(!currentUnits)
+    return false
+  endif
+
+  -- Get Specific data to frame from :MDSCp1 on datum supp
+  !data = !mdsSupport.datum.:mdscp1
+  !split = split(!data, ';')
+
+  if (!softType ne 'SPECIAL') then
+    if (!softType inset('FT03','FT04','CT01','CT02','CT06','CT07','CT08','DT03','DT04','FT14','FT15','FT18','FT19','FT29')) then
+      !mdsSupport.config = !split[1].real()
+      if (!split[2] eq |T|)then
+        !mdsSupport.rotatecur = TRUE
+      else
+        !mdsSupport.rotatecur = FALSE
+      endif
+      if (!split[3] eq |T|)then
+        !mdsSupport.handedcur = TRUE
+      else
+        !mdsSupport.handedcur = FALSE
+      endif
+      !mdsSupport.rotated = !split[4].real()
+      if (!split[5] eq |T|)then
+        !mdsSupport.mirror = TRUE
+      else
+        !mdsSupport.mirror = FALSE
+      endif
+
+    elseif (!softType inset ('FT13','FT33','FT34A','FT34B','FT34C','FT39','FT68')) then
+      if (!split[1] eq |T|)then
+        !mdsSupport.rotatecur = TRUE
+      else
+        !mdsSupport.rotatecur = FALSE
+      endif
+
+      if (!split[2] eq |T|)then
+        !mdsSupport.handedcur = TRUE
+      else
+        !mdsSupport.handedcur = FALSE
+      endif
+
+      if (!split[3] eq |T|)then
+        !mdsSupport.mirror = TRUE
+      else
+        !mdsSupport.mirror = FALSE
+      endif
+
+      !mdsSupport.config = !split[4].real()
+
+      if (!softType inset ('FT33','FT34A','FT34B','FT34C')) then
+        !mdsSupport.rotated = !split[5].real()
+      endif
+
+    else
+      if (!split[1] eq |T|)then
+        !mdsSupport.rotatecur = TRUE
+      else
+        !mdsSupport.rotatecur = FALSE
+      endif
+      if (!split[2] eq |T|)then
+        !mdsSupport.handedcur = TRUE
+      else
+        !mdsSupport.handedcur = FALSE
+      endif
+      !mdsSupport.rotated = !split[3].real()
+      if (!split[4] eq |T|)then
+        !mdsSupport.mirror = TRUE
+      else
+        !mdsSupport.mirror = FALSE
+      endif
+
+      if (!softType inset ('FT17', 'FT40')) then
+        !mdsSupport.offset = !split[5]
+      endif
+    endif
+  endif
+
+
+  -- Get number of existing crossbars
+  !!ce  = !mdsSupport.stru
+  !bars = !!kCollectAllFor('GENSEC', '((match(name, |-BAR-|) gt 0) and type of owner eq |FRMW|)', !!ce)
+  if (!bars.size().gt(0))then
+    do !i indices !bars
+      !!ce = !bars[!i]
+      var !ref :MdsAttaRef
+      !split = split(!ref)
+      !references = ARRAY()
+      do !index indices !split
+        !references.append(!split[!index].dbref())
+        handle(2,107) (2,813)
+          --SUPPORT has been manually deleted
+        endhandle
+      enddo
+      -- Store Data in support object
+      !mdsSupport.bars[!i] = !references
+    enddo
+  endif
+
+  -- Get length of existing crossbars
+  do !v values !bars
+    !length = deri length of $!v
+    !mdsSupport.barlen.append(!length)
+  enddo
+
+  -- Store section name and matref for each member
+  !storeMat = ARRAY()
+  !storeMat = !!mdsstoremat(!name)
+  !mdsSupport.material = !storeMat
+
+  -- Get bedplate references if set
+  !!ce  = !mdsSupport.stru
+  var !bpref1 :mdsbpref1
+  var !bpref2 :mdsbpref2
+  if (!!ce.:mdsbpref1.badref().not()) then
+    !mdsSupport.bedplate1 = !bpref1.dbref()
+  endif
+  if (!!ce.:mdsbpref2.badref().not()) then
+    !mdsSupport.bedplate2 = !bpref2.dbref()
+  endif
+
+  -- set support object connections
+  !gensecs = !!kCollectAllFor('GENSEC', '', !mdsSupport.stru)
+
+  do !gensec values !gensecs
+    !endatu = object COLLECTION()
+    !endatu.type(|ENDATU|)
+    !endatu.scope(!gensec)
+    !conns = !endatu.results()
+    !endatu = object COLLECTION()
+    !endatu.type(|HANCI|)
+    !endatu.scope(!gensec)
+    !conns.appendArray(!endatu.results())
+    do !e values !conns
+      --If ownref is same as owner then endatu is a baseplate not a connection
+      if (!e.type.eq('HANCI')) then
+        !mdsSupport.connections.append(object MDSCONNECTION(!e))
+      elseif (!e.ownref.neq(!e.owner)) then
+        !mdsSupport.connections.append(object MDSCONNECTION(!e))
+      endif
+    enddo
+  enddo
+
+  -- set the connection object for using :mdsancref
+  !mdsSupport.plateconns = object MDSBPLATECONN(!mdsSupport)
+
+  -- associations
+  !association = object ARRAY()
+  do !i index !gensecs
+    !association[!i] = object MDSASSOCIATION(!gensecs[!i])
+  enddo
+
+  !mdsSupport.associations = !association
+
+  --revisit this was the end of the original modify block. Remove this statement when we are sure all is well
+  -- Setup dimension control for framework
+  !!mdsSupportEditor.clearDimensionControls()
+  !!mdsSupportEditor.dimContDBref.clear()
+  using namespace 'Aveva.Supports.Presentation.DimensionControl'
+
+  !!mdsSupportEditor.addSuppToTab(!mdsSupport.stru,!softType,!!mdsSupportEditor.dimCont1,!!mdsSupportEditor.fDimCont1)
+
+  if (!mdsSupport.type.neq(!softType)) then
+    !!mdsSupportEditor.fDimCont1.tag = !replacementName
+  endif
+
+  -- Setup dimension control for ancillary
+  !suppMembers = !mdsSupport.atta
+  -- Use dummy string to pass stype, as it will be done in addSuppToTab
+  !nullString = ''
+  !counter = 2
+
+  if (not !softType inset ('GT05','GT09','GT10')) then
+    do !loop from 1 to !suppMembers.size()
+      !!mdsSupportEditor.addSuppToTab(!mdsSupport.atta[$!loop],!nullString,!!mdsSupportEditor.dimCont$!counter,!!mdsSupportEditor.fDimCont$!counter)
+      !counter = !counter + 1
+      if (!mdsSupport.atta[$!loop].:MDSPackRef.badref().not() and !mdsSupport.stru.:MDSsupptype.neq('FT25')) then
+        !!mdsSupportEditor.addSuppToTab(!mdsSupport.atta[$!loop].:MDSPackRef,'FT25',!!mdsSupportEditor.dimCont$!counter,!!mdsSupportEditor.fDimCont$!counter)
+        !counter = !counter + 1
+        if (undefined(!!createFtTwentyFive)) then
+          !!createFtTwentyFive = object MDSCREATEFTTWENTYFIVE()
+        endif
+      endif
+    enddo
+  endif
+
+  -- Store support object in form
+  !!mdsSupportEditor.support = !mdsSupport
+
+  -- Store ALL MDS Support Sections and ALL MDS SNIPE(FITTING) members
+  !!mdsSupportsctns(!!mdsSupportEditor)
+  !!mdsSupportEditor.support.mdssctnsstore = !!mdsSupportEditor.support.mdssctns
+
+  --Generate Steel Size List
+  if (!softType ne 'SPECIAL') then
+    !!mdssetsteel.init('HIDE',!!mdsSupportEditor,'-BAR-1','-V1')
+  endif
+
+  !!ce = !mdsSupport.stru
+
+  -- Set distance gadget
+  !!ce = !!mdsSupportEditor.support.datum
+  !!mdsDistance(!!mdsSupportEditor)
+
+  -- Store Atta reference in form
+  if (!!mdsUniqueNames()) then
+    !!mdsSupportEditor.support.atta.appendArray(!mdsSupport.referenceAtta())
+  else
+    do !count from 211 to 259
+      var !num ($!count - 210)
+      !attaname = !name & '.' & !num
+      !!ce = !attaname.dbref()
+      handle ANY
+        skip
+      endhandle
+      !!mdsSupportEditor.support.atta.append(!!ce)
+    enddo
+  endif
+  !!mdsSupportEditor.support.atta.unique()
+
+  -- Show field weld
+  !!mdsSupportEditor.support.fieldWeld(false)
+
+  -- Add marker text markers at P9 of ATTAS
+  !!mdsaidtext(!!mdsSupportEditor)
+
+  -- Store Packing Pieces in the Support Object
+  -- Derived from the 'Attas' :MDSPackRef references in the support.atta array
+  !!mdspackattas(!!mdsSupportEditor.support)
+
+  !!ce = !!mdsSupportEditor.support.stru
+
+  -- Set dimensions toggle
+  !!mdsSupportEditor.graphicaldim = false
+
+  -- Store bracing information
+  !!mdsbracings(!!mdsSupportEditor)
+
+  -- Get the dimensions from the first available template for the supplied type
+  !dimensionsArray = !ssrefe.desp
+
+  if (!softType.eq(|FT25|)) then
+    !clearance = !dimensionsArray.last()
+    !dimensionsArray = object ARRAY()
+    !dimensionsArray.append(!clearance)
+  elseif (!softType.match(|FT48|).gt(0)) then
+    --revisit Modifying FT48 was not possible due to there being 5 design parameter but only 3 dimension boxes, investigate why there are 2 extra des pars
+    !dimensionsArray.deletefrom(4)
+  elseif (!softType.match(|FT31|).gt(0)) then
+    --revisit Modifying FT31 was not possible due to there being 3 design parameter but only 2 dimension boxes, investigate why there is an extra des par
+    !dimensionsArray.deletefrom(3)
+  endif
+
+  -- Set form dimensions
+  !counter = 1
+
+  do !setDims values !dimensionsArray
+    !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension$!counter',!setDims.real())
+    handle ANY
+      -- Need to handle the case for FT15 where it may have 3, 4 or 5 boxes based on its config
+    endhandle
+    !counter = !counter + 1
+  enddo
+
+  -- Store compensation data
+  !!mdsSupportEditor.support.compensation = !!mdsCompplateDflts.compensatingPlates(!!mdsSupportEditor)
+
+  -- Store backup of support object
+  !!mdsSupportEditor.backup = !!mdsSupportEditor.support
+
+  -- Set the callback on the dimension control
+  !!mdsSupportEditor.netDimCont1.callback = |!!mdsCreateFt('| + !mdsSupport.type + |', 'DIMENSION')|
+
+  -- Initialise the distance gadget with the correct value
+  !!mdsDistance(!!mdsSupportEditor)
+
+  -- Set the callbacks on the forms to the specific support type
+  !setupCallbacks = object MDSSUPPORTEDITORSETUP()
+  !setupCallbacks.setGadgetCallback(!!mdsSupportEditor,!softType)
+
+  --Set the cap size.---------------------------------------------------------------------
+  if (!softType inset ('FT41')) then
+    --Get current cap size
+    !capBoxArr = !!kCollectAllFor('BOX', '', !mdsSupport.stru)
+
+    --get format
+    !xlen = !capBoxArr[1].xlen
+    !!kformattext.text.val = !xlen
+    !xformat = !!kformattext.text.val.string(!!$!!kformattext.text.format)
+    !xformat = !xformat.replace('.00','')
+
+    --get format
+    !ylen = !capBoxArr[1].ylen
+    !!kformattext.text.val = !ylen
+    !yformat = !!kformattext.text.val.string(!!$!!kformattext.text.format)
+    !yformat = !yformat.replace('.00','')
+
+    --get format
+    !zlen = !capBoxArr[1].zlen
+    !!kformattext.text.val = !zlen
+    !zformat = !!kformattext.text.val.string(!!$!!kformattext.text.format)
+    !zformat = !zformat.replace('.00','')
+
+    !currentCapSize = !xformat & 'x' & !yformat & 'x' &  !zformat
+
+    --If there is no list about cap size, then set the list to main form.
+    if (!!mdsSupportEditor.selectA.dtext.size().eq(0)) then
+      if (!softType eq 'FT41') then
+        !createFtFortyOne = object MDSCREATEFTFORTYONE()
+        !createFtFortyOne.setCapSize()
+      endif
+    endif
+
+    !!mdsSupportEditor.selectA.val = !!mdsSupportEditor.selectA.dtext.findFirst(!currentCapSize)
+  endif
+
+  if (!softType inset ('FT45')) then
+    var !gensecArr coll all GENSEC for $!!mdsSupportEditor.support.stru
+    var !boxs coll all BOX for $!!<mdsSupportEditor.support.stru.name>/SUBS1
+    if ((!boxs.size().gt(4) AND !gensecArr.size().eq(2)) OR (!boxs.size().gt(2) and !gensecArr.size().eq(1))) then
+      !!mdsSupportEditor.toggleA.val = TRUE
+    endif
+  endif
+
+  -- get alignment for stops
+  if (!!mdsSupportEditor.support.softType.substring(1,2).eq('FT')) then
+    if (!!mdsSupportEditor.support.atta.set()) then
+      do !atta values !!mdsSupportEditor.support.atta
+        if (!atta.:MdsNudgeDist.neq(0)) then
+
+          -- find a bar
+          do !index indices !!mdsSupportEditor.support.bars
+            do !barAnci values !!mdsSupportEditor.support.bars[!index]
+              if (!barAnci.eq(!atta)) then
+              !barIndex = !index
+              break
+              endif
+            enddo
+          enddo
+
+          if (!barIndex neq 0) then
+
+            !bar = $!!mdsSupportEditor.support.stru.name-BAR-$!barIndex
+            handle any
+            elsehandle none
+
+              !!ce = !atta
+              pin 9 copy pl
+              pin 8 copy pin 9
+              !ce = !!ce
+
+              !!ce = !bar
+              new gensec copy prev
+              do !mem values !!ce.members
+              if (!mem.type.eq('JLDATU')) then
+                !!ce = !mem
+                delete $!!ce.type
+              endif
+              enddo
+
+              pin 9 plane pin 9 clear 0 beh $!!ce
+              pin 8 plane pin 8 clear 0 inf $!!ce
+
+              delete gensec
+              !!ce = !ce
+
+              var !pin9PosStr pos pin 9
+              var !pin8PosStr pos pin 8
+              !pin9Pos = object POSITION(!pin9PosStr)
+              !pin8Pos = object POSITION(!pin8PosStr)
+              !midPos = !pin8Pos.midpoint(!pin9Pos)
+
+              !movenudgeDist = !!ce.:MDSNudgeDist
+              if (!movenudgeDist.neq(0)) then
+                if (!movenudgeDist.string().match('-').eq(1)) then
+                  !movenudgeDist = !movenudgeDist.abs()
+                else
+                  !movenudgeDist = -!movenudgeDist
+                 endif
+              endif
+
+              move $!!mdsSupportEditor.support.pldir dist $!movenudgeDist
+              pin 1 at p0
+              pin 2 at $!midPos
+
+              !distp1to8 = !!kStrReal(|CONST DIST PIN 1 TO PIN 8|)
+              !distp1to9 = !!kStrReal(|CONST DIST PIN 1 TO PIN 9|)
+
+              if (!distp1to8.gt(!distp1to9)) then
+                !reverse = true
+              else
+                !reverse = false
+              endif
+              !dist1 = !!kStrReal(|CONST DIST PIN 2 TO PIN 1|)
+              !!mdsResetPins(1,10)
+              !nudgeDist = !!ce.:MDSNudgeDist
+              if (!reverse) then
+                !userNudge = !nudgeDist + !dist1
+              else
+                !userNudge = !nudgeDist - !dist1
+              endif
+              !alignNudge = !nudgeDist - !userNudge
+              !alignArray[1] = !atta
+              !alignArray[2] = !alignNudge
+              !!mdsSupportEditor.support.alignNudgeDistance.append(!alignArray)
+              move $!!mdsSupportEditor.support.pldir dist $!nudgeDist
+
+            endhandle
+
+          endif
+        endif
+      enddo
+    endif
+  endif
+
+  -- The initial tab contains the create icons for the frameworks, turn them on
+  !!mdsSupportEditor.resetTabs(true)
+
+  --restore units
+  !!kRestoreUnits(!currentUnits)
+
+  --store the dimension control dimensions for potential resetting later on (for example as part of a failed createByDimension operation)
+  !!mdsSupportEditor.storeDims()
+
+  -- Finally show the form
+  !!kshowform(!!mdsSupportEditor)
+
+  -- Initialise the distance gadget with the correct value
+  !!mdsDistance(!!mdsSupportEditor)
+
+  return true
+
+endfunction

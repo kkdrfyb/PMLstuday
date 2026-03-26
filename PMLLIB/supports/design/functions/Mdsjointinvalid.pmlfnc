@@ -1,0 +1,120 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdsjointinvalid.pmlfnc
+-- Type:    Function Definition
+-- Group:   Multi Discipline Supports Application
+-- Keyword: MDS
+-- Module:  design
+-- Replaces:
+--
+-- Author:  Andrew Kirkland
+-- Created: Tues 14th July 1998
+--
+--
+-- Description:
+-- Function to Check to see if joints are of the correct type
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        ARRAY        [joints of the support]
+--     2     RW       ARRAY        [array of desc of why badjoint is returned]
+--     3     RW       ARRAY        [array of desc of why badjoint is returned]
+-- Return:
+--    [Data Type]   [Description]
+--     ARRAY        [Array of bad joints (should be max of two)]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsJointInValid(!joints is ARRAY, !oDescription is ARRAY, !aDescription is ARRAY) is ARRAY
+
+  -- Initialise Variables
+  !refe = !!ce
+  !selector = ARRAY()
+  !badJoints = ARRAY()
+
+  do !js indices !joints
+    !spref = !joints[!js].spre
+    if(!spref.unset()) then
+      skip
+    elseif (!spref.name.eq('/MDS/UserDefineableWeldedPlate')) then
+      --original MDS spec is not set up in spec hierarchy for all items. skip named items here
+      skip
+    else
+      -- get current jointing details
+      !ownref = !joints[!js].owner.ownref
+      if (!ownref.unset()) then
+        !ownerGtyp = !joints[!js].owner.owner.gtyp
+      else
+        !ownerGtyp = !ownref.gtyp
+      endif
+
+      !attachedGtyp = !joints[!js].cref.gtyp
+      handle any
+        -- in case cref is null
+        !attachedGtyp = ''
+      endhandle
+
+      -- get valid details from the spec
+      !!ce = !spref
+      do
+        end
+        !selector.append(!!ce)
+        if(!!ce.type.eq('SPEC')) then
+          break
+        endif
+      enddo
+
+      !size = !selector.size()
+      !vOwner = object STRING()
+      do !ind from !size to 1 by -1
+        if(!selector[!ind].ques.eq('OTYP')) then
+          !vOwner = !selector[!ind - 1].tans
+          !vAttached = !selector[!ind - 2].tans
+          break
+        endif
+      enddo
+    endif
+
+    --check for an unset vowner type in the spec
+    if (!vOwner.unset()) then
+      --if the spec name matches -PNODS then we are looking at the old pnod spec that is type independent and can be ignored
+      if (!selector[!selector.size()].name.match('-PNODS').gt(0)) then
+        !!ce = !refe
+        return !badJoints
+      else
+        --this is a failure case so ensure a failure is recorded
+        !vOwner = ''
+        !vAttached = ''
+      endif
+    endif
+
+    -- set same as current if valid typ is any.-----------------------
+    if(!vOwner.upcase().eq('ANY')) then
+      !vOwner = !ownerGtyp
+    endif
+    if(!vAttached.upcase().eq('ANY')) then
+      !vAttached = !attachedGtyp
+    endif
+
+    -- Set Error Messages for Incompatible Joint Types
+    if(!vOwner.neq(!ownerGtyp)) then
+      !badJoints[!js] = (!joints[!js])
+      !oDescription[!js] = 'Supporting Beam of type "' & !ownerGtyp & '" is invalid for joint "' & !joints[!js].name & '"'
+    endif
+    if(!vAttached.neq(!attachedGtyp)) then
+      !badJoints[!js] = (!joints[!js])
+      !aDescription[!js] = 'Support Upright of type "' & !attachedGtyp & '" is invalid for joint "' & !joints[!js].name & '"'
+    endif
+  enddo
+
+  !!ce = !refe
+  return !badJoints
+
+endfunction

@@ -1,0 +1,3030 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            mdscopysupputil.pmlobj
+--   Type:          Object Definition
+--   Group:         Multi Discipline Supports
+--     Keyword:     MDS
+--   Module:
+--   Replaces:
+--
+-- Author:
+-- Created:         25/11/2013
+--
+--
+-- Description:
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  accommodateFramework(DBREF,DBREF,DBREF) -
+--  addAncillaryReference(DBREF,DBREF) -
+--  addAssociation(DBREF,DBREF)      -
+--  addToSupportEditor(DBREF)        -
+--  adjustPosition(DBREF,POSITION,REAL,BOOLEAN) BOOLEAN
+--  begin()                          -
+--  centre(POSITION)                 -                   centre the given element in the 3D view
+--  copyAdpLocation(DBREF,DBREF,DBREF,DBREF) -
+--  copyAncillary()                  -
+--  copyAncillary(DBREF,DBREF)       DBREF
+--  copyAncillary(DBREF,DBREF,POSITION,BOOLEAN) DBREF
+--  copyFramework()                  -                   copy the source framework
+--  copySupport()                    -
+--  copySupport(DBREF,POSITION)      BOOLEAN             copy a support
+--  deleteCompensations(DBREF)       -
+--  deleteEmptyNodes(DBREF)          -
+--  edgCallback()                    -                   The method to call from EDG
+--  enableSupportEditor(BOOLEAN)     -                   enable/disable support editor form
+--  end()                            -
+--  getBranchMembersOnStraight(DBREF) ARRAY
+--  getContainingBar(DBREF,DBREF)    DBREF
+--  getFrameworkTemplate(DBREF)      DBREF
+--  getNewSupportName()              STRING
+--  getNextAncillaryIndex(DBREF)     REAL
+--  getNextSupportedComp(DBREF)      DBREF               return the first available supported component behind the given component
+--  getPreviousSupportedComp(DBREF)  DBREF               return the first available supported component in front of the given component
+--  getSupportedComponent(DBREF,POSITION) DBREF
+--  getTempName()                    STRING
+--  highlight(DBREF,BOOLEAN)         -
+--  identifyAncillaryTarget()        -
+--  identifySourceAncillary()        -
+--  identifySupport()                -
+--  isPossibleToCopy(DBREF)          BOOLEAN
+--  mdsCopySuppUtil()                -
+--  onAncillaryTargetSelected(ARRAY) -
+--  onClose()                        -
+--  onSourceAncillarySelected(ARRAY) -
+--  onSourceSelected(DBREF)          -
+--  onTargetPositionSelected(ARRAY)  -
+--  pickTarget()                     -                   Pick target element to copy support.
+--  reproduceRotation(DBREF,DBREF)   -                   reproduce rotation if source and target ancillaries are both either vertical or horizontal
+--  reset()                          -                   rest member variables
+--  rollback()                       -
+--  setSourceAncillary(DBREF)        BOOLEAN
+--  setSourceElement(DBREF)          -
+--  setTransportationText(DBREF)     -
+--  validateBore(STRING,DBREF,DBREF) BOOLEAN
+--  validateGradient(STRING,DBREF)   BOOLEAN
+--  validateTemplate(STRING,DBREF,DIRECTION) BOOLEAN
+--
+------------------------------------------------------------------------
+define object MDSCOPYSUPPUTIL
+
+  member  .source           is DBREF
+
+  member  .srcRest          is DBREF
+
+  member  .srcStru          is DBREF
+
+  member  .srcDatum         is DBREF
+
+  member  .srcAncillaries   is ARRAY
+
+  member  .suppType         is STRING
+
+  ----------------------------------------------
+  member  .newRest          is DBREF
+
+  member  .newDatum         is DBREF
+
+  member  .newStru          is DBREF
+
+  member  .newElements      is ARRAY
+
+  -- user routing mode
+  member  .routingMode      is STRING
+
+  -- user units
+  member  .units            is COMUNITS
+
+  -- user distance format
+  member  .distanceFmt      is FORMAT
+
+  -- user bore format
+  member  .boreFmt          is FORMAT
+
+  member  .undo             is UNDOABLE
+
+  -- 'COPY' or 'REPEAT'
+  member  .copyMode         is STRING
+
+  member  .frameData        is MDSREPEATFRAME
+
+  member  .checkFrame       is MDSCHECKFRAME
+
+  member  .mdsSuppObj       is MDSREADPARSDATA
+
+  member  .checker          is MDSCHECKSTD
+
+  member  .sourceAid        is REAL
+
+  member  .targetAid        is REAL
+
+  -- variable to save the quitCall of the support editor form
+  member  .quitCall         is STRING
+
+  member  .pickTarget       is BOOLEAN
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsCopySuppUtil
+--
+-- Description: constructor
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsCopySuppUtil()
+
+  -- get AID number
+  do !i indices !!aidNumbers.numbers
+    !alreadyExists = !!aidNumbers.get(!i).eq('MDS Copy - Source')
+    handle ANY
+      -- not a string
+      skip
+    elsehandle NONE
+      if (!alreadyExists) then
+        !this.sourceAid = !i
+        break
+      endif
+    endhandle
+  enddo
+
+  if (!this.sourceAid.unset()) then
+    !this.sourceAid = !!aidNumbers.add('MDS Copy - Source')
+  endif
+
+  do !i indices !!aidNumbers.numbers
+    !alreadyExists = !!aidNumbers.get(!i).eq('MDS Copy - Target')
+    handle ANY
+      -- not a string
+      skip
+    elsehandle NONE
+      if (!alreadyExists) then
+        !this.targetAid = !i
+        break
+      endif
+    endhandle
+  enddo
+
+  if (!this.targetAid.unset()) then
+    !this.targetAid = !!aidNumbers.add('MDS Copy - Target')
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setSourceElement
+--
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       support reference
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setSourceElement(!element is DBREF)
+
+  !this.source      = !element
+  !this.srcRest = support of $!element
+
+  !this.srcAncillaries = !!kCollectAllFor('ANCI', '', !this.srcRest)
+
+  !this.srcDatum = object DBREF(!this.srcRest.name & '.1')
+  handle ANY
+    if (!this.srcAncillaries.empty().not()) then
+      !this.srcDatum = !this.srcAncillaries.first()
+      handle ANY
+        !this.srcDatum = object DBREF()
+      endhandle
+    endif
+  endhandle
+
+  !this.srcStru = object DBREF(!this.srcRest.name & '/STRU')
+  handle ANY
+    !struRefs = !!kCollectAllFor('STRU', '', !this.srcRest)
+    if (!struRefs.empty().not()) then
+      !this.srcStru = !struRefs.first()
+      handle ANY
+        !this.srcStru = object DBREF()
+      endhandle
+    endif
+  endhandle
+
+  if (!this.srcStru.badRef().not()) then
+    !this.suppType = !this.srcStru.:MDSSuppType
+  elseif (!this.srcDatum.badRef().not()) then
+    !this.suppType = !this.srcDatum.:MDSSuppType
+  else
+    !this.suppType = ''
+  endif
+
+  !this.newRest  = object DBREF()
+  !this.newStru  = object DBREF()
+  !this.newDatum = object DBREF()
+  !this.newElements.clear()
+  --!this.copies.clear()
+
+  if (!this.copyMode.neq('ANCILLARY')) then
+    AID CLEAR ALL $!<this.sourceAid>
+    handle ANY
+    endhandle
+
+    if (!this.srcDatum.badRef().not()) then
+
+      !!drawAidText('1', !this.srcDatum.ppos[9], !this.sourceAid)
+
+      !diameter = !this.srcDatum.lodiam
+      !pos = !this.srcDatum.pos.offset(!this.srcDatum.ldir, 200mm).offset(!this.srcDatum.pdir[9], -!diameter * 1.5).wrt(WORLD)
+      !dir = !this.srcDatum.ldir.wrt(WORLD)
+      AID ARROW NUM $!<this.sourceAid> AT $!pos DIR $!dir HEI $!diameter PROP 1.0
+    endif
+  endif
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      setTransportationText
+--
+-- Description: set transportation text of the given ancillary
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       ancillary reference
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setTransportationText(!ancillary is DBREF)
+  if (!ancillary.badRef().not()) then
+    !!mdsTransport(!ancillary, !ancillary.name.before('.'))
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getNewSupportName
+--
+-- Description: get a new name for support
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--    STRING      name
+------------------------------------------------------------------------
+define method .getNewSupportName() is STRING
+
+  !name = !!mdsAutoName.getNextName(true)
+  handle ANY
+    -- if failed, then get temporary name
+    !name = !this.getTempName()
+  endhandle
+
+  return !name
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getTempName
+--
+-- Description: return a temporary support name
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--    STRING      temporary support name
+------------------------------------------------------------------------
+define method .getTempName() is STRING
+
+  -- compose provisional name
+  !name = '/TempName1'
+  do !index from 2
+    var !exist exist $!<name>
+    if (!exist.neq('TRUEA')) then
+      break
+    endif
+    !name = '/TempName' & !index
+  enddo
+
+  return !name
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getFrameworkTemplate
+--
+-- Description: return the framework template of the given support framework structure
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       support framework structure reference
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       template reference
+------------------------------------------------------------------------
+--revisit after template reference is stored into support instead of SREF atta
+define method .getFrameworkTemplate(!struRef is DBREF) is DBREF
+
+  !template = object DBREF()
+
+  !suppType       = !struRef.:MDSSuppType
+  !description    = !struRef.description
+  !templatesName  = !!mdsOptions.templates.val
+
+  if (!suppType.neq('SPECIAL')) then
+
+    !sequence = '1'
+    !getTemplateZoneName = object MDSFRAMEWORKCHECKER()
+    !templateZoneName = !getTemplateZoneName.getTemplate(!suppType)
+
+    if (!suppType.eq(|FT24|)) then
+      !supportMembers = object MDSSUPPORTMEMBERS(!struRef)
+      !specRef = !supportMembers.gensec.first().spRef
+      !height = !struRef.desp[2].real().value()
+      !height = $!<height> mm
+
+      !zoneRef = !templateZoneName.dbRef()
+      !collection = object COLLECTION()
+      !collection.scope(!zoneRef)
+      !collection.type(|GENSEC|)
+      !collection.filter(object EXPRESSION(|spRef eq $!<specRef> and desp[1] eq $!<height>|))
+      !sequence = !collection.results().first().owner.owner.name.after(!templateZoneName & |/|)
+
+    else
+
+      --revisit, until we can get a better mechanism for storing current template against a support we need to be
+      --able to get the current support template type by using the templates description.
+      --the code below gets the correct sequence number for the template.
+      do !i from 1 to !templateZoneName.dbRef().members.size()
+        !thisDescription = !templateZoneName.dbRef().members[!i].description
+        if (!thisDescription.eq(!description)) then
+          !sequence = !i.string()
+          break
+        endif
+      enddo
+
+    endif
+
+    !template = $!templateZoneName/$!sequence
+    handle ANY
+      !!alert.error('Cannot find MDS template (Support Type : ' & !suppType & ', Description : ' & !description & ') in ' & !templatesName & '.')
+    endhandle
+
+  endif
+
+  return !template
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      deleteCompensations
+--
+-- Description: delete all compensations
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       support framework structure reference
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .deleteCompensations(!struRef is DBREF)
+  !compensations = !!mdsCollectAll('FIXING', |GTYP EQ '$!!mdsCompplateDflts.gtyp'|, !struRef)
+  do !compensation values !compensations
+    !!ce = !compensation
+    DELETE $!!ce.type
+  enddo
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      deleteEmptyNodes
+--
+-- Description: delete empty nodes
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       support framework structure reference
+--    1   R       DBREF       datum bar reference
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .deleteEmptyNodes(!struRef is DBREF)
+  !emptyNodes = !!kCollectAllFor('(PNOD SNOD)', 'MCOUNT EQ 0', !struRef)
+  do !emptyNode values !emptyNodes
+    !!ce = !emptyNode
+    DELETE $!<emptyNode.type>
+  enddo
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      getContainingBar
+--
+-- Description: find a bar containing the given ancillary
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       support framework structure
+--    2   R       DBREF       ancillary
+--
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       section reference
+------------------------------------------------------------------------
+define method .getContainingBar(!struRef is DBREF, !ancillary is DBREF) is DBREF
+
+  !sections = !!kCollectAllFor('GENSEC', '', !struRef)
+  do !section values !sections
+    !ancillaries = !section.:MdsAttaRef
+    if (!ancillaries.findFirst(!ancillary).set()) then
+      return !section
+    endif
+  enddo
+
+  return object DBREF()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      copyAdpLocation
+--
+-- Description: copy ADP location position
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       source support structure
+--    2   R       DBREF       target support structure
+--    3   R       DBREF       source datum ancillary
+--    4   R       DBREF       target datum ancillary
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .copyAdpLocation(!srcStruRef is DBREF, !newStruRef is DBREF, !srcDatum is DBREF, !newDatum is DBREF)
+  if (!srcStruRef.:MDSAdpLoc.up.set()) then
+    !adpLocation = !srcStruRef.:MDSAdpLoc.wrt(!srcDatum)
+    !adpLocation.origin = !newDatum
+    !newStruRef.:MDSAdpLoc = !adpLocation
+  endif
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      accommodateFramework
+--
+-- Description: accommodate frame to pipe size
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       source support structure
+--    2   R       DBREF       target support structure
+--    3   R       DBREF       target datum ancillary
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .accommodateFramework(!srcStruRef is DBREF, !newStruRef is DBREF, !newDatum is DBREF)
+
+  !stype = !newDatum.styp
+  if (!this.suppType.eq('GT05')) then
+    !insulation = !newDatum.compRef.inth.boolean()
+    if (!insulation) then
+      !stype = 'AC10'
+    else
+      !stype = 'PIPE-REST'
+    endif
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      validateTemplate
+--
+-- Description: check if horizontal/vertical are allowed for this template
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       STRING      purpose of support, PIPE, HAVC or TRAY
+--    2   R       DBREF       framework template reference
+--    3   R       DIRECTION   support direction
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return true if valid
+------------------------------------------------------------------------
+define method .validateTemplate(!purpose is STRING, !template is DBREF, !direction is DIRECTION) is BOOLEAN
+
+  !valid = true
+
+  !directionString = !direction.wrt( /* ).string()
+
+  if (!purpose.eq('PIPE')) then
+    -- check if horizontal/vertical are allowed for this template
+    !valid = !!mdsCheckTemp(!template.owner.name, !directionString)
+  elseif (!purpose.eq('HVAC')) then
+    --
+  elseif (!purpose.eq('TRAY')) then
+    -- check if horizontal/vertical are allowed for this template
+    !valid = !!mdsCheckTemp(!template.owner.name, !directionString)
+  endif
+
+  return !valid
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      validateBore
+--
+-- Description: check if the bore of the identified pipe does not exceed the maximum allowed bore
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       STRING      purpose of support, PIPE, HAVC or TRAY
+--    2   R       DBREF       framework template reference
+--    3   R       BORE        bore of the supported pipe
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return true if valid
+------------------------------------------------------------------------
+define method .validateBore(!purpose is STRING, !template is DBREF, !compRef is DBREF) is BOOLEAN
+
+  !valid = true
+
+  if (!purpose.eq('PIPE')) then
+
+    !!ce = !compRef
+
+    if (!this.checkFrame.bores(!template.name).not()) then
+      !minBore = !template.:MDSMinBore.string(!this.boreFmt)
+      !maxBore = !template.:MDSMaxBore.string(!this.boreFmt)
+      if (!compRef.type.eq('BRAN')) then
+        !bore = !compRef.hbore.string(!this.boreFmt)
+      else
+        !bore = !compRef.lbore.string(!this.boreFmt)
+      endif
+
+      !!alert.error('Standard not available at this bore. ($!bore). Minimum ($!minBore) Maximum ($!maxBore)')
+
+      !valid = false
+
+    endif
+  elseif (!purpose.eq('HVAC')) then
+    --
+  elseif (!purpose.eq('TRAY')) then
+    --
+  endif
+
+  return !valid
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      validateGradient
+--
+-- Description: check that HVAC is within the Maximum Slope Allowed
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       STRING      purpose of support, PIPE, HAVC or TRAY
+--    2   R       DBREF       supported component reference
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return true if valid
+------------------------------------------------------------------------
+define method .validateGradient(!purpose is STRING, !compRef is DBREF) is BOOLEAN
+
+  !valid = true
+
+  if (!compRef.type.eq('BRAN')) then
+    !hdir = !compRef.hdir.wrt( WORLD )
+  elseif (!compRef.type.eq('CTRAY')) then
+    !hdir = P1 POS OF $!compRef WRT /*
+  else
+    !hdir = !compRef.ldir.wrt( WORLD )
+  endif
+
+  if (!purpose.eq('PIPE')) then
+    --
+  elseif (!purpose.eq('HVAC')) then
+    -- Check that HVAC is within the Maximum Slope Allowed
+    if (!hdir.isParallel(U).not()) then
+      if (!!mdsGradient(!compRef)) then
+        !!alert.message ('The HVAC identified is not within the maximum slope for horizontal HVAC as defined in the application defaults ($!!<mdsOptions.slope.val>)')
+        !valid = false
+      endif
+    endif
+  elseif (!purpose.eq('TRAY')) then
+    -- Check that RACK is within the Maximum Slope Allowed
+    if (!hdir.isParallel(U).not()) then
+      if (!!mdsGradient(!compRef)) then
+        !!alert.message ('The rack identified is not within the maximum slope for horizontal rack as defined in the application defaults ($!!<mdsOptions.slope.val>)')
+        !valid = false
+      endif
+    endif
+  endif
+
+  return !valid
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      copySupport
+--
+-- Description: copy a support
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       supported component
+--    2   R       POSITION    pick position
+--
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return true if succeeded
+------------------------------------------------------------------------
+define method .copySupport(!component is DBREF, !position is POSITION) is BOOLEAN
+
+  AID CLEAR ALL $!<this.targetAid>
+  handle ANY
+  endhandle
+
+  !align    = !!mdsCopySupp.align.val
+  !distance = !!mdsCopySupp.distance.val.real()
+  handle ANY
+    if (!align) then
+      !!alert.error('Please input a valid offset.')
+    else
+      !!alert.error('Please input a valid distance.')
+    endif
+    !!mdsCopySupp.distance.setFocus()
+    return false
+  endhandle
+
+  !compRef = !component
+
+  if (!compRef.type.eq('BRAN')) then
+    !direction  = !compRef.hdir
+    !bore       = !compRef.hbor
+    !newBran    = !compRef
+  elseif (!compRef.type.eq('CTRAY')) then
+    !direction  = P2 DIR OF $!compRef WRT /*
+    !bore       = P1 BOR OF $!compRef
+    !newBran    = !compRef
+  else
+    !direction  = !compRef.ldir
+    !bore       = !compRef.lbor
+    !newBran    = !compRef.owner
+  endif
+
+
+  if (!this.srcDatum.compRef.type.eq('BRAN')) then
+    !srcBran = !this.srcDatum.compRef
+  elseif (!this.srcDatum.compRef.type.eq('CTRAY')) then
+    !srcBran = !this.srcDatum.compRef
+  else
+    !srcBran = !this.srcDatum.compRef.owner
+  endif
+
+  if !this.srcDatum.styp.match('PR').eq(1) then
+    !valid = true
+  else
+    !validationObject = object MDSVALIDATESTANDALONEANCI()
+    !valid = !validationObject.mdsValidateStandaloneAnci(!this.srcDatum.styp, !this.srcDatum, !compRef)
+  endif
+
+  if (!valid.eq(FALSE)) then
+    return false
+  endif
+
+  if (!srcBran.eq(!newBran) and !align and !distance.eq(0)) then
+    !answer = !!alert.confirm('The new position is same with the position of the source support. Do you wish to continue?')
+    if (!answer.neq('YES')) then
+      return false
+    endif
+  endif
+
+  -- get the new position
+  !vacant = !this.adjustPosition(!compRef, !position, !distance, !align)
+  if (!vacant.not()) then
+    return false
+  endif
+
+  if (!compRef.badRef()) then
+    !!alert.error('The new position does not lie on the selected branch.')
+    return false
+  endif
+
+  --revisit after completion of support type FT49, VT22
+  --  if not(!this.suppType inset ('FT49', 'VT22')) then
+  --    if !compRef.badRef() then
+  --      !!alert.error('The new position does NOT lie WITHIN the selected tube start and end!')
+  --      return false
+  --    endif
+  --  endif
+
+  !this.begin()
+
+  -- validate
+  -- get purpose of supported pipe (PIPE, HVAC, TRAY) from DATUM ANCI
+
+  if (!this.srcDatum.compRef.type.eq('CTRAY')) then
+    !purpose = !this.srcDatum.compRef.type
+  else
+    !purpose = !this.srcDatum.compRef.owner.pspe.purp
+  endif
+
+  !isStandardFrame = !this.srcStru.badRef().not() and !this.suppType.neq('SPECIAL')
+
+  if (!isStandardFrame) then
+
+    -- get template reference
+    !template = !this.getFrameworkTemplate(!this.srcStru)
+    if (!template.unset()) then
+      return false
+    endif
+
+    if (!this.validateTemplate(!purpose, !template, !direction).not()) then
+      return false
+    endif
+
+    if (!this.validateBore(!purpose, !template, !compRef).not()) then
+      return false
+    endif
+
+    if (!this.validateGradient(!purpose, !compRef).not()) then
+      return false
+    endif
+  endif
+
+  if (!!mdsMoveToSite('').not())then
+    return false
+  endif
+
+  !newSuppName = !this.getNewSupportName()
+
+  -- create support elements
+  NEW SUPPORT $!<newSuppName>
+  !this.newRest = !!ce
+  !this.newElements.append(!this.newRest)
+
+  -- copy datum ancillary
+  !newDatum = !this.copyAncillary(!this.srcDatum, !compRef, !position, false)
+  handle ANY
+    !!alert.error(!!error.text)
+    return false
+  elsehandle NONE
+    if (!newDatum.badRef()) then
+      return false
+    endif
+  endhandle
+
+  !this.newDatum = !newDatum
+
+  !srcAncillaries = object ARRAY()
+  !newAncillaries = object ARRAY()
+
+  !srcAncillaries.append(!this.srcDatum)
+  !newAncillaries.append(!this.newDatum)
+
+
+  -- copy ancillaries except datum ancillary ----------------------------------
+  !suppRefs = !!kCollectAllFor('(ANCI LUANCI)', '', !this.srcRest)
+
+  do !srcAncillary values !suppRefs
+
+    skip if (!srcAncillary.eq(!this.srcDatum) or !srcAncillary.compRef.badRef())
+
+    !ancillaryPos = !srcAncillary.pos.wrt(!this.srcDatum)
+    !ancillaryPos.origin = !this.newDatum
+    !ancillaryComp = !srcAncillary.compRef
+
+    if (!srcBran.eq(!newBran)) then
+      !newComp = !this.getSupportedComponent(!ancillaryComp, !ancillaryPos)
+    else
+      !newComp = !compRef
+    endif
+
+    skip if (!newComp.badRef())
+
+    !newAncillary = !this.copyAncillary(!srcAncillary, !newComp, !ancillaryPos, false)
+    handle ANY
+      !newAncillary = object DBREF()
+    endhandle
+    !srcAncillaries.append(!srcAncillary)
+    !newAncillaries.append(!newAncillary)
+
+    if (!newAncillary.badRef().not()) then
+      !ancillaryOri = !srcAncillary.ori.wrt(!this.srcDatum)
+      !ancillaryOri.origin = !this.newDatum
+      !newAncillary.ori = !ancillaryOri
+    endif
+  enddo
+
+  -- set correct :mdsLinkRef references for copied ancillaries
+  do !newAncillary values !newAncillaries
+    if (!newAncillary.badRef().not()) then
+      if (!newAncillary.:mdsLinkRef.set()) then
+        do !linkIndex index !newAncillary.:mdsLinkRef
+
+          !oldLinkRef = !newAncillary.:mdsLinkRef[!linkIndex]
+          !index = !srcAncillaries.findFirst(!oldLinkRef)
+
+          if (set(!index)) then
+            !newAncillary.:mdsLinkRef[!linkIndex] = !newAncillaries[!index]
+          else
+            !newAncillary.:mdsLinkRef[!linkIndex] = object DBREF()
+          endif
+
+        enddo
+      endif
+    endif
+  enddo
+
+  if (!this.srcStru.badRef().not()) then
+
+    -- create framework -------------------------------------------------------
+    !this.copyFramework()
+
+    -- update ancillary references ----------------------------------------------
+    !sections = !!kCollectAllFor('GENSEC', '', !this.newStru)
+    do !section values !sections
+
+      !oldSuppRefs = !section.:MdsAttaRef
+      !newSuppRefs = object ARRAY()
+
+      do !i indices !srcAncillaries
+
+        !srcAncillary = !srcAncillaries[!i]
+        !newAncillary = !newAncillaries[!i]
+
+        skip if (!srcAncillary.badRef() or !newAncillary.badRef())
+
+        !index = !oldSuppRefs.findFirst(!srcAncillary)
+        if (!index.set()) then
+          !newSuppRefs.append(!newAncillary)
+        endif
+
+        -- assign :mdsPacker
+        if (!srcAncillary.:mdsPackRef.badRef().not()) then
+          !srcSupportName = name of SUPPO of $!<srcAncillary>
+          !newSupportName = name of SUPPO of $!<newSuppName>
+
+          !newPackerName  = !srcAncillary.:mdsPackRef.name.replace(!srcSupportName, !newSupportName)
+          !newAncillary.:mdsPackRef = !newPackerName.dbRef()
+        endif
+      enddo
+      !section.:MdsAttaRef = !newSuppRefs
+
+    enddo
+
+
+    -- correct position - slide to ancillary/pipe
+    !datumBar = !this.getContainingBar(!this.newStru, !this.newDatum)
+
+    if (!datumBar.badRef().not()) then
+      !this.frameData.correctPosition(!datumBar, !this.newDatum)
+      handle ANY
+      endhandle
+    endif
+
+  endif
+
+  !this.end()
+
+  --revisit after SREF problem is solved
+  --  !frameProjStd = !srcSref.prop.rnam
+  --  handle ANY
+  --    !frameProjStd = !srcSref.prop.desc
+  --  endhandle
+  --!frameData.setSprefOfSref(!suppName, '1', !templateSeq)
+  --handle ANY
+  --  !!alert.error('Unable to select FRAME ' & !frameProjStd & ' at this bore(' & !bore & ')')
+  --  !!ce = !newRestRef
+  --  DELETE SUPPORT
+  --  return
+  --endhandle
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getNextAncillaryIndex
+--
+-- Description: return next available ancillary index
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       support reference
+-- Return:
+--   [Data Type] [Description]
+--    REAL        index
+------------------------------------------------------------------------
+define method .getNextAncillaryIndex(!restRef is DBREF) is REAL
+
+  !suppRefs = !!kCollectAllFor('ANCI', '', !restRef)
+  !count = !suppRefs.size() + 1
+  do !index from !count
+    !name = !restRef.name & '.' & !index
+    var !exist exist $!<name>
+    if (!exist.neq('TRUEA')) then
+      return !index
+    endif
+  enddo
+
+  return 999
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      copyAncillary
+--
+-- Description: copy the given ancillary to the new position specified
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       source ancillary
+--    2   R       DBREF       supported component
+--    3   R       POSITION    new position
+--    4   R       BOOLEAN     true for no error message dialog
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       copy of the given source ancillary
+------------------------------------------------------------------------
+define method .copyAncillary(!srcAncillary is DBREF, !compRef is DBREF, !position is POSITION, !silent is BOOLEAN) is DBREF
+
+  if (!compRef.type.eq('BRAN')) then
+    !bore = !compRef.hbore
+    !direction = !compRef.hdir
+  elseif (!compRef.type.eq('CTRAY')) then
+    !bore = P1 BORE OF $!compRef WRT /*
+    !direction = P2 DIR OF $!compRef WRT /*
+  else
+    !bore = !compRef.lbore
+    !direction = !compRef.ldir
+  endif
+
+  if (!srcAncillary.type.eq('LUANCI')) then
+    !ancillType = 'LUANCI'
+    !ownerType  = 'LUG'
+  else
+    !ancillType = 'ANCI'
+    !ownerType  = 'SUPC'
+  endif
+
+  !index = !this.getNextAncillaryIndex(!this.newRest)
+
+  !newHangName = !this.newRest.name & '/B' & !index
+
+  !!ce = !this.newRest
+  LAST $!ownerType
+  handle ANY
+  endhandle
+  NEW $!ownerType $!newHangName
+  !newHang = !!ce
+  !this.newElements.append(!newHang)
+  !newHang.hbore = !bore
+  !newHang.tbore = !bore
+  !newHang.hdir  = !direction
+  !newHang.tdir  = !direction.opposite()
+  --!newHang.hpos  = !position
+  --!newHang.tpos  = !position
+
+  !newSuppName = !this.newRest.name & '.' & !index
+  NEW $!ancillType $!newSuppName COPY $!srcAncillary
+  !newAncillary = !!ce
+  !this.newElements.append(!newAncillary)
+
+  -- We only want to rename the sref if we are copying the entire framework
+  if (!this.copyMode.neq('ANCILLARY')) then
+    do !index indices !newAncillary.members
+      if (!index.eq(1)) then
+        !newAncillary.members[!index].name = !this.newRest.name + '/SREF.1'
+      else
+        !newIndex = !index - 1
+        !newAncillary.members[!index].name = !this.newRest.name + '/SREF/BR' + !newIndex.string()
+      endif
+    enddo
+  else
+    -- If we are just copying a component from the support editor, we need to delete any SSREFEs if we are copying a datum
+    delete $!ancillType mem
+    handle any
+    endhandle
+  endif
+
+  --if we have attas in the line and idcomp is an atta then we must find the prev component or branch that can be referenced
+  --since an atta cannot contain a compref
+  if (!compRef.type.eq('ATTA')) then
+    -- cannot reference an ATTA so we must get the first component or branch that exists before the ATTA
+    !compRef = !!mdsGetATTAcompref(!compRef)
+  endif
+
+  !newAncillary.compRef = !compRef
+  !newAncillary.pos = !position
+
+
+  -- if sloped pipe then temporarily remove slope
+  --if !!mdsGradient(!newAncillary).not() then
+  --  !orthoLDir = !!mdsRemoveGrad(!newAncillary)[1]
+  --  ROTATE ABOUT P10 AND PL IS $!orthoLDir
+  --endif
+
+  !stype     = !srcAncillary.stype
+  if !stype.match('FH').eq(1).or(!stype.match('VH').eq(1)) then
+    !!alert.error(|Hangers cannot be Copied|)
+    return object DBREF()
+  endif
+
+  !projStd   = !srcAncillary.prop.rnam
+  handle ANY
+    !projStd = !srcAncillary.prop.desc
+  endhandle
+
+  --revisit does the stype of ancillary except DATUM still depend on support type?
+  -- DATUM styp of GT05 depends on insulation
+  if (!this.suppType.eq('GT05')) then
+
+    !insulation = !compRef.inth.boolean()
+    if (!insulation) then
+      !stype = 'AC10'
+    else
+      !stype = 'PIPE-REST'
+    endif
+    !projStd = !stype
+  endif
+
+  if(!stype.match('PR').eq(0)) then
+
+    !specRef = SELECT SPEC /MDS-Ancillaries WITH TYPE 'ANCI' STYP '$!stype'
+  else
+    !specRef = SELECT SPEC /MDP WITH TYPE 'ANCI' STYP '$!stype'
+  endif
+  handle ANY
+    if (!silent.not()) then
+      if (!srcAncillary.eq(!this.srcDatum)) then
+        !!alert.error('Unable to select DATUM ancillary $!projStd at this bore ($!bore)')
+      else
+        !!alert.error('Unable to select ancillary $!projStd at this bore ($!bore)')
+      endif
+    endif
+    return object DBREF()
+  endhandle
+  !newAncillary.spRef = !specRef[1]
+
+
+  -- set default design parameters - skip if not specified
+  if (!!mdsSetDespars(!newAncillary).not()) then
+    if (!silent.not()) then
+      if (!srcAncillary.eq(!this.srcDatum)) then
+        !!alert.error('Unable to select DATUM ancillary $!projStd at this bore ($!bore)')
+      else
+        !!alert.error('Unable to select ancillary $!projStd at this bore ($!bore)')
+      endif
+    else
+    endif
+    return object DBREF()
+  endif
+
+  -- copy design parameters from source ANCI if same size
+  if (!newAncillary.spRef.eq(!srcAncillary.spRef)) then
+    !newAncillary.desp = !srcAncillary.desp
+    handle ANY
+      -- handle situation if there is no despara
+    endhandle
+  endif
+
+  -- check various DATA values for the current ancillary
+  if (!stype.match('-REST').eq(0)) then
+    if (!this.mdsSuppObj.mdsDefsData(!stype, !newAncillary.lbor.real().value()).not()) then
+      if (!silent.not()) then
+        if (!srcAncillary.eq(!this.srcDatum)) then
+          !!alert.error('Aborting the creation of this DATUM ancillary')
+        else
+          !!alert.error('Aborting the creation of this ancillary')
+        endif
+      endif
+      return object DBREF()
+    endif
+  endif
+
+
+    -- bypass all of the checking code if its a hanger
+      -- set up the object for checking and variables associated with the object calls below
+      !this.checker = object MDSCHECKSTD(!this.mdsSuppObj)
+
+      --check the PIPE MATERIAL
+
+      if (!srcAncillary.compRef.type.eq('CTRAY')) then
+        !purpose = !srcAncillary.compRef.type
+      else
+        !purpose = !srcAncillary.compRef.owner.pspe.purp
+      endif
+
+      !matError = STRING()
+      if (!purpose.eq('PIPE')) then
+        if (!this.checker.material(!matError).not()) then
+          if (!silent.not()) then
+            !!alert.error(!matError)
+          endif
+          return object DBREF()
+        endif
+      endif
+      -- Check PIPE INSULATION THICKNESS is within the limits of the Selected ancillary Standard
+      -- If the MNIN (Minimum Insulation) data property does not exist in the ancillary's dataset
+      -- the OBJECT 'MDSCHECKSTD.insu()' will return 'TRUE' and skip the code shown below
+      !min = STRING()
+      !max = STRING()
+      if (!this.checker.insu(!stype, !min, !max).not()) then
+        if (!silent.not()) then
+          !!mdsInsulationError(!this.units, !min, !max, !projStd)
+        endif
+        return object DBREF()
+      endif
+
+      -- Check BRANCH TEMPERATURE is within the limits of the Selected ancillary Standard
+      -- If the MINT (Minimum Temperature) data property does not exist in the ancillary's dataset
+      -- the OBJECT 'mdsCheckStd.temp()' will return 'TRUE' and skip the code shown below
+      !minTemperature = STRING()
+      !maxTemperature = STRING()
+      if (!this.checker.temp(!stype, !minTemperature, !maxTemperature).not()) then
+        !branRef = !compRef
+        if (!compRef.type inset ('BRAN','CTRAY')) then
+          !branRef = !compRef.owner
+        endif
+        !temperature = !branRef.temp.string(!!temperatureFmt)
+        if (!silent.not()) then
+          !!alert.error('The TEMPERATURE of the identified pipe ($!temperature) is not within the MINIMUM/MAXIMUM temperatures ($!minTemperature / $!maxTemperature)')
+        endif
+        return object DBREF()
+      endif
+
+      -- Test if the ANCILLARY is available at this ELEVATION
+      if (!stype.match('-REST').eq(0)) then
+        if (!this.checker.elevation(!stype).not()) then
+          if (!silent.not()) then
+            !position = !newAncillary.pos.wrt( WORLD )
+            !selectedElevation = !position.up
+            !minimumElevation = !this.mdsSuppObj.elevation
+            !!alert.error('The elevation selected is unsuitable for DATUM ancillary. Selected elevation $!selectedElevation , Minimum elevation $!minimumElevation')
+          endif
+          return object DBREF()
+        endif
+
+        -- Perform pipe direction restriction check
+        !errorString = STRING()
+        if (!this.checker.pipeDirection(!errorString).not()) then
+          if (!silent.not()) then
+            !!alert.error(!errorString)
+          endif
+          return object DBREF()
+        endif
+      endif
+
+      -- test custom criteria
+      !criteria = !this.checker.criteria()
+      if (!criteria.empty().not()) then
+        if (!silent.not()) then
+          !!alert.error(!criteria)
+        endif
+        return object DBREF()
+      endif
+
+
+
+   -- Set the material
+    !!mdsSetMatref(!newAncillary)
+
+    -- set ISPE/TSPE
+    !!mdsSetIspe()
+
+
+  !newHang.hpos = !newAncillary.apos
+  !newHang.tpos = !newAncillary.lpos
+
+  -- orientate
+  -- FCONN
+  !isVerticalPipe = !direction.dot( U ).abs().gt( 0.999 )
+  if (!isVerticalPipe) then
+    if (!compRef.type.eq('CTRAY')) then
+      !dir = !compRef.ori.zdir().opposite().wrt(world).string()
+      ori and p9 is $!dir
+    else
+      ori and p9 is E
+    endif
+  else
+    ori and p9 is D
+  endif
+
+  -- reproduce rotation if source and target DATUM ANCI are both either vertical or horizontal
+  !this.reproduceRotation(!srcAncillary, !newAncillary)
+
+  -- set transportation text
+  !this.setTransportationText(!newAncillary)
+
+  if (!this.copyMode.eq('ANCILLARY')) then
+
+    !this.addAssociation(!srcAncillary, !newAncillary)
+
+    !this.addAncillaryReference(!srcAncillary, !newAncillary)
+
+    if (!srcAncillary.compRef.type.eq('BRAN')) then
+      !srcBran = !srcAncillary.compRef
+    else
+      !srcBran = !srcAncillary.compRef.owner
+    endif
+    if (!newAncillary.compRef.type.eq('BRAN')) then
+      !newBran = !newAncillary.compRef
+    else
+      !newBran = !newAncillary.compRef.owner
+    endif
+    if (!srcBran.eq(!newBran)) then
+      -- rotate by 90degree if the source branch and target branch is same
+      !!ce = !newAncillary
+
+      -- Rotate the Copied Atta by 90 degrees for Graphical Clarity ONLY
+      ROTATE THROUGH CE ABOUT P1 BY -90
+
+      if (!!mdsSupportEditor.support.stru.badRef().not()) then
+        !p9dir = !!mdsSupportEditor.support.p9dir
+      else
+        !p9dir = !srcAncillary.pdir[9].wrt( /* )
+      endif
+
+      !newAncillary.:MDSRotated = true
+      !newAncillary.:MDSRotDir  = !p9dir
+    endif
+
+    -- automatic generation of lugs
+    !!mdsCreateLugs()
+
+  endif
+
+  return !newAncillary
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      copyFramework
+--
+-- Description: copy the source framework
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .copyFramework()
+
+
+  !!ce = !this.newRest
+  LAST SUPC
+  handle ANY
+    --
+  endhandle
+
+  -- create framework
+  !newStruName = !this.newRest.name & '/STRU'
+  NEW STRU $!<newStruName>
+  !this.newStru = !!ce
+
+  -- copy stru
+  COPY $!<this.srcStru> RENAME $!<this.srcStru.name> $!<this.newStru.name>
+
+
+  -- remove various references (ADP drawlist, bedplate refs, and so on.)
+  :MDSAdp    unset
+  :MDSAdpRem unset
+  :MDSBpRef1 unset
+  :MDSBpRef2 unset
+  :MDSAncRef unset
+
+  -- delete all compensations if any
+  !this.deleteCompensations(!this.newStru)
+
+  -- set framework position
+
+  if (!this.suppType inset ('FT52','FT53')) then
+    !this.newStru.pos = !this.newDatum.ppos[1]
+  else
+    !this.newStru.pos = !this.newDatum.ppos[9]
+  endif
+
+  -- orientate framework
+  !datumOri = !this.newDatum.ori
+  !this.newDatum.ori = !this.srcDatum.ori
+  if (!!mdsGradient(!this.srcDatum).not()) then
+    !orthoLDir = !!mdsRemoveGrad(!this.newDatum)[1]
+    !!ce = !this.newDatum
+    ROTATE ABOUT P10 AND PL IS $!orthoLDir
+  endif
+  !struOri = !this.srcStru.ori.wrt(!this.newDatum)
+  !this.newDatum.ori = !datumOri
+
+  !this.newStru.ori = !struOri
+  if (!!mdsGradient(!this.newDatum).not()) then
+    !orthoLDir = !!mdsRemoveGrad(!this.newDatum)[1]
+    !!ce = !this.newDatum
+    ROTATE ABOUT P10 AND PL IS $!orthoLDir
+    !this.newStru.ori = !struOri
+
+
+    if (!this.suppType inset ('FT52','FT53')) then
+      !this.newStru.pos = !this.newDatum.ppos[1]
+    else
+      !this.newStru.pos = !this.newDatum.ppos[9]
+    endif
+
+    !this.newDatum.ori = !datumOri
+  endif
+
+  -- set :MDSAdpLoc
+  !this.copyAdpLocation(!this.srcStru, !this.newStru, !this.srcDatum, !this.newDatum)
+
+  -- delete empty nodes
+  !this.deleteEmptyNodes(!this.newStru)
+
+  -- accommodate frame to pipe size
+  !this.accommodateFramework(!this.srcStru, !this.newStru, !this.newDatum)
+
+  --revisit after SREF problem is solved
+  --  !frameProjStd = !srcSref.prop.rnam
+  --  handle ANY
+  --    !frameProjStd = !srcSref.prop.desc
+  --  endhandle
+  --!frameData.setSprefOfSref(!suppName, '1', !templateSeq)
+  --handle ANY
+  --  !!alert.error('Unable to select FRAME ' & !frameProjStd & ' at this bore(' & !bore & ')')
+  --  !!ce = !newRestRef
+  --  DELETE SUPPORT
+  --  return
+  --endhandle
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getPreviousSupportedComp
+--
+-- Description: return the first available supported component in front of the given component
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       the picked component
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       the first available component in front of the given component
+------------------------------------------------------------------------
+define method .getPreviousSupportedComp(!compRef is DBREF) is DBREF
+
+  if (!compRef.hardType.neq('ATTA')) then
+    return !compRef
+  endif
+
+  !previous = !compRef.owner
+  !members = !compRef.owner.members
+  !start = !compRef.sequence - 1
+  do !i from !start to 1 by -1
+    if (!members[!i].hardType.neq('ATTA')) then
+      !previous = !members[!i]
+      break
+    endif
+  enddo
+
+  return !previous
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getNextSupportedComp
+--
+-- Description: return the first available supported component behind the given component
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       the picked component
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       the first available component behind the given component
+------------------------------------------------------------------------
+define method .getNextSupportedComp(!compRef is DBREF) is DBREF
+
+  if (!compRef.type inset('BRAN')) then
+    !branRef = !compRef
+    !start = 1
+  elseif (!compRef.type inset('CTRAY')) then
+    return !compRef
+  else
+    !branRef = !compRef.owner
+    !start = !compRef.seq + 1
+  endif
+
+  !next = !branRef
+  !members = !branRef.members
+  !mcount = !members.size()
+  do !i from !start to !mcount
+    if (!members[!i].hardType.neq('ATTA')) then
+      !next = !members[!i]
+      break
+    endif
+  enddo
+
+  return !next
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      adjustPosition
+--
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   RW      DBREF       supported component
+--    2   RW      POSITION
+--    3   R       REAL        offset distance
+--    4   R       BOOLEAN     align or not
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .adjustPosition(!compRef is DBREF, !position is POSITION, !distance is REAL, !align is BOOLEAN) is BOOLEAN
+
+  -- get supported component which has the 'SUPRFA' attribute
+  if (!compRef.type.neq('BRAN') and !compRef.type.neq('CTRAY')) then
+    !compRef = !this.getPreviousSupportedComp(!compRef)
+  endif
+
+  !compType = !compRef.type
+  -- get initial position and routing direction
+  if (!compType.eq('BRAN')) then
+    !compDir  = !compRef.hdir
+    !compPos  = !compRef.hpos
+    !diameter = !compRef.phod
+    !branRef  = !compRef
+  elseif (!compType.eq('CTRAY')) then
+    !compDir  = P2 DIR OF $!compRef WRT /*
+    !compPos  = P1 POS OF $!compRef WRT /*
+    !diameter = P1 OD OF $!compRef WRT /*
+    !branRef  = !compRef
+  else
+    !compDir  = !compRef.ldir
+    !diameter = !compRef.lodiam
+    !compPos  = !compRef.pos
+    !branRef  = !compRef.owner
+    -- use distance from the position of component, not spool distance
+    !vector = object POINTVECTOR(!compRef.pos, !compRef.ldir)
+    !plane = !vector.plane()
+    !compPos = !plane.near(!compRef.lpos)
+  endif
+  !newPos = !compPos
+
+
+  if (!align) then
+    -- get aligned position with the source support
+    !pointVector = object POINTVECTOR(!this.srcDatum.pos, !this.srcDatum.ldir)
+    !plane = !pointVector.plane()
+    !cross = !plane.intersection(object POINTVECTOR(!compPos, !compDir))
+    handle ANY
+      -- not intersect, use the leave position of the component reference
+    elsehandle NONE
+      !newPos = !cross
+    endhandle
+  else
+    if (!distance.lt(0)) then
+      !nextComp = !this.getNextSupportedComp(!compRef)
+      if (!nextComp.type inset('BRAN')) then
+        !compPos = !branRef.tpos
+      elseif (!nextComp.type inset('CTRAY')) then
+        !compPos = P2 POS OF $!compRef WRT /*
+      else
+        !vector = object POINTVECTOR(!nextComp.pos, !nextComp.adir)
+        !plane = !vector.plane()
+        !compPos = !plane.near(!nextComp.apos)
+      endif
+
+      !newPos = !compPos
+      !distance1 = !compPos.distance(!position)
+      !suprfa = !compRef.suprfa
+      handle (2, 201)
+        !suprfa = object ARRAY()
+      endhandle
+
+
+      if (!suprfa.empty().not()) then
+        !count = !suprfa.size()
+        do !i from !count to 1 by -1
+          !anciRef = !suprfa[!i]
+          !distance2 = !compPos.distance(!anciRef.pos)
+          if (!distance1.lt(!distance2)) then
+            break
+          endif
+          !newPos = !anciRef.pos
+
+          ADD support of $!anciRef
+          handle ANY
+            -- ignore
+          endhandle
+        enddo
+      endif
+    else
+      !distance1 = !compPos.distance(!position)
+      !suprfa = !compRef.suprfa
+      handle (2, 201)
+        !suprfa = object ARRAY()
+      endhandle
+
+      if (!suprfa.empty().not()) then
+        do !anciRef values !suprfa
+          !distance2 = !compPos.distance(!anciRef.pos)
+
+          if (!distance1.lt(!distance2)) then
+            break
+          endif
+          !newPos = !anciRef.pos
+
+          ADD support of $!anciRef
+          handle ANY
+            -- ignore
+          endhandle
+        enddo
+      endif
+    endif
+
+  endif
+
+  !position = !newPos
+  if (!distance.neq(0)) then
+    !position = !position.offset(!compDir, !distance)
+  endif
+
+  -- get a component at the candidate position
+  !compRef = !this.getSupportedComponent(!compRef, !position)
+
+  -- draw distance and position
+  if (!compRef.badRef()) then
+    AID SPHERE NUM $!<this.targetAid> $!<position> DIA $!diameter
+  endif
+
+  -- get the best direction for graphical AID
+  !vector = object POINTVECTOR(!compPos, !compDir)
+  !planeOri = !vector.plane().orientation
+  !xdir = !planeOri.xdir()
+  !ydir = !planeOri.ydir()
+  !xyz = !!gph3DDesign1.view.direction
+  !viewDir = object DIRECTION()
+  !viewDir.origin = WORLD
+  !viewDir.east   = !xyz[1]
+  !viewDir.north  = !xyz[2]
+  !viewDir.up     = !xyz[3]
+
+  !xDot = !xdir.dot(!viewDir)
+  !yDot = !ydir.dot(!viewDir)
+  if (!xDot.abs().lt(!yDot.abs())) then
+    !normal = !xdir
+    if (!xDot.gt(0)) then
+      !normal = !normal.opposite()
+    endif
+  else
+    !normal = !ydir
+    if (!yDot.gt(0)) then
+      !normal = !normal.opposite()
+    endif
+  endif
+
+  -- draw graphical AID
+  !from = !newPos.offset(!normal, !diameter * 1.5)
+  !to = !position.offset(!normal, !diameter * 1.5)
+
+  !gphLine = object GPHLINE(object LINE(!from, !to))
+  !gphLine.draw(!this.targetAid, false)
+
+  !center = !from.midPoint(!to)
+  !text = !distance.string(!this.distanceFmt)
+  AID TEXT NUM $!<this.targetAid> |$!text| AT $!center
+
+  !gphLine = object GPHLINE(object LINE(!newPos, !newPos.offset(!normal, !diameter * 1.7)))
+  !gphLine.draw(!this.targetAid, false)
+
+  !gphLine = object GPHLINE(object LINE(!position, !position.offset(!normal, !diameter * 1.7)))
+  !gphLine.draw(!this.targetAid, false)
+
+  !arrowDir = !compDir
+  if (!distance.lt(0)) then
+    !arrowDir = !arrowDir.opposite()
+  endif
+  !arrowDiam = !diameter / 5
+  !arrowPos = !to.offset(!arrowDir, -!arrowDiam)
+
+  AID ARROW NUM $!<this.targetAid> AT $!arrowPos DIR $!arrowDir HEI $!arrowDiam PROP 1.0
+
+  if (!compRef.badRef().not()) then
+    -- check if the new position is occupied by existing support
+    !supportList = !compRef.suprfa
+    handle (2, 201)
+      !supportList = object ARRAY()
+    endhandle
+
+    do !support values !supportList
+      if (!support.pos.distance(!position).lt(1mm)) then
+
+        !restRef = support of $!support
+        handle ANY
+          skip
+        elsehandle NONE
+          ADD $!restRef
+
+          ENHANCE $!restRef COL $!!<gphColOpt.highlight>
+          handle ANY
+          endhandle
+        endhandle
+
+        if (!this.srcRest.eq(!restRef)) then
+          !answer = !!alert.confirm('The new position is same with the position of the source support. Do you wish to continue?')
+        else
+          !answer = !!alert.confirm('A support already exists at the selected position. Do you wish to continue?')
+        endif
+        if (!answer.neq('YES')) then
+
+          if (!this.srcRest.neq(!restRef)) then
+            UNENHANCE $!restRef
+            handle ANY
+            endhandle
+          endif
+
+          AID CLEAR ALL $!<this.targetAid>
+          handle ANY
+          endhandle
+          return false
+        endif
+        break
+      endif
+    enddo
+  endif
+
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      reproduceRotation
+--
+-- Description:  reproduce rotation if source and target ancillaries are both either vertical or horizontal
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       source datum ancillary
+--    2   R       DBREF       new datum ancillary
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .reproduceRotation(!srcDatum is DBREF, !newDatum is DBREF)
+
+  !isSrcVertical = !srcDatum.ldir.dot(U).abs().gt( 0.999 )
+  !isNewVertical = !newDatum.ldir.dot(U).abs().gt( 0.999 )
+
+  !!ce = !newDatum
+  if (!isSrcVertical.and(!isNewVertical)) then
+
+    if (!newDatum.compRef.type.neq('CTRAY')) then
+      ORI AND P9 IS P9 OF $!srcDatum
+    endif
+
+  elseif (!isSrcVertical.not().and(!isNewVertical.not())) then
+
+    !plane = object PLANE(!srcDatum.pos, Z is $!<srcDatum.ldir> and Y is D )
+    !rotationAngle = !srcDatum.pdir[9].angle(!plane.orientation.ydir())
+    if (!rotationAngle.gt(179)) then
+      !rotationAngle = 180
+    elseif (!rotationAngle.lt(1)) then
+      !rotationAngle = 0
+    endif
+
+    if (!plane.xyoffset(!srcDatum.ppos[9]).x.gt(0)) then
+      !rotationAngle = !rotationAngle * -1
+    endif
+
+
+    ROTATE ABOUT PL BY $!rotationAngle
+  endif
+
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      begin
+--
+-- Description: prepare copying or repeating
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .begin()
+
+  -- copy current formats for error message
+  !this.distanceFmt = !!distanceFmt
+  !this.boreFmt  = !!boreFmt
+
+
+  !this.units = !!kGetSetUnits()
+
+  var !mode mode
+  !this.routingMode = !mode
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      end
+--
+-- Description: tidy up copying or repeating
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .end()
+
+  if (!this.routingMode.neq('')) then
+    $!<this.routingMode>
+  endif
+
+  if (!this.units.set()) then
+    !!kRestoreUnits(!this.units)
+  endif
+
+  !this.newElements.clear()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      rollback
+--
+-- Description: rollback copying or repeating
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .rollback()
+
+  if (!this.newElements.size().gt(0)) then
+    do !element values !this.newElements
+      if (!element.badRef().not()) then
+        !!ce = !element
+        DELETE $!<element.type>
+        handle ANY
+          -- ignore
+        endhandle
+      endif
+    enddo
+  else
+
+    if (!this.srcRest.set() and !this.srcRest.badRef().not()) then
+      !!ce = !this.srcRest
+
+      AID CLEAR ALL $!<this.targetAid>
+      handle ANY
+      endhandle
+
+    endif
+  endif
+
+  !this.end()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getSupportedComponent
+--
+-- Description: find a supported component at the given position for the given ancillary
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       ancillary reference
+--    2   R       POSITION    position where a support is placed
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       supported component reference
+------------------------------------------------------------------------
+define method .getSupportedComponent(!component is DBREF, !position is POSITION) is DBREF
+
+  !compRef = object DBREF()
+  if (!component.badRef().not()) then
+
+    if (!component.type.eq('CTRAY')) then
+      return !component
+    endif
+
+    !segments = !this.getBranchMembersOnStraight(!component)
+    do !segment values !segments
+      if (!segment.size().gt(1)) then
+
+        if (!segment[1].type.eq('BRAN')) then
+          !startPosition = !segment[1].hpos
+        else
+          !startPosition = !segment[1].lpos
+        endif
+
+        !count = !segment.size()
+        do !i from 2 to !count
+
+          !member = !segment[!i]
+
+          if (!member.type.eq('BRAN')) then
+            !endPosition = !member.tpos
+          else
+            !endPosition = !member.apos
+          endif
+
+          skip if (!startPosition.eq(!endPosition))
+
+          !line = object LINE(!startPosition, !endPosition)
+          if (!line.onProjected(!position)) then
+            !compRef = !segment[!i - 1]
+            break
+          endif
+        enddo
+      endif
+    enddo
+  endif
+
+  return !compRef
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getBranchMembersOnStraight
+--
+-- Description: return all branch members in the same direction and location
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       branch component
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY       array of branch members
+------------------------------------------------------------------------
+define method .getBranchMembersOnStraight(!compRef is DBREF) is ARRAY
+
+  !segments = object ARRAY()
+
+  if (!compRef.type.eq('BRAN')) then
+    !branRef   = !compRef
+    !direction = !compRef.hdir
+    !position  = !compRef.hpos
+  elseif (!compRef.type.eq('CTRAY')) then
+    !branRef   = !compRef
+    !direction = P2 DIR OF $!compRef WRT /*
+    !position  = P1 POS OF $!compRef WRT /*
+    return !segments
+  else
+    !branRef   = !compRef.owner
+    !direction = !compRef.ldir
+    !position  = !compRef.lpos
+  endif
+
+  !members = !branRef.members
+
+  -- tolerance : 1degree
+  !tolerance = 0.999
+
+  !vector = object POINTVECTOR(!position, !direction)
+  !line = !vector.line(1000mm)
+
+  !segment = object ARRAY()
+
+  if (!branRef.hdir.dot(!direction).gt(!tolerance) and !line.distance(!branRef.hpos).lt(1mm)) then
+    !segment.append(!branRef)
+  endif
+
+  do !member values !members
+    if (!member.hardType.eq('ATTA')) then
+      skip
+    endif
+
+    if (!member.adir.opposite().dot(!direction).gt(!tolerance) and !line.distance(!member.apos).lt(1mm)) then
+      !segment.append(!member)
+      if (!member.ldir.dot(!direction).gt(!tolerance) and !line.distance(!member.lpos).lt(1mm)) then
+        --
+      else
+        if (!segment.empty().not()) then
+          !segments.append(!segment)
+          !segment.clear()
+        endif
+      endif
+    else
+      if (!segment.empty().not()) then
+        !segments.append(!segment)
+        !segment.clear()
+      endif
+
+      if (!member.ldir.dot(!direction).gt(!tolerance) and !line.distance(!member.lpos).lt(1mm)) then
+        !segment.append(!member)
+      else
+        --
+      endif
+    endif
+  enddo
+
+  if (!branRef.tdir.opposite().dot(!direction).gt(!tolerance) and !line.distance(!branRef.tpos).lt(1mm)) then
+    !segment.append(!branRef)
+    !segments.append(!segment)
+  endif
+
+  return !segments
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      centre
+--
+-- Description: centre the given element in the 3D view
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return true if opposite
+------------------------------------------------------------------------
+define method .centre(!position is POSITION)
+
+  --!volume = object VOLUME(!element)
+  --handle ANY
+  --  return
+  --endhandle
+
+  --!position = !volume.from.midPoint(!volume.to)
+
+  !position = !position.wrt( WORLD )
+
+  !xyz = object ARRAY()
+  !xyz[1] = !!comConvertUnknownValue(!position.east,  'MM')
+  !xyz[2] = !!comConvertUnknownValue(!position.north, 'MM')
+  !xyz[3] = !!comConvertUnknownValue(!position.up,    'MM')
+
+  !!gph3DDesign1.view.through = !xyz
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      highlight
+--
+-- Description: highlight the given element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .highlight(!element is DBREF, !off is BOOLEAN)
+  if (!off) then
+    UNENHANCE $!element
+  else
+    !colour = !!gphColOpt.highlight().code
+    ENHANCE $!element COLOUR $!colour
+  endif
+  --!!gph3DDesign1.view.refresh()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      copySupport
+--
+-- Description: start 'repeat framework' function
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .copySupport()
+
+  !this.reset()
+  !this.copyMode = ''
+  !this.identifySupport()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      identifySupport
+--
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .identifySupport()
+
+  !this.pickTarget = false
+  if (undefined(!!findSupports)) then
+    !!findSupports = object MDSFINDSUPPORTS()
+  endif
+
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.find(true, 'QUERY_EDITORCHECK', !edgCallbackObject, 'Identify source support to copy or <ESC> to finish')
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG
+--
+----------------------------------------------------------------------
+define method .edgCallback()
+
+  if (!this.pickTarget) then
+    -- identify target case
+    if (!!elementToSupport.pickData.size().eq(0) ) then
+      !this.onClose()
+      return
+    endif
+    !this.onTargetPositionSelected(!!elementToSupport.pickData)
+    !this.pickTarget()
+  else
+    -- identify support case
+    if (!!findSupports.selectedSupports.size().eq(0)) then
+      return
+    endif
+    !this.onSourceSelected(!!findSupports.selectedSupports[1])
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      isPossibleToCopy
+--
+-- Description: test if the selected support can be repeated or not
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       support or member of support reference
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return true if repeatable
+------------------------------------------------------------------------
+define method .isPossibleToCopy(!item is DBREF) is BOOLEAN
+  !!mdsSilent = true
+  !suppName = !!mdsGetSuppName(!item)
+  if (!suppName.eq('ABORT')) then
+    return false
+  endif
+
+  !srcRest = !suppName.dbRef()
+
+  !members = object MDSSUPPORTMEMBERS(!srcRest)
+  if (!members.trunni.size().gt(0)) then
+    !!alert.error('Trunnions cannot be copied. Please use the create option.')
+    return false
+  endif
+
+  if (!members.hang.size().gt(0)) then
+    !!alert.error('Hangers cannot be copied. Please use the create option.')
+    return false
+  endif
+
+  if (!srcRest.type.neq('SUPPO')) then
+    return false
+  endif
+
+  -- check if the selected support is used by other MDS application
+  !error =''
+  !form = !!fmSys.loadForm('mdsCopySupp')
+  if (!!mdsCheckStatus(!form, !suppName, !error)) then
+    !!alert.error(!error)
+    return false
+  endif
+
+  -- claim source support
+  CLAIM $!<srcRest> HIER
+  handle ANY
+    !!alert.error(!!error.text)
+    UNCLAIM $!<srcRest> HIER
+    handle ANY
+    endhandle
+    return false
+  endhandle
+
+  !this.setSourceElement(!srcRest)
+
+  if (!this.suppType.eq('FT22')) then
+    !!alert.error('Copying of support type FT22 is not currently supported.')
+    return false
+  endif
+
+  if (!this.srcDatum.badRef()) then
+    !!alert.message('Datum ancillary has not been created.')
+    return false
+  endif
+
+  if (!this.srcDatum.compRef.badRef()) then
+    !!alert.message('Supported Component Reference (COMPREF) of DATUM ancillary is badRef.')
+    return false
+  endif
+
+  -- rule out Lighting Supports
+  if (!this.suppType.eq(!!mdsLSuppDefs.type).and(!!mdsLSuppDefs.error.unset())) then
+    !!alert.error('Copying of Lighting Supports is not currently supported.')
+    return false
+  endif
+
+  -- rule out other unsupported types
+  if (!this.srcStru.badRef().not()) then
+    if (!this.frameData.unsupported(!this.suppType)) then
+      !!alert.error('Copying of frame $!<this.suppType> is not currently supported.')
+      return false
+    endif
+  endif
+
+  -- check if DATUM ANCI exists
+  if (!this.srcDatum.badRef()) then
+    !!alert.error('Invalid support - no DATUM ancillary exists.')
+    return false
+  endif
+
+
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      onSourceSelected
+--
+-- Description: called when a support framework is selected
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       support or member of support reference
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .onSourceSelected(!item is DBREF)
+
+  !canCopy = !this.isPossibleToCopy(!item)
+  if (!canCopy.not()) then
+    -- Need to make sure the support we have selected has been unenhanced
+    unenhance all
+    return
+  endif
+
+  !!mdsAddAll(!this.srcRest.namn)
+  !this.highlight(!this.srcRest, false)
+  !this.pickTarget()
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method: pickTarget
+--
+-- Description: Pick target element to copy support.
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .pickTarget()
+
+  !this.pickTarget = true
+  if (!!mdsCopySupp.shown() neq TRUE) then
+    !!mdsCopySupp.show()
+  endif
+
+  -- get default tube type for cursor identification
+  if (!this.srcDatum.compRef.type.eq('CTRAY')) then
+    !purp = !this.srcDatum.compRef.type
+  else
+    !purp = !this.srcDatum.compRef.owner.pspe.purp
+  endif
+
+  !tubeType = !!mdsOptions.pipes
+  !softType = object STRING()
+
+  if (!purp.eq('PIPE')) then
+    if (!tubeType.eq('FTUB')) then
+      !pipeType = 'lined section'
+    else
+      !pipeType = 'tube'
+    endif
+    !idType = 'pipe'
+    !softType = 'PIPE'
+  elseif (!purp inset('TRAY','CTRAY')) then
+    !pipeType = 'tray section'
+    !idType = 'cable rack'
+    !softType = 'RACK'
+  elseif (!purp.eq('HVAC')) then
+    !pipeType = 'HVAC section'
+    !idType = 'HVAC'
+    !softType = 'HVAC'
+  endif
+
+  -- set prompt
+  !prompt = 'Identify $!pipeType of $!idType to add DATUM ancillary of the support or <ESC> to finish'
+  if (!this.suppType inset ('FT49', 'VT22')) then
+    !prompt = 'Identify lugs of type LT13 or LT15 to create support frame on or <ESC> to finish'
+  endif
+
+
+  if (undefined(!!elementToSupport) ) then
+    !!elementToSupport = object MDSELEMENTTOSUPPORT()
+  endif
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+
+
+  !!elementToSupport.find(true, !softType, !edgCallbackObject, !prompt)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      onClose
+--
+-- Description: called when EDG is closed for repeating framework
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .onClose()
+
+  if (!this.copyMode.neq('ANCILLARY') and defined(!!mdsCopySuppUtil)) then
+    if (!this.srcRest.badRef().not()) then
+      !this.highlight(!this.srcRest, true)
+    endif
+
+    AID CLEAR ALL $!<this.sourceAid>
+    handle ANY
+    endhandle
+
+    AID CLEAR ALL $!<this.targetAid>
+    handle ANY
+    endhandle
+
+    !!mdsCopySupp.onQuit()
+
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      onTargetPositionSelected
+--
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .onTargetPositionSelected(!data is ARRAY)
+
+  -- verify that the source ancillary is still valid
+  if (!this.srcRest.badRef()) then
+    !!alert.error('The selected source support does not exist any more. Please reselect a source support.')
+    !this.identifySupport()
+    return
+  endif
+
+  !compRef = !data[1].item
+  -- validate the selected item
+
+  if (!this.srcDatum.compRef.type.eq('CTRAY')) then
+    !purpose = !this.srcDatum.compRef.type
+  else
+    !purpose = !this.srcDatum.compRef.owner.pspe.purp
+  endif
+
+  !tubeType = !!mdsOptions.pipes
+
+  if (!purpose.eq('HVAC')) then
+    if (!compRef.type.eq('STRT')) then
+      !prop = !compRef.prop.desc
+      handle ANY
+        return
+      endhandle
+      if (!prop.neq('STRA')) then
+        return
+      endif
+    else
+      if (!compRef.type.neq('FTUB')) then
+        return
+      endif
+    endif
+  else
+    if (!tubeType.neq('TUBE') and !tubeType.neq('FTUB') and !tubeType.neq('PCOM')) then
+      if (!compRef.type.neq(!tubeType)) then
+        return
+      endif
+    endif
+  endif
+
+  !compRef = !data[1].item
+  -- get the exact pick position
+  if (!compRef.type.eq('CTRAY')) then
+    if (!compRef.owner.type.neq('CTSTRA')) then
+      !!alert.warning('The rack is not supportable with this type of framework.')
+      return
+    endif
+
+    !hitArray = !data[1].pickLine.intersections(!compRef, true)
+    if (!hitArray.set()) then
+      !position = !hitArray[1].position
+    else
+      !position = !data[1].pickLine.position
+    endif
+
+  else
+    !edgTubing = object EDGTUBING()
+    !position = !edgTubing.exact(!compRef, !data[1].pickLine)
+  endif
+
+  !this.undo.description('MDS Copy Support')
+  !this.undo.add()
+  !result = true
+
+  --revisit test need after completion of FT49, VT22
+  if (!this.suppType inset ('FT49', 'VT22')) then
+    if (!compRef.type.neq('ANCI')) then
+      return
+    endif
+
+    !lugStyp = !compRef.styp
+    handle ANY
+      return
+    endhandle
+
+    if (!lugStyp.eq('LT15').or(!lugStyp.matchWild('LT13?')).not()) then
+      return
+    endif
+
+  endif
+
+  -- repeat framework
+  !result = !this.copySupport(!compRef, !position)
+  handle ANY
+    !!alert.error(!!error.text)
+    !result = false
+  endhandle
+
+  -- if failed, do rollback
+  if (!result.not()) then
+    !this.rollback()
+    return
+  endif
+
+  !this.undo.endUndoable()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      reset
+--
+-- Description: rest member variables
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .reset()
+
+  !this.source          = object DBREF()
+  !this.srcRest         = object DBREF()
+  !this.srcStru         = object DBREF()
+  !this.srcDatum        = object DBREF()
+  !this.srcAncillaries.clear()
+  !this.suppType        = ''
+  !this.newRest         = object DBREF()
+  !this.newDatum        = object DBREF()
+  !this.newStru         = object DBREF()
+  !this.newElements.clear()
+  !this.routingMode = ''
+  !this.copyMode = ''
+  !this.quitCall = ''
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      copyAncillary
+--
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       STRING      'REPEAT' or 'COPY'
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .copyAncillary()
+
+  !this.reset()
+  !this.copyMode = 'ANCILLARY'
+
+  !!edgCntrl.remove('MDS Copy Ancillary')
+
+  !this.source = object DBREF()
+
+  !srcAncillary = object DBREF()
+
+  if (!!mdsSupportEditor.support.atta.size().eq(1)) then
+    !srcAncillary = !!mdsSupportEditor.support.atta.first()
+  else
+    if (!!ce.type.eq('ANCI') and !!mdsSupportEditor.support.atta.findFirst(!!ce).set()) then
+      !srcAncillary = !!ce
+    endif
+  endif
+
+  if (!srcAncillary.badRef().not()) then
+    !result = !this.setSourceAncillary(!srcAncillary)
+    if (!result.not()) then
+      !srcAncillary = object DBREF()
+    endif
+  endif
+
+  if (!srcAncillary.badRef()) then
+    !this.identifySourceAncillary()
+  else
+    !this.identifyAncillaryTarget()
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      identifySourceAncillary
+--
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .identifySourceAncillary()
+
+  !!edgCntrl.remove('MDS Copy Ancillary')
+
+  !packet = object EDGPACKET()
+  !packet.description = 'MDS Copy Ancillary'
+  !packet.initialisation = |!!mdsCopySuppUtil.enableSupportEditor(false)|
+  !packet.close = |!!mdsCopySuppUtil.enableSupportEditor(true)|
+  !packet.action = |!!mdsCopySuppUtil.onSourceAncillarySelected(!this.return)|
+  !packet.remove = false
+  !packet.pickPacket.stdElement('Identify source ancillary to copy or <ESC> to finish')
+  !packet.pickPacket.picks[1].pick.input[3] = |TYPE EQ 'ANCI'|
+  !packet.pickPacket.picks[1].pick.input[5] = |FALSE|
+  !packet.pickPacket.picks[1].pick.modifiable = false
+
+  !!edgCntrl.add(!packet)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      enableSupportEditor
+--
+-- Description: enable/disable support editor form
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .enableSupportEditor(!enable is BOOLEAN)
+
+  !!mdsSupportEditor.setActive(!enable)
+
+  if (!enable) then
+    if (!this.quitCall.empty().not()) then
+      !!mdsSupportEditor.quitCall = !this.quitCall
+    endif
+
+    if (!this.source.badRef().not()) then
+      ENHANCE $!<this.source> COL $!!<gphColOpt.highlight>
+      handle ANY
+      endhandle
+    endif
+
+  else
+    !this.quitCall = !!mdsSupportEditor.quitCall
+    !!mdsSupportEditor.quitCall = 'return error 1 noalert'
+
+    if (!this.source.badRef().not()) then
+      ENHANCE $!<this.source> COL RED
+      handle ANY
+      endhandle
+    endif
+
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setSourceAncillary
+--
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setSourceAncillary(!element is DBREF) is BOOLEAN
+
+  if (!element.type.neq('ANCI') or !element.spowner.neq( /MDS-Ancillaries )) then
+    !!alert.error('This is not a Supports ancillary.')
+    return false
+  endif
+
+  if (!!mdsSupportEditor.support.datum.badRef())then
+    !!alert.message('Datum ancillary has not been created.')
+    return false
+  endif
+
+  if (!element.compRef.badRef()) then
+    !!alert.message('Supported Component Reference (COMPREF) is badRef.')
+    return false
+  endif
+
+  -- Is it on this MDS support
+  if (!!mdsCheckSupp(!!mdsSupportEditor, !element).not()) then
+    !!alert.error('Identified ancillary does not belong to this support. Please select another ancillary.')
+    return false
+  endif
+
+  !stype = !element.stype
+  --revisit RACK-REST, HVAC-REST or FLANGE-REST
+  if (!stype inset ('RACK-REST', 'HVAC-REST', 'FLANGE-REST')) then
+    !!alert.error('RACK-REST, HVAC-REST or FLANGE-REST cannot be copied.')
+    return false
+  endif
+
+  !this.setSourceElement(!element)
+
+  !this.newRest = !this.srcRest
+  !this.newStru = !this.srcStru
+
+  ENHANCE $!<element> COL RED
+  handle ANY
+  endhandle
+
+  return true
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      onSourceAncillarySelected
+--
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .onSourceAncillarySelected(!data is ARRAY)
+
+  if (undefined(!data[1])) then
+    return
+  endif
+
+  !result = !this.setSourceAncillary(!data[1].item)
+  if (!result.not()) then
+    return
+  endif
+
+  !this.identifyAncillaryTarget()
+
+endmethod
+
+
+define method .identifyAncillaryTarget()
+
+  !!edgCntrl.remove('MDS Copy Ancillary')
+
+  -- get default tube type for cursor identification
+  if (!this.srcDatum.compRef.type.eq('CTRAY')) then
+    !purp = !this.srcDatum.compRef.type
+  else
+    !purp = !this.srcDatum.compRef.owner.pspe.purp
+  endif
+
+  !tubeType = !!mdsOptions.pipes
+  !softType = object STRING()
+
+  if (!purp.eq('PIPE')) then
+    if (!tubeType.eq('FTUB')) then
+      !pipeType = 'lined section'
+    else
+      !pipeType = 'tube'
+    endif
+    !idType = 'pipe'
+    !softType = 'PIPE'
+  elseif (!purp inset('TRAY','CTRAY')) then
+    !pipeType = 'tray section'
+    !idType = 'cable rack'
+    !softType = 'RACK'
+  elseif (!purp.eq('HVAC')) then
+    !pipeType = 'HVAC section'
+    !idType = 'HVAC'
+    !softType = 'HVAC'
+  endif
+
+  !tubingOwners = '|BRAN|,|CTSTRA|'
+  -- set prompt
+  !prompt = 'Identify $!pipeType of $!idType to add ancillary or <ESC> to finish'
+
+  !packet = object EDGPACKET()
+  !packet.description = 'MDS Copy Ancillary'
+  !packet.initialisation = |!!mdsCopySuppUtil.enableSupportEditor(false)|
+  !packet.close = |!!mdsCopySuppUtil.enableSupportEditor(true)|
+  !packet.action = |!!mdsCopySuppUtil.onAncillaryTargetSelected(!this.return)|
+  !packet.remove = false
+  !packet.pickPacket.picks[1] = object EDGPICKTYPE()
+  !packet.pickPacket.picks[1].stdElement(!prompt)
+  !packet.pickPacket.picks[1].pick.input[3] = '((type of owner) inset ($!tubingOwners))'
+  !packet.pickPacket.picks[1].pick.input[5] = |TRUE|
+  !packet.pickPacket.picks[1].pick.modifiable = false
+
+  --revisit copying ancillary of AT21, AT222
+  --  if !stype inset ('AT21', 'AT22') then
+  --    -- Special for AT21/AT22 is the requirement of setting the BLEN dkey to the width
+  --    -- of the beam it is sitting on
+  --    !packet.pickPacket.picks[2] = object EDGPICKTYPE()
+  --    !packet.pickPacket.picks[2].stdElement('Identify section to bolt guide to or <ESC> to finish')
+  --    !packet.pickPacket.picks[2].pick.input[3] = |TYPE EQ 'ANCI'|
+  --    !packet.pickPacket.picks[2].pick.input[5] = |FALSE|
+  --    !packet.pickPacket.picks[2].pick.modifiable = false
+  --
+  --  endif
+
+  !!edgCntrl.add(!packet)
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      onAncillaryTargetSelected
+--
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .onAncillaryTargetSelected(!data is ARRAY)
+
+  -- verify that the source ancillary is still valid
+  if (!this.source.badRef()) then
+    !!alert.error('The selected source ancillary does not exist any more. Please reselect a source ancillary.')
+    !this.identifySourceAncillary()
+    return
+  endif
+
+  !item = !data[1].item
+  if (!item.eq(!this.source)) then
+    return
+  endif
+
+  !tubeType = !!mdsOptions.pipes
+  if (!tubeType.neq('TUBE') and !tubeType.neq('FTUB') and !tubeType.neq('PCOM')) then
+    if (!item.type.neq(!tubeType)) then
+      return
+    endif
+  endif
+
+  !this.undo.description('MDS Copy Ancillary')
+  !this.undo.add()
+
+  !this.begin()
+  !newAncillary = !this.copyAncillary(!this.source, !item)
+  handle ANY
+    !!alert.error(!!error.text)
+    !newAncillary = object DBREF()
+  endhandle
+
+  if (!newAncillary.badRef()) then
+    !this.rollback()
+  else
+    !this.end()
+  endif
+
+  !this.undo.endUndoable()
+
+  if (!newAncillary.badRef().not()) then
+    !this.addToSupportEditor(!newAncillary)
+    !!gph3DDesign1.view.refresh()
+    -- the new tab added - needs to disable gadgets again
+    !this.enableSupportEditor(false)
+  endif
+
+endmethod
+
+
+define method .copyAncillary(!srcAncillary is DBREF, !component is DBREF) is DBREF
+
+  -- get target item & position
+  if (!component.type.eq('BRAN')) then
+    !position  = !component.hpos
+    !direction = !component.hdir
+  elseif (!component.type.eq('CTRAY')) then
+    !position  = P1 POS OF $!component WRT /*
+    !direction = P2 DIR OF $!component WRT /*
+  else
+    !position  = !component.lpos
+    !direction = !component.ldir
+  endif
+
+  if (!!mdsGradient(!this.srcDatum).not()) then
+    !normalDir = !!mdsRemoveGrad(!this.srcDatum)[1]
+  else
+    !normalDir = !this.srcDatum.ldir
+  endif
+
+  !pointVector = object POINTVECTOR(!this.srcDatum.lpos, !normalDir)
+  !plane = !pointVector.plane()
+  !newPos = !plane.intersection(object POINTVECTOR(!position, !direction))
+  handle ANY
+    -- the target tube does not intersect with the original tube
+    -- just use the leave position of the selected component
+    !newPos = !position
+  endhandle
+
+  !compRef = !this.getSupportedComponent(!component, !newPos)
+  if (!compRef.badRef()) then
+    -- this is the case that the new position is not on the selected branch
+    -- just use the original component as COMPREF and the leave position of the selected component
+    !newPos = !position
+    !compRef = !component
+  endif
+
+  !uniqueName = !!mdsUniqueNames()
+  if (!uniqueName) then
+
+    if (!!mdsMoveToSite('').not())then
+      return object DBREF()
+    endif
+
+    !newSuppName = !this.getNewSupportName()
+
+    NEW SUPPORT $!<newSuppName>
+    !this.newRest = !!ce
+    !this.newElements.append(!this.newRest)
+
+  endif
+
+  return !this.copyAncillary(!srcAncillary, !compRef, !newPos, false)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      addAssociation
+--
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addAssociation(!srcAncillary is DBREF, !newAncillary is DBREF)
+  !uniqueNames = !!mdsUniqueNames()
+  if (!uniqueNames) then
+
+    !struRef = object DBREF()
+
+    !associations = !srcAncillary.dassci
+    if (!associations.empty()) then
+      -- the source ancillary might be an ancillary under the framework
+      !struRefs = !!kCollectAllFor('STRU', '', support of $!<srcAncillary>)
+      if (!struRefs.empty().not()) then
+        !struRef = !struRefs.first()
+      endif
+
+    else
+      -- standalone ancillary
+      do !element values !associations
+        if (!element.type.eq('STRU')) then
+          !struRef = !element
+          break
+        endif
+      enddo
+    endif
+
+    if (!struRef.badRef().not()) then
+      !association = object MDSASSOCIATION(!struRef, false)
+      !association.addAssociation(!newAncillary)
+    endif
+
+  endif
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      addAncillaryReference
+--
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       ancillary reference
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addAncillaryReference(!srcAncillary is DBREF, !newAncillary is DBREF)
+
+  if (!this.srcStru.badRef().not()) then
+
+    !bar = !this.getContainingBar(!this.srcStru, !srcAncillary)
+    if (!bar.badRef().not()) then
+
+      -- Always add atta to datum cross bar
+      !ancillaries = !bar.:MdsAttaRef
+      !ancillaries.append(!newAncillary)
+      !bar.:MdsAttaRef = !ancillaries
+
+    endif
+  endif
+endmethod
+
+
+
+------------------------------------------------------------------------
+--
+-- Method:      addToSupportEditor
+--
+-- Description: add the given ancillary to a new tab of the support editor form
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type] [Description]
+--    1   R       DBREF       ancillary reference
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addToSupportEditor(!ancillary is DBREF)
+
+  -- check if the given ancillary is already in the support editor form
+  if (!!mdsSupportEditor.support.atta.findFirst(!ancillary).set()) then
+    return
+  endif
+
+  !!mdsSupportEditor.support.atta.append(!ancillary)
+
+  if (!!mdsSupportEditor.support.bars.empty())then
+    !!mdsSupportEditor.support.bars[1][1] = !ancillary
+  else
+    !!mdsSupportEditor.support.bars[1].append(!ancillary)
+  endif
+
+  -- add ancillary to the support editor
+  !tabIndex = !!mdsSupportEditor.dimContDBref.size() + 1
+  using namespace 'Aveva.Supports.Presentation.DimensionControl'
+  !type = ''
+  !!mdsSupportEditor.addSuppToTab(!ancillary, !type, !!mdsSupportEditor.dimCont$!<tabIndex>, !!mdsSupportEditor.fDimCont$!<tabIndex>)
+  !!mdsSupportEditor.updateDistanceValue(!!mdsSupportEditor.distanceValue)
+
+  !!mdsAidText(!!mdsSupportEditor)
+
+  ENHANCE $!ancillary COL $!!<gphColOpt.highlight>
+
+endmethod

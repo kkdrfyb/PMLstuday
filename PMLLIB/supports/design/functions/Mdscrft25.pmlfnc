@@ -1,0 +1,259 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+---------------------------------------------------------------------------------
+--
+-- File:    Mdscrft25.pmlfnc
+--   Type:    Function Definition
+--   Group:    Multi Discipline Supports Application
+--     Keyword:    MDS
+--   Module:    design
+--   Replaces:          MPS149
+--
+-- Author:    Wayne Dodwell
+-- Created:    Tuesday 18th November 1997
+--
+--
+-- Description:
+-- function to create support Packing Piece 'FT25'
+-- for a Support Atta on ANY Standard Framework Cross Bar
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         FORM         Name of Form called from
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdscrft25(!form is FORM)
+  -- Find current units and set the distance unit to metric
+
+  !currentUnits = !!kGetSetUnits()
+
+  -- Initialise Variables
+  call !!mdsresetpins(1,10)
+
+  !origin = !!ce
+  !support    = !form.support
+
+  !stru       = !support.stru
+  !name       = !stru.name
+  handle (2,202)
+    return
+  endhandle
+
+  !datum      = !support.datum
+
+  !frame      = !name & '/MAIN'
+  var !supportframe exists $!frame
+
+  -- Check if called from Another Framework
+  if (!support.type neq 'FT25') then
+    !crtyp = 'frame'
+  else
+    !crtyp = STRING()
+  endif
+
+  -- Check that Datum atta has been created
+  if (!datum.set().not())then
+    !!alert.message('Datum support atta has not been created')
+    !!kRestoreUnits(!currentUnits)
+    return
+  endif
+
+  -- Check that Datum atta has been positioned
+  if (!support.position.not())then
+    !!alert.message('Position Datum support atta before proceeding')
+    !!kRestoreUnits(!currentUnits)
+    return
+  endif
+
+  -- Check that Framework exists
+  if (!supportframe eq 'FALSEA')then
+    !!alert.message('Support frame has to exist before Packing Pieces can be added')
+    !!kRestoreUnits(!currentUnits)
+    return
+  endif
+
+  -- Store section name and matref for each member
+  -- for resetting later
+  !storeMat = ARRAY()
+  !storeMat = !!mdsStoreMat(!name)
+
+  -- Check if More than DATUM exists before continuing
+  if (!support.atta.size() lt 2) then
+    !!alert.error('Only The DATUM Atta Exists and it cannot have a Packing Piece.')
+    !!kRestoreUnits(!currentUnits)
+    return
+  endif
+
+  -- Identify Support Atta where Packing Piece is Required
+  do
+    prompt off
+    prompt load escape |Identify Support Ancillary(ANCI) to Add Packing Piece to|
+    id anci @
+    handle (61,528)
+      prompt on
+      !!ce = !origin
+      !!kRestoreUnits(!currentUnits)
+      return
+    endhandle
+    prompt dismiss
+    prompt on
+    !pick = !!ce
+
+    -- Check if Picked Atta is on the Current Framework
+    !atta = !support.atta.find(!pick)
+    if (!atta.size() lt 1) then
+      !!alert.error('The Selected Support Ancillary(ANCI) is NOT Supported on the Framework - ''$!name'' ')
+      skip
+    endif
+
+    --make sure the DATUM or the SREF Atta have not been picked
+    if ((match(!pick.name,'SREF') gt 0) or (!pick.eq(!datum))) then
+      !!alert.error('The DATUM Support Ancillary(ANCI) may NOT be selected')
+      skip
+    endif
+
+    -- Cannot add a packer to a trunnion type support
+    if (!!mDSCheckTrun(!form,'CE')) then
+      !!alert.error('You may not add a packer to a trunnion type support member')
+      skip
+    endif
+
+    break
+  enddo
+
+  -- Get Correct Cross Bar the Picked Atta is Associated
+  -- with on the Current Framework
+  if (!support.bars.size() leq 1)then
+    !xbar = '$!name' & '-BAR-1'
+    !!ce  = !xbar.dbref()
+  else
+    do !index index !support.bars
+      !xbar  = '$!name' & '-BAR-$!index'
+      !!ce   = !xbar.dbref()
+      do !refe index !support.bars[!index]
+        if (!support.bars[!index][!refe] eq !pick) then
+          !cbar = true
+          break
+        else
+          !cbar = false
+        endif
+      enddo
+
+      if (!cbar) then
+        break
+      endif
+    enddo
+  endif
+
+  -- Check the Picked Atta(!pick) is above it's Associated Cross Bar(!xbar)
+  -- NOTE: - The Packer may now be level with the TOP of the associated Cross Bar
+  -- Goto Cross Bar
+  !!ce = !xbar.dbref()
+  !start = poss wrt world
+  !end   = pose wrt world
+  pin 9 at $!start
+  pin 8 at $!end
+  -- Goto Picked Atta
+  !!ce  = !pick
+  !anam = !pick.name
+  pin 7 copy p9
+  pin 7 plane pin 7 thro $!start
+  -- Check Dimensions
+  !checkdist = !!kStrReal('const dist pin 9 to pin 8')
+  !dist1 = !!kStrReal('const dist pin 9 to pin 7')
+  !dist2 = !!kStrReal('const dist pin 8 to pin 7')
+  if (!dist1.gt(!checkdist) or !dist2.gt(!checkdist)) then
+    !!alert.error('Ancillary(ANCI) $!anam is NOT located within the Length of the Associated Cross Bar $!xbar')
+    !!kRestoreUnits(!currentUnits)
+    !!mdsresetpins(7,9)
+    return
+  endif
+
+  -- Get Distance from the Bottom of the Picked Atta(!pick)
+  -- to the Top of the Associated Cross Bar(!xbar.dbref())
+  -- Set Packer Creation Variable
+  !createpack = false
+  pin 7 copy p9
+  pin 7 plane pin 7 clear 0 inf $!xbar
+  !dist = !!kStrReal('const dist p9 to pin 7')
+  pin 7 dir from p9 to pin 7
+  handle (2,357)
+    !!mdsresetpins(7,9)
+    --!!alert.error('Atta is sitting directly on the associated cross bar, unable to create a packing piece')
+    if (!!alert.confirm('Selected Ancillary(ANCI) is sitting directly on the associated cross bar. Do you want to continue?').eq('NO')) then
+      !!kRestoreUnits(!currentUnits)
+      return
+    else
+      !createpack = true
+    endif
+  endhandle
+
+  var !pin7dir pin 7 dir wrt world
+  var !p9dir p9 dir wrt world
+
+  -- Set object definition
+  !direction = object KEQUALDIR()
+  !direction.directionA = !pin7dir.direction()
+  !direction.directionB = !p9dir.direction()
+  !direction.tolerance  = 0.05
+
+  if ((!!kDirEqualDir(!direction).not()) and (!createpack.not())) then
+
+    -- Reject Packing Piece Creation if '0'(zero) or a NEGATIVE Value is Calculated
+    !distreal = !dist - !dist - !dist
+    if (!distreal eq 0) then
+      !!alert.error('Packing Distance between Ancillary(ANCI) $!anam and Cross Bar $!xbar is ''0''-(zero) - Packing Piece is NOT required')
+      !!kRestoreUnits(!currentUnits)
+      !!mdsresetpins(7,9)
+      return
+    else
+      if (!distreal.abs() gt !!mdsoptions.maxpack.val.real()) then
+        !!alert.error('Ancillary(ANCI) $!anam and Cross Bar $!xbar Overlap each other by ''$!distreal'' - Packing Piece is NOT required')
+        !!kRestoreUnits(!currentUnits)
+        !!mdsresetpins(7,9)
+        return
+      else
+        !!alert.error('Ancillary(ANCI) $!anam and Cross Bar $!xbar Overlap each other by ''$!distreal'' - Packing Piece is NOT required')
+        !!kRestoreUnits(!currentUnits)
+        !!mdsresetpins(7,9)
+        return
+      endif
+    endif
+  else
+
+    -- Allow Packing Piece to be Created on the FOREIGN Main FRAMEWORK
+    -- Present Form to User to Select Size and Type of Packing Piece
+    !!ce = !frame.dbref()
+    !distreal = !dist
+
+    using namespace 'Aveva.Supports.Presentation.DimensionControl'
+
+    if (!pick.:MDSPackRef.badref().not()) then
+      !!alert.error('Packing Piece already exists on the Support $!<datum.name>. **RE-BUILD** the Packing Piece using the ''Size, Build and Dimension'' shown on the form?')
+    else
+      !addIndex = !!mdsSupportEditor.dimContDBref.size() + 1
+      !!mdsSupportEditor.addSuppToTab(!!mdsSupportEditor.support.stru, 'FT25', !!mdsSupportEditor.dimCont$!addIndex,!!mdsSupportEditor.fdimCont$!addIndex)
+      !!mdsift25(!pick, !xbar.dbref(), !addIndex)
+    endif
+
+  endif
+
+  -- Update support data held in form
+  !!mdsresetpins(7,9)
+
+  -- Reset materials of sections
+  !!mdsResetMat(!storeMat)
+
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+
+endfunction

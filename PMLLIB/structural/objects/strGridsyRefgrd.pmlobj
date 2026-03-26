@@ -1,0 +1,358 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            strGridsyRefgrd.pmlobj
+--   Type:          Object Definition
+--   Group:         Structural
+--   Module:        Model
+--   Keyword:       STRU
+--
+-- Author:          SteveBentley
+-- Created:         Thu Jan 22 08:00:00 "GMT 2015
+--
+-- Description: GRIDSY to REFGRD
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkConvert(DBREF)              BOOLEAN
+--  deleteGRIDSYnowREFGRD()          -
+--  mGRIDSYtoREFGRDcopy(REAL)        -
+--  manyGRIDSYtoREFGRD(DBREF)        ARRAY
+--  strGridsyRefgrd()                -                   Constructor
+--
+define object STRGRIDSYREFGRD
+
+  member .gridSy    is DBREF
+  member .refgrd  is DBREF
+
+  member .gridsyRefs is ARRAY
+
+  member .errorText is STRING
+
+  member .graphics is BOOLEAN
+
+  member .autoName is BOOLEAN
+
+  -- Undo
+--  member .mUndo  is UNDOABLE
+
+endobject
+
+$(
+
+pml reload object STRGRIDSYREFGRD
+!a.delete()
+!a = object STRGRIDSYREFGRD()
+!a.manyGRIDSYtoREFGRD(GRIDSY)
+
+$)
+------------------------------------------------------------------------
+--
+-- Method:      strGridsyRefgrd
+--
+-- Description: Constructor
+------------------------------------------------------------------------
+define method .strGridsyRefgrd()
+
+  !undo = object UNDOABLE()
+  !undo.description('Convert Many GRIDSYs to REFGRDs Undo')
+  !undo.undoAction('')
+  !undo.redoAction('')
+
+  -- Auto Name default
+  !this.autoName = true
+
+endmethod
+
+------------------------------------------------------------------------
+define method .manyGRIDSYtoREFGRD(!element is DBREF) is ARRAY
+  -- Convert Many GRIDSYs to REFGRDs
+
+  !return = ARRAY()
+  !return[1] = ARRAY()
+  !return[2] = ARRAY()
+  !return[1][1] = STRING()
+  !return[1][2] = STRING()
+  !return[1][3] = STRING()
+
+  var !device DEVICE
+  !this.graphics = !device.eq('Graphics')
+
+  --  Logic:
+  --  1. initialise all members and counters
+  --  2. Collect all GRIDSYs
+  --  3. Loop through GRIDSYs
+  --  4. Create a REFGRD (COPY LIKE GRIDSY)
+  --  5. Set attributes of new REFGRD and REFGRD members
+  --  6. Write a Summary of results to command line
+
+  -- Clear These Member Arrays
+  !this.gridSy    = object DBREF()
+  !this.refgrd  = object DBREF()
+
+  !this.gridsyRefs = ARRAY()
+  !this.gridsyRefs[1] = !element.string()
+
+  !!ce = !element
+  handle ANY
+    return error 1 'Error - BadRef Element Found'
+  endhandle
+  if (NOT(DBWRITE)) then
+    return error 2 'Error - Read Only Database'
+  endif
+
+--  !this.mUndo.add()
+
+  !countGood = 0
+  !countBad = 0
+  !deletedGood = 0
+  !deletedBad = 0
+
+  -- Summary for log file
+  write 'Element = $!element.type $!element.name'
+  write ' '
+
+  -- Record the name to return
+  !return[1][1] = !element.name
+  !return[1][2] = !this.gridsyRefs.size().string()
+
+  !return[2].append('Element = $!element.type $!element.name')
+  !return[2].append(' ')
+
+  do !i indices !this.gridsyRefs
+    !this.gridSy = !this.gridsyRefs[!i].dbref()
+    -- Decide if we should attempt to convert this
+--    if (!this.checkConvert(!this.gridSy).not()) then
+--      !errorText = !this.errorText
+--      return error 3 '$!errorText'
+--    endif
+  enddo
+
+  do !i indices !this.gridsyRefs
+    !this.gridSy = !this.gridsyRefs[!i].dbref()
+    handle NONE
+      !this.mGRIDSYtoREFGRDcopy(!i)
+      handle ANY
+       !canDelete = false
+       !countBad = !countBad + 1
+      elsehandle NONE
+       -- Do not delete the even though we could
+       !canDelete = false
+       !countGood = !countGood + 1
+      endhandle
+    elsehandle ANY
+      !canDelete = false
+      !countBad = !countBad + 1
+    endhandle
+
+    if (!canDelete) then
+      !this.deleteGRIDSYnowREFGRD()
+      handle ANY
+       !deletedBad = !deletedBad + 1
+      elsehandle NONE
+       !deletedGood = !deletedGood + 1
+      endhandle
+      endif
+
+  enddo
+
+  -- Record the result to return
+  !return[1][2] = !this.gridsyRefs.size().string()
+  !return[1][3] = !countGood.string()
+
+  if (!countBad eq 0) then
+    write 'GRIDSY converted to REFGRD'
+  else
+    write 'Failed to convert GRIDSY'
+  endif
+  write '_____________________________________'
+  write ' '
+
+  -- Record the Summary Results
+  if (!countBad eq 0) then
+    !return[2].append('GRIDSY converted to REFGRD')
+  else
+    !return[2].append('Failed to convert GRIDSY')
+  endif
+  !return[2].append('_____________________________________')
+  !return[2].append(' ')
+
+  $!element
+  handle NONE
+  elsehandle ANY
+  endhandle
+
+--  !this.mUndo.endUndoable()
+
+  return !return
+
+endmethod
+
+------------------------------------------------------------------------
+define method .mGRIDSYtoREFGRDcopy(!dummyNumber is REAL)
+
+  !setShipGridName = false
+
+  -- Convert GRIDSY to REFGRD
+  !!ce = !this.gridSy
+
+  -- Check we are at a GRIDSY, if so make a corresponding REFGRD
+  GRIDSY
+  handle ANY
+    -- Must be at a GRIDSY
+    return
+  elsehandle NONE
+    !gridSy = !!ce
+    NEW REFGRD COPY LIKE PREV
+    !!ce.ori = !gridSy.ori
+    !!ce.position = !gridSy.position
+    --Set name
+    if( !gridSy.isnamed ) then
+      !!ce.name = !gridSy.name & '_REF'
+      handle any
+      endhandle
+    elseif( !gridSy.purpose eq 'SHIP') then
+      !setShipGridName = true
+      !!ce.name = '/SHIP_GRID_REF'
+      handle any
+        !setShipGridName = false
+        write 'Element with purpose SHIP created unnamed because SHIP_GRID_REF already exist'
+      endhandle
+    endif
+    !gridRef = !!ce
+    !!ce = !gridSy
+  endhandle
+
+  -- Get the GRIDAX of the GRIDSY, make corresponding GRIDFAs
+  var !gridAxes collect all GRIDAX for GRIDSY
+
+  do !i indices !gridAxes
+    !!ce = !gridAxes[!i].dbref()
+    !gridAx = !!ce
+    !axes = !gridAx.grdaxe
+    !createType = 'GRIDFA'
+    !isZAxis = false
+    if (!axes inset ('Z','-Z','U','D')) then
+      !createType = 'GRIDEL'
+      !isZAxis = true
+    endif
+    !!ce = !gridRef
+    TAIL
+    NEW $!createType COPY LIKE $!gridAxes[$!i]
+    --Set name
+    if( !gridAx.isnamed ) then
+       if( !isZAxis) then
+         !!ce.name = !gridAx.name & '_EL'
+         handle any
+         endhandle
+       else
+         !!ce.name = !gridAx.name & '_FA'
+         handle any
+         endhandle
+       endif
+    elseif( (!gridAx.owner.purpose eq 'SHIP') and (!setShipGridName) ) then
+       if( !isZAxis) then
+         !!ce.name = '/SHIP_Z_EL'
+         handle any
+         endhandle
+       elseif( !gridAx.grdaxe eq 'Y' ) then
+         !!ce.name = '/SHIP_Y_FA'
+         handle any
+         endhandle
+       elseif( !gridAx.grdaxe eq 'X' ) then
+         !!ce.name = '/SHIP_X_FA'
+         handle any
+         endhandle
+       endif
+    endif
+    !gridFace = !!ce
+    !gridLabel = !!ce.grdlbl
+    -- Get the GRIDLN of each GRIDAX, make corresponding GRIDPLs
+    var !gridLines collect all GRIDLN for $!gridAx
+    do !j indices !gridLines
+      !!ce = !gridLines[!j].dbref()
+      !gridLn = !!ce
+      !positionString = !axes.string() & ' ' & !gridLn.grdoff.string() & ' wrt ' & !gridAx.string()
+      !position = object POSITION(!positionString)
+      if (!createType eq 'GRIDEL' or !gridLabel.unset()) then
+        !grdid = !!ce.grdid
+      else
+        --!grdid = !gridLabel & ' ' & !!ce.grdid
+        !grdid = !!ce.grdid
+      endif
+      if (!!ce.isnamed) then
+        !newName = !!ce.name & '_PL'
+      else
+        if (!gridFace.isnamed) then
+          !newName = !gridFace.name & '_[' & !gridLabel & '_' & !!ce.grdid & ']_PL'
+        else
+          !newName = '/[' & !gridLabel & '_' & !!ce.grdid & ']_PL'
+        endif
+      endif
+      !!ce = !gridFace
+      TAIL
+      NEW GRIDPL COPY LIKE $!gridLines[$!j]
+      ORI Z is $!axes
+      !!ce.position = !position
+      !!ce.idplane = !grdid
+      if (!this.autoName and !gridLn.isnamed.not()) then
+        UNNAME
+        !!autoNameCe(false)
+      else
+        NAME $!newName
+        handle ANY
+          -- No name
+        endhandle
+      endif
+    enddo
+  enddo
+
+  REFGRD
+  REMOVE CE
+
+endmethod
+
+------------------------------------------------------------------------
+define method .deleteGRIDSYnowREFGRD()
+  -- Delete GRIDSY converted to REFGRD
+
+  !!ce = !this.gridSy
+  GRIDSY
+  delete GRIDSY
+
+endmethod
+
+------------------------------------------------------------------------
+define method .checkConvert(!gridSy is DBREF) is BOOLEAN
+  -- Must test to prevent certain GRIDSYs being converted
+
+  !result = true
+  !!ce = !gridSy
+  var !user USER
+  var !userc USERC
+  -- Must test to prevent certain GRIDSYs being converted:
+  -- Locked GRIDSY (Other attributes?)
+  if (!!ce.lock) then
+    !result = false
+    !this.errorText = 'You must have access to all GRIDSYs (LOCKED?) - Original will not be deleted'
+
+  -- DAC restricted
+  elseif (!!ce.dacmod.not()) then
+    !result = false
+    !this.errorText = 'You must have access to all GRIDSYs (DACMOD?) - Original will not be deleted'
+
+  -- Other User claims
+  elseif (not(!userc eq 'unset' or !userc eq !user)) then
+    !result = false
+    !this.errorText = 'You must have access to all GRIDSYs (USERCLAIMED?) - Original will not be deleted'
+
+  endif
+
+  return !result
+
+endmethod

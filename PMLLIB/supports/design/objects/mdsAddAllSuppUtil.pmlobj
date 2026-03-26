@@ -1,0 +1,255 @@
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+-------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdsAddAllSuppUtil.pmlobj
+--  Author:          sylwia konieczka
+--  Created:         24-09-2014
+--
+--  Description:  Add all supports to the drawlist
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  edgCallback()                    -                   The method to call from EDG
+--  execute(STRING)                  -                   executes the add support operation
+--  execute(STRING,BOOLEAN)          -                   executes the add support operation
+--  mdsAddAllSupp()                  -                   Add all supports, optionally using the selected elements only,
+--  mdsAddAllSuppUtil()              -                   Constructor method
+--
+define object MDSADDALLSUPPUTIL
+
+  -- DBREF array of all found supports.
+  member .selectedSupports is ARRAY
+endobject
+
+----------------------------------------------------------------------
+--
+-- Method:      .mdsAddAllSuppUtil
+--
+-- Description: Constructor method
+--
+----------------------------------------------------------------------
+define method .mdsAddAllSuppUtil()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      execute
+-- Description: executes the add support operation
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--    [1]   [R]      [String]      Option of 'SELECTED' or 'ALL'
+--    [2]   [R]      BOOLEAN       Silent mode - if TRUE, no alert question displayed.
+------------------------------------------------------------------------
+define method .execute(!option is STRING, !silentMode is BOOLEAN)
+
+  -- Confirm that the user really requires this operation
+  if (!silentMode.not()) then
+    if (!option neq 'ALL') then
+      !yesno = !!alert.confirm('Are you sure you want to add all supports under the selected elements to the drawlist')
+    else
+      !yesno = !!alert.confirm('Are you sure you want to add all supports to the drawlist')
+    endif
+    if (!yesno neq 'YES') then
+      return
+    endif
+  endif
+
+  !col = object COLLECTION()
+
+  -- Add to view does not need to check any access conditions.
+
+  -- Do ZONE test by attribute value
+  -- The sval may be delimited by a coma for multiple support zones identifications
+  !sVal = !!mdsIdSVal.split(',')
+  !testAttr = '$!!mdsidsatt of zone'
+  !testExpr = ''
+  do !testForSupport values !sVal
+    if (!testExpr.empty().not()) then
+        !testExpr = !testExpr & ' or '
+    endif
+    !testExpr = !testExpr & '(' & !testAttr & ' eq |$!testForSupport|)'
+  enddo
+
+  !exp = object EXPRESSION(!testExpr)
+  !col.filter(!exp)
+  !col.type('SUPPORT')
+
+  !this.selectedSupports = ARRAY()
+  if (!option eq 'ALL') then
+
+     -- Collect all supports that belong to a valid support zone.
+     !this.selectedSupports.appendarray(!col.results())
+
+     -- Add results to drawlist
+     !this.mdsAddAllSupp()
+
+  else
+
+      -- FIND SUPPORTS do not collect the SUPPO elements below CE, so do it by collection.
+
+      -- Collect all supports that belong to a valid support zone under selection.
+      !selectedElements = !!mdsGetSelected()
+      if (!selectedElements.empty()) then
+        !selectedElements[1] = !!ce
+      endif
+      !col.scope(!selectedElements)
+
+      !this.selectedSupports.appendarray(!col.results())
+
+      -- Use mdsFindSupports for other hierarchy, for example:
+      -- 1) to extract connected support from PIPE
+      -- 2) to extract connected support from EQUI (lightning)
+      --    TODO: need to be tested for
+      --      $!!Mdslsuppdefs.Idtype with $!!MdslsuppDefs.Idfilter
+      !!findSupports = object MDSFINDSUPPORTS()
+      !edgCallbackObject = ARRAY()
+      !edgCallbackObject[1] = !this
+
+      -- find supports and add results to .selectedSupports member, next add all to drawlist in .mdsAddAllSupp()
+      !!findSupports.find(false, 'QUERY', !edgCallbackObject, false, false, true, '')
+
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      execute
+-- Description: executes the add support operation
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--    [1]   [R]      [String]      Option of 'SELECTED' or 'ALL'
+------------------------------------------------------------------------
+define method .execute(!option is STRING)
+  !this.execute(!option, false)
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG
+--
+----------------------------------------------------------------------
+define method .edgCallback()
+
+  !this.selectedSupports.appendarray(!!findSupports.selectedSupports)
+
+  do !selectedSupport values !!findSupports.selectedSupports
+    -- hide support enhanced in mdsFindSupports
+    unenhance $!selectedSupport
+  enddo
+
+  !this.mdsAddAllSupp()
+
+endmethod
+------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+define method .mdsAddAllSupp()
+
+  -- check if there is something to be added
+  if (!this.selectedSupports.size().eq(0)) then
+    return
+  endif
+
+  -- save the original CE (it should not change, but just in case...)
+  !oldCE = !!ce
+
+  -- Obtain the current colour
+  !visible = !!gphColOpt.visible().code
+  --Get rid of any duplicates
+  !this.selectedSupports.unique()
+
+  -- handle lightning support
+  !checkLight = false
+  if (defined(!!MDSLSUPPDEFS) and !!MDSLSUPPDEFS.set()) then
+    !checkLight = true
+    !lightType = !!mdslsuppDefs.type
+  endif
+  do !add values !this.selectedSupports
+
+    -- Add the support
+    !!mdsRemAdd(|$!add|,!visible)
+
+    -- collect all STRU from SUPPO and check if need to add a lightning element
+    if (!checkLight) then
+      !lightSupports = !!collectAllFor('STRU', '(:MdsSuppType EQ |$!lightType|) AND (NOT BADREF(ATTRIB :MDSSREF))', !add)
+      do !ls values !lightSupports
+        !!mdsRemAdd(|$!ls.:MDSSREF|,!visible)
+      enddo
+    endif
+
+    --------------------------------****** connexions ******* -------------------------------
+    -- Determine the Connected Joints for the MDS support, if any exist,
+    -- so that they can be added to the Graphical Display
+    --
+    -- <sk>25sep2014
+    -- Check if this code is still needed after supporting GENSEC connections in new SUPPORT hierarchy
+
+    !structures = !!collectAllFor('STRU', '', !add)
+    do !structure values !structures
+
+      -- structure name will be <supportName>\STRU
+      !cenam = !structure.name
+      --Skip if STRUCTURE with a BedPlate Type - FT22
+      skip if (!structure.:MDSSuppType.eq('FT22'))
+      !vertDbref    = array()
+      !vert1        = !cenam & '-V1'
+      !vertDbref[1] = !vert1.dbref()
+      handle any
+        -- in case  no Verticals (bed plate) (may be (-BAR-1 ft07))
+        !vert1        = !cenam & '-BAR-1'
+        !vertDbref[1] = !vert1.dbref()
+        handle any
+        endhandle
+      elsehandle none
+        !vert2        = !cenam & '-V2'
+        !vertDbref[2] = !vert2.dbref()
+        handle any
+          -- Supports where ONE Cross Bar may also be connected (FT10,FT11,FT13,FT15,DT02,FT38)
+          !vert2        = !cenam & '-BAR-1'
+          !vertDbref[2] = !vert2.dbref()
+          handle any
+            -- in case only one SCTN exists
+          endhandle
+        endhandle
+      endhandle
+      -- Add the External Connected Joints, if any EXIST, to the Graphical Display
+      !joints = !!mdsgetnodes(!vertDbref)
+      handle none
+        do !conn values !joints
+          !!mdsremadd('$!conn',!visible)
+        enddo
+      elsehandle any
+        -- no EXTERNAL joints
+      endhandle
+
+    enddo
+    -----------------------------------------------------------------------------------------
+
+  enddo
+
+  -- restore CE
+  !!ce = !oldCE
+
+endmethod

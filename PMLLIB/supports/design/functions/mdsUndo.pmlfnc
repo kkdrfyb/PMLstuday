@@ -1,0 +1,149 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:      mdsUndo.pmlfnc
+-- Type:      Function Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    Model
+-- Replaces:
+--
+-- Author:    Carl Purseglove
+-- Created:   Tuesday 12th August 2014
+--
+--
+-- Description:
+-- Mark and undo the mark on the database to restore any modifications
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+define function !!mdsUndo(!action is STRING, !markID is STRING, !quitMode is BOOLEAN)
+
+  !updateRepre = FALSE
+
+  if (!action.eq('MARK')) then
+    markdb '$!markID'
+  elseif (!action.eq('UNDOCREATE') or !action.eq('UNDOMODIFY') or !action.eq('UNDOCONVSPEC')) then
+
+    !suppName = !!mdsSupportEditor.name.val
+    !supportMem = object MDSSUPPORTMEMBERS(!!mdsSupportEditor.support.datum)
+    handle (2,822)
+      !supportMem = object MDSSUPPORTMEMBERS()
+    endhandle
+
+    if (!action.eq('UNDOMODIFY')) then
+      if (!!alert.confirm(|Are you sure you wish to cancel any modifications to the support "$!suppName"?  Any modifications made to the model whilst modifying this support will be reset.|) eq 'NO')then
+        if (!quitMode) then
+          return error 123 'Do not close form'
+        else
+          return
+        endif
+      else
+        undodb '$!markID'
+        handle(43,27)
+          !!alert.error(|Cannot revert changes as a get/save work has been performed whilst the Support Editor form was being used.|)
+        endhandle
+
+        !updateRepre = TRUE
+
+      endif
+    elseif (!action.eq('UNDOCREATE')) then
+      if (!!alert.confirm(|Are you sure you wish to cancel the creation of the support "$!suppName"?  Any modifications made to the model whilst creating this support will be reset.|) eq 'NO') then
+        if (!quitMode) then
+          return error 123 'Do not close form'
+        else
+          return
+        endif
+      else
+        undodb '$!markID'
+        handle(43,27)
+          !!alert.error(|Cannot remove partially created supported, as a get/save work has been performed whilst the Support Editor form was being used.|)
+        endhandle
+
+        !updateRepre = true
+
+      endif
+    elseif (!action.eq('UNDOCONVSPEC')) then
+      if (!!alert.confirm(|Are you sure you wish to cancel the conversion of "$!suppName" to a special support? The support will be reverted back to a standard support.|) eq 'NO') then
+        if (!quitMode) then
+          return error 123 'Do not close form'
+        else
+          return
+        endif
+      else
+        undodb '$!markID'
+        handle(43,27)
+          !!alert.error(|Cannot revert support, as a get/save work has been performed whilst the Support Editor form was being used.|)
+        endhandle
+      endif
+    endif
+
+    -- Check if the move tab is visible, if so then close the move tab
+    if (defined(!!mdsSupportEditor.positioningObject)) then
+      if (!!mdsSupportEditor.positioningObject.positioningActive eq TRUE) then
+        !!mdsSupportEditor.closePositioning()
+      endif
+    endif
+
+    --Delete variable to store preliminary support information.
+    if (defined (!!mdsPrevPrelimAncil)) then
+      !!mdsPrevPrelimAncil.delete()
+    endif
+
+    if (defined (!!mdsNewAncilArr)) then
+      !!mdsNewAncilArr.delete()
+    endif
+
+    if (defined (!!netDimControlIndex)) then
+      !!netDimControlIndex.delete()
+    endif
+
+    !!mdsResetPins(1, 9)
+
+    -- clear field weld tag
+    !!mdsSupportEditor.support.hideFieldWeld()
+
+    -- Clear graphical tags
+    !!mdsClearTags()
+
+    -- Clear enhancing
+    unenhance all
+
+    !!mdsSupportEditor.clearDistanceAid()
+    !!mdsSupportEditor.support = object MDSSUPPORT()
+    !!mdsSupportEditor.hide()
+
+    if (!updateRepre) then
+      --restore the representation level back to the starting value before creation/modification
+      !levelsString = 'PIPE,CABLE,STRU,NOZZ'
+      !levelsArray = !levelsString.split(',')
+      !!supportsRepLevelObject.restoreRepLevels(!levelsArray, FALSE)
+
+      --add and remove the support and any reference supports so that we can see the result of the level change
+      !currElem = !!ce
+      do !suppo values !supportMem.supp
+        !!ce = !suppo
+        handle ANY
+        elsehandle NONE
+          rem ce add ce
+        endhandle
+      enddo
+      !!ce = !currElem
+    endif
+
+  elseif (!action.eq('DESTROY')) then
+    endmarkdb
+  endif
+
+endfunction

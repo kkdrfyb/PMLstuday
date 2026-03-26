@@ -1,0 +1,583 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:  mdscreateftfortynine.pmlobj
+--   Type:  Function Definition
+--   Group:  Multi Discipline Supports Application
+--     Keyword:  MDS
+--   Module:  design
+--   Replaces:          MVS101
+--
+-- Author:  Tony Martin
+-- Created:  15/04/2004 12:23
+--
+--
+-- Description:
+-- object to create support frame type 'FT49'
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createByClearance()              BOOLEAN             Create by clearance
+--  createByDimension()              BOOLEAN             Create by dimension
+--  createFt49(STRING)               BOOLEAN             Create FT49 framework support
+--  mdsCreateFtFortyNine()           -                   Constructor
+--  pickClearance()                  BOOLEAN             Pick for create by clearance
+--
+--------------------------------------------------------------------------------
+
+define object MDSCREATEFTFORTYNINE
+
+  member .softType        is STRING
+  member .pick            is DBREF
+  member .pline           is STRING
+  member .support         is MDSSUPPORT
+  member .selection       is STRING
+  member .datum           is DBREF
+  member .stru            is DBREF
+  member .name            is STRING
+  member .p9Dir           is DIRECTION
+  member .currentUnits    is COMUNITS
+  member .picks           is ARRAY
+  member .overlap         is REAL
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsCreateFtFortyNine
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsCreateFtFortyNine()
+  --constructor
+
+  !this.softType        = object STRING()
+  !this.pick            = object DBREF()
+  !this.pline           = object STRING()
+  !this.support         = object MDSSUPPORT()
+  !this.selection       = object STRING()
+  !this.datum           = object DBREF()
+  !this.stru            = object DBREF()
+  !this.name            = object STRING()
+  !this.p9Dir           = object DIRECTION()
+  !this.currentUnits    = object COMUNITS()
+  !this.picks           = object ARRAY()
+  !this.overlap         = object REAL()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createFt49
+--
+-- Description: Create FT49 framework support
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      creation method, one of 'DIMENSION', 'CURSOR' & 'CLEARANCE'
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN
+------------------------------------------------------------------------
+define method .createFt49(!method is STRING) is BOOLEAN
+
+  -- Find current units and set the distance unit to metric
+  !this.currentUnits = !!kGetSetUnits()
+
+  -- Initialise variables
+  !!mdsResetPins(1, 10)
+
+  !form           = !!mdsSupportEditor
+  !this.support   = !form.support
+  !this.selection = !!mdsSetSteel.size.selection('Rtext')
+  !this.datum     = !this.support.datum
+  !this.stru      = !this.support.stru
+  !this.name      = !this.stru.name
+  !this.p9Dir     = !this.support.p9Dir
+  !this.softType  = !this.support.softType
+  !this.overlap   = !!mdsOptions.overlap.val
+
+  !connectionGensecs = ARRAY()
+  !connect = ARRAY()
+
+  !ce = !!ce
+  if (!this.datum.stype.eq('LT13B') and !this.datum.:mdsRotated) then
+    !!ce = !this.datum
+    rotate through ce about pl of ce by -45
+    :MDSRotated false
+    !this.p9dir  = P9 dir of ce wrt world
+  endif
+  !!ce = !ce
+
+  -------------------------------------------------------------------------------------------------------
+  --Find an appropriate template which is valid for the dimensions of the support and bore of the pipe
+  !continue = !!mdsSelectTemplate(!this.selection, !this.currentUnits)
+  if (!continue[3].eq(false)) then
+    --If a template could not be found, display the error message and return
+    !!alert.error(!continue[2])
+    !!kRestoreUnits(!this.currentUnits)
+    !!mdsSupportEditor.restoreDims()
+    if (!this.datum.stype.eq('LT13B') and !this.datum.:mdsRotated.not()) then
+      !!ce = !this.datum
+      rotate through ce about pl of ce by 45
+      :MDSRotated true
+      return false
+    endif
+  endif
+  --Set the same template if it is valid, or set the new template if a new valid template was found.
+  !this.selection = !continue[1]
+  -------------------------------------------------------------------------------------------------------
+
+  -- Does the support have attached/Associated supports
+  if (!!mdsGetConnectedSupp(!this.stru)) then
+    !!kRestoreUnits(!this.currentUnits)
+    !!mdsSupportEditor.restoreDims()
+    if (!this.datum.stype.eq('LT13B') and !this.datum.:mdsRotated.not()) then
+      !!ce = !this.datum
+      rotate through ce about pl of ce by 45
+      :MDSRotated true
+      return false
+    endif
+  endif
+
+
+  -- Store section name and matref for each member
+  -- for resetting later
+  !storeMat = !!mdsStoreMat(!this.name)
+
+  !this.picks.clear()
+
+  if (!method.eq('DIMENSION')) then
+    -- create by dimension
+    if (!this.createByDimension().not()) then
+      !!mdsSupportEditor.restoreDims()
+      if (!this.datum.stype.eq('LT13B') and !this.datum.:mdsRotated.not()) then
+        !!ce = !this.datum
+        rotate through ce about pl of ce by 45
+        :MDSRotated true
+        return false
+      endif
+    endif
+  else
+    if (!this.pickClearance().not()) then
+      if (!this.datum.stype.eq('LT13B') and !this.datum.:mdsRotated.not()) then
+        !!ce = !this.datum
+        rotate through ce about pl of ce by 45
+        :MDSRotated true
+        return false
+      endif
+    endif
+  endif
+
+  -- Generate Please Wait... Prompt
+
+  !!ce = !this.datum
+  ORI AND P9 IS $!<this.p9Dir>
+  !this.support.p9Dir = !this.p9Dir
+
+
+  -- Check with USER if the Identified LUG is to be RE-ORIENTATED to suit the MDS FRAMEWORK STRUCTURE
+  --  if (!this.p9Dir.neq(!this.datum.pdir[9].opposite())) then
+  --    !lugAlias = !this.datum.prop.rnam
+  --    !lugName = !this.datum.fullName
+  --
+  --    !answer = !!alert.confirm('Do you want rotate the ' & !lugAlias & ' type LUG, named ' & !lugName & ', to suit the orientation of the MDS framework?')
+  --    if (!answer.eq('YES')) then
+  --      -- Rotate LUGS to suit MDS FRAMEWORK
+  --      !!ce = !this.datum
+  --      !zdir = !this.p9Dir.opposite()
+  --      ORI AND P9 IS $!zdir
+  --    endif
+  --  endif
+
+  -- Navigate to Stru
+  !!ce = !this.stru
+
+  -- Pins now in position create Framework
+  DELETE STRU MEM
+  handle (41,66) (2,113) (2,113)
+  endhandle
+
+  !getTemplateZoneName = object MDSFRAMEWORKCHECKER()
+  !templateZoneName = !getTemplateZoneName.getTemplate(!this.softType)
+  !mdsTemp = object DBREF(!templateZoneName & '/' & !this.selection)
+
+  !this.stru.:MDSCheck = !mdsTemp.:MDSCheck
+  !this.stru.:MDSFraMirror = !mdsTemp.:MDSFraMirror
+
+  !this.stru.pos = !this.datum.pos
+
+  -- Move the STRU to the Offset Position relative to the setting in the UDA
+  -- :MdsNudgeDist of the DATUM ATTA only.
+  !nudgeDist = !this.datum.:MDSNudgeDist
+  if (!nudgeDist.neq(0)) then
+    if (!nudgeDist.string().match('-').eq(1)) then
+      !nudgeDist = !nudgeDist.abs()
+    else
+      !nudgeDist = -!nudgeDist
+    endif
+    move $!this.support.pldir dist $!nudgeDist
+  endif
+
+  NEW FRMW
+  !frmwSupport = !!ce
+  !frmwSupport.name = !this.name & '/MAIN'
+
+  -- Copy required template/s
+  !!ce = !mdsTemp
+  !frmw  = !!kCollectAllFor('FRMW', '', !mdsTemp)
+  !subs  = !!kCollectAllFor('SUBS', '', !mdsTemp)
+  !frameFormat = !frmw[1].name.before('-FRMW')
+
+  --------------------------------------------------------------------------------------
+  -- Navigate back to support and create template elements
+  !!ce = !frmwSupport
+  COPY $!frmw[1] RENAME $!frameFormat $!<this.name>
+
+  -- Set stru description for template recognition
+  !this.stru.desc = !mdsTemp.desc
+  !this.stru.:MDSBars = !mdsTemp.:MDSBars
+
+  -- Navigate back to support and create template elements
+  !!ce = !this.stru
+  do !i indices !subs
+    NEW SUBS $!<this.name>/SUBS$!i COPY ATTRIB OF $!subs[$!i]
+    COPY MEM OF $!subs[$!i] RENAME $!frameFormat $!<this.name>
+  enddo
+
+  -- Orientate MDS Structure
+  !!ce = !this.stru
+  if (!this.support.pLDir.up.abs().eq(1)) then
+    -- Vertical Pipes ONLY - Uses the Original ORIENTATION Code
+    ORI Y IS D AND Z IS $!<this.p9Dir>
+  else
+    -- Sloping and True Horizontal Pipes ONLY
+    !directions = !!mdsRemoveGrad(!this.datum)
+    !this.support.datumOrthDirs = !directions
+    !oriX = !directions[6]
+    !oriZ = !directions[3]
+    ORI X IS $!oriX AND Z IS $!oriZ
+  endif
+
+  -- position horizontal member's centreline (defined by dimension A)
+  -- at centre of top support bracket and move all attas to this new
+  -- elevation (this assumes the top brackets to be the datum location
+  -- for the support)
+
+  -- Get direction for bracing members
+  !bar1      = object DBREF(!this.name & '-BAR-1')
+  !bar2      = object DBREF(!this.name & '-BAR-2')
+
+  !vertical1 = object DBREF(!this.name & '-V1')
+  !vertical2 = object DBREF(!this.name & '-V2')
+
+  !dim1 = !form.dimCont1.getDimensionValueById('dimension1')
+  !dim2 = !form.dimCont1.getDimensionValueById('dimension2')
+  !half = !dim2 / 2
+
+  !gensec = object MDSGENSEC(!vertical1)
+  !gensec.extend('START', !this.datum)
+  !gensec.extend('START', !dim1)
+
+  !gensec.move(!this.stru.ori.xdir().opposite(), !half)
+  !gensec.extend('END', !this.datum)
+  !gensec.extend('END', !half)
+
+  if (!method.eq('CLEARANCE')) then
+    !gensec.gensec.:MDSDimNum[1] = 1
+    !connectionGensecs.append(!gensec.gensec)
+    !connect.append(!this.pick)
+  elseif (!method.eq('DIMENSION')) then
+    !connectionGensecs.append(!gensec.gensec)
+    !connect.append(object DBREF())
+  endif
+
+  !gensec = object MDSGENSEC(!vertical2)
+
+  !gensec.extend('START', !this.datum)
+  !gensec.extend('START', !dim1)
+
+  !gensec.move(!this.stru.ori.xdir(), !half)
+  !gensec.extend('END', !this.datum)
+  !gensec.extend('END', !half)
+
+  if (!method.eq('CLEARANCE')) then
+    !gensec.extend('END', !half)
+    !connectionGensecs.append(!gensec.gensec)
+    !connect.append(!this.pick)
+  elseif (!method.eq('DIMENSION')) then
+    !connectionGensecs.append(!gensec.gensec)
+    !connect.append(object DBREF())
+  endif
+
+  !gensec = object MDSGENSEC(!bar1)
+  !gensec.extend('START','BEHIND',!vertical1)
+  !gensec.extend('END','BEHIND',!vertical2)
+  !gensec.move(!this.stru.ori.zdir().opposite(), !half)
+
+  !gensec = object MDSGENSEC(!bar2)
+  !gensec.extend('START','BEHIND',!vertical1)
+  !gensec.extend('END','BEHIND',!vertical2)
+
+  !gensec.move(!this.stru.ori.zdir(), !half)
+
+  !mdsCp2 = !bar1.prop.desc
+  handle ANY
+    !mdsCp2 = !bar1.catref.desc
+  endhandle
+
+  -- now reset v1 an v2 to clear the bar
+  !ancillaries = object ARRAY()
+  !ancillaries[1] = !this.datum
+  !vertical1.:MdsAttaRef = !ancillaries
+
+  !!ce = !vertical1
+  !gensec = object MDSGENSEC(!vertical1)
+  !gensec.extend('END', 'BEHIND', !bar2)
+  !gensec.extend('END', !this.overlap)
+
+  !mdsCp1 = !vertical1.catref.desc
+
+  !!ce = !vertical2
+  !gensec = object MDSGENSEC(!vertical2)
+  !gensec.extend('END', 'BEHIND', !bar2)
+  !gensec.extend('END', !this.overlap)
+
+  !gensec = object MDSGENSEC(!bar1)
+  !gensec.extend('START', !this.overlap)
+  !gensec.extend('END', !this.overlap)
+
+  !gensec = object MDSGENSEC(!bar2)
+  !gensec.extend('START', !this.overlap)
+  !gensec.extend('END', !this.overlap)
+
+
+  -- Check to see if support is mirrored
+  if (!this.support.mirror) then
+    !form.support = !this.support
+    !!mdsMirrorFt49()
+    !this.support.mirror = true
+  endif
+
+  -- Reset distance gadget to new position
+  !!ce = !this.datum
+  !!mdsDistance(!form)
+
+
+  -- Set position flag
+  !this.support.position = true
+
+  !dimensions = object ARRAY()
+  !dimensions[1] = !form.dimCont1.getDimensionValueById('dimension1')
+  !dimensions[2] = !form.dimCont1.getDimensionValueById('dimension2')
+
+
+  -- store dimensions
+  !ssrefe = !this.datum.members[1]
+  !ssrefe.desp = !dimensions
+
+  -- store the section type in :MDSCp1 & :MDSCp2
+  !ssrefe.:MDSCp1 = !mdsCp1
+  !ssrefe.:MDSCp2 = !mdsCp2
+
+  -- Reset materials of sections
+  !!mdsResetMat(!storeMat)
+
+  !this.support.plateConns.restoreConns()
+
+  -- Update support data held in form
+  !form.support = !this.support
+
+  -- Lock any items that have been locked
+
+  -- Remove Wait.. Prompt from Screen
+
+  -- Reset all pins associated with this support
+  !!mdsResetPins(1, 10)
+
+  -- highlight
+  !this.support.enhance(true)
+
+  -- Navigate back to the support stru
+  !!ce = !this.support.stru
+
+  ----------------------***** Connections *****--------------------------
+  -- Create the connections
+  do !i indices !connectionGensecs
+    !this.support = !!mdsCreateFrameworkConnection(!this.support, !connectionGensecs[!i], !connect[!i])
+  enddo
+  --------------------*******************--------------------------
+
+  !form.support = !this.support
+
+  -- Reset Units
+  !!kRestoreUnits(!this.currentUnits)
+
+  if (!this.datum.stype.eq('LT13B') and !this.datum.:mdsRotated.not()) then
+    !!ce = !this.datum
+    rotate through ce about pl of ce by 45
+    :MDSRotated true
+  endif
+
+  !!ce = !this.support.stru
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      pickClearance
+--
+-- Description: First pick for create by clearance
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .pickClearance() is BOOLEAN
+
+  prompt off
+  prompt load escape |Identify pline to connect to|
+  var !pickData pick pline
+  handle (61, 528)
+    prompt on
+    !!kRestoreUnits(!this.currentUnits)
+    return false
+  endhandle
+  prompt dismiss
+  prompt on
+
+  -- pline format is 'PPline NALO OF =16388/32752'
+  !fields = !pickData[1].split()
+  !this.pline = !fields[2]
+  !this.pick  = !fields[4].dbref()
+
+  if (!this.createByClearance().not()) then
+    !!kRestoreUnits(!this.currentUnits)
+    return false
+  endif
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createByClearance
+--
+-- Description: Create by clearance
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createByClearance() is BOOLEAN
+
+  if (!this.pick.hardType.eq('GENSEC')) then
+    !gensec = object MDSGENSEC(!this.pick)
+    !p9Dir = !gensec.getPlineOri(!this.pline).zdir()
+  else
+    !p9Dir = !this.pick.plor.attribute(!this.pline).zdir()
+  endif
+
+  -- check to see if the pline picked is suitable to connect to
+  !poss = !this.pick.plst.attribute(!this.pline)
+
+  !pv1 = object POINTVECTOR()
+  !pv1.position = !this.datum.position
+  !pv1.direction = !p9Dir.opposite()
+  !pv3 = !pv1.through(!poss)
+
+  !ancillaryToProfile = !this.datum.pos.direction(!pv3.position)
+  if (!ancillaryToProfile.dot(!this.datum.adir).abs().eq(1) or !ancillaryToProfile.dot(!p9Dir).geq(0)) then
+    !!alert.error('Picked pline is unsuitable - Please try again')
+    return (!this.pickClearance())
+  endif
+
+  --if (!pv1.position.distance(!poss).lt(!pv2.position.distance(!poss))) then
+  --    !!alert.error('Picked pline is unsuitable - Please try again')
+  --  return (!this.pickClearance())
+  --endif
+
+  -- set the dimensions
+  !dim1 = !pv1.position.distance(!pv3.position)
+  !dim2 = !this.datum.prop.hei.real() * 2 + !this.datum.lod + 3
+
+  if (!dim1.leq(!dim2 / 2)) then
+    !!alert.error('Picked pline is unsuitable - Please try again')
+    return (!this.pickClearance())
+  endif
+
+  !this.p9Dir = !p9Dir
+
+  !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension1', !dim1)
+  !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension2', !dim2)
+
+  -- Associations
+  !this.picks.clear()
+  !this.picks[1] = object ARRAY()
+  !this.picks[1][1] = !this.pick
+  !this.picks[1][2] = !pv3.position
+  !this.picks[2] = !this.picks[1]
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createByDimension
+--
+-- Description: Create by dimension
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createByDimension() is BOOLEAN
+
+  !form = !!mdsSupportEditor
+
+  if (!this.stru.mcount().eq(0)) then
+    !d2 = !this.datum.prop.hei.real() * 2 + !this.datum.lod + 3
+    !form.dimCont1.setDimensionValueById('dimension2', !d2)
+  endif
+
+  -- Initialise variables for dimension check
+  !d1 = !form.dimCont1.getDimensionValueById('dimension1')
+  !d2 = !form.dimCont1.getDimensionValueById('dimension2')
+
+  if (!d1.leq(0) or !d2.leq(0)) then
+    !!alert.error('Not all of the dimensions have been completed.')
+    !!kRestoreUnits(!this.currentUnits)
+    return false
+  endif
+
+  if (!this.stru.mcount().eq(0) and !this.support.pLDir.up.abs().neq(1)) then
+    !this.p9Dir = object DIRECTION('U WRT WORLD')
+  endif
+
+  return true
+endmethod

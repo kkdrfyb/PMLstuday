@@ -1,0 +1,449 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            note3dexplicit.pmlfrm
+-- Type:            Form Definition
+-- Group:           General Application
+-- Keyword:         MDS
+-- Module:          design
+-- Replaces:
+--
+-- Author:          N.Morris
+-- Created:         Wed Nov 07 12:59:55 WAT 2001
+--
+-- Description:
+-- 3D location for notes
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  apply()                          -                   Action carried out on applying form
+--  close()                          -                   Close form and tidy
+--  edit(DBREF)                      -                   Setup data for form to be shown
+--  note3dExplicit()                 -                   Constructor
+--  preview()                        -                   Preview the position
+--  setWrt()                         -                   Set up with new wrt item
+--  setup(DBREF)                     BOOLEAN             Setup form with passed element
+--  tidy()                           -                   Hide all aid graphics
+--  undoEvent()                      -                   Undo/Redo action for the apply button
+--
+------------------------------------------------------------------------
+
+setup form !!note3dExplicit
+
+  !!note3dExplicit.formTitle     = 'Note Position'
+  !!note3dExplicit.iconTitle     = 'Note Pos'
+  !!note3dExplicit.callback      = ''
+  !!note3dExplicit.quitCall      = '!this.close()'
+  !!note3dExplicit.formRevision  = ''
+
+  -- Body of form definition
+  --bar
+  --exit
+
+  -- Element name
+  para .ceName at xmin ymin text '' width 34
+
+  -- Positioning Reference
+  option .refDatum 'Datum ' at xmin.ceName ymax width 22
+
+  -- Positioning Gadgets
+  frame .positionFrame 'Position' at xmin.ceName ymax width 34
+
+    path down
+    option .ew at x 1 y 0.5 width 5
+    option .ns width 5
+    option .ud width 5
+    text   .x     at xmax+1 ymin.ew width 14 is REAL format !!distanceFmt
+    text   .y     at xmin   ymin.ns width 14 is REAL format !!distanceFmt
+    text   .z     at xmin   ymin.ud width 14 is REAL format !!distanceFmt
+    toggle .xFlag at xmax+1 ymin.ew
+    toggle .yFlag at xmin   ymin.ns
+    toggle .zFlag at xmin   ymin.ud
+
+    --  Reference (wrt)
+    halign right
+    text .wrt 'wrt' at xmin.ud ymax+0.3 callback '!this.setWrt()' width 26 string
+
+    para   .lock  at xmin.xFlag-1 ymin.xFlag-1 text 'Lock'
+
+  exit
+
+  -- Apply/Dismiss
+  button .apply   'Apply'  at xmax form-10-size ymax form+0.25 wid 8 callback '!this.apply()' apply
+  button .dismiss 'Cancel' at xmax + 1          ymin           wid 8 callback '!this.close()' cancel
+
+  -- Form Members
+  member .element        is DBREF
+
+  member .wrtElement     is DBREF
+
+  -- Form Control Members
+  member .position       is POSITIONLINK
+
+  member .undo           is UNDOABLE
+
+  member .aidNo          is REAL
+
+exit
+-- End of form definition for !!note3dExplicit
+
+------------------------------------------------------------------------
+--
+-- Method:      note3dExplicit
+--
+-- Description:
+--   Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .note3dExplicit()
+
+  -- Link Position Input Gadgets to Objects
+  !this.position.linkInput('!!note3dExplicit.position', !this.x, !this.y, !this.z)
+
+  -- Link Position Lock Gadgets to Objects
+  !this.position.linkLock('!!note3dExplicit.position', !this.xFlag, !this.yFlag, !this.zFlag)
+
+  -- Link Position Option Gadgets to Objects
+  var !coordinate COORDINATE
+  !this.position.linkOption('!!note3dExplicit.position', !this.ew, !this.ns, !this.ud, !coordinate)
+
+  -- Set Position Action
+  !this.position.setAction('!!note3dExplicit.preview()')
+
+  -- Set defaults for form
+  !this.position.position(object POSITION('N0'), false, true)
+  !this.wrtElement = World
+  !this.wrt.val    = 'World'
+
+  !this.refDatum.active = false
+
+  -- setup undo operation
+  !this.undo.description('MDS Note Position')
+  !this.undo.undoAction(|!!note3dExplicit.undoEvent()|)
+  !this.undo.redoAction(|!!note3dExplicit.undoEvent()|)
+  !this.apply.setUndoable(!this.undo)
+
+  -- get AID number for note
+  do !i indices !!aidNumbers.numbers
+    if !!aidNumbers.get(!i).eq('MDS Note') then
+      !this.aidNo = !i
+      break
+    endif
+  enddo
+  if !this.aidNo.unset() then
+    !this.aidNo = !!aidNumbers.add('MDS Note')
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setWrt
+--
+-- Description:
+--   Set up with new wrt item
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setWrt()
+
+  -- re-defined reference
+  !wrtElement   = !this.wrt.val.dbref()
+  handle any
+    !wrtElement = object DBREF()
+  endhandle
+
+  -- use current positions origin if it null
+  if(!wrtElement.unset()) then
+    !wrtElement = !this.wrtElement
+  else
+    !this.wrtElement = !wrtElement
+  endif
+
+  -- Set tagging method up
+  !this.position.setWrt(!wrtElement)
+
+  -- Set gadget with name of item
+  !this.wrt.val = !wrtElement.name
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      apply
+--
+-- Description:
+--   Action carried out on applying form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .apply()
+
+
+  !this.element.:MDSNotePos = !this.position.get()
+  handle ANY
+    !!alert.error(!!error.text)
+  endhandle
+
+
+  -- Modify graphical label
+  AID CLEAR SPHERE $!<this.aidNo>
+  handle ANY
+  endhandle
+
+  !position = !this.element.:MDSNotePos
+  AID SPHERE NUM $!<this.aidNo> $!position DIAM 100mm
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      close
+--
+-- Description:
+--   Close form and tidy
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .close()
+
+  -- clear axes and sphere
+  !this.tidy()
+
+  -- Remove EDG session
+  !!edgCntrl.remove('MDS Note Position')
+
+  -- redraw sphere
+  if !this.element.badref().not() then
+    !position = !this.element.:MDSNotePos
+    AID SPHERE NUM $!<this.aidNo> $!position DIAM 100mm
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      tidy
+--
+-- Description:
+--   Hide all aid graphics
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .tidy()
+
+  !!aidNumbers.hide(!this.aidNo)
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      setup
+--
+-- Description:
+--   Setup form with passed element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element to be modified
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     True if we can set up with item
+--
+------------------------------------------------------------------------
+define method .setup(!element is DBREF) is BOOLEAN
+
+  -- If the passed element is the same as the current element, then
+  -- we only need set certain bits of data
+  if(!element eq !this.element and !this.element.set()) then
+
+  -- different element
+  else
+
+    -- Initialise Variables
+    !dtext = ARRAY()
+    !rtext = ARRAY()
+
+    -- Handle Element without a position
+    if (!element.attributes().findFirst('Position').unset()) then
+      if (not !element.hardType inset('SCTN', 'GENSEC', 'FITT', 'CMFI')) then
+        !!alert.error('Unable to position element (' & !element.flnn & ') with this utility.')
+        return false
+      endif
+    endif
+
+    -- Check we have access to modify the position
+    if(!!dbRefUpdate(!element).not()) then
+      !!alert.error('Unable to Modify element, (' & !!error.text & ').')
+      return false
+    endif
+
+    -- Check if element has a note position
+    !position = !element.:MDSNotePos
+    handle any
+      !!alert.error('Element (' & !element.flnn & ') does not have a position attribute.')
+      return false
+    endhandle
+
+    !this.element = !element
+
+    -- Define datum option
+    !dtext[1] = 'Origin'
+    !rtext[1] = 'ORIGIN'
+
+    !this.refDatum.dtext = !dtext
+    !this.refDatum.rtext = !rtext
+
+    !this.position.unlockAll()
+
+    !this.ceName.val = !this.element.flnn
+
+  endif
+
+  -- Initialise Variables
+  !position = !this.element.:MDSNotePos
+  !position = !position.wrt(!this.wrtElement)
+  !this.position.position(!position, false, true)
+
+  !this.preview()
+
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      edit
+--
+-- Description:
+--   Setup data for form to be shown
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element to be modified
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .edit(!element is DBREF)
+
+  -- Setup form
+  if(!this.setup(!element)) then
+
+    -- Define EDG positional pick
+    !packet                = object EDGPACKET()
+    !packet.positionLink('!!note3dExplicit.position', 'Modify Position')
+    !packet.close          = '!!note3dExplicit.tidy()'
+    !packet.key            = 'explicitPosition'
+    !packet.description    = 'MDS Note Position'
+    !packet.form           = !!note3dExplicit
+    !packet.priority       = 1
+    !packet.remove         = false
+    !packet.type           = 'dbModify'
+
+    !!edgCntrl.add(!packet)
+
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      preview
+--
+-- Description:
+--   Preview the plane
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .preview()
+
+  -- Modify graphical label
+  AID CLEAR SPHERE $!<this.aidNo>
+  handle ANY
+  endhandle
+
+  --  draw AXES
+  !position  = !this.position.get()
+
+  -- get orientation from wrt element
+  !orientation = !this.wrtElement.orientation
+  handle (2,211)
+    !orientation = object ORIENTATION('X IS X AND Z IS Z')
+  endhandle
+
+  !gphAxes        = object GPHAXES(!position, !orientation)
+  !gphAxes.detail = false
+  !gphAxes.xyz    = false
+  !gphAxes.height = 250mm
+  !gphAxes.draw(!this.aidNo)
+  --!!aidNumbers.replace(!aidNumber, !gphAxes)
+
+  !position = !this.element.:MDSNotePos
+  AID SPHERE NUM $!<this.aidNo> $!position DIAM 100mm
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      undoEvent
+--
+-- Description:
+--   Undo action for apply button
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .undoEvent()
+
+  if(!this.shown().not()) then
+    return
+  endif
+
+  !this.setup(!this.element)
+
+endmethod

@@ -1,0 +1,872 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:     Mdsancill.pmlfrm
+-- Type:     Form Definition
+-- Group:    Multi Discipline Supports Application
+-- Keyword:  MDS
+-- Module:   Design
+-- Replaces: FANCILL
+--
+-- Author:   I.osborne
+-- Created:  Tue May 06
+--
+--
+-- Description:
+-- Form Definition for selecting ancillary items (blocking)
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  apply()                          -
+--  checkName()                      -
+--  currSelection(ARRAY)             -
+--  currSelectionInvalid(ARRAY)      -                   when the user selects an element in the grid control the Dtext and Rtext is saved to a member of the form. Also updates the standards shown as a user changes their selection.
+--  deleteRest()                     -
+--  iconFilter(STRING)               -
+--  init()                           -                   Initialisation method
+--  mdsAncill()                      -
+--  setGrid(ARRAY,ARRAY,ARRAY)       -                   This method is called to populate the grid with the Dtext and Rtext.
+--  setInvalidGrid(ARRAY,ARRAY,ARRAY) -                   This method is called to populate the invalid grid with the Dtext and Rtext.
+--  setupDataGrids(NETGRIDCONTROL)   -                   setup data grid properties
+--  setupFilterList()                -                   Setup the filter list gadget
+--  setupInformationDataGrid(NETGRIDCONTROL) -
+--  validTabChanged(GADGET,STRING)   -
+--
+
+-- Kill existing form definition
+Kill !!mdsAncill
+
+import 'GridControl'
+handle any
+endhandle
+
+import 'Aveva.Supports.Presentation.DimensionControl'
+handle any
+endhandle
+
+setup form  !!mdsAncill dialog resizable
+
+  !!mdsAncill.formtitle    = |Ancillary Selection                                |
+  !!mdsAncill.icontitle    = ||
+  !!mdsAncill.callback     = ||
+  !!mdsAncill.formrevision = | $Revision: 1.1.19.1 $ |
+
+  -- Body of Form
+
+  text .name 'Name:' tagwidth 5 at x1 callback '!!mdsAncill.checkName()' width 20 name
+  button .autoname tooltip 'Autoname' pixmap width 19 height 19 call |!!mdsautoname.getnextname(!this)|
+
+  path down
+
+  --setup a tabbed frame that contains lists of fixed and variable hangers
+  frame .tabset TABSET at x1 ymax+0.1 anchor all width 80 lines 6
+    frame .ancilType |Available| anchor all
+      container .ancilFrame NOBOX PMLNetControl 'NET' dock fill  height 12.44
+    exit
+    frame .invalidAncilType |Unavailable| anchor all
+      container .invalidFrame NOBOX PMLNetControl 'NET' dock fill  height 12.44
+    exit
+  exit
+
+  path right
+
+  frame .dimensionControlFrame 'Preview' anchor t + r width 40 lines 6
+    container .dimensionControlContainer NOBOX PMLNetControl 'NET' dock fill height 12.44
+  exit
+
+  path down
+
+  -- Filter gadgets
+  option .filter 'List by Type : ' call |!this.iconFilter(!this.filter.selection())| anchor T+R width 20
+  vdist 1
+
+  path down
+
+  frame .fInformation at x1 ymax.tabset anchor B+L+R width 80 lines 2
+    container .cInformation NOBOX PMLNetControl 'NET' dock fill height 3
+  exit
+
+  path right
+
+  -- Bottom Line
+  button .cancel | Cancel | at xmax form-10 ymax.fInformation-1 anchor R+B cancel
+  path left
+  hdist 1
+  button .ok     |   OK   | Call |!this.apply()| anchor R+B
+  hdist 1
+  button .view   |View Standard...| Call |call !!mdsAddAncill('show',!!mdsAncill)| anchor R+B
+
+  --Initialisation callback
+  !this.initCall = | !!mdsAncill.init()|
+
+  -- Form Members
+
+  -- Member to store selected element
+  member .selectedElement is DBREF
+  member .suppElement is DBREF
+
+  -- Actions to be taken on applying form
+  member .action  is ARRAY
+
+  -- Member to save design parameters in when modifying the type
+  member .savedPars is ARRAY
+
+  -- Shoe Reference
+  member .shoeref is DBREF
+  -- Shoe Existing Height
+  member .shoehei is REAL
+
+  -- Associated Trunnion Length
+  member .tlength is REAL
+  -- Store for the Initialised OK callback
+  member .storeaction is ARRAY
+  -- Define the 'AT60' Specific Object Members Required.
+  member .offset is REAL
+  member .flan   is DBREF
+  -- Cancel Button Callback Actions
+  member .cancelaction is ARRAY
+  -- Store the Calling Form e.g. !!mdsFT09
+  member .form is FORM
+
+  -- Members to store all available elements on initialisation
+  member .allDtext is ARRAY
+  member .allRtext is ARRAY
+  member .allDescription is ARRAY
+  -- All invalid element members
+  member .alliDtext is ARRAY
+  member .alliRtext is ARRAY
+  member .alliDescription is ARRAY
+
+  -- Array to hold user defined selection criteria errors
+  member .selectionCriteriaErrors is ARRAY
+
+  --Members to store the current Dtext and Rtext on selection
+  member .currRtext is STRING
+  member .currDtext is STRING
+  member .currDesc is STRING
+
+  -- Member to store the criteria ARRAY
+  member .criteria is ARRAY
+
+  -- Member to save criteria text for filtering
+  member .filtertext is STRING
+
+  -- member to store preliminary support that is being referenced and taking over
+  member .preliminarySupp is DBREF
+
+  -- Member to store pml net control
+  using namespace 'Aveva.Core.Presentation'
+  member .ancilDataGrid is NETGRIDCONTROL
+  member .invalidAncilDataGrid is NETGRIDCONTROL
+  member .information is NETGRIDCONTROL
+
+  -- Add the dimension control
+  using namespace 'Aveva.Supports.Presentation.DimensionControl'
+  member .dimensionControl is SUPPORTDIMENSIONCONTROL
+
+exit
+
+------------------------------------------------------------------------
+--
+-- Method:
+--
+-- Description:
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .mdsAncill()
+  !!mdsAncill.action[1] = ||
+  !this.autoname.addPixmap(!!pml.getPathName('autoname.png'))
+
+  !this.newMenu('autonamemenu')
+  !this.autonamemenu.add('callback','Select Naming File...','show !!mdsautoname')
+  !this.autoname.setpopup(!this.autonamemenu)
+
+  !this.name.visible = FALSE
+  !this.autoname.visible = FALSE
+
+  using namespace 'Aveva.Supports.Presentation.DimensionControl'
+  !this.dimensionControl = object SUPPORTDIMENSIONCONTROL()
+  !this.dimensionControl.isDimensioned(false)
+  !this.dimensionControlContainer.control = !this.dimensionControl.handle()
+
+  using namespace 'Aveva.Core.Presentation'
+
+  --Create instance of Net grid control for valid supports
+  !this.ancilDataGrid = object NETGRIDCONTROL()
+  !this.setupDataGrids(!this.ancilDataGrid)
+  !this.ancilFrame.control = !this.ancilDataGrid.handle()
+  !this.ancilDataGrid.addEventHandler('AfterSelectChange', !this, 'currSelection')
+
+  --Create instance of Net grid control for invalid supports
+  !this.invalidAncilDataGrid = object NETGRIDCONTROL()
+  !this.setupDataGrids(!this.invalidAncilDataGrid)
+  !this.invalidFrame.control = !this.invalidAncilDataGrid.handle()
+  !this.invalidAncilDataGrid.addEventHandler('AfterSelectChange', !this, 'currSelectionInvalid')
+
+  --Create instance of Net control
+  !this.information = object NETGRIDCONTROL()
+  !this.setupInformationDataGrid(!this.information)
+  !this.cInformation.control = !this.information.handle()
+
+  !!mdsAncill.ancilType.selected = true
+  --Add call back to tabset
+  !this.invalidAncilType.callback = '!!mdsAncill.validTabChanged('
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: .init
+--
+-- Description: Initialisation method
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .init()
+  !this.setupFilterList()
+endmethod
+
+-----------------------------------------------------------------------------------------------------------
+-----------------------------------------------------------------------------------------------------------
+
+define method .iconFilter(!type is STRING)
+
+  if (!this.ancilType.selected) then
+    if (!type.eq('ALL')) then
+      !this.setGrid(!this.allDtext, !this.allRtext, !this.allDescription)
+    else
+      !tempDtext = !this.allDtext
+      !tempRtext = !this.allRtext
+      !tempDescription = !this.allDescription
+      do !remove from 1 to !tempDtext.size()
+        if (!type.eq('REST')) then
+          if (!tempRtext[$!remove].match(!type.trim()).eq(0)) then
+            !tempRtext[$!remove].delete()
+            !tempDtext[$!remove].delete()
+            !tempDescription[$!remove].delete()
+          endif
+        elseif (!tempRtext[$!remove].match(!type.trim()).neq(1)) then
+          !tempRtext[$!remove].delete()
+          !tempDtext[$!remove].delete()
+          !tempDescription[$!remove].delete()
+        endif
+      enddo
+      !tempDtext.compress()
+      !tempRtext.compress()
+      !tempDescription.compress()
+      !this.setGrid(!tempDtext, !tempRtext, !tempDescription)
+    endif
+  else
+    if (!type.eq('ALL')) then
+      !this.setInvalidGrid(!this.alliDtext, !this.alliRtext, !this.alliDescription)
+    else
+      !tempDtext = !this.alliDtext
+      !tempRtext = !this.alliRtext
+      !tempDescription = !this.alliDescription
+      do !remove from 1 to !tempDtext.size()
+        if (!type.eq('REST')) then
+          if (!tempRtext[$!remove].match(!type.trim()).eq(0)) then
+            !tempRtext[$!remove].delete()
+            !tempDtext[$!remove].delete()
+            !tempDescription[$!remove].delete()
+          endif
+        elseif (!tempRtext[$!remove].match(!type.trim()).neq(1)) then
+          !tempRtext[$!remove].delete()
+          !tempDtext[$!remove].delete()
+          !tempDescription[$!remove].delete()
+        endif
+      enddo
+      !tempDtext.compress()
+      !tempRtext.compress()
+      !tempDescription.compress()
+      !this.setInvalidGrid(!tempDtext, !tempRtext, !tempDescription)
+    endif
+  endif
+endmethod
+
+-----------------------------------------------------------------------------------------------------------
+-----------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------
+--
+-- Method:
+--
+-- Description:
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkName()
+  !name = !this.name.val
+  !unsetname = 'unset'
+  if (!name.set()) then
+    !name = !name.trim()
+    if (!name.empty()) then
+      !name = !unsetname
+    else
+      !name = !name.replace(' ','')
+      if (!name.match('/').eq(1)) then
+        !name = !name.after('/')
+      endif
+      if (!name.empty()) then
+        !name = !unsetname
+      else
+        !slashname = '/' & !name
+        !slashname.dbref()
+        handle NONE
+          !!alert.error('Name (' & !slashname & ') already exists.')
+          !name = !unsetname
+        elsehandle ANY
+        endhandle
+      endif
+    endif
+  else
+    !name = !unsetname
+  endif
+  !this.name.val = !name
+  !this.ok.active = !name.neq(!unsetname)
+endmethod
+
+
+define method .apply()
+
+  !softType = !!mdsSupportEditor.support.softType
+  if (!softType.unset()) then
+    !softType = ''
+  endif
+
+  !rText = !this.currRtext
+
+  !preliminarySupp = !this.preliminarySupp
+  !datumFromPreliminary = !!mdsSupportEditor.support.preliminaryStore.set()
+  if (!datumFromPreliminary) then
+    !preliminarySupp = !!mdsSupportEditor.support.preliminaryStore[3].dbref()
+  endif
+
+  --if suppElement not yet set handle this
+  !needToReDefineAncillaryDir = !!mdsBopDir.useBopDir(!this.suppElement, !rText, !preliminarySupp.badref().not())
+  handle any
+    !needToReDefineAncillaryDir = FALSE
+  endhandle
+
+  if (!this.selectedElement.type.eq('PLAT')) then
+    --Special case for orientation of framework supporting a trunnion
+    !needToReDefineAncillaryDir = FALSE
+  endif
+
+  -- Check if the ancillary is a preliminary
+  if (!preliminarySupp.badref().not()) then
+
+    !attaRefPrelimStore = !!mdsSavePreInf(!preliminarySupp)
+    !!mdsSupportEditor.support.attaRefPrelimStore.append(!attaRefPrelimStore)
+
+    !unusedchoice = !!mdsSelectSpref('ANCI',!preliminarySupp.lbor,!rText,/MDS-Ancillaries ).first()
+    handle ANY
+      !!alert.error('Cannot select ancillary at this bore.')
+      return
+    endhandle
+
+    !listChoice = !rText
+
+    --try and find the SUPF entry for !listChoice in the MDS/APPDEFAULTS db
+    !appDefName = '/MDS/ATTA/DEFAULTS/' + '$!listChoice' + '/GEN/SUPF'
+    !appDefRef = !appDefName.dbref()
+    handle ANY
+      !ancilSuppFunc = 'UNDEFINED'
+    elsehandle NONE
+      !ancilSuppFunc = $!appDefRef.ppro
+    endhandle
+
+    !prelimSuppFunc = !preliminarySupp.:mdssuppfunc
+    -- it could be different only "'"
+    if (!prelimSuppFunc.set()) then
+      !prelimSuppFunc = !preliminarySupp.:mdssuppfunc.replace(|'|,'')
+      !ancilSuppFunc  = !ancilSuppFunc.replace(|'|,'')
+    endif
+
+    if ((!ancilSuppFunc neq !prelimSuppFunc) and (!prelimSuppFunc.unset().not() and !prelimSuppFunc.neq(''))) then
+      !continue = !!alert.confirm('The wrong Ancillary Type has been chosen. The preliminary support has a support function of ' + !prelimSuppFunc + ' but the chosen support function is ' + !ancilSuppFunc + '. Do you want to continue?').boolean()
+    else
+      !continue = true
+    endif
+    if (!continue) then
+      if (!needToReDefineAncillaryDir) then
+        !!mdsIBopDir(!this.suppElement, !!mdsSupportEditor.support)
+      else
+        !!kActionCommands(!!mdsAncill.action)
+      endif
+      if (!datumFromPreliminary) then
+        !!mdsSetDatumAtta(!!mdsSupportEditor.support)
+      endif
+    endif
+  else
+    if (!needToReDefineAncillaryDir) then
+      !!mdsIBopDir(!this.suppElement, !!mdsSupportEditor.support)
+    else
+      !!kActionCommands(!!mdsAncill.action)
+    endif
+  endif
+endmethod
+
+define method .deleteRest()
+
+  if(!this.suppElement.badref().not()) then
+
+    !temp = !!ce
+    !!ce = !this.suppElement.owner.owner
+
+    !supcCount = 0
+    -- Count SUPC and TRUNNI to check if, in case of deleting SUPC, whole SUPPORT should be deleted
+    do !member values !!ce.members
+      if (!member.type inset ('SUPC', 'TRUNNI', 'LUG')) then
+        !supcCount = !supcCount + 1
+      endif
+    enddo
+
+    if(!!ce.type eq 'SUPPO' and !supcCount.eq(1)) then
+      !ref = !!ce
+
+      if (!!mdsSupportEditor.support.softType.eq('FT61')) then
+        --if support is FT61 then delete the TEE/OLET if it is newly created (not previously created)
+        !!ce = !this.suppElement.compref
+        if (!!ce.name.eq('/TEMP/LUG1')) then
+          !type = type
+          delete $!type
+          handle ANY
+          endhandle
+        endif
+        !!ce = !ref
+      endif
+
+      delete SUPPORT
+    endif
+
+    if (!this.suppElement.badref().not() and !this.suppElement.isNamed.not()) then
+      !!ce = !this.suppElement.owner
+      !type = !!ce.type
+      delete $!<type>
+    endif
+
+    if(!temp.badref().not()) then
+      !!ce = !temp
+    endif
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setupDataGrids
+--
+-- Description: setup data grid properties
+--
+------------------------------------------------------------------------
+define method .setupDataGrids(!grid is NETGRIDCONTROL)
+
+  -- Declare namespace where position control exists
+  using namespace 'Aveva.Core.Presentation'
+
+  !grid.allGridEvents(TRUE)
+
+  -- clear the grid
+  !grid.clearGrid()
+
+  -- clear instance of .Net control
+  !grid.clearGridData()
+  !grid.columnExcelFilter(TRUE)
+  !grid.excelFilterCaseSensitivity(FALSE)
+  !grid.outlookGroupStyle(false)
+  !grid.fixedHeaders(true)
+  !grid.fixedRows(false)
+  !grid.gridHeight(150.0)
+  !grid.singleRowSelection(TRUE)
+  !grid.splitGrid(FALSE)
+  !grid.setColumnWidth(2, 100)
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setupErrorDataGrid
+--
+-- Description: setup data grid properties
+--
+------------------------------------------------------------------------
+define method .setupInformationDataGrid(!grid is NETGRIDCONTROL)
+
+  -- Declare namespace where position control exists
+  using namespace 'Aveva.Core.Presentation'
+
+  !grid.allGridEvents(false)
+
+  -- clear the grid
+  !grid.clearGrid()
+
+  -- clear instance of .Net control
+  !grid.clearGridData()
+  !grid.columnExcelFilter(false)
+  !grid.outlookGroupStyle(false)
+  !grid.fixedHeaders(false)
+  !grid.fixedRows(false)
+  !grid.gridHeight(5.0)
+  !grid.singleRowSelection(true)
+  !grid.splitGrid(false)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .currSelection(!args is ARRAY )
+--
+-- Description: when the user selects an element in the grid control the Dtext and Rtext is saved to a member of the form. Also updates the standards shown as a user changes their selection.
+--
+------------------------------------------------------------------------
+define method .currSelection(!dummyArgs is ARRAY)
+  !ce = !!ce
+  !this.currRtext = !this.ancilDataGrid.getSelectedRows()[1][1]
+  handle ANY
+    return
+  endhandle
+  !this.currDtext = !this.ancilDataGrid.getSelectedRows()[1][2]
+  handle ANY
+    return
+  endhandle
+  !this.currDesc = !this.ancilDataGrid.getSelectedRows()[1][3]
+  handle ANY
+    return
+  endhandle
+
+  !!ce = !this.suppElement
+
+  if (!this.suppElement.type.eq('LUANCI')) then
+    !command = |SELECT SPEC /MDS-Ancillaries WITH TYPE 'ANCI' STYP '$!<this.currRtext>'|
+  elseif (!this.suppElement.type.eq('PLAT')) then
+    !command = |SELECT SPEC /MDS-Ancillaries WITH TYPE 'TRANCI' STYP '$!<this.currRtext>'|
+  else
+    !command = |SELECT SPEC /MDS-Ancillaries WITH STYP '$!<this.currRtext>'|
+  endif
+
+  !choice = $!command
+  handle ANY
+    !this.dimensionControl.show('BLANK')
+  elsehandle NONE
+    !supportConfig = !!mdsSupportEditor.extendSupportConfig(!choice.first(), !this.currRtext, !this.suppElement.abore.real().value())
+    !this.dimensionControl.show(!supportConfig)
+    handle ANY
+      !this.dimensionControl.show('BLANK')
+    endhandle
+  endhandle
+
+  if (defined(!!mdsShowAncill) and !!mdsShowAncill.shown()) then
+    call !!mdsAddAncill('show',!!mdsAncill)
+  endif
+
+  if (!this.criteria.empty().not()) then
+
+    !this.information.clearGrid()
+    -- Set up the information grid
+    !headings = 'Bore/Material/Insulation/Temperature/Elevation'
+
+    !criteriaList = object ARRAY()
+    -- create an array of arrays to suit the grid control
+    !criteriaList.append(!this.criteria)
+
+    using namespace  'Aveva.Core.Presentation'
+    !gridName = 'Information'
+    !netAncilDataSource = object NETDATASOURCE(!gridName, !headings.split('/'),  !criteriaList)
+
+    !this.information.bindToDataSource(!netAncilDataSource)
+    do !col indices !this.criteria
+      !this.information.setColumnWidth(!col, 120)
+    enddo
+  endif
+
+  !!ce = !ce
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .currSelectionInvalid(!args is ARRAY )
+--
+-- Description: when the user selects an element in the grid control the Dtext and Rtext is saved to a member of the form. Also updates the standards shown as a user changes their selection.
+--
+------------------------------------------------------------------------
+define method .currSelectionInvalid(!dummyArgs is ARRAY)
+
+  !ce = !!ce
+  !!ce = !this.suppElement
+  !rText = !this.invalidAncilDataGrid.getSelectedRows()[1][1]
+  handle ANY
+    return
+  endhandle
+
+  if (!this.suppElement.type.eq('LUANCI')) then
+    !command = |SELECT SPEC /MDS-Ancillaries WITH TYPE 'ANCI' STYP '$!rText'|
+  elseif (!this.suppElement.type.eq('PLAT')) then
+    !command = |SELECT SPEC /MDS-Ancillaries WITH TYPE 'TRANCI' STYP '$!rText'|
+  else
+    !command = |SELECT SPEC /MDS-Ancillaries WITH STYP '$!rText'|
+  endif
+
+  !choice = $!command
+  handle ANY
+    !supportConfig = !!mdsSupportEditor.extendSupportConfig(object DBREF(), !rText, !this.suppElement.abore.real().value())
+    !this.dimensionControl.show(!supportConfig)
+    handle ANY
+      !this.dimensionControl.show('BLANK')
+    endhandle
+  elsehandle NONE
+    !supportConfig = !!mdsSupportEditor.extendSupportConfig(!choice.first(), !rText, !this.suppElement.abore.real().value())
+    !this.dimensionControl.show(!supportConfig)
+    handle ANY
+      !this.dimensionControl.show('BLANK')
+    endhandle
+  endhandle
+
+  if (defined(!!mdsShowAncill) and !!mdsShowAncill.shown()) then
+    call !!mdsAddAncill('show',!!mdsAncill)
+  endif
+
+  !errorList = !!mdsAncillaryObj.getErrorListForStandard(!rText)
+  !data = ARRAY()
+  do !a index !errorList
+    !temp[1] = !errorList[!a]
+    !data.append(!temp)
+  enddo
+
+  do !selectError values !this.selectionCriteriaErrors
+    if (!selectError[1].eq(!rText)) then
+      do !error values !selectError[2]
+        !temp[1] = !error
+        !data.append(!temp)
+      enddo
+      break
+    endif
+  enddo
+
+  using namespace  'Aveva.Core.Presentation'
+  !this.information.clearGrid()
+  !gridName = 'Information'
+  !headings[1] = 'Information'
+  !netAncilDataSource = object NETDATASOURCE(!gridName, !headings,  !data)
+
+  !this.information.bindToDataSource(!netAncilDataSource)
+
+  !!ce = !ce
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      .setGrid(!dText is ARRAY, !rText is ARRAY, !description is ARRAY)
+--
+-- Description: This method is called to populate the grid with the Dtext and Rtext.
+
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R          ARRAY     The Dtext of an element
+--     2     R          ARRAY     The Rtext of an element
+--     3     R          ARRAY     The Description of an element
+--
+------------------------------------------------------------------------
+
+define method .setGrid(!dText is ARRAY, !rText is ARRAY, !description is ARRAY)
+
+  !headings = 'Rtext/Standard/Description'
+
+  !ancillist = object ARRAY()
+  -- create an array of arrays to suit the grid control
+  do !a index !dText
+    !temp[1] = !rText[!a]
+    !temp[2] = !dText[!a]
+    !temp[3] = !description[!a]
+    !ancillist.append(!temp)
+  enddo
+
+  using namespace  'Aveva.Core.Presentation'
+  !gridName = 'Ancils'
+  !netAncilDataSource = object NETDATASOURCE(!gridName, !headings.split('/'),  !ancillist)
+
+  !this.ancilDataGrid.bindToDataSource(!netAncilDataSource)
+  !this.ancilDataGrid.setColumnVisibility(1, FALSE)
+
+  if (!this.ancilDataGrid.getRows().size().gt(0)) then
+    !this.ancilDataGrid.selectRow(1)
+  endif
+  !this.ancilDataGrid.setColumnWidth(2, 100)
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .setInvalidGrid(!dText is ARRAY, !rText is ARRAY, !description is ARRAY)
+--
+-- Description: This method is called to populate the invalid grid with the Dtext and Rtext.
+
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R          ARRAY     The Dtext of an element
+--     2     R          ARRAY     The Rtext of an element
+--     3     R          ARRAY     The Description of an element
+--
+------------------------------------------------------------------------
+
+define method .setInvalidGrid(!dText is ARRAY, !rText is ARRAY, !description is ARRAY)
+
+  !headings = 'Rtext/Standard/Description'
+
+  !ancillist = object ARRAY()
+  -- create an array of arrays to suit the grid control
+  do !a index !dText
+    !temp[1] = !rText[!a]
+    !temp[2] = !dText[!a]
+    !temp[3] = !description[!a]
+    !ancillist.append(!temp)
+  enddo
+
+  using namespace  'Aveva.Core.Presentation'
+  !gridName = 'Invalid Ancils'
+  !netAncilDataSource = object NETDATASOURCE(!gridName, !headings.split('/'),  !ancillist)
+
+  !this.invalidAncilDataGrid.bindToDataSource(!netAncilDataSource)
+  !this.invalidAncilDataGrid.setColumnVisibility(1, FALSE)
+
+  if (!this.invalidAncilDataGrid.getRows().size().gt(0)) then
+    !this.invalidAncilDataGrid.selectRow(1)
+  endif
+  !this.invalidAncilDataGrid.setColumnWidth(2, 100)
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: .tabChanged
+--
+-- Description: Event handler for when the tab is changed from valid to invalid or vice versa
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .validTabChanged(!dummyGadget is GADGET, !action is STRING)
+
+  if (!action.eq('SHOWN')) then
+    !this.information.clearGrid()
+    !this.currSelectionInvalid(object ARRAY())
+    !active = false
+  else
+    !this.information.clearGrid()
+    !this.currSelection(object ARRAY())
+    !active = true
+  endif
+  !this.ok.active = !active
+
+  --!this.filterBy.active = !active
+  !this.iconFilter('ALL')
+  !this.setupFilterList()
+  !this.invalidAncilDataGrid.setColumnWidth(2, 100)
+  !this.ancilDataGrid.setColumnWidth(2, 100)
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: .setupFilterList
+--
+-- Description: Setup the filter list gadget
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN      Whether to set it up for the valid or invalid grid
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setupFilterList()
+  !types = ARRAY()
+  !dText = ARRAY()
+  --Reset filter gadget
+  !this.filter.dText = !dText
+  !this.filter.rText = !types
+
+  !types.append('ALL')
+  if (!this.ancilType.selected) then
+    do !row values !this.ancilDataGrid.getRows()
+      if (!row[1].match('REST').gt(0)) then
+        !types.append('REST')
+      else
+        !types.append(!row[1].substring(1,2))
+      endif
+    enddo
+  else
+    do !row values !this.invalidAncilDataGrid.getRows()
+      if (!row[1].match('REST').gt(0)) then
+        !types.append('REST')
+      else
+        !types.append(!row[1].substring(1,2))
+      endif
+    enddo
+  endif
+  !types.unique()
+
+  do !type values !types
+
+    if (!type.eq('AT')) then
+      !dText.append('Ancillaries')
+    elseif (!type.eq('AN')) then
+      !dText.append('Anchors')
+    elseif (!type.eq('BT')) then
+      !dText.append('Bolts')
+    elseif (!type.eq('GT')) then
+      !dText.append('Guides')
+    elseif (!type.eq('LT')) then
+      !dText.append('Lugs')
+    elseif (!type.eq('ST')) then
+      !dText.append('Stops')
+    elseif (!type.eq('SU')) then
+      !dText.append('Slip Units')
+    elseif (!type.eq('BR')) then
+      !dText.append('Branch Reinforcements')
+    elseif (!type.eq('SP')) then
+      !dText.append('Springs')
+    elseif (!type.eq('LG')) then
+      !dText.append('Lighting Supports')
+    elseif (!type.eq('REST')) then
+      !dText.append('Rests')
+    elseif (!type.eq('CA')) then
+      !dText.append('Cable Clips')
+    else
+      !dText.append(!type)
+    endif
+
+  enddo
+
+  !this.filter.dText = !dText
+  !this.filter.rText = !types
+  !this.filter.visible = !dText.size().gt(2)
+
+endmethod

@@ -1,0 +1,657 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            mdsConvertTemplateSite.pmlfrm
+--   Type:          Form Definition
+--   Group:         Supports
+--     Keyword:     Upgrade
+--   Module:        Design
+--
+-- Author:          Richard Martin
+-- Created:         Fri August 28
+--
+-- Description:     Form to allow conversion of SITE/SCTN based supports templates to APPLDW/GENSEC based templates
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addToConversionList()            -                   <add the selected items to the conversion list and remove them from the candidates list>
+--  checkErrorFeedBackButton(ARRAY)  -                   <when a row in the error grid is selected check to see whether or not the button that shows error details is displayed>
+--  convert(DBREF)                   MDSCONVERTTOGENSEC  <convert a single referenced template site>
+--  convertSelected()                -                   <perform the conversion on the items in the selectedGrid>
+--  findSitesToConvert()             ARRAY               <find any template sites that need to be converted. Note: sites that have been converted will not be returned>
+--  highlightErrors()                -                   <colour in the rows of the error grid, green for a pass and red for a failure>
+--  highlightGridRows()              -                   <highlight the rows of the selectedgrid and candidategrid so that they are more visible>
+--  initialise()                     -
+--  initialiseCandidateGrid()        -                   <initialise the candidate grid. find and display any candidate template sites>
+--  initialiseErrorGrid()            -                   <initialise the error grid. should be empty when initialised>
+--  initialiseSelectedGrid()         -                   <initialise the selected grid. should be empty when initialised>
+--  mdsConvertTemplateSite()         -                   <constructor>
+--  removeFromConversionList()       -                   <remove the selected items from the conversion list and append them to the candidates list>
+--  scanUserDirectoryForConversionLogfiles() ARRAY               <scan the %PDMSUSER% directory to try and find stored conversion data files. Return an array of files>
+--  showErrorDetails()               -                   <show error details for the selected row in the mdsConvToGensec form>
+--
+import 'GridControl'
+handle any
+endhandle
+
+layout form !!mdsConvertTemplateSite dialog dock R
+
+  using namespace 'Aveva.Core.Presentation'
+
+  -- .Net control object
+  member .dataGrid is NETGRIDCONTROL
+
+  !this.formTitle     = 'Convert Template Site'
+  !this.callback      = '!this.initialise()'
+
+  path down
+
+  frame .convertCandidates 'Candidate template sites to convert' anchor t+l+r at y1 width 40 height 10
+    -- define PML Container to conversion candidates .Net control
+    container .convertCandidatesFrame NOBOX PMLNetControl 'NET' dock fill
+  exit
+
+  halign centre
+  button .addCur tooltip 'Add selected template site(s) to conversion list' anchor t+l at ymax.convertCandidates+0.2 call |!this.addToConversionList()| pixmap width 16 height 16
+  button .remCur tooltip 'Remove selected template site(s) from conversion list' anchor t+l at xmax.addCur+0.2 ymin.addCur call |!this.removeFromConversionList()| pixmap width 16 height 16
+
+  frame .convertSelections 'Selected template sites to convert' anchor t+l+r at xmin.convertCandidates ymax.remCur width 40 height 10
+    container .convertSelectionsFrame NOBOX PMLNetControl 'NET' dock fill
+  exit
+
+  frame .conversionErrors  'Conversion status' anchor t+l+r at xmin.convertCandidates ymax.convertSelections+0.2 width 40 height 10
+    -- define PML Container to conversion errors .Net control
+    container .conversionErrorsFrame NOBOX PMLNetControl 'NET' dock fill
+  exit
+
+  --defined buttons to show error details and convert a template site
+  button .errorDetails 'Details' tooltip 'Display details of conversion errors' anchor t+l at xmin.convertCandidates ymax+0.2 call |!this.showErrorDetails()| width 8
+  button .butConvert 'Apply' tooltip 'Convert selected template sites to application dataworld templates' anchor t+r at xmax.convertCandidates-9 ymin call |!this.convertSelected()| width 8
+
+  --define members
+  member .candidateGrid is NETGRIDCONTROL
+  member .selectedGrid is NETGRIDCONTROL
+  member .errorGrid is NETGRIDCONTROL
+
+exit
+
+----------------------------------------------------------------------
+--
+-- Method:      mdsConvertTemplateSite
+--
+-- Description: <constructor>
+--
+----------------------------------------------------------------------
+define method .mdsConvertTemplateSite()
+
+  using namespace 'Aveva.Core.Presentation'
+
+  -- Add instances of .Net control
+  !this.candidateGrid = object NETGRIDCONTROL()
+  !this.selectedGrid = object NETGRIDCONTROL()
+  !this.errorGrid = object NETGRIDCONTROL()
+
+  -- Add .Net controls to PML containers
+  !this.convertCandidatesFrame.control = !this.candidateGrid.handle()
+  !this.convertSelectionsFrame.control = !this.selectedGrid.handle()
+  !this.conversionErrorsFrame.control =  !this.errorGrid.handle()
+
+  -- Set .candidateGrid grid parameters
+  !this.candidateGrid.columnExcelFilter(false)
+  !this.candidateGrid.hideGroupByBox(true)
+
+  -- Set .selectedGrid grid parameters
+  !this.selectedGrid.columnExcelFilter(false)
+  !this.selectedGrid.hideGroupByBox(true)
+
+  -- Set .errorGrid grid parameters
+  !this.errorGrid.columnExcelFilter(false)
+  !this.errorGrid.hideGroupByBox(true)
+  --add the selection event handler for the grid
+  !this.errorGrid.addeventhandler('AfterSelectChange', !this, 'checkErrorFeedBackButton')
+
+  !this.addCur.addPixmap(!!pml.getPathName('downarrow16.png'))
+  !this.remCur.addPixmap(!!pml.getPathName('uparrow16.png'))
+
+endmethod
+
+define method .initialise()
+
+  !this.initialiseCandidateGrid()
+  !this.initialiseSelectedGrid()
+  !this.initialiseErrorGrid()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      initialiseCandidateGrid
+--
+-- Description: <initialise the candidate grid. find and display any candidate template sites>
+--
+----------------------------------------------------------------------
+define method .initialiseCandidateGrid()
+
+  using namespace 'Aveva.Core.Presentation'
+
+  --find our candidates list
+  !candidates = !this.findSitesToConvert()
+
+  --add the candidates to the candidates grid
+  -- Set headings
+  !title = 'Conversion candidates List'
+  !headings    = ARRAY()
+  !headings[1] = 'Name'
+  !headings[2] = 'Database Name'
+  !headings[3] = 'Dbref'
+
+  !candidatesList = object ARRAY()
+  do !candidate values !candidates
+    !tempCandidatesList = object ARRAY()
+    !tempCandidatesList.append(!candidate.dbref().name)
+    !tempCandidatesList.append(!candidate.dbref().dbname)
+    !tempCandidatesList.append(!candidate)
+    !candidatesList.append(!tempCandidatesList)
+  enddo
+
+  !nds = object NETDATASOURCE(!title, !headings, !candidatesList)
+  !this.candidateGrid.bindToDataSource(!nds)
+  !this.candidateGrid.setColumnVisibility(3, FALSE)
+  !this.candidateGrid.autoFitColumns()
+
+  !this.highlightGridRows()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      initialiseSelectedGrid
+--
+-- Description: <initialise the selected grid. should be empty when initialised>
+--
+----------------------------------------------------------------------
+define method .initialiseSelectedGrid()
+
+  using namespace 'Aveva.Core.Presentation'
+
+  !title = 'Sites to be converted'
+  !headings    = ARRAY()
+  !headings[1] = 'Name'
+  !headings[2] = 'Database Name'
+  !headings[3] = 'Dbref'
+  !itemList = object ARRAY()
+  !nds = object NETDATASOURCE(!title, !headings, !itemList)
+  !this.selectedGrid.bindToDataSource(!nds)
+  !this.selectedGrid.setColumnVisibility(3, FALSE)
+  !this.selectedGrid.autoFitColumns()
+
+  !this.butConvert.active = false
+  !this.highlightGridRows()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      initialiseErrorGrid
+--
+-- Description: <initialise the error grid. should be empty when initialised>
+--
+----------------------------------------------------------------------
+define method .initialiseErrorGrid()
+
+  using namespace 'Aveva.Core.Presentation'
+
+  !conversionFiles = !this.scanUserDirectoryForConversionLogfiles()
+  !itemList = object ARRAY()
+  do !conversionFile values !conversionFiles
+    !convertObject = object MDSCONVERTTOGENSEC()
+    !errorStatus = !convertObject.readErrorConditionFromFile(!conversionFile)
+
+    --don't show data if the appldw to which this file belongs has been deleted
+    if (!convertObject.appldw.unset()) then
+      skip
+    endif
+
+    --populate the error grid data items
+    !tempItemList = object ARRAY()
+    !tempItemList.append(!convertObject.appldw.name)
+    !tempItemList.append(!errorStatus)
+    !tempItemList.append(!conversionFile.name())
+    !itemList.append(!tempItemList)
+  enddo
+
+  --update the grid data and display it
+  !title = 'Conversion details'
+  !headings    = ARRAY()
+  !headings[1] = 'Name'
+  !headings[2] = 'Conversion Status'
+  !headings[3] = 'Filename'
+  !nds = object NETDATASOURCE(!title, !headings, !itemList)
+  !this.errorGrid.bindToDataSource(!nds)
+  !this.errorGrid.setColumnVisibility(3, FALSE)
+  !this.errorGrid.singleRowSelection(TRUE)
+  !this.errorGrid.autoFitColumns()
+
+  if (!itemList.size().gt(0)) then
+    !this.errorGrid.selectRow(1)
+    !this.checkErrorFeedBackButton(object ARRAY())
+  else
+    --do not activate the details button
+    !this.errorDetails.active = FALSE
+  endif
+
+  --highlight the pass/fail conditions in the error grid
+  !this.highlightErrors()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      findSitesToConvert
+--
+-- Description: <find any template sites that need to be converted. Note: sites that have been converted will not be returned>
+--
+----------------------------------------------------------------------
+define method .findSitesToConvert() is ARRAY
+
+  --Get MDS/TEMPLATES sites
+  var !allTemplateSites coll all site with name eq '/MDS/TEMPLATES'
+  var !allSpecialTemplateSites coll all site with name eq '/MDS/SPECIALS'
+  var !allOriTemplateSites coll all site with name eq '/MDS/TEMPLATES/ORI'
+  var !allHangerTemplateSites coll all site with name eq '/MDS/HANGERS'
+  !allTemplateSites.appendArray(!allHangerTemplateSites)
+  !allTemplateSites.appendArray(!allSpecialTemplateSites)
+  !allTemplateSites.appendArray(!allOriTemplateSites)
+
+  --is there a /SUPPORT/FRAMES/SUFFIX application dataworld
+  var !appldws coll all APPLDW with PURP eq 'MDST'
+  var !appldws append coll all APPLDW with PURP eq 'MDSS'
+  var !appldws append coll all APPLDW with PURP eq 'MDSO'
+  var !appldws append coll all APPLDW with PURP eq 'MDSH'
+
+  !sitesToConvert = ARRAY()
+
+  if (!appldws.set()) then
+
+    -- Go through the MDS template sites and check there is an APPLDW for each one
+    do !site values !allTemplateSites
+
+      !dbname = !site.dbref().dbname
+      if (!site.dbref().dbname.occurs('-').neq(0)) then
+        !split = !dbname.split('-')
+        if (!split[!split.size()].neq('')) then
+          !suffix = !split[!split.size()]
+          --Special case for ORI site which has '-ORI' at the end
+          if (!suffix.eq('ORI')) then
+            !suffix = !split[!split.size() - 1]
+          endif
+          if (!suffix.length().gt(4)) then
+            !suffix = !suffix.substring(1,4)
+          endif
+        else
+          !suffix = !index.string()
+        endif
+      else
+        !suffix = !index.string()
+      endif
+
+      if (!site.dbref().name.eq('/MDS/TEMPLATES')) then
+        !appldwName = '/SUPPORT/FRAMES/' + !suffix
+        !test = !appldwName.dbref()
+        handle (2,109)
+          --the appldw does not exist based upon prefix
+          !sitesToConvert.append(!site)
+          skip
+        endhandle
+      elseif (!site.dbref().name.eq('/MDS/SPECIALS')) then
+        !appldwName = '/SUPPORT/FRAMES/SPECIALS/' + !suffix
+        !test = !appldwName.dbref()
+        handle (2,109)
+          --the appldw does not exist based upon prefix
+          !sitesToConvert.append(!site)
+          skip
+        endhandle
+      elseif (!site.dbref().name.eq('/MDS/TEMPLATES/ORI')) then
+        !appldwName = '/SUPPORT/FRAMES/ORI/' + !suffix
+        !test = !appldwName.dbref()
+        handle (2,109)
+          --the appldw does not exist based upon prefix
+          !sitesToConvert.append(!site)
+          skip
+        endhandle
+      elseif (!site.dbref().name.eq('/MDS/HANGERS')) then
+        !appldwName = '/SUPPORT/HANGERS/' + !suffix
+        !test = !appldwName.dbref()
+        handle (2,109)
+          --the appldw does not exist based upon prefix
+          !sitesToConvert.append(!site)
+          skip
+        endhandle
+      endif
+
+    enddo
+
+  else
+    -- No APPLDW so convert all sites
+    !sitesToConvert = !allTemplateSites
+  endif
+
+  return !sitesToConvert
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      addToConversionList
+--
+-- Description: <add the selected items to the conversion list and remove them from the candidates list>
+--
+----------------------------------------------------------------------
+define method .addToConversionList()
+
+  --get the selections from the candidate grid
+  !selectedRows = !this.candidateGrid.getSelectedRows()
+
+  --add the selected rows to the selected grid
+  do !row values !selectedRows
+    !this.selectedGrid.addRow(!row)
+  enddo
+
+  --run autofit on the grid columns
+  !this.selectedGrid.autoFitColumns()
+
+  --delete the selected rows from the candidate grid
+  !this.candidateGrid.deleteSelectedRows()
+
+  !this.highlightGridRows()
+
+  --make sure the apply button is only active if there are templates to convert
+  if (!this.selectedGrid.getrows().size().gt(0)) then
+    !this.butConvert.active = TRUE
+  else
+    !this.butConvert.active = FALSE
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      removeFromConversionList
+--
+-- Description: <remove the selected items from the conversion list and append them to the candidates list>
+--
+----------------------------------------------------------------------
+define method .removeFromConversionList()
+
+  --get the selections from the selected grid
+  !selectedRows = !this.selectedGrid.getSelectedRows()
+
+  --add the selected rows to the candidate grid
+  do !row values !selectedRows
+    !this.candidateGrid.addRow(!row)
+  enddo
+
+  --run autofit on the grid columns
+  !this.candidateGrid.autoFitColumns()
+
+  --delete the selected rows from the selected grid
+  !this.selectedGrid.deleteSelectedRows()
+
+  !this.highlightGridRows()
+
+  --make sure the apply button is only active if there are templates to convert
+  if (!this.selectedGrid.getrows().size().gt(0)) then
+    !this.butConvert.active = TRUE
+  else
+    !this.butConvert.active = FALSE
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      convertSelected
+--
+-- Description: <perform the conversion on the items in the selectedGrid>
+--
+----------------------------------------------------------------------
+define method .convertSelected()
+
+  !rowsToConvert = !this.selectedGrid.getrows()
+  !convertObjectArray = object ARRAY()
+
+  var !pipeR repre level pipe
+  var !nozzR repre level nozzle
+  var !struR repre level structure
+  var !cableR repre level cable
+  var !repr repre level
+
+  repre level pipe 0
+  repre level nozzle 0
+  repre level structure 0
+  repre level cable 0
+  repre level 0
+
+  if (undefined(!!viewsettings)) then
+    pml load form !!viewsettings
+    !!viewsettings.initialise()
+  endif
+
+  !capping = !!viewsettings.capping.val
+  !shaded = !!viewsettings.shaded.val
+  !showAxes = !!viewsettings.showAxes.val
+  !showPowerCompass = !!viewsettings.showPowerCompass.val
+  !edges = !!viewsettings.edges.val
+  !shadows = !!viewsettings.shadows.val
+  !transEdges = !!viewsettings.transEdges.val
+  !gradient = !!viewsettings.gradient.val
+
+  !!viewsettings.capping.val = false
+  !!viewsettings.shaded.val = false
+  !!viewsettings.showAxes.val = false
+  !!viewsettings.showPowerCompass.val = false
+  !!viewsettings.edges.val = false
+  !!viewsettings.shadows.val = false
+  !!viewsettings.transEdges.val = false
+  !!viewsettings.gradient.val = false
+  !!viewsettings.apply()
+
+  --convert each site in the selected grid
+  do !row values !rowsToConvert
+    !convertObjectArray.append(!this.convert(!row[3].dbref()))
+  enddo
+
+  --write the conversion object status to file so we can retrieve it for display
+  do !convertObject values !convertObjectArray
+    !convertObject.writeObjectToFile()
+  enddo
+
+  --clear the selected grid since all conversion work for these items is complete
+  !this.selectedGrid.clearGrid()
+
+  --make sure the apply button is only active if there are templates to convert
+  if (!this.selectedGrid.getrows().size().gt(0)) then
+    !this.butConvert.active = TRUE
+  else
+    !this.butConvert.active = FALSE
+  endif
+
+  --re-initialise the error grid with the conversion results
+  !this.initialiseErrorGrid()
+
+  !!viewsettings.capping.val = !capping
+  !!viewsettings.shaded.val = !shaded
+  !!viewsettings.showAxes.val = !showAxes
+  !!viewsettings.showPowerCompass.val = !showPowerCompass
+  !!viewsettings.edges.val = !edges
+  !!viewsettings.shadows.val = !shadows
+  !!viewsettings.transEdges.val = !transEdges
+  !!viewsettings.gradient.val = !gradient
+  !!viewsettings.apply()
+
+  repre level pipe $!pipeR
+  repre level nozzle $!nozzR
+  repre level structure $!struR
+  repre level cable $!cableR
+  repre level $!repr
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      scanUserDirectoryForConversionLogfiles
+--
+-- Description: <scan the %PDMSUSER% directory to try and find stored conversion data files. Return an array of files>
+--
+----------------------------------------------------------------------
+define method .scanUserDirectoryForConversionLogfiles() is ARRAY
+
+  --find the user data directory file list
+  !dir = object FILE(|%PDMSUSER%|)
+  !fileList = !dir.files()
+
+  --append any file to an array whose name matches TEMPLATECONVERSIONDATA-
+  !templateConversionFiles = object ARRAY()
+  do !file values !fileList
+    if (!file.name().upcase().match('TEMPLATECONVERSIONDATA-').gt(0)) then
+      !templateConversionFiles.append(!file)
+    endif
+  enddo
+
+  return !templateConversionFiles
+
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      highlightErrors()
+--
+-- Description: <colour in the rows of the error grid, green for a pass and red for a failure>
+--
+----------------------------------------------------------------------
+define method .highlightErrors()
+
+  !rows = !this.errorGrid.getrows()
+  do !i from 1 to !rows.size()
+    if (!rows[!i][2].upcase().match('PASS').gt(0)) then
+      !this.errorGrid.setRowColor(!i, 'LIGHTGREEN')
+    else
+      !this.errorGrid.setRowColor(!i, 'TOMATO')
+    endif
+  enddo
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      highlightGridRows
+--
+-- Description: <highlight the rows of the selectedgrid and candidategrid so that they are more visible>
+--
+----------------------------------------------------------------------
+define method .highlightGridRows()
+
+  !rows = !this.candidateGrid.getrows()
+  do !i from 1 to !rows.size()
+    !this.candidateGrid.setRowColor(!i, 'LIGHTGREEN')
+  enddo
+
+  !rows = !this.selectedGrid.getrows()
+  do !i from 1 to !rows.size()
+    !this.selectedGrid.setRowColor(!i, 'LIGHTGREEN')
+  enddo
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      checkErrorFeedBackButton
+--
+-- Description: <when a row in the error grid is selected check to see whether or not the button that shows error details is displayed>
+--
+----------------------------------------------------------------------
+define method .checkErrorFeedBackButton(!dummyArgs is ARRAY)
+
+  if (undefined(!!mdsConvToGensec)) then
+    pml load form !!mdsConvToGensec
+  endif
+
+  if (!this.errorGrid.getSelectedRows()[1][2].upcase().match('PASS').gt(0)) then
+    !this.errorDetails.active = FALSE
+  else
+    !this.errorDetails.active = TRUE
+  endif
+
+  if (!!mdsConvToGensec.shown()) then
+    !this.showErrorDetails()
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      showErrorDetails
+--
+-- Description: <show error details for the selected row in the mdsConvToGensec form>
+--
+----------------------------------------------------------------------
+define method .showErrorDetails()
+
+  !fileName = !this.errorGrid.getSelectedRows()[1][3]
+  handle (2,752)
+    return
+  endhandle
+
+  --populate the form with details stored in a template conversion data file
+  !file = object FILE(!fileName)
+
+  !!mdsConvToGensec.initialise(!file)
+  if (!!mdsConvToGensec.shown().not()) then
+    show !!mdsConvToGensec
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      convert
+--
+-- Description: <convert a single referenced template site>
+--
+----------------------------------------------------------------------
+define method .convert(!ref is DBREF) is MDSCONVERTTOGENSEC
+
+  !!ce = !ref
+  !dbname = !!ce.dbname
+  if (!dbname.occurs('-').neq(0)) then
+    !split = !dbname.split('-')
+    if (!split[!split.size()].neq('')) then
+      !suffix = !split[!split.size()]
+      --Special case for ORI site which has '-ORI' at the end
+      if (!suffix.eq('ORI')) then
+        !suffix = !split[!split.size() - 1]
+      endif
+      if (!suffix.length().gt(4)) then
+        !suffix = !suffix.substring(1,4)
+      endif
+    else
+      !suffix = !index.string()
+      !index = !index + 1
+    endif
+  else
+    !suffix = !index.string()
+    !index = !index + 1
+  endif
+
+  --Set up conversion object
+  !convertObject = object MDSCONVERTTOGENSEC()
+  !convertObject.fullconversion(!ref,!suffix)
+  return !convertObject
+
+endmethod

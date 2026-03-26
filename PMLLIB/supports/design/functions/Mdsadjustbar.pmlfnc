@@ -1,0 +1,195 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdsadjustbar.pmlfnc
+--   Type:    Function Definition
+--   Group:    Multi Discipline Supports Application
+--     Keyword:    MDS
+--   Module:    design
+--   Replaces:
+--
+-- Author:    I.Osborne
+-- Created:    Thu Jun 12
+--
+--
+-- Description:
+-- function to adjust a cross bars length.
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        FORM          Support Form
+--     2     R        REAL          Bar to adjust in length
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+
+define function !!mdsAdjustBar(!form is FORM, !barNumber is REAL)
+ -- Find current units and set the distance unit to metric
+    !currentUnits = !!kGetSetUnits()
+
+  -- Initialise variables
+    !origin    = !!ce
+    --!clearance = !!MdsOptions.Clear.val
+    !support   = !form.support
+    !name      = !support.stru.name
+    !sctn      = !name & '-BAR-' & !barNumber
+    !attas     = !support.bars[!barNumber]
+    !dim       = 0
+    !vert      = true
+
+--<k.pleschner>Apr06 create array of MDSANCGEOMDFLTS objects
+    !attaDflts = ARRAY()
+    do !c indices !attas
+       !attaDflts[!c] = object MDSANCGEOMDFLTS(!attas[!c])
+    enddo
+--<k.pleschner>Apr06
+
+  -- Navigate to bar
+    !!ce = $!sctn
+      handle any
+        !!kRestoreUnits(!currentUnits)
+        return
+      endhandle
+    !startDir = !!ce.drns.wrt(world)
+    !endDir   = !!ce.drne.wrt(world)
+    !posStart = !!ce.posStart.wrt(world)
+    !posEnd   = !!ce.posEnd.wrt(world)
+    PIN 3 at $!posEnd
+    PIN 3 DIR $!endDir
+    PIN 4 at $!posStart
+    PIN 4 DIR $!startDir
+    PIN 5 copy PIN 3
+    PIN 5 plane PIN 5 CLEAR 0 INF $!<name>-V1
+--xxx
+      handle (2,109)
+-- Vertical Section eg. '<name>-V1' Does NOT Exist (eg. FT14 , FT15)
+        pin 5 copy pin 3
+        pin 5 plane pin 5 thro $!origin
+        !vert = false
+      endhandle
+--xxx
+
+      !dist34 = !!kStrReal('cons dist pin 3 to pin 4')
+--xxx
+      !dist35 = !!kStrReal('CONS DIST PIN 3 to PIN 5')
+      !dist45 = !!kStrReal('CONS DIST PIN 4 to PIN 5')
+
+    if (!dist35 lt !dist45)then
+      !pinNumber = 3
+      !sctnEnd = 'START'
+      !dir    = !endDir
+    else
+      !pinNumber = 4
+      !sctnEnd = 'END'
+      !dir    = !startDir
+    endif
+
+
+--xxx--xxx--xxx--xxx--xxx--xxx
+-- Framework does NOT have a Vertical Section eg. '<name>-V1' (FT14 , FT15 )
+    if (!vert.not() and !support.type eq 'FT15' and !support.config eq 1 ) then
+      if (!dist35 + !dist45 gt !dist34) then
+        !!alert.warning ('The Selected Pipe is outside the limits of the structure ** $!name ** and cannot be supported on this Framework')
+        call !!mdsUnLinkAtta(!form , !origin)
+        !!ce = !origin
+        !posd = pos wrt /*
+        do !count from 211 to 259
+          var !aidtext aid text $!count
+          handle any
+            skip
+          elsehandle none
+            var !aidposd (after(|$!aidtext|,|At |) )
+            !aidposid = !aidposd & ' WRT /*'
+            if (!aidposid eq !posd.string()) then
+              $M/%PMLUI%/DES/CLIB/GAIDTEXT $!count
+            endif
+          endhandle
+        enddo
+        delete atta
+        !form.support.atta.removelast()
+        !!kRestoreUnits(!currentUnits)
+        return
+      else
+-- Modify value of the Bar Length in the object MdsSUPPORT for Frame Type 'FT15'
+-- If Additional Pipe etc. is within the Limits of the Framework Cross-Bar
+-- Do NOT adjust length of Cross-Bar to suit all attas if Configuration is '1'.
+        if (!support.type eq 'FT15' and !support.config eq 1) then
+        -- Update form data
+          !barLen = deri length of $!<name>-BAR-$!<barNumber>
+          !form.support.barLen[!barNumber] = !barLen
+
+          !!ce = !origin
+        endif
+      endif
+    endif
+--xxx--xxx--xxx--xxx--xxx--xxx
+
+
+
+  -- Position pins
+    do !v values !attaDflts
+
+--<k.pleschner> Apr06  Use ancillary specific default instead of general !clearance
+
+      PIN 9 COPY PIN $!pinNumber
+      --PIN 9 plane PIN 9 CLEAR $!clearance BEH $!V
+      if !v.clge.eq('GEOM') then
+         PIN 9 plane PIN 9 CLEAR $!v.oEnd BEH $!v
+      else
+         PIN 9 plane PIN 9 thr $!v
+         PIN 9 plane PIN 9 DISTANCE $!v.oEnd
+      endif
+        handle (2,109)
+          break
+        endhandle
+      !cDim = !!kStrReal('CONST DIST PIN $!pinNumber TO PIN 9')
+      if (!cDim gt !dim) then
+        !dim = !cDim
+      endif
+    enddo
+
+    PIN 9 COPY PIN $!pinNumber
+    PIN 9 DIST $!dim
+  if !support.type  neq 'FR01' then
+     -- Extend correct end thro pin 9
+     !gensec = object MDSGENSEC(!!ce)
+     !gensec.extend(!sctnEnd,'PIN', 9)
+  endif
+  -- Navigate to subs if necessary but not with ft01 and ft02
+    if (!support.type  neq 'FT14') then
+      if (!support.type inset('FT01','FT02')) then
+      else
+      !!ce = $!<name>/SUBS$!<barNumber>
+      handle none
+        MOVE $!dir thro pin 9
+        PIN8 COPY PIN9
+        pin8 plane pin8 clear 0 beh ce
+        MOVE $!dir thro pin8
+      elsehandle any
+      -- FT14 SUBS is a Beam Stiffener positioned on the Supporting Beam and NOT on the Cantilevered
+      -- of the Framework as other Frameworks.
+      endhandle
+      endif
+    endif
+
+  -- Update form data
+    !barLen = deri length of $!<name>-BAR-$!<barNumber>
+    !form.support.barLen[!barNumber] = !barLen
+
+    !!ce = !origin
+
+-- Reset Units
+
+   !!kRestoreUnits(!currentUnits)
+
+-- End function
+endfunction

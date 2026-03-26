@@ -1,0 +1,295 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:        draquickgridplaneview.pmlfnc
+-- Type:        Function Definition
+-- Group:       3D EDIT
+-- Keyword:     GRIDS
+-- Module:      DRAW
+--
+-- Author:      Steve Wilson
+-- Created:     18 September 2014
+--
+-- Description:
+-- Sets the active 3D Edit View look direction to the normal on the currently selected grid plane
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+-- Define function
+define function !!draQuickGridplaneView()
+
+  -- Check ce is a grid plane
+  if (!!ce.type.neq('GRIDPL')) then
+  	return
+  endif
+
+  -- Initialise variables
+  !volume       = object VOLUME()
+  !fromPosition = object POSITION()
+  !toPosition   = object POSITION()
+  !allowance    = 1000mm
+  !nameCount    = 1
+
+  -- Use the currently selected grid plane
+  !gridPlane = !!ce
+
+  -- Set the 3D view
+  !form = !!stardra3dview
+  !view = !form.view
+
+  -- Get the associated drawing view
+  !viewRefe = !form.formTitle.after('3D View - ').before('*').dbref()
+  if (!viewRefe.name.substring(1,1).eq('=')) then
+    !prefix = '/'
+  else
+    !prefix = ''
+  endif
+  !viewName = !prefix & !viewRefe.name
+
+  -- Test that the element is actually a grid plane
+  if (!gridPlane.type.neq('GRIDPL')) then
+    !!alert.message('Please select a Grid Plane and try again!')
+    return
+  endif
+
+  -- Get the grid plane normal & direction
+  !viewDirection = !gridPlane.orientation.zDir().wrt(WORLD)
+
+  -- Test for look up (default in elevation planes) in which case force down
+  if (!viewDirection.up.eq(1)) then
+  	!viewDirection = !viewDirection.opposite()
+  endif
+
+  -- Orientate the graphical view to the grid plane normal
+  !!gphViews.look(!view, object DIRECTION('N wrt world'))
+  !!gphViews.look(!view, !viewDirection)
+
+  -- Get the grid plane volumes
+  !lvol = !gridPlane.lvol
+
+  -- Set the from and to positions
+  !fromPosition.origin = !gridPlane
+  !toPosition.origin   = !gridPlane
+  !fromPosition.east   = !lvol[1]
+  !fromPosition.north  = !lvol[2]
+  !fromPosition.up     = !lvol[3]
+  !toPosition.east     = !lvol[4]
+  !toPosition.north    = !lvol[5]
+  !toPosition.up       = !lvol[6]
+
+  -- Calculate the section box limits
+  !minE = !lvol[1] - !allowance
+  !minN = !lvol[2] - !allowance
+  !minU = !lvol[3] - !allowance
+  !maxE = !lvol[4] + !allowance
+  !maxN = !lvol[5] + !allowance
+  !maxU = !lvol[6] + !allowance
+
+  -- Calculate the distance to the midpoints
+  !midE = ((!minE + !maxE) / 2 )
+  !midN = ((!minN + !maxN) / 2 )
+  !midU = ((!minU + !maxU) / 2 )
+
+  -- Calculate the top and bottom positions
+  !newMinU = !gridPlane.position.wrt($!gridPlane).up - !allowance
+  !newMaxU = !gridPlane.position.wrt($!gridPlane).up + !allowance
+
+  -- The grid plane middle point
+  !midU    = !gridPlane.position.wrt($!gridPlane).up
+
+  -- Set up the box definition
+  !fromPosition.up    = !newMinU
+  !fromPosition.north = !minN
+  !fromPosition.east  = !minE
+  !toPosition.up      = !newMaxU
+  !toPosition.north   = !maxN
+  !toPosition.east    = !maxE
+
+  -- Calculate the position of the centre of the six sides
+  !posU = object POSITION('U' & !newMaxU & ' N ' & !midN & ' E ' & !midE & ' WRT $!gridPlane ')
+  !posD = object POSITION('U' & !newMinU & ' N ' & !midN & ' E ' & !midE & ' WRT $!gridPlane ')
+  !posN = object POSITION('N' & !maxN & ' U ' & !midU & ' E ' & !midE & ' WRT $!gridPlane ')
+  !posS = object POSITION('N' & !minN & ' U ' & !midU & ' E ' & !midE & ' WRT $!gridPlane ')
+  !posE = object POSITION('E' & !maxE & ' N ' & !midN & ' U ' & !midU & ' WRT $!gridPlane ')
+  !posW = object POSITION('E' & !minE & ' N ' & !midN & ' U ' & !midU & ' WRT $!gridPlane ')
+
+  -- We need six positions and six directions for six plane clipping
+  !positions = ARRAY()
+  !positions.append(!posU)
+  !positions.append(!posD)
+  !positions.append(!posN)
+  !positions.append(!posS)
+  !positions.append(!posE)
+  !positions.append(!posW)
+
+  !lineUpDown     = object LINE(!positions[1], !positions[2])
+  !lineNorthSouth = object LINE(!positions[3], !positions[4])
+  !lineEastWest   = object LINE(!positions[5], !positions[6])
+
+  !directions = ARRAY()
+  !directions.append(!lineUpDown.direction())
+  !directions.append(!lineUpDown.direction().opposite())
+  !directions.append(!lineNorthSouth.direction())
+  !directions.append(!lineNorthSouth.direction().opposite())
+  !directions.append(!lineEastWest.direction())
+  !directions.append(!lineEastWest.direction().opposite())
+
+  -- Set the volume
+  !volume.from = !fromPosition.wrt(world)
+  !volume.to   = !toPosition.wrt(world)
+
+  -- Set the view Limits to the grid plane volume
+  !!gphViews.limits(!form.view, !volume)
+  !!gphViews.rotate(!form.view, !volume)
+
+  -- Clip the 3D view
+  -- * Waiting for core functionality from CIE *
+
+  -- Section the 2D view with six flat planes
+  -- Get into position at DRWG
+  !!ce = !viewRefe.owne.owne
+
+  -- Build the plane library name
+  !pllbName = !viewName & '/GRIDPLANES'
+
+  -- Check if this pllb exists
+  VAR !exists EXISTS $!pllbName
+
+  -- Attempt to find a previously created pllb
+  VAR !myPllb COLL ALL PLLB WITH SPPURP EQ 'GRDPLN' AND FUNC EQ '$!gridPlane.name' FOR CE
+
+  -- Create a new pllb
+  if (!myPllb.empty() and !exists.eq('FALSEA')) then
+
+  	-- Find a library
+    VAR !libraries COLL ALL LIBY FOR CE
+
+    -- Create a new liby
+    if (!libraries.empty()) then
+    	!!ce = !viewRefe
+    	 DRWG
+    	 if (!!ce.name.substring(1,1).eq('=')) then
+    	 	 !prefix = '/'
+    	 else
+    	   !prefix = ''
+    	 endif
+    	 !libyName = !prefix & !!ce.name & '/LIBY'
+
+    	 NEW LIBY $!libyName
+
+    else
+      !!ce = !libraries[1].dbref()
+
+    endif
+
+    -- Create the plane library name
+    NEW PLLB $!pllbName
+
+  else
+
+    -- Use the existing pllb
+    if (defined(!myPllb[1])) then
+      !!ce = !myPllb[1].dbref()
+    else
+      !!ce = !pllbName.dbref()
+    endif
+
+	endif
+
+  SPPURP GRDPLN  FUNC '$!gridPlane.name'
+
+  -- Remember the pllb
+  !pllbRefe = !!ce
+
+  -- For each box side
+  do !count from 1 to 6
+
+    -- Get this side's position and direction
+    !pos = !positions[!count].string().before(' WRT /')
+    !dir = !directions[!count].string().before(' WRT /')
+
+    -- Build plane name
+    !fplaName = !viewName & '/GRIDPLANE-FPLA' & !nameCount
+
+    -- Test for existing in which case reuse it
+    VAR !exists EXISTS $!fplaName
+    if (!exists.eq('TRUEA')) then
+      !!ce = !fplaName.dbref()
+
+    else
+      !!ce = !pllbRefe
+
+      -- Test plane name
+      !fplaName = !viewName & '/GRIDPLANE-FPLA' & !nameCount
+      VAR !exists EXISTS $!fplaName
+      if (!exists.eq('TRUEA')) then
+
+  	    do !number from !nameCount to 99
+
+  	      !nameCount = !number
+          !fplaName  = !viewName & '/GRIDPLANE-FPLA' & !nameCount
+
+          VAR !exists EXISTS $!fplaName
+          break if (!exists.eq('FALSEA'))
+
+        enddo
+
+      endif
+
+      NEW FPLA $!fplaName
+
+    endif
+
+   	POS $!pos NORMAL $!dir
+
+    !fpla = !!ce
+
+    -- Build the vsec name
+    !vsecName = !viewName & '/GRIDPLANE-VSEC' & !nameCount
+
+    -- Test for existing in which case reuse it
+    VAR !exists EXISTS $!vsecName
+    if (!exists.eq('TRUEA')) then
+    	!!ce = !vsecName.dbref()
+    else
+      !!ce = !viewRefe
+      NEW VSEC $!vsecName
+    endif
+
+    PLRF $!fpla
+
+    -- Up the name count
+    !nameCount = !nameCount + 1
+
+  enddo
+
+  $(
+  Code based on old system
+  172252:SET VIEW GRID CREATES 'OLD SECTION PLANES'
+  -- Display the planes
+  if (undefined(!!dra3dViewSections)) then
+  	pml load form !!dra3dViewSections
+  endif
+
+  !!dra3dViewSections.initialise(TRUE)
+  $)
+
+  !!cmsys.executeCommand('AVEVA.Draw.ShowSectionPlanes')
+
+  -- Check that the view has been set to a hiddenline vtype or the sections will not function
+  if (!viewRefe.vtype.eq('Wireline') or !viewRefe.vtype.eq('WireHLine')) then
+    !viewRefe.vtype = 'MWireline'
+  endif
+
+  -- Return to the grid plane
+  !!ce = !gridPlane
+
+endfunction

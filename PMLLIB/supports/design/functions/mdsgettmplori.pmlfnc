@@ -1,0 +1,259 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File: mdsgettmplori.pmlfnc
+--   Type: Function Definition
+--   Group: Multi Discipline Supports Application
+--     Keyword: MDS
+--   Module: design
+--   Replaces:
+--
+-- Author: Karel Pleschner
+-- Created: 9th Oct 2006
+--
+--
+-- Description:
+-- Function to get orientation configuration code from picked angle section(s)
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        DBREF         DATUM atta of support
+--     2     R        DBREF         first supporting steel (GENSEC/HSTIFF)
+--     3     R        DBREF         second supporting steel (GENSEC/HSTIFF)
+--
+-- Return:
+--    [Data Type]   [Description]
+--    REAL           Number describing the configuration - the valid values are as follows (viewed from ldir of datum atta):
+--                   1 - right
+--                   2 - left
+--                   3 - in
+--                   4 - out
+--                   0 - invalid (none of above)
+--
+--------------------------------------------------------------------------------
+--
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+-- **** IMPORTANT NOTE ****
+-- *********************************************
+-- test cases for this functionality require a MDS STANDARD STRUCTURE SUPPORT with "TWO VERTICAL/CONNECTING sections and created in CURSOR mode ONLY", e.g. FT08, FT09 etc...,
+-- to be ORIENTATED correctly when "ONLY ONE" of the IDENTIFIED elements from which the MDS SUPPORT will be supported is a "HSTIFF" or "GENSEC" element type
+-- and the OTHER IDENTIFIED element type is either an AVEVA PLANT "PANEL" element or an AVEVA MARINE "HPLATE" element.
+-- *********************************************
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+define function !!mdsgettmplori(!datum is DBREF,!xsection1 is DBREF,!xsection2 is DBREF) is REAL
+
+  !section1 = !xsection1
+  !section2 = !xsection2
+  !result = 0
+
+  if (!section2.badref()) then
+    !section2 = !section1
+  endif
+
+  -- Check element type MAIN STEEL Supporting Steel passed in variables !section1 and !section2
+  -- Determine if elements are a GENSEC or a HSTIFF
+  if (!section1.type.eq('GENSEC').or(!section1.type.eq('HSTIFF'))) then
+    !section1type = TRUE
+  else
+    !section1type = FALSE
+  endif
+
+  if (!section2.type.eq('GENSEC').or(!section2.type.eq('HSTIFF'))) then
+    !section2type = TRUE
+  else
+    !section2type = FALSE
+  endif
+
+  -- When ONLY ONE of the passed variables !xsection1 or !xsection2 is a GENSEC or a HSTIFF, set the other variable to the passed GENSEC or the HSTIFF DBREF.
+  -- The other element passed is probably a PANEL or a HPLATE element, so in order to RETURN the correct MDS TEMPLATE ORIENTATION, TEMPORARILY set
+  -- the other element variable, in this function ONLY, to be the same as the GENSEC or HSTIFF
+  if (!section1type.not().or(!section2type.not())) then
+    -- Determine which Variable represents the GENSEC or the HSTIFF element
+    if (!section1type) then
+      !section2 = !section1
+    elseif (!section2type) then
+      !section1 = !section2
+    endif
+  endif
+
+  -- first check type - must be GENSEC or for MARINE must be HSTIFF
+  if ((!section1.type.eq('GENSEC').and(!section2.type.eq('GENSEC')).not()) and (!section1.type.eq('HSTIFF').and(!section2.type.eq('HSTIFF')).not())) then
+    return !result
+  endif
+
+  --Identified MARINE HULL HSTIFF elements, !section1 and !section2, the GTYP is either 'EANG' or 'UEAN'
+  if ((!section1.catr.gtyp inset ('ANG','ANGL','EANG','UEAN')) eq (FALSE)) then
+    return !result
+  endif
+
+  if ((!section2.catr.gtyp inset ('ANG','ANGL','EANG','UEAN')) eq (FALSE)) then
+    return !result
+  endif
+
+  -- compose plane of DATUM
+  !orthoDir = !!mdsRemoveGrad(!datum)
+  handle ANY
+    return !result
+  endhandle
+  !ydir = !orthoDir[1]
+  !datumzdir = !orthoDir[3].opposite()
+  -- handle vertical pipes
+  if (!datum.typ.neq('CTSUPP')) then
+    if (!datum.ldir.wrt(worl).eq(D wrt worl).or(!datum.ldir.wrt(worl).eq(U wrt worl))) then
+      !ydir = !datum.pdir[9].opposite()
+      !datumzdir = Up
+    endif
+  else
+    if (!datum.pdir[2].wrt(worl).eq(D wrt worl).or(!datum.pdir[2].wrt(worl).eq(U wrt worl))) then
+      !ydir = !datum.pdir[9].opposite()
+      !datumzdir = Up
+    endif
+  endif
+
+  !plane = object PLANE(!datum.pos,Y is $!datumzdir and Z is $!ydir )
+
+  !steelworkUtils = object MDSSTEELWORKUTILS(!section1)
+
+  if (!plane.xYoffset(!section1.pos).y.gt(0)) then
+    if(!steelworkUtils.specVersion().eq(1)) then
+      !nat = 'NAB'
+      !nal = 'NAR'
+    elseif(!steelworkUtils.specVersion().eq(2)) then
+      !nat = 'IBOT'
+      !nal = 'IMID'
+    endif
+  else
+    if(!steelworkUtils.specVersion().eq(1)) then
+      !nat = 'NAT'
+      !nal = 'NAL'
+    elseif(!steelworkUtils.specVersion().eq(2)) then
+      !nat = 'BNA'
+      !nal = 'LMID'
+    endif
+  endif
+
+  !gensec1 = object MDSGENSEC(!section1)
+
+  !angle1 = !datumzdir.angle(!section1.plor.$!<nat>.zdir())
+  handle NONE
+    --This means it is a hstiff and we can use .plor method again to get direction
+    !angle2 = !datumzdir.angle(!section1.plor.$!<nal>.zdir())
+  elsehandle ANY
+    --This means it is a gensec and we need to use MDSGENSEC object get direction
+    !angle1 = !datumzdir.angle(!gensec1.getPlineDir(!nat))
+    !angle2 = !datumzdir.angle(!gensec1.getPlineDir(!nal))
+  endhandle
+
+  if (!angle1.lt(!angle2)) then
+    if(!steelworkUtils.specVersion().eq(1)) then
+      !dir1Pline = 'RTTA'
+    elseif(!steelworkUtils.specVersion().eq(2)) then
+      !dir1Pline = 'RNA'
+    endif
+    !zdir = !section1.plor.$!<nat>.zdir().wrt(worl)
+    handle ANY
+      !zdir = !gensec1.getPlineDir(!nat)
+    endhandle
+  else
+    if(!steelworkUtils.specVersion().eq(1)) then
+      !dir1Pline = 'LBOA'
+    elseif(!steelworkUtils.specVersion().eq(2)) then
+      !dir1Pline = 'LTOP'
+    endif
+    !zdir = !section1.plor.$!<nal>.zdir().wrt(worl)
+    handle ANY
+      !zdir = !gensec1.getPlineDir(!nal)
+    endhandle
+  endif
+
+  !dir1 = !section1.plor.$!<dir1Pline>.zdir().wrt(worl)
+  handle ANY
+    !dir1 = !gensec1.getPlineDir(!dir1Pline)
+  endhandle
+
+  !steelworkUtils = object MDSSTEELWORKUTILS(!section2)
+
+  !gensec2 = object MDSGENSEC(!section2)
+  !angle1 = !datumzdir.angle(!section2.plor.$!<nat>.zdir())
+  handle NONE
+    --This means it is a hstiff and we can use .plor method again to get direction
+    !angle2 = !datumzdir.angle(!section2.plor.$!<nal>.zdir())
+  elsehandle ANY
+    --This means it is a gensec and we need to use MDSGENSEC object get direction
+    !angle1 = !datumzdir.angle(!gensec2.getPlineDir(!nat))
+    !angle2 = !datumzdir.angle(!gensec2.getPlineDir(!nal))
+  endhandle
+
+  if (!angle1.lt(!angle2)) then
+    if(!steelworkUtils.specVersion().eq(1)) then
+      !dir2Pline = 'RTTA'
+    elseif(!steelworkUtils.specVersion().eq(2)) then
+      !dir2Pline = 'RNA'
+    endif
+  else
+    if(!steelworkUtils.specVersion().eq(1)) then
+      !dir2Pline = 'LBOA'
+    elseif(!steelworkUtils.specVersion().eq(2)) then
+      !dir2Pline = 'LTOP'
+    endif
+  endif
+
+  !dir2 = !section2.plor.$!<dir2Pline>.zdir().wrt(worl)
+  handle ANY
+    --This means it is a gensec and we need to use MDSGENSEC object get direction
+    !dir2 = !gensec2.getPlineDir(!dir2Pline)
+  endhandle
+
+  !plane = object PLANE(!datum.pos,Y is $!ydir and Z is $!zdir )
+  !xdir = !plane.orientation.xdir()
+
+  if (!plane.xYoffset(!section1.pos).x.gt(0)) then
+    !rdir = !dir1
+    !ldir = !dir2
+  else
+    !rdir = !dir2
+    !ldir = !dir1
+  endif
+
+  if (!ldir.angle(!xdir).lt(1)) then
+    !lr = 'R'
+  else
+    !lr = 'L'
+  endif
+  if (!rdir.angle(!xdir).lt(1)) then
+    !lr = !lr + 'R'
+  else
+    !lr = !lr + 'L'
+  endif
+
+  if (!lr.eq('RR')) then
+    !result = 1
+  elseif (!lr.eq('LL')) then
+    !result = 2
+  elseif (!lr.eq('RL')) then
+    !result = 3
+  elseif (!lr.eq('LR')) then
+    !result = 4
+  endif
+
+  --Use the passed variables !xsection1 and !xsection2 to determine if the MDS SUPPORT is ONLY "connected" to ONE element, e.g. FT03, FT04 etc...
+  --handle situation if there is one section only
+  if (!xsection1.eq(!xsection2)) then
+    if (!plane.xYoffset(!section1.pos).x.gt(0)) then
+      if (!result.eq(1)) then
+        !result = 3
+      elseif (!result.eq(2)) then
+        !result = 4
+      endif
+    endif
+  endif
+
+  return !result
+
+endfunction

@@ -1,0 +1,439 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    mdsInitialiseFT.pmlfnc
+--   Type:    Function Definition
+--   Group:   Multi Discipline Supports Application
+--     Keyword:   MDS
+--   Module:    model
+--   Replaces:
+--
+-- Author:    Neale Morris
+-- Created:   Tue Jul 17 2013
+--
+--
+-- Description:
+-- Initialisation for FT framework types
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         STRING      Name of support as a string
+--     2     R         STRING      SoftType name
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+define function !!mdsInitialiseFT(!softType is STRING, !support is DBREF)
+
+  --clear .method member of support editor for FT03 so we know no config yet chosen
+  !!mdsSupportEditor.method = STRING()
+
+  --Update the support object for the support editor
+  --Also collects and stores any variables that have already been assigned during ancillary creation
+  !mdsSupport = !!mdsSupportEditor.support
+
+  if (!softType inset ('PIPE','HVAC','RACK','FROMEXIST')) then
+    !isSpecialType = true
+  else
+    !isSpecialType = false
+  endif
+
+  --collect and store any variables that have already been assigned during ancillary creation
+  !isBedPlateType = !softType eq 'FT22'
+  if (!isBedPlateType) then
+    !mdsSupport.softType = !softType
+  else
+    if (!softType eq 'FROMEXIST') then
+      !mdsSupport.softType = !softType
+    endif
+    !!mdsSupportEditor.selectA.clear()
+    !!mdsSupportEditor.selectB.clear()
+  endif
+
+  !mdsSupport.type = !!mdsSoftTypeList(!mdsSupport.softType)
+
+  -- Set Units
+  !currentUnits = !!kgetsetunits()
+
+  -- Set name
+  if (!support.name.substring(1,1).eq('=')) then
+    !!mdsSupportEditor.name.val = 'unset'
+  else
+    !!mdsSupportEditor.name.val = !support.namn
+  endif
+
+  if (!isSpecialType) then
+    !replacementName = !softType
+  else
+    !replacementName = !!mdsGetReplacementName(!softType)
+  endif
+
+  --support object is already created so populate it
+  !mdsSupport.position  = false
+  !mdsSupport.mirror    = false
+  !mdsSupport.rotatecur = false
+  !mdsSupport.handedcur = false
+  !mdsSupport.rotated   = 0
+  !mdsSupport.bpnum     = 2
+
+  if (!isBedPlateType.not() and !softType ne 'FROMEXIST') then
+    !mdsSupport.datum     = anci 1 of supc 1 of $!support
+    handle any
+      !mdsSupport.datum = luanci 1 of lug 1 of $!support
+    endhandle
+  endif
+  !mdsSupport.stru      = stru 1 of $!support
+  handle(2,113)
+    --make STRU when convert preliminary ANCI to real support.
+    !current = ce
+
+    !!ce = !support
+    if (!isBedPlateType.not()) then
+      last mem
+    endif
+
+    !structureName = !support.name & '/STRU'
+
+    NEW STRU
+
+    if (!softType inset ('PIPE','HVAC','RACK')) then
+      :MDSStdSupp |$!softType|
+    endif
+
+    !!ce.name = !structureName
+    !mdsSupport.stru = stru 1 of $!support
+
+    !!ce = !current
+  endhandle
+
+  if (!isBedPlateType.not() and !softType ne 'FROMEXIST') then
+    !mdsSupport.atta.append(!mdsSupport.datum)
+
+    !templatesName = !!mdsoptions.templates.val
+
+    --check here that template is set
+    if (!templatesName.eq('') OR !templatesName.eq('/')) then
+      !!alert.error('No MDS GENSEC template data world set in MDS defaults, please ensure a valid template data world is available and set in MDS defaults.')
+      !!ce = !mdsSupport.stru
+      SUPPORT
+      delete SUPPORT
+      return error 99
+    endif
+
+    !errorMessage = 'Could not find MDS GENSEC template for support type $!mdsSupport.softType . This should be located under APPLDW $!templatesName . Please update your Aveva Plant Sample (APS) and Aveva Catalogue (ACP) projects.'
+
+    -- Check template exists if framework support
+    if (!mdsSupport.stru.type.eq('STRU')) then
+      if (!isSpecialType) then
+        !specialType = !!mdsSupportEditor.support.replace
+        !templateNameForSpecial = !!mdsoptions.templateSpecials.val.replace('/FRAMES','')
+        --- to add real suffix to find cable special tray frame template
+        if (!specialType.eq('RACK')) then
+          !templateSuffix = 'TRAY'
+          !nameOfTemplate = name of $!templateNameForSpecial/$!templateSuffix
+          handle any
+            !!alert.error(!errorMessage)
+            !!ce = !mdsSupport.stru
+            SUPPORT
+            delete SUPPORT
+            return error 99
+          endhandle
+        else
+          !nameOfTemplate = name of $!templateNameForSpecial/$!specialType
+          handle any
+            !!alert.error(!errorMessage)
+            !!ce = !mdsSupport.stru
+            SUPPORT
+            delete SUPPORT
+            return error 99
+          endhandle
+        endif
+      else
+        !nameOfTemplate = name of $!templatesName/$!softType
+        handle any
+          !nameOfTemplate = name of $!templatesName/$!softType$nH
+          handle any
+            !nameOfTemplate = name of $!templatesName/$!softType$nA
+            handle any
+              !!alert.error(!errorMessage)
+              !!ce = !mdsSupport.stru
+              SUPPORT
+              delete SUPPORT
+              return error 99
+            endhandle
+          endhandle
+        endhandle
+      endif
+    endif
+  endif
+
+  -- Setup dimension control for framework
+  !type = !mdsSupport.type
+
+  !!mdsSupportEditor.clearDimensionControls()
+  !!mdsSupportEditor.dimContDBref.clear()
+  using namespace 'Aveva.Supports.Presentation.DimensionControl'
+
+  !!mdsSupportEditor.addSuppToTab(!mdsSupport.stru,!softType,!!mdsSupportEditor.dimCont1,!!mdsSupportEditor.fDimCont1)
+
+  if (!type.neq(!softType)) then
+    !!mdsSupportEditor.fDimCont1.tag = !replacementName
+
+  endif
+
+  -- Setup dimension control for ancillary
+
+  !suppMembers = !mdsSupport.atta
+  -- Use dummy string to pass stype, as it will be done in addSuppToTab
+  !nullString = ''
+
+  if (not !softType inset ('GT05','GT09','GT10')) then
+    do !loop from 1 to !suppMembers.size()
+      !counter = !loop + 1
+      !!mdsSupportEditor.addSuppToTab(!mdsSupport.atta[$!loop],!nullString,!!mdsSupportEditor.dimCont$!counter,!!mdsSupportEditor.fDimCont$!counter)
+    enddo
+  endif
+
+  -- Always add ANCI to datum cross bar
+  if (!mdsSupport.bars.empty())then
+    !mdsSupport.bars[1][1] = !mdsSupport.datum
+  else
+    !mdsSupport.bars[1].append(!mdsSupport.datum)
+  endif
+
+  -- Set the direction of the datum atta for the support object
+  if (!mdsSupport.type.eq('CTSUPP')) then
+    !pa = 'p1'
+    !pl = 'p2'
+  else
+    !pa = 'pa'
+    !pl = 'pl'
+  endif
+
+  if (!isBedPlateType.not() AND !softType ne 'FROMEXIST') then
+    !mdsSupport.pADir  = $!pa Dir of $!mdsSupport.datum wrt world
+    !mdsSupport.pLDir  = $!pl Dir of $!mdsSupport.datum wrt world
+    !mdsSupport.p9dir  = P9 dir of $!mdsSupport.datum wrt world
+    if (not(!softType inset ('FT30'))) then
+      !mdsSupport.p10dir = P10 dir of $!mdsSupport.datum wrt world
+      !mdsSupport.p11dir = P11 dir of $!mdsSupport.datum wrt world
+    endif
+  endif
+
+  !mdsSupport.modify = false
+
+  -- Initialise variables for new supports
+  if (!isSpecialType) then
+    !mdsSupport.replace = !!mdsSupportEditor.support.replace
+  else
+    !mdsSupport.replace = !replacementName
+  endif
+
+  -- Navigate to correct area
+  !!mdsMoveToZone()
+
+  -- Access created support structure
+  !!ce = !support
+  STRU 1
+  if (!mdsSupport.softType inset ('PIPE','HVAC','RACK')) then
+    :MDSSuppType |SPECIAL|
+  else
+    :MDSSuppType |$!mdsSupport.softType|
+  endif
+
+  -- associations
+  if (!softType.eq(|FT25|)) then
+    !association[1] = object MDSASSOCIATION(!mdsSupport.stru.name & '-BAR-1')
+  elseif (!softType inset ('FT44')) then
+    !association[1] = object MDSASSOCIATION(!mdsSupport.stru.name & '-V1')
+    !association[2] = object MDSASSOCIATION(!mdsSupport.stru.name & '-V2')
+    !association[3] = object MDSASSOCIATION(!mdsSupport.stru.name & '-V3')
+    !association[4] = object MDSASSOCIATION(!mdsSupport.stru.name & '-V4')
+  else
+    !association[1] = object MDSASSOCIATION(!mdsSupport.stru.name & '-V1')
+    !association[2] = object MDSASSOCIATION(!mdsSupport.stru.name & '-V2')
+
+  endif
+
+  --<kp>jan2012
+  -- associations
+  !mdsSupport.associations = !association
+
+  -- Store support object in form
+  !!mdsSupportEditor.support = !mdsSupport
+
+  -- Store ALL MDS Support SCTNS and ALL MDS SNIPE(FITTING) members
+  !!mdsSupportsctns(!!mdsSupportEditor)
+  !!mdsSupportEditor.support.mdssctnsstore = !!mdsSupportEditor.support.mdssctns
+
+  if (!isSpecialType.not()) then
+    !getTemplateZoneName = object MDSFRAMEWORKCHECKER()
+    !templateZoneName = !getTemplateZoneName.getTemplate(!softType)
+
+    -- Collect all supports for frame type
+    !!ce = !templateZoneName.dbref()
+    handle (2,109)
+      !!alert.error('Cannot find templates for this configuration. Please contact your Administrator')
+      delete stru
+      delete SUPPORT
+      !!kRestoreUnits(!currentUnits)
+      return error 99
+    endhandle
+  endif
+
+  if (!isBedPlateType.not() and not(!softType inset ('PIPE','HVAC','RACK','FROMEXIST'))) then
+    if (undefined(!!mdssetsteel)) then
+      pml load form !!mdssetsteel
+    endif
+    -- Generate Steel Size List
+    !!mdssetsteel.init('HIDE',!!mdsSupportEditor,'-BAR-1','-V1')
+  endif
+
+  !!ce = !mdsSupport.stru
+
+  -- Set dimensions toggle
+  !!mdsSupportEditor.graphicaldim = false
+
+  --------------------------------------------
+  !!kRestoreUnits(!currentUnits)
+  --------------------------------------------
+
+  -- Get the dimensions from the first available template for the supplied type
+  if (!isSpecialType.not()) then
+    !dimensionsArray = !!mdsGetTemplateDims(!softType)
+    -- Set form dimensions
+    !counter = 1
+    do !setDims values !dimensionsArray
+      !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension$!counter',!setDims.real())
+      handle any
+        --we need a handle here to catch situations like FT15 where we have 5 despars in the template but only
+        --3 dimensions in an FT15A (FT15E has 5 dims)
+      endhandle
+      !counter = !counter + 1
+    enddo
+
+    -- set defaults for GT09, GT10 from user des parameters
+    if (!softType inset('GT09','GT10')) then
+
+      !definedKeys = !!mdsSupportEditor.dimCont1.getDimensionNames()
+      !readParsData = object MDSREADPARSDATA()
+      !valid = !readParsData.mdsDefsData(!softType, !!mdsSupportEditor.support.datum.abore.real().value())
+
+      do !index index !readParsData.userDps
+        if (defined(!readParsData.userDps[!index]) and defined (!definedKeys[!index])) then
+          !!mdsSupportEditor.dimCont1.setDimensionValueById(!definedKeys[!index], !readParsData.despars[!index].real())
+          !min = !readParsData.userDps[!index].min
+          !max = !readParsData.userDps[!index].max
+          if (!min.eq(!max)) then
+            !!mdsSupportEditor.dimCont1.setDimensionActive(!definedKeys[!index], false)
+          else
+            !!mdsSupportEditor.dimCont1.setDimensionActive(!definedKeys[!index], true)
+          endif
+        endif
+      enddo
+    endif
+  endif
+
+  -- Set the callbacks on the forms to the specific support type
+  !setupCallbacks = object MDSSUPPORTEDITORSETUP()
+  !setupCallbacks.setGadgetCallback(!!mdsSupportEditor, !softType)
+
+  --Create SSREFE
+  if (!mdsSupport.datum.set()) then
+
+    !ssrefe = object MDSSSREFE(!mdsSupport.datum, !softType)
+
+    if (!ssrefe.errorMsg.set()) then
+      !!alert.error(!ssrefe.errorMsg)
+      !!ce = !mdsSupport.stru
+      SUPPORT
+      delete SUPPORT
+      !!mdsResetPins(1,9)
+      return error 99
+    endif
+  endif
+
+  -- Create a default framework by using the default dimensions
+  if (!type inset('FT03', 'FT04','FT18','FT19')) then
+    if (!!mdsSupportEditor.support.config.set().not()) then
+      --FT03, FT04, FT18 and FT19 config not set so run function to show config form
+      !valid = !!mdsCheck$!<type>con('DIMENSION')
+      if(!valid.not()) then
+        !!ce = !!mdsSupportEditor.support.stru
+        SUPPORT
+        delete SUPPORT
+        !!mdsResetPins(1,9)
+        return error 99
+      endif
+    elseif (!!mdsCreateFt(!type, 'DIMENSION').not()) then
+      !!ce = !!mdsSupportEditor.support.stru
+      SUPPORT
+      delete SUPPORT
+      !!mdsResetPins(1,9)
+      return error 99
+    endif
+  elseif (!type.eq('FT28')) then
+    !!mdsAncill.hide()
+    if (!!mdsCreateFt('FT28', 'CURSORCREATION').not()) then
+      !!ce = !!mdsSupportEditor.support.stru
+      SUPPORT
+      delete SUPPORT
+      !!mdsResetPins(1,9)
+      return error 99
+    endif
+  elseif (!isSpecialType) then
+    if (!!mdsCreateFt(!type, 'SPECIAL').not()) then
+      !!ce = !!mdsSupportEditor.support.stru
+      SUPPORT
+      delete SUPPORT
+      !!mdsResetPins(1,9)
+      return error 99
+    endif
+  elseif (!isBedPlateType.not()) then
+    if (!!mdsCreateFt(!type, 'DIMENSION').not()) then
+      !!ce = !!mdsSupportEditor.support.stru
+      SUPPORT
+      delete SUPPORT
+      !!mdsResetPins(1,9)
+      return error 99
+    endif
+  endif
+
+  -- method member only set when choosing a vertical configuration
+  -- when a vertical configuration is chosen the below code is run by the
+  -- checkft03con.pmlfnc code
+  if (!!mdsSupportEditor.method.unset()) then
+
+    -- The initial tab contains the create icons for the frameworks, turn them on
+    !!mdsSupportEditor.resetTabs(true)
+
+    !!mdsSupportEditor.fDimCont1.visible = TRUE
+    -- The "createByClearance" option will be not shown in some specific frame type such as FT07
+    !!mdsSupportEditor.createByClearance.visible = not(!softType inset ('FT07'))
+
+    --store the dimension control dimensions for potential resetting later on (for example as part of a failed createByDimension operation)
+    !!mdsSupportEditor.storeDims()
+
+    -- Finally show the form
+    !!kShowForm(!!mdsSupportEditor)
+
+    -- Set the callback on the dimension control
+    if (!isBedPlateType.not() AND !softType ne 'FROMEXIST') then
+      if (!isSpecialType.not()) then
+        !!mdsSupportEditor.netDimCont1.callback = |!!mdsCreateFt('| + !type + |', 'DIMENSION')|
+      endif
+      -- Initialise the distance gadget with the correct value
+      !!mdsDistance(!!mdsSupportEditor)
+
+    else
+      !!mdsSupportEditor.netDimCont1.callback = |!!mdssizeft22('FT22','','SIZE')|
+    endif
+  endif
+
+endfunction

@@ -1,0 +1,221 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdsmirrorft05.pmlfnc
+--   Type:    Function Definition
+--   Group:    Multi Discipline Supports Application
+--     Keyword:    MDS
+--   Module:    design
+--   Replaces:          MMIRPS128
+--
+-- Author:    I.Osborne
+-- Created:    Mon Jun 24
+--
+--
+-- Description:
+-- function to reverse steelwork in support frame
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsMirrorFt05()
+
+  -- Initialise variables
+  !support = !!mdsSupportEditor.support
+  !stru    = !support.stru
+  !name    = !stru.name
+  !frame   = !name & '/MAIN'
+  !origin  = !!ce
+  !bars    = !!kCollectAllFor('GENSEC', '((match(name, |-BAR-|) gt 0) and type of owner eq |FRMW|)', !support.stru)
+  VAR !supportFrame  EXISTS $!frame
+
+  -- Check that support structure has been created
+  if (!supportFrame eq 'FALSEA')then
+    !!alert.message('Support structure has not been created')
+    return
+  endif
+
+  -- Check the template selected can be mirrored
+  if (!stru.:mdsFraMirror.not()) then
+    !!alert.message('The currently selected template cannot be mirrored')
+    return
+  endif
+
+  !!ce = $!<name>-V1
+  --<kp>nov06
+  !udir = !!ce.zdir.wrt(worl).string().before(' WRT')
+  var !drne drne
+  var !drns drns
+
+  -- Vertical member
+
+  !joie = !!ce.joie
+  !jois = !!ce.jois
+  -- temporarily remove joint ref
+  --<k.pleschner> June 2005
+  -- handle pads of angle profiles
+  !!mdsMirrorPads(ce,'PREPROCESS')
+
+  -- Remove the cut back on the joints so that the section can be flipped correctly
+  !v1 = !!ce
+  if (!!ce.jois.badref().not()) then
+    !joisCutb = !!ce.jois.cutb
+    !!ce.jois.cutb = 0
+    reconn
+  endif
+
+  if (!!ce.joie.badref().not()) then
+    !joieCutb = !!ce.joie.cutb
+    !!ce.joie.cutb = 0
+    reconn
+  endif
+
+  PIN 9 AT STRU
+  PIN 9 DIR U
+  VAR !midp DERI MIDP
+  --<k.pleschner>nov06 - use pseudoatt MIDP in order the exact value to be regarded
+  pin8 at midpoint
+  PIN 9 PLANE PIN 9 THRO PIN 8
+  PIN 9 DIR $!udir WRT WORLD
+  PIN 9 PLANE PIN 9 THRO PIN 8
+
+  ROTATE THRO PIN 9 about U wrt WORLD by 180
+  JOIS $!joie
+  JOIE $!jois
+  --<kp>nov06
+  -- flip cutplanes at both ends
+  drne $!drns
+  drns $!drne
+
+  --<kp>Mar07 Flip snipes
+  !!mdsMirrorSnipes(ce)
+
+  !!mdsMirrorPads(ce,'EXECUTE')
+
+  -- Re-instate the cut back
+  if (defined(!joisCutb)) then
+    !v1.joie.cutb = !joisCutb
+    !joisCutb.delete()
+  endif
+  if (defined(!joieCutb)) then
+    !v1.jois.cutb = !joieCutb
+    !joieCutb.delete()
+  endif
+
+  -- Cross-Bars
+
+  do !v values !bars
+
+    !!ce = !v
+
+    -- Remove the cut back on the joints so that the section can be flipped correctly
+    if (!!ce.jois.badref().not()) then
+      !joisCutb2 = !!ce.jois.cutb
+      !!ce.jois.cutb = 0
+      reconn
+    endif
+
+    if (!!ce.joie.badref().not()) then
+      !joieCutb2 = !!ce.joie.cutb
+      !!ce.joie.cutb = 0
+      reconn
+    endif
+
+    !joie = !!ce.joie
+    !jois = !!ce.jois
+    --<k.pleschner>nov06
+    var !drne drne
+    var !drns drns
+    --<k.pleschner> June 2005
+    -- handle pads of angle profiles
+    !!mdsMirrorPads(!v,'PREPROCESS')
+
+    PIN 9 AT STRU
+    PIN 9 DIR U
+    VAR !midp DERI MIDP
+    --<k.pleschner>nov06 - use pseudoatt MIDP in order the exact value to be regarded
+    pin8 at midpoint
+    PIN 9 PLANE PIN 9 THRO PIN 8
+    PIN 9 DIR $!udir WRT WORLD
+    ROTATE THRO PIN 9 ABOUT $!udir WRT WORLD BY 180
+    JOIS $!joie
+    JOIE $!jois
+
+    --<k.pleschner>nov06 flip cutting planes
+    drne $!drns
+    drns $!drne
+
+    --<kp>Mar07 Flip snipes
+    !!mdsMirrorSnipes(!v)
+
+    !!mdsMirrorPads(!v,'EXECUTE')
+
+    -- Re-instate the cut back
+    if (defined(!joisCutb2)) then
+      !v.joie.cutb = !joisCutb2
+      !joisCutb2.delete()
+    endif
+    if (defined(!joieCutb2)) then
+      !v.jois.cutb = !joieCutb2
+      !joieCutb2.delete()
+    endif
+
+  enddo
+
+  !!ce = !support.stru
+
+  -------------------------------------------------------------
+  -------------------------------------------------------------
+  -- Mirror Packing Pieces if any Associated with the Framework
+  call !!mdsMirrorFt25(!!mdsSupportEditor, 'FRAME')
+
+  -- Reset pins
+  Call !!mdsResetPins(7,9)
+
+  !!ce = !origin
+
+  -- Reset Form Gadget
+  if (!support.mirror)then
+    !support.mirror = false
+  else
+    !support.mirror = true
+  endif
+
+  -- If a joint is being used and it is handed then their will be a alternative spref of the
+  -- opposite hand joint and the bang to set separated by a ,
+  !!mdsSwapIntJoi(!support.stru,!support.mirror,!support.softType)
+
+  -- Move the snod of the V1 through the BAR
+  !!ce = $!<name>-V1
+  var !sjois coll all sjoi for ce
+  do !resetZdist values !sjois
+    !!ce = !resetZdist.dbref()
+    !cref = !!ce.cref
+    end
+    zdist Through $!cref
+  enddo
+  !!ce = !origin
+
+  -- Reconnect all connections for the support
+  do !conn values !support.connections
+    !conn.reconnect()
+  enddo
+
+  -- Modify weld positions if needed
+  !!mdsWeldPositions(!!mdsSupportEditor,!support.stru,!support.mirror)
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !support
+
+endfunction

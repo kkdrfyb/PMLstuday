@@ -1,0 +1,197 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkConvertVolumeToProfile.pmlobj
+--    Type:          Object Definition
+--    Group:         DC
+--      Keyword:     DC
+--    Module:        design
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:     convert element volume to profile object
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  chkConvertVolumeToProfile(DBREF) -                   constructor
+--  convertToProfiles()              -                   convert To Profiles
+--  distance(POSITION)               CHKWALLFLOORMINIMUMGAPOBJECT calculate distance
+--  getVolume()                      -                   getVolume
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKCONVERTVOLUMETOPROFILE
+  member .isDebugMode is BOOLEAN
+  member .element     is DBREF
+  member .profiles    is ARRAY
+  member .volume      is LOCALVOLUME
+  member .box         is GMFBOX
+  member .fromPoint   is POSITION
+  member .toPoint     is POSITION
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkConvertVolumeToProfile
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkConvertVolumeToProfile(!element is DBREF)
+  !this.isDebugMode = false
+  !this.element     = !element
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getVolume
+-- Description: get volume with element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getVolume()
+  !this.volume    = object LOCALVOLUME(!this.element, !this.element)
+  !this.fromPoint = !this.volume.from.wrt( /* )
+  !this.toPoint   = !this.volume.to.wrt( /* )
+  !this.box       = !this.volume.box()
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      convertToProfiles
+-- Description: convert volume to profile
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .convertToProfiles()
+  !this.profiles.clear()
+  !this.getVolume()
+
+  !boxOri = !this.box.orientation.wrt( /* )
+
+  -- evaluate front panel
+  !pv1 = object POINTVECTOR(!this.fromPoint, !boxOri.xDir())
+  !pv2 = object POINTVECTOR(!this.fromPoint, !boxOri.yDir())
+  !pv3 = !pv1.through(!this.toPoint)
+  !pv4 = !pv2.through(!this.toPoint)
+
+  !frontVertex[1] = !this.fromPoint
+  !frontVertex[2] = !pv3.position
+  !frontVertex[4] = !pv4.position
+  !frontVertex[3] = !frontVertex[4].offset(!boxOri.xDir(), !this.fromPoint.distance(!frontVertex[2]))
+  !frontVertex[5] = !this.fromPoint
+
+  !frontMidPoint = !frontVertex[1].midPoint(!frontVertex[3])
+  !this.profiles[1] = object PROFILE(!frontMidPoint, !boxOri, !frontVertex)
+
+  -- evaluate back panel
+  !pv5  = object POINTVECTOR(!this.fromPoint, !boxOri.zDir())
+  !pv6  = !pv5.through(!this.toPoint)
+  !dir  = !pv5.position.direction(!pv6.position)
+  !dist = !pv5.position.distance(!pv6.position)
+
+  !rearVertex = object ARRAY()
+  do !point values !frontVertex
+    !rearVertex.append(!point.offset(!dir, !dist))
+  enddo
+
+  !rearMidPoint = !frontMidPoint.offset(!dir, !dist)
+  !this.profiles[2] = object PROFILE(!rearMidPoint, !boxOri, !rearVertex)
+
+  -- evaluate other panels
+  do !i from 1 to 4
+    !vertex = object ARRAY()
+    do !j from !i to !i + 1
+      !vertex.append(!frontVertex[!j])
+    enddo
+
+    do !j from !i to !i + 1
+      !vertex.append(!rearVertex[!j])
+    enddo
+
+    !vertex.append(!frontVertex[!i + 1])
+    !midPoint = !vertex[1].midPoint(!vertex[3])
+
+    !xDir = !vertex[1].direction(!vertex[2])
+    !yDir = !vertex[1].direction(!vertex[4])
+
+    !ori = object ORIENTATION('Z is ' & !xDir.string().before('WRT') & ' AND X is ' & !yDir.string().before('WRT'))
+    !profile = object PROFILE(!midPoint, !ori, !vertex)
+    !this.profiles.append(!profile)
+  enddo
+
+  if (!this.isDebugMode.not()) then
+    return
+  endif
+
+  do !prof values !this.profiles
+    !prof.draw(1,1,1)
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      distance
+-- Description: calculate distance
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     POSITION    position
+-- Return:
+--   [Data Type] [Description]
+--    CHKWALLFLOORMINIMUMGAPOBJECT
+--
+------------------------------------------------------------------------
+define method .distance(!position is POSITION) is CHKWALLFLOORMINIMUMGAPOBJECT
+  !distanceList = object ARRAY()
+  !positionList = object ARRAY()
+
+  !result = object CHKWALLFLOORMINIMUMGAPOBJECT()
+
+  do !profile values !this.profiles
+    skip if (!profile.area() lt 10mm2)
+
+    !nearPos = !profile.plane().near(!position)
+    !positionList.append(!nearPos)
+    !distanceList.append(!position.distance(!nearPos))
+  enddo
+
+  !sortedIndices = !distanceList.sortedIndices()
+  !distanceList.reIndex(!sortedIndices)
+  !positionList.reIndex(!sortedIndices)
+
+  if (!distanceList.set()) then
+    !result.distance  = !distanceList[1]
+    !result.fromPoint = !position
+    !result.toPoint   = !positionList[1]
+  endif
+
+  return !result
+endmethod
+-- End of method

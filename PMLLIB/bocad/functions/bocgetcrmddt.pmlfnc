@@ -1,0 +1,142 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: bocgetcrmddt.pmlfnc
+--   Type:          Function Definition
+--   Group:         Integration Services
+--   Keyword: Bocad
+--   Module:        design
+--   Replaces:
+--
+-- Author:          D.Wilson,,,
+-- Created:         05/10/2009 09:38:31
+--
+--
+-- Description:
+--   Gets the creation and modification dates and times
+-- Autoname
+-- Storage Area
+-- Specification
+-- Material
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R
+--
+-- Return:
+--   [Data Type] [Description]
+--    None
+------------------------------------------------------------------------
+
+-- Define function
+define function !!bocgetcrmddt( !ref is DBREF, !crDate is STRING, !crTime is STRING, !mdDate is STRING, !mdTime is STRING )
+
+   -- Save start position
+   !start = ( ref )
+
+   -- Go to element
+   !!ce = !ref
+
+   -- WARNING: not accurate for PDMS12.0
+   -- Lastmodified  '9:28 17 Apr 2013'
+   !lastMod = LASTMOD
+   !lmFields = !lastMod.split( )
+   !tempTime = !lmFields[ 1 ] + |:00|
+   !lmTFields = !tempTime.split( |:| )
+   if( !lmTFields.size( ).eq( 2 ) )then
+      !lmTFields.append( |00| )
+   endif
+   -- remove first entry (time), compress and add time fields at end
+   !lmFields.deleteFrom( 1, 1 )
+   !lmFields.compress( ).appendArray( !lmTFields )
+
+   !lmDateTime = object DATETIME( !lmFields[ 3 ].real( ), !lmFields[ 2 ], !lmFields[ 1 ].real( ), $
+                                  !lmFields[ 4 ].real( ), !lmFields[ 5 ].real( ), !lmFields[ 6 ].real( ) )
+   !lmDate = object DATETIME( !lmFields[ 3 ].real( ), !lmFields[ 2 ], !lmFields[ 1 ].real( ), 0, 0, 0 )
+   !lmTime = object DATETIME( 2010, |Jan|, 1, !lmFields[ 4 ].real( ), !lmFields[ 5 ].real( ), !lmFields[ 6 ].real( ) )
+
+
+   -- Compare this with one already recorded
+
+   -- ':FABMDATE 11 Mar 2010'
+   !mdtObj = !!bocgetdtobj( !ref, |:FABMDATE|, |:FABMTIME|, !lmFields )
+
+   -- ':FABIDATE 11 Mar 2010'
+   !idtObj = !!bocgetdtobj( !ref, |:FABIDATE|, |:FABITIME|, !lmFields )
+
+   -- Use :FABMDATE
+   !miDTObj = !mdtObj
+
+   if( !lmDateTime.gt( !miDTObj[ 1 ] ) )then
+      -- LASTMOD is later than Import date.
+      !!bocformatdatetime( !lmDateTime, !mdDate, !mdTime )
+
+
+      -- Is LASTMOD is within the buffer of import time
+      !iDate = STRING( )
+      !iTime = STRING( )
+      !!bocformatdatetime( !miDTObj[ 1 ], !iDate, !iTime )
+
+      if( !iDate.eq( !mdDate ) )then
+         -- Same day - check the minutes (5?)
+         -- Includes a buffer (defined in bocGlobal) to account for time difference between setting the attribute on
+         -- the element and the actual time of the SAVEWORK which locks the element's LASTMOD attribute in the DB.
+         !mMins = !miDTObj[ 2 ].hour( ) * 60 + !miDTObj[ 2 ].minute( ) + !!bocExpTimBuf
+         !lmMins = !lmDateTime.hour( ) * 60 + !lmDateTime.minute( )
+         if( !mMins.gt( !lmMins ) )then
+            -- no need to update modification date/time
+            !mdDate = ||
+            !mdTime = ||
+         endif
+      endif
+   else
+       -- no need to update modification date/time
+      !mdDate = ||
+      !mdTime = ||
+   endif
+
+   -- if MDATE and MTIME unset - force it in
+   if( not !mdtObj[ 4 ] )then
+      !!bocformatdatetime( !mdtObj[ 1 ], !mdDate, !mdTime )
+   endif
+
+   -- Creation date should not change
+   -- Creation date '09:28 25 Aug 2011'
+   !crDate  = ( :FABCDATE )
+   if( !crDate.length( ).eq( 0 ) or $
+       !crDate.match( |/| ).gt( 0 ) or $
+       !crDate.match( | | ).gt( 0 ) )then
+      -- unset or old format
+      var !crDT CRDATE
+      handle ANY
+         -- PDMS12.0 - invalid syntax.  Use LASTMOD
+         !crDate = !mdDate
+         !crTime = !mdTime
+      elsehandle NONE
+         -- PDMS12.1 and E3D
+         !crDTFields = !crDT.split( )
+         !crTime = !crDTFields[ 1 ] + |:00|
+         !crTFields = !crTime.split( |:| )
+         if( !crTFields.size( ).eq( 2 ) )then
+            !crTFields.append( |00| )
+         endif
+         !crDateTime = object DATETIME( !crDTFields[ 4 ].real( ), !crDTFields[ 3 ], !crDTFields[ 2 ].real( ), $
+                                       !crTFields[ 1 ].real( ), !crTFields[ 2 ].real( ), !crTFields[ 3 ].real( ) )
+         !!bocformatdatetime( !crDateTime, !crDate, !crTime )
+      endhandle
+   else
+      -- already set
+      !crDate  = ||
+      !crTime  = ||
+   endif
+
+   -- Return to base
+   $!start
+
+endfunction
+
+------------------------------------------------------------------------

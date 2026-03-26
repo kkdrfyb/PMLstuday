@@ -1,0 +1,657 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:          branpencreate.pmlfrm
+-- Type:          Form Definition
+-- Group:         General Application
+-- Keyword:       Penetration
+-- Module:        Design
+--  Author:          Undefined
+--  Created:         Wed Dec 12 15:37:39 2007
+--
+-- Description:
+-- Create a penetration
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  apply()                          -                   Invoke the hole manager with selected items
+--  branPenCreate()                  -                   Constructor
+--  close()                          -                   Close form actions
+--  edgPickPenetrated()              -                   Set EDG to pick penetrated items
+--  edgPickPenetrating()             -                   Set EDG to pick penetrating items
+--  findPenetrations()               -                   Find penetrations positions
+--  initialiseForm()                 -                   Actions when form is shown
+--  overridePenetrationType(STRING)  -                   Force set penetration type. Must be called after the form
+--  pickPenetrated(EDGPICKDATA)      -                   EDG callback for penetrated items pick
+--  pickPenetrating(EDGPICKDATA)     -                   EDG callback for penetrating items pick
+--  readConfigurationFile()          -                   Read system configuration file (if it exists) and store settings
+--  setMarker()                      -                   Change the visibility of the marker type option
+--  setPenetrated(BOOLEAN)           -                   Set to True if currently in a penetrated EDG pick cycle
+--  setPenetrating(BOOLEAN)          -                   Set to True if currently in a penetrating EDG pick cycle
+--  tidy()                           -                   Tidy up state of this form
+--  updatePenetrated()               -                   Update penetrated items list and highlight penetrated items
+--  updatePenetrating()              -                   Update penetrating items list and highlight penetrating items
+--
+------------------------------------------------------------------------
+
+-- Define form
+setup form !!branPenCreate dialog resize
+
+  --------------------------------- MEMBERS -----------------------------
+  -- List of penetrating items as picked
+  member .penetratingRaw         is ARRAY
+  -- List of penetrating item pick positions
+  member .penetratingRawPosition is ARRAY
+  -- List of penetrating items
+  member .penetrating            is ARRAY
+  -- List of penetrated items as picked
+  member .penetratedRaw          is ARRAY
+  -- List of penetrated items
+  member .penetrated             is ARRAY
+  -- Penetration type (Pipe or HVAC)
+  member .penetrationType        is STRING
+  -- List of elements highlighted in this form
+  member .enhancePenetrating     is ARRAY
+  member .enhancePenetrated      is ARRAY
+
+  -- Penetrating EDG packet
+  member .penetratingPacketDesc  is STRING
+  -- Penetrated EDG packet
+  member .penetratedPacketDesc   is STRING
+
+  -- Is penetrating pick
+  member .isPenetratingPick      is BOOLEAN
+  -- Is penetrated pick
+  member .isPenetratedPick       is BOOLEAN
+
+  -- specification search criteria
+  member .pipeSpecSearch         is SPCSEARCH
+  --  member .hvacSpecSearch         is SPCSEARCH
+
+  -- pipe penetration data object
+  member .pipePenetrations       is ARRAY
+
+  -- last selected marker spec for pipe only
+  member .lastMarkerSpec         is STRING
+
+  --------------------------------  FORM  ------------------------------
+
+  frame .framePenetrated panel   anchor left + top + right at x0 y0
+    button .butPickPenetrated    anchor left + top         'Pick Penetrated Items'  at x0.5 ymax
+    list   .listPenetrated       anchor left + top + right at xmin ymax+0.5   width 34 length 4
+  exit
+
+  line  .lineSeparator           anchor left + top + right at x0.5 ymax horiz width 36 heigh 0.5
+
+  frame .framePenetrating panel  anchor left + top + right at x0 ymax
+    button .butPickPenetrating   anchor left + top         'Pick Penetrating Items' at x0.5 ymax
+    list   .listPenetrating      anchor left + top + right at xmin ymax+0.5   width 34 length 6
+    option .optSpecification     'Specification' anchor left + top + right at xmin ymax+0.5 tagwidth 10 width 23
+    option .markerType           'Marker Type'   anchor left + top + right at xmin ymax+0.5 tagwidth 10 width 23
+  exit
+
+  -- Bottom Line
+  button .ok      anchor bottom + right 'OK'     at xmax form-10-size ymax+.25  width 8
+  button .cancel  anchor bottom + right 'Cancel' at xmax+1            ymin      width 9 callback '!this.close()'
+
+  -- End of form definition
+exit
+
+------------------------------------------------------------------------
+--
+-- Method:      .branPenCreate()
+--
+-- Description: Constructor
+--
+------------------------------------------------------------------------
+define method .branPenCreate()
+
+  -- form properties
+  !this.callback         = |!this.initialiseForm()|
+  !this.formTitle        = 'Create Penetration'
+  !this.iconTitle        = 'Create Penetration'
+  !this.autoScroll       = true
+
+  -- gadget properties
+  !this.ok.callback      = '!this.apply()'
+  !this.cancelCall       = '!this.close()'
+  !this.cancel.callback  = '!this.close()'
+
+  !this.butPickPenetrating.callback = '!this.edgPickPenetrating()'
+  !this.butPickPenetrated.callback  = '!this.edgPickPenetrated()'
+  !this.optSpecification.callback   = '!this.setMarker()'
+
+  -- EDG
+  !this.penetratingPacketDesc       = 'Pick Penetrating'
+  !this.penetratedPacketDesc        = 'Pick Penetrated'
+  !this.isPenetratingPick           = false
+  !this.isPenetratedPick            = false
+
+  -- SPECIFICATION setup
+  !this.pipeSpecSearch.spwlType     = 'PIPE'
+  !this.pipeSpecSearch.type         = 'PENI'
+  !this.pipeSpecSearch.search()
+  !dText = !this.pipeSpecSearch.display
+  !rText = !this.pipeSpecSearch.replacement
+  !dText.append('DFLT')
+  !rText.append('DFLT')
+
+  !this.optSpecification.dText      = !dText
+  !this.optSpecification.rText      = !rText
+  !this.lastMarkerSpec              = ''
+
+  !this.penetrationType = 'PIPE'
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      initialiseForm
+--
+-- Description: Actions when form is shown
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initialiseForm()
+
+  if (defined(!!hmDefinition) and !!hmDefinition.shown()) then
+    return error 1 'Hole definition form already shown. Please complete previous action first'
+  endif
+  if (!!hmassogpexists().not()) then
+    return error 1 |Unable to locate ASSOGP to work in (PURP=HOLE)|
+  endif
+
+  -- Initialise common parts of the form
+  -- Make properties and plotfile buttons inactive
+  !this.ok.active         = false
+  !this.listPenetrated.clear()
+  !this.listPenetrating.clear()
+  !this.penetrating.clear()
+  !this.penetrated.clear()
+  !this.penetratingRaw.clear()
+  !this.penetratingRawPosition.clear()
+  !this.penetratedRaw.clear()
+
+  -- The marker types are stored on the hole management form configuration object
+  !this.readConfigurationFile()
+  !this.markerType.dText = !!holeManagementConfiguration.markerTypes
+  !this.markerType.rText = !!holeManagementConfiguration.markerTypes
+  !this.markerType.visible = FALSE
+
+  -- Set application so that the correct specs are retrieved
+  -- If not in PIPE or HVAC use the last set type
+  if( !!appCntrl.currentSubApp() eq 'PIPE' ) then
+    !this.penetrationType = 'PIPE'
+    !this.optSpecification.visible    = true
+    -- save current selection if already set
+    !dText = !this.pipeSpecSearch.display
+    !rText = !this.pipeSpecSearch.replacement
+    !dText.append('From Pipe Spec')
+    !rText.append('DFLT')
+
+    !this.optSpecification.dText      = !dText
+    !this.optSpecification.rText      = !rText
+    if( !this.lastMarkerSpec.empty() ) then
+      !this.optSpecification.val      = 1
+    else
+      -- marker previously selected- try to select again
+      !this.optSpecification.select('RTEXT',!this.lastMarkerSpec)
+      handle any
+        !this.optSpecification.val    = 1
+      endhandle
+    endif
+    !this.setMarker()
+  elseif( !!appCntrl.currentSubApp() eq 'HVACADV' ) then
+    !this.penetrationType = 'HVAC'
+    !this.optSpecification.visible    = false
+  elseif( !!appCntrl.currentApp() eq 'CABL' ) then
+    !this.penetrationType = 'PIPE'
+    !this.optSpecification.visible    = false
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .close()
+--
+-- Description: Close form actions
+--
+-- Method Type: Function/Procedure
+--
+------------------------------------------------------------------------
+define method .close()
+
+  !this.tidy()
+  !this.hide()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .tidy()
+--
+-- Description: Tidy up state of this form
+--
+-- Method Type: Function/Procedure
+--
+------------------------------------------------------------------------
+define method .tidy()
+
+  !enhanceList = !this.enhancePenetrated
+  !enhanceList.appendArray(!this.enhancePenetrating)
+  UNENHANCE ALL FROM !enhanceList
+  handle any
+  endhandle
+  !!edgCntrl.remove('Pick Penetrating')
+  !!edgCntrl.remove('Pick Penetrated')
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .edgPickPenetrated()
+--
+-- Description: Set EDG to pick penetrated items
+--
+-- Method Type: Function/Procedure
+--
+------------------------------------------------------------------------
+define method .edgPickPenetrated()
+
+  !!edgCntrl.remove('Pick Penetrating')
+  -- Define packet for penetrated items
+  !packet                = object EDGPACKET()
+  !packet.elementPick('Pick item in which a hole will be created')
+  !packet.description    = !this.penetratedPacketDesc
+  !packet.priority       = 3
+  !packet.close          = '!!branPenCreate.setPenetrated(FALSE)'
+  !packet.action         = '!!branPenCreate.pickPenetrated(!this.return[1])'
+  !packet.pickPacket.picks[1].pick.input[3]   = 'HARDTYPE inset(|PANE|,|HPLATE|,|CPLATE|,|CTWALL|,|BPANEL|,|SCTN|,|GENSEC|) OR HARDTYPE OF OWNER inset(|CTWALL|,|BPANEL|) OR HARDTYPE OF OWNER OF OWNER inset(|CTWALL|,|BPANEL|)'
+  !packet.pickPacket.picks[1].pick.modifiable = false
+
+  -- Add to system
+  !!edgCntrl.add(!packet)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .edgPickPenetrating()
+--
+-- Description: Set EDG to pick penetrating items. Uses graphical pick to get
+--              picked element and pick position
+--
+-- Method Type: Function/Procedure
+--
+------------------------------------------------------------------------
+define method .edgPickPenetrating()
+
+  -- Define packet for penetrating items
+  !packet                = object EDGPACKET()
+  !packet.pickPacket.stdGraphic('Pick penetrating item')
+  !packet.description    = !this.penetratingPacketDesc
+  !packet.priority       = 3
+  !packet.close          = '!!branPenCreate.setPenetrating(FALSE)'
+  !packet.action         = '!!branPenCreate.pickPenetrating(!this.return[1])'
+  -- filter on pipe or HVAC
+  !packet.pickPacket.picks[1].pick.input[3]   = 'TYPE OF OWNER OF OWNER EQ |$!<this.penetrationType>|'
+  -- do not allow design aid pick
+  !packet.pickPacket.picks[1].pick.input[4]   = 'rubbish'
+  -- do not show position snap form
+  !packet.pickPacket.picks[1].pick.modifiable = false
+  !packet.remove         = false
+
+  -- Add to system
+  !!edgCntrl.add(!packet)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .pickPenetrating()
+--
+-- Description: EDG callback for penetrating items pick
+--
+-- Method Type: Function/Procedure
+--
+------------------------------------------------------------------------
+define method .pickPenetrating(!data is EDGPICKDATA)
+
+  if( !data.item.dbWrite.not() ) then
+    !!alert.warning('This item cannot be selected because it is in a read-only database')
+    return
+  endif
+  -- second pick on an item removes it from the list
+  !index = !this.penetratingRaw.findFirst(!data.item)
+  if( !index.set() ) then
+    !this.penetratingRaw.remove(!index)
+    !this.penetratingRawPosition.remove(!index)
+  else
+    !this.penetratingRaw.append(!data.item)
+    !this.penetratingRawPosition.append(!data.positionData().position)
+  endif
+  !this.updatePenetrating()
+
+  !!edgCntrl.remove('Pick Penetrating')
+
+  !this.edgPickPenetrating()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .pickPenetrated()
+--
+-- Description: EDG callback for penetrated items pick
+--
+-- Method Type: Function/Procedure
+--
+------------------------------------------------------------------------
+define method .pickPenetrated(!data is EDGPICKDATA)
+
+  --P-14285: If a user selects a pipe instead of a panel or such the system crashes so check that the hard types adhere to required input of EDG pick.
+  if (not(!data.item.hardType inset(|PANE|,|HPLATE|,|CPLATE|,|CTWALL|,|BPANEL|,|SCTN|,|GENSEC|) or !data.item.owner.hardType inset(|CTWALL|,|BPANEL|) or !data.item.owner.owner.hardType inset(|CTWALL|,|BPANEL|))) then
+    return
+  endif
+  -- check for GWALL which is not supported
+  if( !data.item.type eq 'GWALL' ) then
+    !!alert.message('Managed holes are not supported for General Wall (GWALL) elements')
+    return
+  endif
+
+  !item = !data.item
+  if( !item.hardType eq 'HPLATE' ) then
+    -- add the HPANEL
+    !item = !item.owner
+  elseif( !item.hardType eq 'CPLATE' ) then
+    -- add the CPANEL
+    !item = !item.hrdprx[1]
+    handle any
+      !!alert.error('Selected curved plate does not have a curved hull panel. Only curved hull panels can be penetrated')
+      return
+    endhandle
+  else
+    -- Use selection object to find significant element
+    !selectionObject = object SELECTION()
+    !selectionObject.add(!item)
+    !item = !selectionObject.getSelection()[1]
+    handle any
+      !item = !data.item
+    endhandle
+  endif
+
+  -- second pick on an item removes it from the list
+  !index = !this.penetratedRaw.findFirst(!item)
+  if( !index.set() ) then
+    !this.penetratedRaw.remove(!index)
+  else
+    !this.penetratedRaw.append(!item)
+  endif
+
+  !this.updatePenetrated()
+
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .updatePenetrated()
+--
+-- Description: Update penetrated items list and highlight penetrated items
+--
+-- Method Type: Function/Procedure
+--
+------------------------------------------------------------------------
+define method .updatePenetrated()
+
+  !dText                  = ARRAY()
+  !rText                  = ARRAY()
+  !this.penetrated        = ARRAY()
+  !oldList                = !this.enhancePenetrated
+  !this.enhancePenetrated = ARRAY()
+
+  -- unenhance old list
+  UNENHANCE ALL FROM !oldList
+
+  do !item values !this.penetratedRaw
+    !this.penetrated.append(!item)
+    !dText.append(!item.fullname)
+    !rText.append(!item.string())
+    -- to avoid bug where HPANEL cannot be highlighted
+    if( !item.hardType eq 'HPANEL' ) then
+      var !temp COLL ALL HPLATE FOR $!item
+      !this.enhancePenetrated.appendArray(!temp)
+    elseif( !item.hardType eq 'CPANEL' ) then
+      var !temp COLL ALL CPLATE FOR $!item
+      !this.enhancePenetrated.appendArray(!temp)
+    elseif( !item.hardType eq 'CTWALL' or !item.hardType eq 'BPANEL' ) then
+      var !temp COLL $!<item> members
+      !this.enhancePenetrated.appendArray(!temp)
+      !this.enhancePenetrated.append(!item.string())
+    else
+      !this.enhancePenetrated.append(!item.string())
+    endif
+  enddo
+
+  !this.listPenetrated.dText = !dText
+  !this.listPenetrated.rText = !rText
+
+  !this.ok.active = !this.penetrated.empty().not() and !this.penetrating.empty().not()
+
+  -- enhance new list
+  !enhance = !this.enhancePenetrated
+  ENHANCE ALL FROM !enhance COL 2
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .updatePenetrating()
+--
+-- Description: Update penetrating items list and highlight penetrating items
+--
+-- Method Type: Function/Procedure
+--
+------------------------------------------------------------------------
+define method .updatePenetrating()
+
+  !dText            = ARRAY()
+  !rText            = ARRAY()
+  !this.penetrating = ARRAY()
+
+  -- unenhance old list
+  !oldList = !this.enhancePenetrating
+  UNENHANCE ALL FROM !oldList
+
+  do !item values !this.penetratingRaw
+    !displayedItem = !item
+    if( !item.owner.hardType eq 'BRAN' ) then
+      !displayedItem = !item.owner
+    else
+      !displayedItem = !item
+    endif
+    !this.penetrating.append(!displayedItem)
+    !dText.append(!displayedItem.fullname)
+    !rText.append(!displayedItem.string())
+  enddo
+
+  !this.listPenetrating.dText = !dText
+  !this.listPenetrating.rText = !rText
+  !this.enhancePenetrating    = !rText
+
+  !this.ok.active = !this.penetrated.empty().not() and !this.penetrating.empty().not()
+
+  -- enhance new list
+  ENHANCE ALL FROM !rText COL 30
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .setPenetrating()
+--
+-- Description: Set to True if currently in a penetrating EDG pick cycle
+--              False otherwise
+--
+-- Method Type: Function/Procedure
+--
+------------------------------------------------------------------------
+define method .setPenetrating(!state is BOOLEAN)
+
+  !this.isPenetratingPick = !state
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .setPenetrated()
+--
+-- Description: Set to True if currently in a penetrated EDG pick cycle
+--              False otherwise
+--
+-- Method Type: Function/Procedure
+--
+------------------------------------------------------------------------
+define method .setPenetrated(!state is BOOLEAN)
+
+  !this.isPenetratedPick = !state
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .apply()
+--
+-- Description: Invoke the hole manager with selected items
+--
+-- Method Type: Function/Procedure
+--
+------------------------------------------------------------------------
+define method .apply()
+
+  -- find new penetrations
+  !this.findPenetrations()
+
+  if(!this.pipePenetrations.empty()) then
+    !!alert.warning('No penetrations found')
+    return
+  endif
+
+  -- make new penetrations
+  -- populate the hm form for multi-penetrations
+  if( not defined(!!hmCreateController) ) then
+    !!hmCreateController = object HMCREATECONTROLLER()
+  endif
+  !!hmCreateController.setPenetrations(!this.pipePenetrations)
+  !this.tidy()
+  !this.hide()
+  !!hmCreateController.processBranchPenetrations()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .findPenetrations()
+--
+-- Description: Find penetrations positions
+--
+-- Method Type: Function/Procedure
+--
+------------------------------------------------------------------------
+define method .findPenetrations()
+
+  !hmfinder = object HMFINDPENETRATIONS('BRAN')
+  !hmfinder.penetrating      = !this.penetrating
+  !hmfinder.penetrated       = !this.penetrated
+  !hmfinder.penetratingPicks = !this.penetratingRawPosition
+
+  -- get selected specification
+  !hmfinder.specification = !this.optSpecification.selection()
+
+  if( !this.markerType.visible ) then
+    !hmfinder.markerType = !this.markerType.selection()
+  else
+    !hmfinder.markerType = 'ATTA'
+  endif
+
+  !this.pipePenetrations = !hmfinder.findPenetrations()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .overridePenetrationType()
+--
+-- Description: Force set penetration type. Must be called after the form
+--              is shown or the type will be reset to the current application
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      PIPE or HVAC
+--
+------------------------------------------------------------------------
+define method .overridePenetrationType(!penetrationType is STRING)
+
+  !this.penetrationType = !penetrationType
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .setMarker()
+--
+-- Description: Change the visibility of the marker type option
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setMarker()
+
+  if (!this.optSpecification.selection() eq 'DFLT') then
+    !this.markerType.visible = TRUE
+  else
+    !this.markerType.visible = FALSE
+  endif
+  -- remember last selection for next use of this form (for piping)
+  !this.lastMarkerSpec = !this.optSpecification.selection()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      readConfigurationFile
+--
+-- Description: Read system configuration file (if it exists) and store settings
+--              (%AVEVA_DESIGN_DFLTS%\des-holemgt-config)
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .readConfigurationFile()
+
+  if(not defined(!!holeManagementConfiguration)) then
+    !tempConfig = object HMCONFIG()
+    if(!tempConfig.loadConfigurationFile().not()) then
+      return error 1 'Error in configuration file. Please Contact your systems administrator'
+    endif
+  endif
+
+endmethod
+-- End of method definition for .readConfigurationFile()

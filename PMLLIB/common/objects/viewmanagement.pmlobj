@@ -1,0 +1,909 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            viewmanagement.pmlobj
+--    Type:          Object Definition
+--    Group:         General Application
+--      Keyword:     GEN
+--    Module:        common
+--  Author:          Daniel(Jaehun Choi)
+--  Created:         23 July 2010
+--
+--  Description:     Save & Restore Graphical View
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  appendDrawlist(STRING)           -                   append restored draw list
+--  checkPostName(STRING)            BOOLEAN             check file name
+--  deleteDefFile(STRING)            -                   delete data file
+--  fileSave(STRING,ARRAY)           BOOLEAN             save file
+--  loadDrawlistFromFile(STRING)     DRAWLIST            process old saved drawlist file
+--  replaceDrawlist(STRING)          BOOLEAN             replace with restored draw list
+--  restoreToView(GADGET,STRING,STRING,BOOLEAN) -                   Constructor
+--  restoreView(STRING,STRING)       -                   restore view
+--  restoreViewStatus(STRING)        -
+--  restoreViews(STRING,ARRAY)       -                   restore view status
+--  saveDrawLists(GADGET,STRING)     -                   save drawlist to file
+--  saveView(GADGET,STRING)          -                   Constructor
+--  saveViewStatus(GADGET,STRING)    -                   save view-status to file
+--  selectFilePath()                 -                   builds the required file path with correct mdb name
+--  viewManagement()                 -
+--
+------------------------------------------------------------------------
+
+define object VIEWMANAGEMENT
+  -- data file directory, is controlled from save restore views form
+  member .datFileDir            is STRING
+  -- data file path
+  member .datFilePath           is STRING
+  member .newLocalDrawListFlag  is BOOLEAN
+  member .restoreCurrentStatus  is BOOLEAN
+  member .calledView            is GADGET
+  member .module                is STRING
+  member .projCode              is STRING
+
+  --Flag to indicate what type of action is called from the save & restore view form.
+  member .actionType           is STRING
+  -- Error log for this object
+  member .error                is STRING
+endobject
+-- End of object definition for ViewManagement
+
+------------------------------------------------------------------------
+--
+-- Method:      viewManagement
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .viewManagement()
+  import 'PMLNetUtilities'
+  handle any
+  endhandle
+
+  import 'Aveva.Core.Commands'
+  handle any
+  endhandle
+
+  !this.module   = !!module().appkey
+  !project       = current project
+  !this.projCode = !project.code().lowcase()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      saveView
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .saveView(!view is GADGET, !fileName is STRING)
+
+  !this.calledView = !view
+  if (!this.checkPostName(!fileName).not()) then
+    return error 1 |The view save filename contains invalid characters|
+  endif
+  !this.saveViewStatus(!view, !fileName)
+  !this.saveDrawLists(!view, !fileName)
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      restoreToView
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   RW     GADGET      View to restore to
+--    2   R      STRING      View name (part of filename)
+--    3   R      STRING      ADD - add to drawlist, REPLACE - replace drawlist
+--    4   R      BOOLEAN     true to set view properties, false to leave view unchanged
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .restoreToView(!view is GADGET, !viewName is STRING, !action is STRING, !restoreView is BOOLEAN)
+
+  !this.calledView = !view
+  if (!this.checkPostName(!viewName).not()) then
+    return error 1 |The view restore filename contains invalid characters|
+  endif
+
+  !this.newLocalDrawListFlag = false
+  !this.restoreCurrentStatus = !restoreView.not()
+
+  -- deal with drawlist
+  if (!action eq 'ADD') then
+    !this.appendDrawlist(!viewName)
+  elseif (!action eq 'REPLACE') then
+    !this.replaceDrawlist(!viewName)
+  endif
+
+  -- deal with view
+  if( !restoreView ) then
+    !this.restoreViewStatus(!viewName)
+  endif
+
+  -- refresh all views
+  !!gphviews.refreshAllViews()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      saveDrawLists
+--
+-- Description: save drawlist to file
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .saveDrawLists(!view is GADGET, !fileName is STRING)
+
+  !token = !!gphDrawlists.token(!view)
+  -- eliminate high level elements that cause problems when the drawlist is reinstated
+  !data  = !!gphDrawlists.saveSignificant(!token)
+
+  !this.selectFilePath()
+  !filePath = !this.datFilePath & '-drawlist-' & !fileName
+  if (!this.fileSave(!filePath, !data).not()) then
+    return error 1 |Failed to save the status of current view|
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      saveViewStatus
+--
+-- Description: save view-status to file
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .saveViewStatus(!view is GADGET, !fileName is STRING)
+
+  if (!fileName eq '') then
+    return
+  endif
+
+  -- Check the name of the view form, we only want to update main graphics forms
+  if ( not !view.owner().string().matchWild( '*GPH3DDESIGN*' ) ) then
+    return
+  endif
+
+  -- Do not save Integrator view
+  if (!view.owner().formTitle eq |Integrator 3D View|) then
+    return
+  endif
+
+  !data = object ARRAY()
+
+  -- output header for new format
+  !data.append('--<SAVEVIEW><1.0>')
+  -- set local variable in the view status file to a view passed as argument 1 to the macro
+  !data.append('!form = $$1')
+
+  -- Set view limits
+  !data.append( |!limits = ARRAY()| )
+  do !limit values !view.limits
+    !data.append( |!limits.append(| & !limit & |)| )
+  enddo
+  !data.append( |!form.view.limits = !limits| )
+
+  -- Set zoom
+  !data.append( |!form.view.radius = | & !view.radius )
+
+  -- Set view direction
+  !data.append( |!direction = ARRAY()| )
+  do !component values !view.direction
+    !data.append( |!direction.append(| & !component & |)| )
+  enddo
+  !data.append( |!form.view.direction = !direction| )
+
+  -- Set bearing
+  !data.append( |!form.view.bearing = | & !view.bearing )
+
+  -- Set elevation
+  !data.append( |!form.view.elevation = | & !view.elevation )
+
+  -- Set Through
+  !data.append (|!through = ARRAY()| )
+  do !i values !view.through
+    !data.append( |!through.append(| & !i & |)| )
+  enddo
+  !data.append( |!form.view.through = !through| )
+
+  -- Set shaded
+  !data.append( |!form.view.shaded = | & !view.shaded )
+  -- capping
+  !data.append( |!form.view.clipBoxCapping = | & !view.clipBoxCapping )
+  -- edges
+  !data.append( |!form.view.edges = | & !view.edges )
+  -- shadows
+  !data.append( |!form.view.shadows = | & !view.shadows )
+  -- anti-alias on/off
+  !data.append( |!form.view.antiAlias = | & !view.antiAlias )
+  -- anti-alias level
+  if( defined(!view.antiAliasSampling) ) then
+    !data.append( |!form.view.antiAliasSampling = | & !view.antiAliasSampling )
+  endif
+  -- gradient
+  !data.append( |!form.view.gradient = | & !view.gradient )
+  -- translucent edges
+  !data.append( |!form.view.translucentEdges = | & !view.translucentEdges )
+  -- colour depth
+  !data.append( |!form.view.colourDepth = | & !view.colourDepth )
+  -- brightness
+  !data.append( |!form.view.brightness = | & !view.brightness )
+  -- reflection
+  !data.append( |!form.view.reflection = | & !view.reflection )
+  -- mirror effect
+  !data.append( |!form.view.mirrorEffect = | & !view.mirrorEffect )
+  -- spot size
+  !data.append( |!form.view.spotSize = | & !view.spotSize )
+  -- torch position
+  !torchPosition = !view.torchPosition
+  !data.append( '!torchPosition     = ARRAY()')
+  !data.append( '!torchPosition[1]  = ' & !torchPosition[1])
+  !data.append( '!torchPosition[2]  = ' & !torchPosition[2])
+  !data.append( '!torchPosition[3]  = ' & !torchPosition[3])
+  !data.append( |!form.view.torchPosition = !torchPosition|)
+  -- Set Borders
+  !data.append( |!form.view.borders = | & !view.borders )
+  -- Set eyeMode
+  !data.append( |!form.view.eyeMode = | & !view.eyeMode )
+  -- Set mouseMode
+  !data.append( |!form.view.mouseMode = | & |'| & !view.mouseMode & |'| )
+  -- Set background
+  !data.append( |!form.view.background = | & !view.background )
+  -- Set projection
+  !data.append( |!form.view.projection = | & |'| & !view.projection & |'| )
+  -- Set walkthrough
+  !data.append( |!form.view.walkthrough = | & !view.walkthrough )
+  -- Set highlight
+  !data.append( |!form.view.highlight = | & !view.highlight )
+  -- Set clipPlanesAllOff
+  !data.append( |!form.view.clipPlanesAllOff = | & !view.clipPlanesAllOff )
+  !data.appendArray(!view.owner().clipbox.saveCommands())
+  handle any
+    -- Form may have no clipbox
+  elsehandle none
+  endhandle
+  --set the clipping status
+  !data.append( |!form.view.clipping = | & !view.clipping )
+
+--  if (!view.clipping) then
+--    !data.append(|!form.clipbox.set()|)
+--  endif
+
+  do !i to 6
+    !data.appendArray(!view.owner().clipPlanes[!i].saveCommands())
+    handle any
+      -- Form may have no clipplanes
+    endhandle
+  enddo
+
+  -- This is what save display used to do
+  var !tolang tol ang
+  !data.append( |tol ang $!tolang| )
+  var !toloff tol off
+  !data.append( |tol off $!toloff| )
+  var !tolrat tol rat
+  !data.append( |tol ratio $!tolrat| )
+  var !hoff hoff
+  !data.append( |hoffset $!hoff| )
+  var !wgrid wgrid
+  !data.append( |wgrid $!wgrid| )
+  -- Ignore error if wgrid references an element that no longer exists
+  !data.append( |handle any| )
+  !data.append( |endhandle|  )
+
+  !this.selectFilePath()
+  !filePath = !this.datFilePath & '-viewenv-' & !fileName
+  !file     = object FILE(!filePath)
+  if( !file.exists() ) then
+    return error 1 |Failed to save the current view - saved view with this name already exists|
+  endif
+  !imgPath   = !this.datFilePath & '-viewimg-' & !fileName & '.png'
+  if (!this.actionType neq 'ADD' and !this.actionType neq 'REPLACE') then
+    !file     = object FILE(!imgPath)
+    if( !file.exists() ) then
+      return error 1 |Failed to save the current view - view image file with this name already exists|
+    endif
+  endif
+
+  if (!this.fileSave(!filePath, !data).not()) then
+    return error 1 |Failed to save the status of current view|
+  endif
+
+  if (!this.actionType neq 'ADD' and !this.actionType neq 'REPLACE') then
+    !!cmsys.executeCommand('AVEVA.View.CopyImage.Size1')
+    -- save preview image
+    using namespace 'Aveva.Core.PMLNet'
+    !clipboard = object PMLCLIPBOARD()
+    !clipboard.saveImage(!imgPath)
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      fileSave
+--
+-- Description: save file
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .fileSave(!fileName is STRING, !contents is ARRAY) is BOOLEAN
+  !resultFileName = !fileName + '.dat'
+  !saveFlag = true
+
+  !saveFile = object FILE(!resultFileName)
+  !saveFile.writeFile('overwrite',!contents)
+  handle any
+    !saveFlag = false
+  endhandle
+
+  !saveFile.close()
+
+  return !saveFlag
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkPostName
+--
+-- Description: check file name
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkPostName(!postName is STRING) is BOOLEAN
+  !invalidStr  = |` ~ ! @ # $ % ^ & * ( ) + = [ ] { } \ || ; : ' " , < > . ? /|
+  !invalidList = !invalidStr.split('')
+
+  -- check if there is invalid character on view name
+  !result = true
+  do !i indices !invalidList
+    if (!postName.match(!invalidList[!i]) gt 0) then
+--      write 'Please remove invalid character on name.'
+--      write 'invalid character is one of '
+--      write !invalidStr
+      !result = false
+      break
+    endif
+  enddo
+
+  -- check if there is blank character on view name
+  if (!postName.occurs(' ') gt 0) then
+--    write 'Please remove blank character on name''
+    !result = false
+  endif
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      restoreView
+--
+-- Description: restore view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .restoreView(!postName is STRING, !actType is STRING)
+
+  !this.newLocalDrawListFlag = false
+
+  -- Check if registered views are on a main graphics form
+  -- we don't want to update views on other forms
+  !gphForms = 0
+  do !view values !!gphviews.views
+    if ( !view.owner().string().matchWild( '*GPH3DDESIGN*' ) )then
+      !gphForms = !gphForms + 1
+      break if( !gphForms gt 1 )
+    endif
+  enddo
+
+  -- Check if we have multiple GPH3DDESIGN forms
+  if ( !gphForms.gt(1) )then
+    if ( !actType.eq('ALL') ) then
+      if (!!alert.confirm('Restore View and Apply Drawlist Changes to All Views?') eq 'YES') then
+        !this.newLocalDrawListFlag = true
+      endif
+    else
+      if (!!alert.confirm('Apply Drawlist Changes to All Views?') eq 'YES') then
+        !this.newLocalDrawListFlag = true
+      endif
+    endif
+  endif
+
+--  !this.restoreCurrentStatus = true
+  if (!actType eq 'ALL') then
+    !this.actionType = !actType
+--    !this.restoreCurrentStatus = false
+    if( !this.replaceDrawlist(!postName).not() ) then
+      !!alert.error(!this.error)
+      return
+    endif
+    !this.restoreViewStatus(!postName)
+
+  elseif (!actType eq 'ADD') then
+    !this.actionType = !actType
+    !this.appendDrawlist(!postName)
+
+  elseif (!actType eq 'REPLACE') then
+    -- replace draw list
+    !this.actionType = !actType
+    if( !this.replaceDrawlist(!postName).not() ) then
+      !!alert.error(!this.error)
+      return
+    endif
+
+  endif
+
+  -- refresh all views
+  !!gphviews.refreshAllViews()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      appendDrawlist
+--
+-- Description: append restored draw list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .appendDrawlist(!postName is STRING)
+
+  -- find and load draw list path
+  !drawlist = !this.loadDrawlistFromFile(!postName)
+
+  if( !drawlist.members().empty() ) then
+    return
+  endif
+
+  if( !this.newLocalDrawListFlag ) then
+    !tokens    = !!gphDrawlists.allDrawlistTokens()
+  else
+    !tokens    = ARRAY()
+    !tokens[1] = !!gphDrawlists.token(!this.calledView)
+  endif
+
+  -- add to an existing drawlist
+  do !token values !tokens
+    !views     = !!gphDrawlists.views(!token)
+    skip if(!views.empty())
+    skip if ( not !views[1].owner().string().matchWild( '*GPH3DDESIGN*' ) )
+    !!gphDrawlists.appendDrawlist(!token,!drawlist)
+  enddo
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      replaceDrawlist
+--
+-- Description: replace with restored draw list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .replaceDrawlist(!postName is STRING) is BOOLEAN
+
+  -- find and load draw list path
+  !drawlist = !this.loadDrawlistFromFile(!postName)
+
+  if( !drawlist.members().empty() ) then
+    !this.error = 'No elements can be restored from the selected draw list'
+    return false
+  endif
+
+  if( !this.newLocalDrawListFlag ) then
+    !tokens    = !!gphDrawlists.allDrawlistTokens()
+  else
+    !tokens    = ARRAY()
+    !tokens[1] = !!gphDrawlists.token(!this.calledView)
+  endif
+
+  -- get extents of the new drawlist
+  !volume   = object VOLUME(!drawlist.members())
+  -- check for drawlist containing object with no volume
+  if(!volume.from.distance(!volume.to) lt 0.5mm) then
+    !this.error = 'No elements with volume in the selected draw list'
+    return false
+  endif
+  -- expand the volume slightly to deal with zero dimension (e.g. list contains only a DRAWI)
+  !volume.from = !volume.from.offset(object DIRECTION('N45E35U'), 250mm)
+  !volume.to   = !volume.to.offset(object DIRECTION('S45W35D'), 250mm)
+
+  -- replace existing drawlist content
+  do !token values !tokens
+    !views = !!gphDrawlists.views(!token)
+    skip if(!views.empty())
+    skip if ( not !views[1].owner().string().matchWild( '*GPH3DDESIGN*' ) )
+    !!gphDrawlists.drawlist(!token).removeAll()
+    !!gphDrawlists.appendDrawlist(!token,!drawlist)
+    -- change view to contain new elements
+    do !view values !views
+      !!gphviews.limits(!view, !volume)
+    enddo
+  enddo
+
+  !this.error = ''
+  return true
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      restoreViewStatus
+--
+-- Description: restore view status for one or more views
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .restoreViewStatus(!postName is STRING)
+
+  !allViews = ARRAY()
+
+  if (!this.newLocalDrawListFlag) then
+    --apply to all views
+    !allViews = !!gphviews.views
+  else
+    --apply to one view only
+    !allViews[1] = !this.calledView
+  endif
+
+  !this.restoreViews(!postName, !allViews)
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      restoreViews
+--
+-- Description: restore view status
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .restoreViews(!postName is STRING, !viewList is ARRAY)
+
+  -- set datFilePath member for selected MDB
+  !this.selectFilePath()
+
+  !statusPath   = !this.datFilePath & '-viewenv-'  & !postName & '.dat'
+  !statusFile   = object FILE(!statusPath)
+  !viewCommands = !statusFile.readFile()
+  !isOldFile    = !viewCommands[1].subString(1,17).neq('--<SAVEVIEW><1.0>')
+  handle any
+    return
+  endhandle
+
+  if( !isOldFile.not() ) then
+    -- no need to parse the input file
+    !tmpFilePath = !statusPath
+    !tmpFile     = !statusFile
+
+  else
+    -- parse input file an create a temporary file in the new format
+    !tmpFilePath = !statusPath.replace('viewenv','tmpenv')
+    !tmpFile     = object FILE(!tmpFilePath)
+
+    !statusFile.open('READ')
+    handle any
+      return error 1 |Failed to restore view status file|
+    endhandle
+
+    -- analyse saved file - allow for direct access to gadgets coded in the original version
+    !tempCommands    = ARRAY()
+    !viewMatchString = '*!!GPH3DDESIGN*'
+    -- set argument which is the name of the form to be changed
+    !tempCommands.append(|!form = $$1|)
+    -- loop through saved commands replacing direct references to view form
+    do !command values !viewCommands
+      if( !command.matchWild(!viewMatchString).not()) then
+        -- just copy command to temporary command file - no reference to view name
+        !tempCommands.append(!command)
+      else
+        -- the clipping button does not exist in new product
+        -- can be ignored because view clipping property is set
+        skip if( !command.matchWild('*clippingbutton*') )
+        -- command line has !!GPH3DDESIGN<n>. Replace this with temporary view variable
+        !line = ''
+        !line = !command.before('!!GPH3DDESIGN')
+        !rest = !command.after('!!GPH3DDESIGN')
+        !line = !line + '!form.'
+        !line = !line + !rest.after('.')
+        !tempCommands.append(!line)
+      endif
+    enddo
+
+    -- write to temporary command file
+    !tmpFile.writeFile('OVERWRITE',!tempCommands)
+
+  endif
+
+  !viewCommands      = !tmpFile.readFile()
+  !tempCommands      = ARRAY()
+  !directionCommands = ARRAY()
+  !directionCommands.append(|!form = $$1|)
+  do !command values !viewCommands
+    -- Setting direction after other properties is causing problems - view direction moved to the start
+    if( !command.matchWild('*!direction*') ) then
+      !directionCommands.append(!command)
+    else
+      !tempCommands.append(!command)
+    endif
+  enddo
+  !directionCommands.appendArray(!tempCommands)
+  !tmpFile.writeFile('OVERWRITE',!directionCommands)
+
+  -- apply view commands to all views in the view list
+  do !view values !viewList
+    -- Check the name of the view form, we only want to update main graphics forms
+    skip if ( !view.owner().string().matchWild( '*GPH3DDESIGN*' ).not() )
+    -- run macro for each view form, passing the view form name as an argument
+    !!runMacro(!tmpFilePath,'!!' + !view.owner().string())
+    -- Clip box on
+    !clippingOn = !view.clipping
+    handle any
+      !clippingOn = false
+    endhandle
+    -- Set clip box to match view parameters - Clip box modify switched off
+    !view.owner().clipBox.copyView(!view)
+    handle any
+      --skip clipping if error found
+    elsehandle none
+      -- set clipping state
+      !view.owner().clipBox.setViewClipping(!clippingOn)
+      -- force modify clip box off
+      !view.owner().clipBox.active(false)
+    endhandle
+  enddo
+
+  if( !isOldFile ) then
+    -- delete temporary command file
+    !tmpFile.deleteFile()
+    handle any
+      !!alert.warning(|Failed to delete temporary view environment file|)
+    endhandle
+  endif
+
+  if (defined(!!saveRestoreCalledView)) then
+    !!saveRestoreCalledView.delete()
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      deleteDefFile
+--
+-- Description: delete data file
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .deleteDefFile(!postName is STRING)
+
+  !this.selectFilePath()
+  !defFile[1] = !this.datFilePath & '-viewenv-'  & !postName & '.dat'
+  !defFile[2] = !this.datFilePath & '-drawlist-' & !postName & '.dat'
+  !defFile[3] = !this.datFilePath & '-viewimg-'  & !postName & '.png'
+
+  do !filePath values !defFile
+    !file = object FILE(!filePath)
+    skip if (!file.exists().not())
+    !file.deleteFile()
+    handle any
+      -- for the case where the file is read-only or open in another application
+    endhandle
+  enddo
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      selectFilePath
+--
+-- Description: builds the required file path with correct mdb name
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+------------------------------------------------------------------------
+define method .selectFilePath()
+
+  -- MDB is selected from save and restore view form
+  !mdb = !!saverestoreview.selectedMDB
+
+  -- Build the required file Path. .datFileDir is controlled by save and restore view form
+  !this.datFilePath = !this.datFileDir & !this.module & '-' & !this.projCode & '-' & !mdb
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      loadDrawlistFromFile
+--
+-- Description: process old saved drawlist file
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+------------------------------------------------------------------------
+define method .loadDrawlistFromFile(!postName is STRING) is DRAWLIST
+
+  -- open draw list file
+  !this.selectFilePath()
+  !drawlistPath = !this.datFilePath & '-drawlist-' & !postName & '.dat'
+  !drawlistFile = object FILE(!drawlistPath)
+
+  if (!drawlistFile.exists().not()) then
+    return error 1 |There is no drawList file for restoring view on $!drawlistFile|
+  endif
+
+  -- parse file to convert to new format
+  !convertedFile = ARRAY()
+  !drawlistFile.open('READ')
+  -- read first line for header
+  !text = !drawlistFile.readRecord()
+  handle(41,319)
+    return
+  endhandle
+  !isOldFile = !text.subString(1,17).neq('--<SAVEVIEW><1.0>')
+
+  if( !isOldFile ) then
+
+    -- loop through lines in draw list command file
+    do
+
+      break if (!text.unset())
+
+      -- lines to ignore
+      if ( !text.matchWild('*!drawlist = !!gphDrawlists.drawlist*') ) then
+        !text = '!drawlist = object DRAWLIST()'
+      endif
+
+      !ignoreLine = ( !text.matchWild('*!!gphDrawlists.createDrawlist*') ) or ( !text.matchWild('*!!gphDrawlists.attachView(*') )
+      if( !ignoreLine.not() ) then
+        !convertedFile.append(!text)
+      endif
+
+      !text = !drawlistFile.readRecord()
+      handle(41,319)
+        break
+      endhandle
+
+    enddo
+
+    !convertedFile.append('!!temporaryRestoreDrawlist = !drawlist')
+    !convertedFile.append('handle any')
+    !convertedFile.append('!!temporaryRestoreDrawlist = object DRAWLIST()')
+    !convertedFile.append('endhandle')
+    !drawlistFile.close()
+
+    !tmpFilePath = !drawlistPath.replace('drawlist','tmpdraw')
+    !tmpFile     = object FILE(!tmpFilePath)
+    !tmpFile.writeFile('overwrite',!convertedFile)
+    handle any
+      !tmpFile.close()
+      return error 1 |Failed to restore view drawlist on current view|
+    endhandle
+
+    !tmpFile.close()
+
+  else
+
+    -- new format file does not need to be converted
+    !tmpFilePath = !drawlistPath
+
+  endif
+
+  -- load drawlist !!temporaryRestoreDrawlist is the return variable
+  !!runMacro(!tmpFilePath,'!!temporaryRestoreDrawlist')
+  handle any
+  endhandle
+
+  if( !isOldFile ) then
+    -- delete temporary command file
+    !tmpFile.deleteFile()
+    handle any
+    endhandle
+  endif
+
+  !drawlist = !!temporaryRestoreDrawlist
+  !!temporaryRestoreDrawlist.delete()
+
+  return !drawlist
+
+endmethod
+-- End of method

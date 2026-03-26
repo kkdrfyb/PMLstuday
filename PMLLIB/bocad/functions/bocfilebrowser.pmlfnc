@@ -1,0 +1,139 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: bocfilebrowser.pmlfnc
+--   Type:          Function Definition
+--   Group:         Integration Services
+--   Keyword: Bocad
+--   Module:        design
+--   Replaces:
+--
+-- Author:          D.Wilson,,,
+-- Created:         06/10/2009 14:55:09
+--
+--
+-- Description:
+--   Brings up a file browser.  You may ask why we need another function, but...
+--   Someone (who shall be nameless, but not me) introduced a bug in the canonical 12.1
+--   code that forced an undesirable type of behaviour.  This was nominally to fix P-18527.
+-- Autoname
+-- Storage Area
+-- Specification
+-- Material
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      File to be imported
+--
+-- Return:
+--   [Data Type]   [Description]
+--    BOCERROROBJ  Error object
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!bocfilebrowser( !directory is STRING, !seedFile is STRING, !title is STRING, !loadFlag is BOOLEAN, !callback is STRING, !postCallback is STRING )
+
+   -- this is actually a version of the file browser BEFORE the introduction of the bug
+
+   if( !loadFlag ) then
+     !mode = 'OPEN'
+   else
+     !mode = 'SAVE'
+   endif
+
+   -- Strip any extension off the seed file and feed into the browser extension
+   !extension = !seedFile.after('.')
+   if (!extension eq '') then
+   !extension = 'all'
+      !dotExtension = '.*'
+   else
+      !dotExtension = '.' & !extension
+   endif
+
+   !extensionString = !extension & ' files (*' & !dotExtension & ')|*' & !dotExtension
+   !extensionString = !extensionString + '|All files (*.*)|*.*'
+
+   -- Save start position
+   !start = ( ref )
+
+   if (undefined(!!fileBrowser)) then
+      pml load form !!fileBrowser
+   endif
+
+   import 'pmlfilebrowser'
+   handle any
+   endhandle
+
+   Using namespace 'Aveva.Core.Presentation'
+   handle (47,15)
+      -- This is new syntax - revert to old system
+      --  callback |CALLIB XFILEMOTIF $$!!bocSearchStart $<call !!bocSetImpFile( !!bocResetCDSFILE( ) )$> $
+      --  $<$!!bocShortProduct - File Browser$> 'EXISTS' true $<call !!bocBrowserError( )$>| apply
+
+      !okErr = |call !!bocBrowserError( )|
+
+      if( undefined( !!cdsFile ) )then
+        !!cdsFile = ||
+      endif
+
+      -- wrapper to new file browser - won't work with reports
+      !!cdsFileOKCall = !postCallback
+      $M/%BOCUI%/CLIB/FILES/XFILEMOTIF $<$!directory$> $<$!postCallback$> $<$!title$> $<$!loadFlag$> true $<$!okErr$>
+      return
+
+   elsehandle NONE
+      -- Use file browser from Core DLL
+
+      -- Show Browser
+      !browser = object PMLFILEBROWSER( !mode )
+      handle ANY
+
+         Using namespace 'Aveva.PDMS.Presentation'
+         -- PDMS DLL browser
+         !browser = object PMLFILEBROWSER( !mode )
+         !browser.show( !directory, !seedFile, !title, !loadFlag ,!extensionString , 2 )
+
+         -- Set selected file
+         !!fileBrowser.file = !!file(!browser.file())
+         !!fileBrowser.existFlag   = !loadFlag
+      elsehandle NONE
+
+         -- Core DLL browser
+         !browser.show( !directory, !seedFile, !title, !loadFlag ,!extensionString , 2 )
+
+         -- Set selected file
+         !!fileBrowser.file = !!file(!browser.file())
+         !!fileBrowser.existFlag   = !loadFlag
+      endhandle
+   endhandle
+
+   if (!!fileBrowser.file.string() neq '') then
+
+      -- Run callback if it's a function
+      $!callback
+      handle any
+         -- Run callback if its a PML1 style Macro
+         var !unique unique
+         !fileName = '%BOCWORK%' & !unique & '.pmlmac'
+         !tempFile = object FILE(!fileName)
+         !lines[1] = !callback
+         !tempFile.writefile('OVERWRITE', !lines)
+         !!runMacro(!tempFile.fullname(), '')
+         !tempFile.deleteFile()
+      endhandle
+   endif
+
+   -- now do the post Operation
+   $!postCallback
+
+   -- Return to start
+   $!start
+
+endfunction
+
+------------------------------------------------------------------------

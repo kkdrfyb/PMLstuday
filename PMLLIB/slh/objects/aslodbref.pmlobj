@@ -1,0 +1,218 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslodbref.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 16:21:20 2008
+
+--
+--  Description:     Check write access
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslodbref(DBREF)                 -
+--  create()                         BOOLEAN
+--  createMessage()                  STRING
+--  macro()                          ARRAY
+--  modify()                         BOOLEAN
+--  modifyMessage()                  STRING
+--
+define object ASLODBREF
+
+member .mDbref is DBREF
+
+endobject
+
+define method .aslodbref(!vElement is DBREF)
+-- Constructor
+!this.mDbref = !vElement
+
+endmethod
+----------------------------------------------------------------------
+define method .modify() is BOOLEAN
+-- Element can be modified
+!vMessage = !this.modifyMessage()
+if (!vMessage.unset() ) then
+    return true
+else
+    return false
+endif
+
+endmethod
+----------------------------------------------------------------------
+define method .modifyMessage() is STRING
+-- Element can be modified
+if (!this.mDbref.type eq 'WORL') then
+-- World
+    return 'is a world'
+endif
+
+if (not !this.mDbref.dbwrit) then
+-- Read only database
+    return 'belongs to a read only database'
+endif
+
+if (not !this.mDbref.dacmod.lock) then
+-- cannot modify according to  DAC
+    return 'DAC does not allow modification'
+endif
+
+if (!this.mDbref.dbac eq 'UPDATE') then
+-- single writer database
+    if (!this.mDbref.lock ) then
+        return 'is locked'
+    else
+        return object STRING()
+    endif
+else
+-- Multiple writer database
+    if (!this.mDbref.prmown.lclm or ( !this.mDbref.dbcl eq 'IMPLICIT'  and !this.mDbref.prmown.okcla ) ) then
+-- Element already claimed or automatic claim possible
+        if (!this.mDbref.lock) then
+            return 'is locked'
+        else
+            return object STRING()
+        endif
+    else
+        return 'is not claimed'
+    endif
+endif
+
+endmethod
+----------------------------------------------------------------------
+define method .create() is BOOLEAN
+-- Element can be created underneath
+!vMessage = !this.createMessage()
+if (!vMessage.unset() ) then
+    return true
+else
+    return false
+endif
+endmethod
+----------------------------------------------------------------------
+define method .createMessage() is STRING
+-- Element can be created underneath
+if (not !this.mDbref.dbwrit) then
+    return 'in a read only database'
+endif
+
+if (!this.mDbref.type eq 'WORL') then
+-- Find a database with write access
+    !vSession = current session
+    !vStatuses = !vSession.status()
+    do !vStatus values !vStatuses
+        if (!vStatus eq 'RW') then
+            return object STRING()
+        elseif (!vStatus eq 'R') then
+            return 'in a read only database'
+        endif
+
+    enddo
+    return 'no writeable databases found'
+endif
+
+if (not !this.mDbref.dacmod.lock) then
+-- cannot modify according to  DAC
+    !vString = !this.mDbref.string()
+    if( !this.mDbref.hardtype eq 'SCTN') then
+        var !vAllowed daccre cmfi of $!vString
+    elseif( !this.mDbref.hardtype eq 'PANE') then
+        var !vAllowed daccre cmpf of $!vString
+    elseif( !this.mDbref.hardtype eq 'GENSEC') then
+        var !vAllowed daccre jldatu of $!vString
+    elseif( !this.mDbref.hardtype eq 'SBFR') then
+        var !vAllowed daccre PANE of $!vString
+    elseif( !this.mDbref.hardtype eq 'FRMW') then
+        var !vAllowed daccre SBFR of $!vString
+    elseif( !this.mDbref.hardtype eq 'STRU') then
+        var !vAllowed daccre FRMW of $!vString
+    elseif( !this.mDbref.hardtype eq 'ZONE') then
+        var !vAllowed daccre stru of $!vString
+    elseif( !this.mDbref.hardtype eq 'SITE') then
+        var !vAllowed daccre zone of $!vString
+    else
+        return 'DAC does not allow creation'
+    endif
+    if (!vAllowed ne 'true') then
+        return object STRING()
+    endif
+endif
+
+if (!this.mDbref.dbac eq 'UPDATE') then
+    if (!this.mDbref.lock) then
+        return 'is locked'
+    elseif( not !this.mDbref.daccre) then
+        return 'DAC does not allow creation'
+    else
+        return object STRING()
+    endif
+else
+    if (!this.mDbref.prmown.okcla or !this.mDbref.prmown.userc.empty() or !this.mDbref.prmown.lclm ) then
+        if (!this.mDbref.lock) then
+            return 'is locked'
+        elseif( not !this.mDbref.daccla) then
+            return 'DAC does not allow claim of owner'
+        else
+            return object STRING()
+        endif
+    else
+        return 'cannot be claimed'
+    endif
+endif
+
+endmethod
+----------------------------------------------------------------------
+define method .macro() is ARRAY
+-- Element can be modified
+!vMacroLines = object ARRAY()
+!vMacroLines.append(|!vDbref = | & !this.mDbref )
+!vMacroLines.append(|if (!vDbref.type eq 'WORL') then |)
+-- World
+!vMacroLines.append(|    !!alert.error('Cannot modify world : ' & !vDbref.flnm ) |)
+!vMacroLines.append(|    return|)
+!vMacroLines.append(|endif |)
+
+!vMacroLines.append(|if (not !vDbref.dbwrit) then |)
+-- Read only database
+!vMacroLines.append(|    !!alert.error('Element in read-only database : ' & !vDbref.flnm ) |)
+!vMacroLines.append(|    return|)
+!vMacroLines.append(|endif |)
+
+!vMacroLines.append(|if (not !vDbref.dacmod.lock) then |)
+-- cannot modify according to  DAC
+!vMacroLines.append(|    !!alert.error('No Data Access Control right to modify : ' & !vDbref.flnm ) | )
+!vMacroLines.append(|    return|)
+!vMacroLines.append(|endif |)
+
+!vMacroLines.append(|if (!vDbref.dbac eq 'UPDATE') then |)
+-- single writer database
+!vMacroLines.append(|    if (!vDbref.lock ) then |)
+!vMacroLines.append(|        !!alert.error('Element locked : ' & !vDbref.flnm ) |)
+!vMacroLines.append(|        return|)
+!vMacroLines.append(|    endif |)
+!vMacroLines.append(|else |)
+-- Multiple writer database
+!vMacroLines.append(|    if (!vDbref.prmown.lclm or ( !vDbref.dbcl eq 'IMPLICIT'  and !vDbref.prmown.okcla ) ) then |)
+-- Element already claimed or automatic claim possible
+!vMacroLines.append(|         if (!vDbref.lock) then |)
+!vMacroLines.append(|             !!alert.error('Element locked : ' & !vDbref.flnm ) | )
+!vMacroLines.append(|             return|)
+!vMacroLines.append(|         endif |)
+!vMacroLines.append(|    else |)
+!vMacroLines.append(|         !!alert.error('Element not claimed and cannot be claimed : ' & !vDbref.flnm ) | )
+!vMacroLines.append(|         return|)
+!vMacroLines.append(|    endif |)
+!vMacroLines.append(|endif |)
+
+return !vMacroLines
+
+endmethod

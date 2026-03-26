@@ -1,0 +1,329 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkHorizontalSpansObject.pmlobj
+--    Type:          Object Definition
+--    Group:         DC
+--      Keyword:     DC
+--    Module:        design
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:     object for checking horizontal span
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  chkHorizontalSpansObject(DBREF,ARRAY,CHKGETRULE,DBREF) -                   constructor
+--  drawDimensionOnView(DBREF,DBREF,BOOLEAN) -                   draw dimension on view
+--  evaluateCompareKey(DBREF,ARRAY,DBREF,STRING) STRING              evaluate compare key
+--  evaluateDistance(DBREF,DBREF)    REAL                evaluate distance
+--  inputErrorMessage(DBREF,DBREF,REAL,REAL,BOOLEAN) -                   input error message
+--  inputErrorMessage(STRING,STRING) -                   input error message
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKHORIZONTALSPANSOBJECT
+    member .checkResult   is CHKRETURN
+    member .getRuleObject is CHKGETRULE
+    member .aidNumber     is REAL
+
+    member .dimFromPos    is POSITION
+    member .dimToPos      is POSITION
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkHorizontalSpansObject
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     ARRAY       check param
+--    3    R     CHKGETRULE  get rule object
+--    4    R     DBREF       rule ref
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkHorizontalSpansObject(!element is DBREF, !checkParam is ARRAY, !getRuleObject is CHKGETRULE, !ruleRef is DBREF)
+  -- initialise check result
+  !this.checkResult.passed = true
+  !this.checkResult.messages.clear()
+
+  !this.aidNumber = !!comGetAidNumber('HorSupportSpan')
+  !this.getRuleObject = !getRuleObject
+
+  -- evaluate horizontal area indices
+  !horizontalAreaEntries = !this.getRuleObject.evaluateHorizontalAreaOnBranch(!element, 2deg, false, false)
+  if (!horizontalAreaEntries.unset()) then
+    return
+  endif
+
+  -- evaluate bore list
+  !boreList = !this.getRuleObject.evaluateBoreListInSpec(!element)
+  if (!boreList.unset()) then
+    return
+  endif
+
+   -- check pipe material and schedule in rule
+  !ruleMembers = !ruleRef.members
+  !groupData   = !ruleMembers.evaluate(object BLOCK('!ruleMembers[!evalIndex].func'))
+
+  -- get material code
+  !pipeMaterialCode = !element.pspec.:mdsPipeMat
+
+  -- get pipe data ref
+  !pipeDataRef = !element.pspec.pdaRef
+
+  !breakLoop = false
+  -- check whether element is connected with given equipment
+  do !param values !checkParam
+    !boreSize   = !param[1]
+    !maxSpanVal = !param[2]
+
+    -- check bore range
+    !isValidBoreRange = !this.getRuleObject.elementHasProperBoreRange(!element, !boreSize, !boreSize)
+    if (!isValidBoreRange.not()) then
+      if (!this.getRuleObject.result.messages.set()) then
+        !tipMessage = trim(substring(!!error.text, 8), 'LTRM')
+        !this.inputErrorMessage(!this.getRuleObject.result.messages.last(),!tipMessage)
+      endif
+      skip
+    endif
+
+    -- check max distance
+    !maxSpan = !maxSpanVal.real()
+    handle (2,441)
+    -- cannot convert to number
+      !this.inputErrorMessage('Failed to convert number with ' & !maxSpanVal)
+      skip
+    endhandle
+
+    -- check horizontal span
+    do !i from 1 to !horizontalAreaEntries.size()
+      !fromElement = !horizontalAreaEntries[!i][1]
+      !toElement   = !horizontalAreaEntries[!i][2]
+
+      if (!fromElement.aBore.gt(!toElement.aBore)) then
+        !checkComponent = !fromElement
+      else
+        !checkComponent = !toElement
+      endif
+
+      -- check whether element is belong to valid group
+      !compareKey = !this.evaluateCompareKey(!checkComponent, !boreList, !pipeDataRef, !pipeMaterialCode)
+      if (!groupData.findFirst(!compareKey).set()) then
+        !breakLoop = true
+      else
+        skip
+      endif
+
+      !adjacentSupports = !this.getRuleObject.evaluateAdjacentSupports(!fromElement, !toElement)
+      if (!adjacentSupports.unset() or !adjacentSupports.size() eq 1) then
+        !existSupports = false
+        !horiDistanceOnDesign = !this.evaluateDistance(!fromElement, !toElement)
+
+        skip if (!horiDistanceOnDesign le !maxSpan)
+        !this.inputErrorMessage(!fromElement,!toElement,!horiDistanceOnDesign, !maxSpan,!existSupports)
+--         $p _+FSDFSJ
+      else
+        !existSupports = true
+        do !j from 1 to !adjacentSupports.size() - 1
+          !fromSupport = !adjacentSupports[!j]
+          !toSupport   = !adjacentSupports[!j + 1]
+
+          !horiDistanceOnDesign = !fromSupport.pos.wrt( /* ).distance(!toSupport.pos.wrt( /* ))
+          skip if (!horiDistanceOnDesign le !maxSpan)
+          !this.inputErrorMessage(!fromSupport,!toSupport,!horiDistanceOnDesign, !maxSpan,!existSupports)
+        enddo
+      endif
+    enddo
+
+    break if (!breakLoop)
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateCompareKey
+-- Description: evaluate compare key
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       component ref
+--    2    R     ARRAY       bore list
+--    3    R     DBREF       pipe data ref
+--    4    R     STRING      pipe material code
+-- Return:
+--   [Data Type] [Description]
+--    STRING     return to compare key
+--
+------------------------------------------------------------------------
+define method .evaluateCompareKey(!componentRef is DBREF, !boreList is ARRAY, !pipeDataRef is DBREF, !pipeMaterialCode is STRING) is STRING
+  !result = ''
+
+  !index = !boreList.findFirst(!componentRef.aBore)
+  if (!index.unset()) then
+    return !result
+  endif
+
+  !pipeDataElement = !pipeDataRef.members[!index]
+  !schedule        = !pipeDataElement.wthref.schedule
+
+  !result = !pipeMaterialCode & '-' & !schedule
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      error message
+--    2    R     STRING      tip message
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!errorMessage is STRING, !tipMessage is STRING)
+  !this.checkResult.passed = false
+
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('')
+  endif
+
+  !this.checkResult.messages.append(!errorMessage)
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('-.Tip : ' & !tipMessage)
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateDistance
+-- Description: evaluate distance
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       from element
+--    2    R     DBREF       to element
+-- Return:
+--   [Data Type] [Description]
+--    REAL       return to evaluated distance
+--
+------------------------------------------------------------------------
+define method .evaluateDistance(!fromElement is DBREF, !toElement is DBREF) is REAL
+  -- evaluate distance
+  !this.dimFromPos = object POSITION()
+  !this.dimToPos   = object POSITION()
+
+  if (!fromElement eq !toElement) then
+    !this.dimFromPos = !fromElement.apos.wrt( /* )
+    !this.dimToPos   = !fromElement.lpos.wrt( /* )
+  else
+    if (!fromElement.hardType eq 'TUBI') then
+      !this.dimFromPos = !fromElement.apos.wrt( /* )
+    else
+      !this.dimFromPos = !fromElement.pos.wrt( /* )
+    endif
+
+    if (!toElement.hardType eq 'TUBI') then
+      !this.dimToPos   = !toElement.lpos.wrt( /* )
+    else
+      !this.dimToPos   = !toElement.pos.wrt( /* )
+    endif
+  endif
+
+  !distance = !this.dimFromPos.distance(!this.dimToPos)
+
+  return !distance
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       from element
+--    2    R     DBREF       to element
+--    3    R     REAL        current distance
+--    4    R     REAL        max distance
+--    5    R     BOOLEAN     exist supports
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!fromElement is DBREF, !toElement is DBREF, !currentDistance is REAL, !maxDistance is REAL, !existSupports is BOOLEAN)
+  if (!existSupports) then
+    !tipMessage = '-.Tip : Need to Move or Append support on below area'
+  else
+    !tipMessage = '-.Tip : Need to Create support on below area'
+  endif
+
+  !difference = abs(!maxDistance - !currentDistance)
+
+  !this.checkResult.passed = false
+  !this.checkResult.messages.append('')
+  !this.checkResult.messages.append('Horizontal span of this line is NOT satisfied with rule')
+  !this.checkResult.messages.append(!tipMessage)
+  !this.checkResult.messages.append('-. Max Distance in Model: ' & !currentDistance)
+  !this.checkResult.messages.append('-. Max Distance in Rule: ' & !maxDistance)
+  !this.checkResult.messages.append('-. Difference : ' & !difference.string(!!distanceFMT))
+  !this.checkResult.messages.append('-. From Element : ' & !fromElement.flnm)
+  !this.checkResult.messages.append('-. To Element : ' & !toElement.flnm)
+
+  !this.drawDimensionOnView(!fromElement, !toElement, !existSupports)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      drawDimensionOnView
+-- Description: draw dimension on view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       from element
+--    2    R     DBREF       to element
+--    3    R     BOOLEAN     exist supports
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .drawDimensionOnView(!fromElement is DBREF, !toElement is DBREF, !existSupports is BOOLEAN)
+  !plane = object PLANE(!fromElement.pos.wrt( /* ), !fromElement.ori.wrt( /* ))
+  !orthDir = !plane.direction()
+
+  !localVolume = object LOCALVOLUME(!fromElement, !fromElement)
+  !projectionLineLength = !localVolume.box().zLength * 0.5 + 40mm
+
+  if (!existSupports) then
+    !!comDrawPartDimension(!fromElement.pos.wrt( /* ), !toElement.pos.wrt( /* ), !orthDir, !projectionLineLength, true, !this.aidNumber + 1)
+  else
+    if (!this.dimFromPos.set() and !this.dimToPos.set()) then
+      !!comDrawPartDimension(!this.dimFromPos, !this.dimToPos, !orthDir, !projectionLineLength, true, !this.aidNumber)
+    endif
+  endif
+endmethod
+-- End of method

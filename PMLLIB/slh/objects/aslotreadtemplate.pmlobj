@@ -1,0 +1,345 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslotreadtemplate.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aids()                           -
+--  aslotreadtemplate()              -
+--  aslotreadtemplate(DBREF)         -
+--  clearPlateAids(BOOLEAN)          -
+--  clearProfileAids(BOOLEAN)        -
+--  displayPlate(ASLOTEMPLATEPLATE,BOOLEAN) -
+--  displayProfile(ASLOTEMPLATEPROFILE,BOOLEAN) -
+--  save(DBREF,BOOLEAN)              -
+--  setRule(DBREF)                   POSITION
+--  setRule(REAL,DBREF,STRING)       POSITION
+--
+define object ASLOTREADTEMPLATE
+-- object inherits from general template builder
+member .mBuilder is ASLOTEMPLATEBUILDER
+member .mPlateAids is REAL
+member .mSelectedPlateAids is REAL
+member .mProfileAids is REAL
+member .mSelectedProfileAids is REAL
+member .toCheckJointBack is BOOLEAN
+member .toCheckJointFront is BOOLEAN
+
+endobject
+--------------------------------------------------
+define method .aslotreadtemplate()
+-- Constructor
+!this.mBuilder = object ASLOTEMPLATEBUILDER(22)
+!this.aids()
+
+endmethod
+--------------------------------------------------
+define method .aslotreadtemplate(!aSource is DBREF)
+-- Constructor
+!vDkeys[1] = 'TWID'
+!vDkeys[2] = 'TDEP'
+!vDkeys[3] = 'TTHK'
+!vDkeys[4] = 'BRAD'
+!vDkeys[5] = 'RISE'
+!vDkeys[6] = 'RTHK'
+!vDkeys[7] = 'NOSE'
+!vDkeys[8] = 'NTHK'
+!vDkeys[9] = 'JTHK'
+!vDkeys[10] = 'JHEI'
+!vDkeys[11] = 'JFRT'
+!vDkeys[12] = 'JBAK'
+!vDkeys[13] = 'JCHM'
+!this.mBuilder = object ASLOTEMPLATEBUILDER(!aSource, 22, !vDkeys )
+!this.aids()
+
+endmethod
+--------------------------------------------------
+define method .aids()
+-- Initialise aids
+!this.mPlateAids = !!aidNumbers.add('Handrail Gate Template Plates')
+!this.mSelectedPlateAids = !!aidNumbers.add('Handrail Gate Template Selected Plates')
+!this.mProfileAids = !!aidNumbers.add('Handrail Gate Template Profiles')
+!this.mSelectedProfileAids = !!aidNumbers.add('Handrail Gate Template Selected Profiles')
+
+endmethod
+--------------------------------------------------
+define method .save(!aTarget is DBREF, !aAutoName is BOOLEAN)
+-- Save elements
+!vReference = !!ce
+-- Parameters
+!vCount = 0
+do !vParameter values !this.mBuilder.mParameters
+    !vCount = !vParameter.save(!aTarget, !vCount, !aAutoName)
+enddo
+-- Points
+do !vIndex indices !this.mBuilder.mPoints
+    !vTargetPoint = !this.mBuilder.mPoints[!vIndex].save( !aTarget, !aAutoName )
+    if (not !vTargetPoint.badref() ) then
+        !this.mBuilder.mPoints[!vIndex].setPosition( !this.setRule(!vTargetPoint) )
+    endif
+enddo
+-- Profiles
+do !vProfile values !this.mBuilder.mProfiles
+    if (!vProfile.mStartPoint.set() and !vProfile.mStartPoint gt 0 ) then
+        !vProfile.mStartPosition = !this.mBuilder.mPoints[!vProfile.mStartPoint].getPosition()
+    endif
+    if(!vProfile.mEndPoint.set() and !vProfile.mEndPoint gt 0 ) then
+        !vProfile.mEndPosition = !this.mBuilder.mPoints[!vProfile.mEndPoint].getPosition()
+    endif
+    do !vIndex indices !vProfile.mPoints
+        !vPoint = !vProfile.mPoints[!vIndex]
+        if (!vPoint.set() and !vPoint gt 0) then
+            !vProfile.mPositions[!vIndex] = !this.mBuilder.mPoints[!vPoint].getPosition()
+        endif
+    enddo
+    !vProfile.save(!aTarget, !aAutoName)
+enddo
+-- Panels
+do !vPanel values !this.mBuilder.mPlates
+    !vPanel.mPositions = object ARRAY()
+    !vPanel.mThicknessValue = !this.mBuilder.findValue(!vPanel.mThicknessDkey)
+    do !vIndex values !vPanel.mPoints
+        !vPanel.mPositions.append( !this.mBuilder.mPoints[!vIndex].getPosition() )
+    enddo
+    !vPanel.save(!aTarget, !aAutoName)
+enddo
+
+if (not !vReference.badref() ) then
+    !!ce = !vReference
+endif
+
+endmethod
+--------------------------------------------------
+define method .setRule(!aDbref is DBREF) is POSITION
+-- Set rule on a point (parameters must have already been loaded)
+!vRule = object STRING()
+if (not !aDbref.badref() ) then
+    !vNumber =!aDbref.number
+    !rPosition = !this.setRule( !vNumber, !aDbref.owner, !vRule)
+    !vReference = !!ce
+    !!ce = !aDbref
+    rule set pos $!vRule
+
+    !!ce = !vReference
+
+    !aDbref.position = !rPosition
+    !aDbref.lname = '/Point' & !vNumber
+    !aDbref.rseqnumber = 2
+else
+    !rPosition = object POSITION()
+endif
+
+return !rPosition
+
+endmethod
+--------------------------------------------------
+define method .setRule(!aNumber is REAL, !aReference is DBREF, !rRule is STRING) is POSITION
+-- Set rule on a point (parameters must have already been loaded)
+!rRule = object STRING()
+!rPosition = object POSITION()
+if (!aNumber le 0) then
+    return !rPosition
+endif
+!vRule = '('
+!rPosition = object POSITION()
+!rPosition.origin = !aReference
+-- if odd number point is on right
+if (int(!aNumber / 2) * 2 ne !aNumber) then
+    if (!this.mBuilder.findParameter('JTHK').set() and !aNumber lt 13 ) then
+        !vRule = !vRule & 'E (LDPR TWID OF TMPL / 2 - LDPR JTHK OF TMPL ) '
+        !rPosition.east = !this.mBuilder.findValue('TWID') / 2 - !this.mBuilder.findValue('JTHK')
+        !this.mBuilder.useParameter('JTHK', !aNumber)
+    else
+        !vRule = !vRule & 'E (LDPR TWID OF TMPL / 2 ) '
+        !rPosition.east = !this.mBuilder.findValue('TWID') / 2
+    endif
+    !this.mBuilder.useParameter('TWID', !aNumber)
+else
+-- left
+    if (!this.mBuilder.findParameter('JTHK').set() and !aNumber lt 13 ) then
+        !vRule = !vRule & 'W (LDPR TWID OF TMPL / 2 - LDPR JTHK OF TMPL ) '
+        !rPosition.east = - !this.mBuilder.findValue('TWID') / 2 + !this.mBuilder.findValue('JTHK')
+        !this.mBuilder.useParameter('JTHK', !aNumber)
+    else
+        !vRule = !vRule & 'W (LDPR TWID OF TMPL / 2 ) '
+        !rPosition.east = - !this.mBuilder.findValue('TWID') / 2
+        !this.mBuilder.useParameter('TWID', !aNumber)
+    endif
+endif
+!vBackList[1] = 3
+!vBackList[2] = 4
+!vBackList[3] = 7
+!vBackList[4] = 8
+!vBackList[5] = 9
+!vBackList[6] = 10
+!vBackList[7] = 15
+!vBackList[8] = 16
+!vBackList[9] = 19
+!vBackList[10] = 20
+do !x from 1 to !this.mBuilder.mParameters.size()
+  if (!this.mBuilder.mParameters[!x].mDkey.eq('JCHM')) then
+      !isChamferUsed = !this.mBuilder.mParameters[!x].mUsed
+      break
+  endif
+enddo
+if (undefined(!isChamferUsed)) then
+  !isChamferUsed = false
+endif
+if (!vBackList.findfirst(!aNumber).set() ) then
+    if (!this.toCheckJointBack and !aNumber inset(15,19,16,20)) then
+      !vRule = !vRule & 'N (LDPR TDEP OF TMPL - LDPR JBAK OF TMPL)'
+      !rPosition.north = !this.mBuilder.findValue('TDEP') - !this.mBuilder.findValue('JBAK')
+      !this.mBuilder.useParameter('TDEP', !aNumber)
+      !this.mBuilder.useParameter('JBAK', !aNumber)
+    else
+      !vRule = !vRule & 'N (LDPR TDEP OF TMPL) '
+      !rPosition.north = !this.mBuilder.findValue('TDEP')
+      !this.mBuilder.useParameter('TDEP', !aNumber)
+    endif
+elseif (!aNumber.string() inset ('21','22')) then
+    if (!isChamferUsed) then
+      if (!this.toCheckJointBack) then
+        !vRule = !vRule & 'N (LDPR TDEP OF TMPL - LDPR JCHM OF TMPL - LDPR JBAK OF TMPL)'
+        !rPosition.north = !this.mBuilder.findValue('TDEP') - !this.mBuilder.findValue('JCHM') - !this.mBuilder.findValue('JBAK')
+        !this.mBuilder.useParameter('TDEP', !aNumber)
+        !this.mBuilder.useParameter('JCHM',!aNumber)
+        !this.mBuilder.useParameter('JBAK', !aNumber)
+      else
+        !vRule = !vRule & 'N (LDPR TDEP OF TMPL - LDPR JCHM OF TMPL)'
+        !rPosition.north = !this.mBuilder.findValue('TDEP') - !this.mBuilder.findValue('JCHM')
+        !this.mBuilder.useParameter('TDEP', !aNumber)
+        !this.mBuilder.useParameter('JCHM',!aNumber)
+      endif
+    else
+      if (!this.toCheckJointBack) then
+        !vRule = !vRule & 'N (LDPR TDEP OF TMPL - LDPR JBAK OF TMPL)'
+        !rPosition.north = !this.mBuilder.findValue('TDEP') - !this.mBuilder.findValue('JBAK')
+        !this.mBuilder.useParameter('TDEP', !aNumber)
+        !this.mBuilder.useParameter('JBAK', !aNumber)
+      else
+        !vRule = !vRule & 'N (LDPR TDEP OF TMPL) '
+        !rPosition.north = !this.mBuilder.findValue('TDEP')
+        !this.mBuilder.useParameter('TDEP', !aNumber)
+      endif
+    endif
+else
+    if (!this.toCheckJointFront and !aNumber inset (13,14,17,18)) then
+      !vRule = !vRule & 'N ( LDPR JFRT OF TMPL) '
+      !rPosition.north = !this.mBuilder.findValue('JFRT')
+      !this.mBuilder.useParameter('JFRT',!aNumber)
+    else
+      !vRule = !vRule & 'N (0) '
+      !rPosition.north = 0
+    endif
+endif
+if (!aNumber eq 5 or !aNumber eq 6 or !aNumber eq 7 or !aNumber eq 8) then
+    !vRule = !vRule & 'D (LDPR TTHK OF TMPL ) )'
+    !rPosition.up = - !this.mBuilder.findValue('TTHK')
+    !this.mBuilder.useParameter('TTHK', !aNumber)
+elseif (!aNumber.string() inset ('13','14','21','22')) then
+    !vRule = !vRule & 'D (LDPR JHEI OF TMPL) )'
+    !rPosition.up = - !this.mBuilder.findValue('JHEI')
+    !this.mBuilder.useParameter('JHEI', !aNumber)
+elseif (!aNumber eq 11 or !aNumber eq 12) then
+    !vRule = !vRule & 'D (LDPR NOSE OF TMPL ) )'
+    !rPosition.up = - !this.mBuilder.findValue('NOSE')
+    !this.mBuilder.useParameter('NOSE', !aNumber)
+elseif (!aNumber eq 9 or !aNumber eq 10) then
+    !vRule = !vRule & 'U (LDPR RISE OF TMPL) )'
+    !rPosition.up = !this.mBuilder.findValue('RISE')
+    !this.mBuilder.useParameter('RISE', !aNumber)
+elseif (!aNumber.string() inset ('15','16') ) then
+    if (!isChamferUsed) then
+      !vRule = !vRule & 'D (LDPR JHEI OF TMPL - LDPR JCHM OF TMPL))'
+      !rPosition.up = - (!this.mBuilder.findValue('JHEI') - !this.mBuilder.findValue('JCHM'))
+      !this.mBuilder.useParameter('JCHM', !aNumber)
+    else
+      !vRule = !vRule & 'D (LDPR JHEI OF TMPL ))'
+      !rPosition.up = - (!this.mBuilder.findValue('JHEI'))
+      !this.mBuilder.useParameter('JHEI', !aNumber)
+    endif
+else
+    !vRule = !vRule & 'D (0) )'
+    !rPosition.up = 0
+endif
+
+!rRule = !vRule
+
+return !rPosition
+
+endmethod
+--------------------------------------------------
+define method .clearProfileAids(!aSelected is BOOLEAN)
+-- Clear all profile aids
+if (!aSelected.unset() ) then
+    !!aidNumbers.remove(!this.mSelectedProfileAids)
+    !!aidNumbers.remove(!this.mProfileAids)
+elseif (!aSelected ) then
+    !!aidNumbers.remove(!this.mSelectedProfileAids)
+else
+    !!aidNumbers.remove(!this.mProfileAids)
+endif
+
+endmethod
+--------------------------------------------------
+define method .clearPlateAids(!aSelected is BOOLEAN)
+-- Clear all plate aids
+if (!aSelected.unset() ) then
+    !!aidNumbers.remove(!this.mSelectedPlateAids)
+    !!aidNumbers.remove(!this.mPlateAids)
+elseif (!aSelected ) then
+    !!aidNumbers.remove(!this.mSelectedPlateAids)
+else
+    !!aidNumbers.remove(!this.mPlateAids)
+endif
+
+endmethod
+--------------------------------------------------
+define method .displayProfile(!aProfile is ASLOTEMPLATEPROFILE, !aIsSolid is BOOLEAN)
+-- Draw profile using aids
+!vNumberOfSegments = !aProfile.mPoints.size()
+!dummy = object STRING()
+-- For each segment
+do !vIndex indices !aProfile.mPoints
+    skip if (!vIndex eq !vNumberOfSegments)
+-- Calculate start of segment
+    !vPoint = !aProfile.mPoints[!vIndex]
+    skip if (!vPoint eq 0)
+    !vStartPosition = !this.setRule( !vPoint, WORLD, !dummy )
+-- Calculate end of segment
+    !vPoint = !aProfile.mPoints[!vIndex + 1]
+    skip if (!vPoint eq 0)
+    !vEndPosition = !this.setRule( !vPoint, WORLD, !dummy )
+    !aProfile.display(!this.mSelectedProfileAids, !this.mProfileAids, !aIsSolid, !vStartPosition, !vEndPosition)
+
+enddo
+
+endmethod
+--------------------------------------------------
+define method .displayPlate(!aPlate is ASLOTEMPLATEPLATE, !aIsSolid is BOOLEAN)
+-- Draw plate using aids
+
+!dummy = object STRING()
+-- Calculate points
+!vFirstPosition = !this.setRule( !aPlate.mPoints[1], WORLD, !dummy )
+!vSecondPosition = !this.setRule( !aPlate.mPoints[2], WORLD, !dummy )
+!vThirdPosition = !this.setRule( !aPlate.mPoints[3], WORLD, !dummy )
+!vFourthPosition = !this.setRule( !aPlate.mPoints[4], WORLD, !dummy )
+!aPlate.display(!this.mSelectedPlateAids, !this.mPlateAids, !aIsSolid, !vFirstPosition, !vSecondPosition, !vThirdPosition, !vFourthPosition)
+
+endmethod

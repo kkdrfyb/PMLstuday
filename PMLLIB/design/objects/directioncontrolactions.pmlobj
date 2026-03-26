@@ -1,0 +1,1482 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--   File:          directioncontrolactions.pmlobj
+--   Type:          Object Definition
+--   Group:         Piping
+--   Keyword:       PIPE
+--   Module:        design
+--   Replaces:
+--
+-- Author:          Tony Martin
+-- Created:         04/05/2012 14:16:16
+--
+--
+-- Description:     Object for handling the output from the .net
+-- direction control. Contains the event handlers which can be used
+-- to push data back into the owning form
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aidClear()                       -
+--  alternateDirection(ARRAY)        -
+--  ce()                             -
+--  checkBranchSlope()               BOOLEAN
+--  default()                        -
+--  directAction(REAL,REAL,STRING,ARRAY) -                   this method is called after selection of a direction in the direction control
+--  direction(GADGET,STRING)         -
+--  directionControlActions(FORM)    -                   constructor method celled from the owning form with the argument of !this
+--  drawAxes()                       -
+--  drawCurrentDirection(ARRAY)      -
+--  drawCurrentRotation(ARRAY)       -
+--  getArrive()                      REAL
+--  getLeave()                       REAL
+--  getOriPoint(DBREF)               ARRAY
+--  isConcentric(DBREF)              BOOLEAN
+--  modeChanged()                    BOOLEAN             if the user changes between backwards and forwards we need to refresh
+--  onBoltButtonPressed(ARRAY)       -
+--  onChangeContext(ARRAY)           -                   Event method for change between direct and rotate
+--  onFocusChange(ARRAY)             -
+--  onMouseMoved(ARRAY)              -
+--  onPointModeChanged(ARRAY)        -                   Event method for change between point and component orientation
+--  onReturnedValue(ARRAY)           -                   this method is a handler for the direction control select event
+--  onSlopeChanged(ARRAY)            -                   registers a change to the slope button on the direction control
+--  resetAidAxes(BOOLEAN)            -
+--  rotateAction(REAL,REAL,STRING,ARRAY) -
+--  setPSLDir(REAL,STRING)           -
+--  setupRotationAxes()              -
+--
+------------------------------------------------------------------------
+define object DIRECTIONCONTROLACTIONS
+
+  member .form             is FORM
+  member .currentDirection is STRING
+  member .currentRotation  is STRING
+  member .arrivePosition   is POSITION
+  member .aidnumber        is REAL
+  member .aidfeedback      is REAL
+  member .aidArc           is REAL
+  member .currentMode      is STRING
+  member .currentElement   is DBREF
+  member .zeroDir          is DIRECTION
+  member .ninetyDir        is DIRECTION
+  member .oneEightyDir     is DIRECTION
+  member .twoSeventyDir    is DIRECTION
+  member .focused          is BOOLEAN
+  member .controlActive    is BOOLEAN
+  member .boltHoleRotation is BOLTHOLEROTATION
+  member .mode             is STRING
+  member .slope            is REAL
+
+endobject
+
+----------------------------------------------------------------------------
+-- Method: .directionControlActions
+--
+-- Description:
+-- constructor method called from the owning form with the argument of !this
+--
+----------------------------------------------------------------------------
+define method .directionControlActions(!owner is FORM)
+
+  !this.form = !owner
+  !this.aidnumber    = !!aidNumbers.add('Component Editor Direction control')
+  !this.aidfeedback  = !!aidNumbers.add('Component Editor Direction control')
+  !this.aidArc       = !!aidNumbers.add('Component Editor Direction control')
+  var !mode mode
+  !this.mode = !mode
+
+  !this.slope = 0
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method: onSlopeChanged(!args is ARRAY)
+--
+-- Description:
+-- registers a change to the slope button on the direction control
+-- values can be 0 no slope, 1 slope down, 2 slope up
+--
+----------------------------------------------------------------------------
+define method .onSlopeChanged(!args is ARRAY)
+
+  !this.form.setSlopeGadgets()
+
+  --Method for recognising when the slope setting has changed
+  !this.slope = !args[0].real()
+  if !this.slope.eq(0) then
+    if !this.checkBranchSlope().not() then
+      return
+    endif
+  endif
+  -- pointDirection is the toggle gadget which shows and hides the points pulldown
+  !this.form.pointDirection.visible = !this.form.multislope
+  if (!this.slope.eq(0).and(!this.form.multislope.not())) then
+    !this.form.pipeslopeList.visible = FALSE
+  else
+    if !this.checkBranchSlope() then
+       !this.form.pipeslopeList.visible = TRUE
+       !this.form.currentslopeText.visible = TRUE
+       !this.form.slopeText.visible = TRUE
+       -- if required, this visibility can be linked to the toggle setting
+       !this.form.slopeList.slopeListGadget.select('rtext',!this.form.branch.sloref.string())
+       handle ANY
+         !this.form.slopeList.slopeListGadget.val = 1
+       endhandle
+     else
+       !this.form.pointDirection.visible = FALSE
+       !this.form.dirCont.slope(0)
+       if !!componenteditor.shown() then
+         !!alert.message('Branch Slope Reference is unset - Please set the branch slope and try again')
+       endif
+     endif
+  endif
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method: .checkBranchSlope() is BOOLEAN
+--
+-- Description: method to check if the branch sloref is set.
+--
+--
+----------------------------------------------------------------------------
+define method .checkBranchSlope() is BOOLEAN
+
+  if !this.form.branch.badref() then
+    return FALSE
+  else
+    if !this.form.branch.sloref.badref().not() then
+      return TRUE
+    endif
+  endif
+
+  return FALSE
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method: .onPointModeChanged(!args is ARRAY)
+--
+-- Description: Event method for change between point and component orientation
+--
+--
+----------------------------------------------------------------------------
+define method .onPointModeChanged(!args is ARRAY)
+
+  if !this.form.pointDirection.visible then
+    !this.form.configureArriveLeave()
+  endif
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method: .onChangeContext
+--
+-- Description: Event method for change between direct and rotate
+--
+--
+----------------------------------------------------------------------------
+define method .onChangeContext(!args is ARRAY)
+
+  !this.currentMode = !args[0]
+  !this.setupRotationAxes()
+  !this.drawAxes()
+
+  if (!this.currentMode.eq('ROT')) then
+    !this.currentRotation = '0'
+     !this.form.directiontext.val = 'Rotation'
+  else
+    !this.form.directiontext.val = 'Direction'
+  endif
+
+  --display the correct direction control context text and value
+  if (!this.currentMode.eq('DIR')) then
+    --make sure that the current leave direction is shown in the direction gadget
+    !leave = !this.getLeave()
+    !this.form.direction.val = !this.currentElement.pdir[!leave].wrt( /* ).string()
+    handle ANY
+    endhandle
+  else
+    !this.form.direction.val = !this.currentRotation
+    handle ANY
+    endhandle
+  endif
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method: .modeChanged
+--
+-- Description:
+-- if the user changes between backwards and forwards we need to refresh
+-- the aid graphics - when we navigate to a different element we still need to
+-- know what mode its in
+-- this method checks the current mode and if its changed it refreshes the aids
+----------------------------------------------------------------------------
+define method .modeChanged()is BOOLEAN
+  var !mode mode
+  if (!mode.eq(!this.mode)) then
+    return FALSE
+  else
+    !this.mode = !mode
+    return TRUE
+  endif
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method: .onReturnedValue
+--
+-- Description:
+-- this method is a handler for the direction control select event
+-- it currently sets the direction of an elbo and sets the direction of
+-- the form direction gadget
+
+----------------------------------------------------------------------------
+-- method called when a direction is actually selected.
+define method .onReturnedValue(!args is ARRAY)
+
+  !current = !!ce
+  !!ce = !this.currentElement
+
+  -- get the slope from the form
+  !this.slope = !this.form.dirCont.slope()
+
+  if !this.form.pointDirection.val then
+    -- pointmode is enabled so we need to do something different
+    !this.alternateDirection(!args)
+    return
+  endif
+
+  var !mode mode
+  if (!mode.upcase().eq('BACKWARDS')) then
+    !ppoint = 'PL'
+  else
+    !ppoint = 'PA'
+  endif
+
+  !arrive = !this.getArrive()
+  !leave = !this.getLeave()
+
+  if (!args[1].eq('ROT')) then
+    -- call the rotation actions method
+    !this.rotateAction(!arrive,!leave,!ppoint,!args)
+  else
+    -- call the direction actions method
+    !previousDirection = !!ce.pdir[!leave]
+    !this.directAction(!arrive,!leave,!ppoint,!args)
+  endif
+
+  --check that the new direction is not greater than or less than any min or max values that exist for the component
+  !arriveDir = !!ce.pdir[!!ce.arrive].wrt( /* ).opposite()
+  !leaveDir = !!ce.pdir[!!ce.leave].wrt( /* )
+  !angle = !arriveDir.angle(!leaveDir)
+
+  !questions = ARRAY()
+  !answers = ARRAY()
+  !maxAnswers  = ARRAY()
+
+  --qet the questions and min and max answers for the current component
+  var !choices choice number
+  do !a from 1 to !choices.real()
+    var !question Choice question $!a
+    !questions.append(!question)
+    var !answer Choice answer $!a
+    !answers.append(!answer)
+    var !maxans Choice maxans $!a
+    !maxAnswers.append(!maxans)
+  enddo
+
+  --determine whether or not there is and ANGL question associated with the component
+  !angleQuestionFound = FALSE
+  do !i from 1 to !questions.size()
+    if (!questions[!i].eq('ANGL') or !questions[!i].eq('ANG')) then
+      !angleQuestionFound = TRUE
+      !questionIndex = !i
+      break
+    endif
+  enddo
+
+  --if there is an ANGL question the check to see if the current angle sits within the min and max angle of the component
+  if (!angleQuestionFound) then
+    !answer = !answers[!questionIndex]
+    !maxAnswer = !maxAnswers[!questionIndex]
+
+    !minValue = !answer.real()
+    !maxValue = !maxAnswer.real()
+
+    if (!angle lt !minValue or !angle gt !maxValue)then
+      --if we breach the min or max allowable values then put up a warning and reset the angle to the previous value
+      !!alert.error('Angle ' + string(!angle, !!angleFmt) + ' is outside the specified range (expected range ' + string(!minValue, !!angleFmt) + ' to ' +  string(!maxValue, !!angleFmt))
+      dir $!previousDirection
+    endif
+  endif
+
+  --make sure that the current leave direction is shown in the direction gadget
+  !leave = !this.getLeave()
+
+  --reset the arriveposition member in case we have moved between forward and backwards mode and something has changed
+  !this.arrivePosition = !this.currentElement.ppos[!arrive].wrt( /* )
+  !this.drawAxes()
+
+  --track the current element so that any flow arrows are updated properly
+  !this.form.track(!!ce)
+
+  !!ce = !current
+
+endmethod
+---------------------------------------------------------------------------
+
+---------------------------------------------------------------------------
+-- Method: .rotateAction(!arrive is REAL,!leave is REAL,!ppoint is STRING,!args is ARRAY)
+--
+-- Description:
+--
+---------------------------------------------------------------------------
+define method .rotateAction(!arrive is REAL,!leave is REAL,!ppoint is STRING,!args is ARRAY)
+
+  if (!ppoint.eq('PA')) then
+    !point = !!ce.arrive
+  else
+    !point = !!ce.leave
+  endif
+
+  -- for sloping lines we need to get the actual direction
+  !pactualdir = !!ce.pactdir[!point]
+  handle any
+    !wobbly = FALSE
+  elsehandle none
+    !wobbly = TRUE
+  endhandle
+
+
+  if (!this.boltHoleRotation.isCurrentBolted() and !this.form.dirCont.boltsOn().not()) then
+
+    !size = 0
+    do !i from 1 to !this.boltHoleRotation.connectedComponents.size()
+      --there should be an array of upstream components and an array of downstream components
+      !size = !size + !this.boltHoleRotation.connectedComponents[!i].size()
+    enddo
+
+    --is the supplied rotation angle a multiple of 360 / number of bolts? if it is then just rotate the single selected component
+    !rotationIncrement = 360 / !this.boltHoleRotation.numberOfBolts
+    !rotateConnectedComponentCheck = TRUE
+    do !i from 1 to !this.boltHoleRotation.numberOfBolts
+      if (!args[0].eq('0') or !args[0].eq('360')) then
+        !rotateConnectedComponentCheck = FALSE
+      else
+        !incrementAngle = !i * !rotationIncrement
+        if (!incrementAngle.eq(!args[0].real().abs())) then
+          !rotateConnectedComponentCheck = FALSE
+          break
+        endif
+      endif
+    enddo
+
+    --check for connected components, if we have components connected to the current flanged component then we offer to rotate these as well
+    if (!size.gt(0) and !rotateConnectedComponentCheck) then
+
+      --first highlight the components that will be rotated
+      !componentList = object ARRAY()
+      do !i from 1 to !this.boltHoleRotation.connectedComponents.size()
+        do !j from 1 to !this.boltHoleRotation.connectedComponents[!i].size()
+          !componentList.append(!this.boltHoleRotation.connectedComponents[!i][!j])
+        enddo
+      enddo
+
+      do !i from 1 to !componentList.size()
+        enhance $!componentList[$!i] colour $!!gphcolopt.highlight.code
+      enddo
+
+      !answer = !!alert.question('Do you wish to rotate connected flanged components?')
+      if (!answer.eq('NO')) then
+        rotate about $!ppoint by $!args[0]
+      elseif (!answer.eq('YES')) then
+        if (!wobbly.not()) then
+          --first rotate the current component
+          rotate about $!ppoint by $!args[0]
+        else
+          rotate about $!pactualdir  through $!ppoint by $!args[0]
+        endif
+        !tempCurrent = !!ce
+
+        --now loop through the list of connected components and rotate them as well - first do the upstream components
+        do !i from 1 to !this.boltHoleRotation.connectedComponents.size()
+          --there should be an array of upstream components and an array of downstream components
+          do !j from 1 to !this.boltHoleRotation.connectedComponents[!i].size()
+            !!ce = !this.boltHoleRotation.connectedComponents[!i][!j]
+            if (!wobbly.not()) then
+              --first rotate the current component
+              rotate about $!ppoint by $!args[0]
+            else
+              rotate about $!pactualdir  through $!ppoint by $!args[0]
+            endif
+          enddo
+        enddo
+
+        !!ce = !tempCurrent
+
+      else
+        --this is cancel mode. we need to reset the rotation gadget graphics back to the previous angle that was displayed
+        !this.form.dirCont.resetRotationGraphics()
+        do !i from 1 to !componentList.size()
+          unenhance $!componentList[$!i]
+        enddo
+        return
+      endif
+
+      do !i from 1 to !componentList.size()
+        unenhance $!componentList[$!i]
+      enddo
+
+    else
+      if (!wobbly.not()) then
+        --first rotate the current component
+        rotate about $!ppoint by $!args[0]
+      else
+        rotate about $!pactualdir  through $!ppoint by $!args[0]
+      endif
+    endif
+  else
+    --the next command needs the additional through point to ensure that eccentric reducers are rotated about the correct point
+    --when in backwards mode
+    if (!wobbly.not()) then
+      --first rotate the current component
+      rotate about $!ppoint through $!ppoint by $!args[0]
+    else
+      rotate about $!pactualdir  through $!ppoint by $!args[0]
+    endif
+  endif
+
+  --display the correct direction control context text and value
+  !newRotationAngle = !this.currentRotation.real() + !args[0].real()
+  !this.form.direction.val = !newRotationAngle.abs().string()
+  if (!this.form.direction.val.set()) then
+    !this.currentRotation = !this.form.direction.val
+  endif
+
+endmethod
+
+-----------------------------------------------------------------------------
+---------------------------------------------------------------------------
+-- Method: .directAction(!arrive is REAL,!leave is REAL,!ppoint is STRING,!args is ARRAY)
+--
+-- Description:
+-- this method is called after selection of a direction in the direction control
+--
+---------------------------------------------------------------------------
+define method .directAction(!arrive is REAL,!leave is REAL,!ppoint is STRING,!args is ARRAY)
+
+
+  -- get the required direction
+  if (!this.slope.gt(0)) then
+    -- add a slope to the cardinal direction
+    !direction = object DIRECTION('axis $!args[0]')
+    handle any
+      !!alert.error('Cannot convert string $!args[0] into a direction')
+      return
+    endhandle
+    !dir = !this.form.slopeList.combineSlope(!direction, !this.form.dirCont.slope(),!this.form.slopeList.getSlope()  )
+    !dirString = !dir.string()
+    if !this.form.slopeList.component.neq(!!ce) then
+      !this.form.slopeList.setComponent(!!ce)
+      handle any
+      endhandle
+    endif
+  else
+    !dirString = !args[0]
+  endif
+  --probably not needed
+  if (!dirString.upcase().match('WRT').eq(0)) then
+    !dirString = !dirString & ' WRT /*'
+  endif
+
+  --its direct mode and we are trying to direct CE
+  !oldFormVal = !this.form.direction.val
+  !this.form.direction.val = !dirString
+  if (!this.form.direction.val.set()) then
+    -- try the basic command
+    !orient = !!ce.orientation
+    dir $!dirString
+    handle ANY
+      !!ce.orientation = !orient
+      --always try to direct the component with the above syntax first but if this fails and we have a component such as a
+      --valve or tee then try to direct the component by p3 (or offline leg in the case of a tee)
+      if (!!ce.type.eq('TEE') or !!ce.type.eq('CROS') or !!ce.type.eq('OLET')) then
+        --does the component have a p3? if so try to orientate by the returned value
+        !unusedTestPthree = !!ce.ppos[3]
+        handle (2,201)
+          --reset the form direction with the previous value since nothing has changed
+          !this.form.direction.val = !oldFormVal
+        elsehandle NONE
+          -- get orientation point
+          !rotationpoint = !this.getOriPoint(!!ce)
+          !this.form.slopeList.oriAndPActualdir($!rotationpoint[1], $!rotationpoint[2], axis $!dirString )
+          handle ANY
+            --reset the form direction with the previous value since nothing has changed
+            !this.form.direction.val = !oldFormVal
+          endhandle
+          if !this.slope.eq(0) then
+            psldir $!rotationpoint[2] unset
+            return
+          endif
+          -- if its wobbly set the slodir
+          if (!this.form.slopeList.wobblyPPoints.findfirst(!rotationpoint[2]).set()) then
+            !this.setPSLDir(!rotationpoint[2],!dirString)
+          endif
+        endhandle
+      elseif (!!ce.type inset('VALV','INST','PCOM')) then
+        if (!this.boltHoleRotation.isCurrentBolted().not()) then
+          --does the component have a p3? if so try to orientate by the returned value
+          !unusedTestP3 = !!ce.ppos[3]
+          handle (2,201)
+            --reset the form direction with the previous value since nothing has changed
+            !this.form.direction.val = !oldFormVal
+          elsehandle NONE
+            -- get orientation point
+            !rotationpoint = !this.getOriPoint(!!ce)
+            !this.form.slopeList.oriAndPActualdir(!rotationpoint[1], !rotationpoint[2] $!dirString )
+            handle ANY
+              --reset the form direction with the previous value since nothing has changed
+              !this.form.direction.val = !oldFormVal
+            endhandle
+          endhandle
+        else
+          !!alert.warning('Cannot direct the selected valve because it is bolted. Please use rotation mode')
+        endif
+      elseif ( !this.form.slopeList.wobbly ) then
+        var !mode mode
+        if (!mode.eq('Forwards')) then
+          -- its got a wobbly ppoint but we need to find if we are directing the right one
+          if (!this.form.slopeList.wobblyPPoints.findfirst(!!ce.leave).set()) then
+            !this.setPSLDir(!!ce.leave,!dirString)
+          endif
+        else
+          -- we are in backwards mode
+          -- its got a wobbly ppoint but we need to find if we are directing the right one
+          if (!this.form.slopeList.wobblyPPoints.findfirst(!!ce.arrive).set()) then
+            !this.setPSLDir(!!ce.arrive,!dirString)
+          endif
+        endif
+      else
+        --reset the form direction with the previous value since nothing has changed
+        !this.form.direction.val = !oldFormVal
+      endif
+    elsehandle none
+      !this.currentDirection = !this.form.direction.val
+    endhandle
+  endif
+
+  -- get slope from the slopeList object
+  !this.form.slopeList.getElementSlopes(!!ce)
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method .onMouseMoved
+--
+-- method called when the mouse moves onto the canvas
+-- We need to work out what actions to take on different components
+-- at the moment it draws aid lines indicating the current mouse status
+----------------------------------------------------------------------------
+define method .onMouseMoved(!args is ARRAY)
+
+  --update the aid graphics
+  if (!this.focused) then
+    if (!args[1].eq('DIR')) then
+      !this.currentMode = 'DIR'
+      !this.drawCurrentDirection(!args)
+    else
+      !this.currentMode = 'ROT'
+      !this.drawCurrentRotation(!args)
+    endif
+  endif
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method .onFocusChange
+--
+-- method called when the mouse moves onto the canvas
+-- We need to work out what actions to take on different components
+-- at the moment it draws aid lines indicating the current mouse status
+----------------------------------------------------------------------------
+define method .onFocusChange(!args is ARRAY)
+
+  !this.focused = !args[0]
+  if (!this.focused.not()) then
+    aid clear line $!this.aidfeedback
+    handle ANY
+    endhandle
+
+    aid clear text $!this.aidfeedback
+    handle ANY
+    endhandle
+
+    aid clear arc $!this.aidfeedback
+    handle ANY
+    endhandle
+  endif
+
+  --display the correct direction control context text and value
+  if (!this.currentMode.eq('DIR')) then
+    if !this.form.points.visible.not() then
+      --make sure that the current leave direction is shown in the direction gadget
+      !leave = !this.getLeave()
+      !this.form.direction.val = !this.currentElement.pdir[!leave].wrt( /* ).string()
+      handle ANY
+      endhandle
+    endif
+  else
+    !this.form.direction.val = !this.currentRotation
+    handle ANY
+    endhandle
+  endif
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method .onBoltButtonPressed
+--
+-- method called when the mouse moves onto the canvas
+-- We need to work out what actions to take on different components
+-- at the moment it draws aid lines indicating the current mouse status
+----------------------------------------------------------------------------
+define method .onBoltButtonPressed(!args is ARRAY)
+
+  --reset the aid axes back to the current 0 position
+  !this.resetAidAxes(TRUE)
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method: drawCurrentDirection
+--
+-- Description: Event method for drawing aid graphics for the current direction supplied by the direction control
+--
+--
+----------------------------------------------------------------------------
+define method .drawCurrentDirection(!args is ARRAY)
+
+  if (!args[0].set() and !args[0].neq('') and !this.arrivePosition.set()) then
+
+    !diameter = !this.currentElement.lod * 8
+    handle ANY
+      !diameter = 1000mm
+    elsehandle NONE
+      if (!diameter.eq(0)) then
+        !diameter = 1000mm
+      endif
+    endhandle
+    !pv = object POINTVECTOR()
+    !pv.position = !this.arrivePosition
+    !pv.direction = object DIRECTION('axis $!args[0]')
+    handle any
+      !!alert.error('Cannot convert string  $!args[0] into a direction')
+      return
+    endhandle
+    !newPoint = !pv.offset($!diameter)
+    aid clear line $!this.aidfeedback
+    handle ANY
+    endhandle
+    aid clear text $!this.aidfeedback
+    handle ANY
+    endhandle
+    aid line number $!this.aidfeedback $!pv.position to $!newPoint.position
+    aid text number $!this.aidfeedback |$!args[0]|  at $!newPoint.position
+  endif
+
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method: drawCurrentRotation
+--
+-- Description: Event method for drawing aid graphics for the current rotation angle supplied by the direction control
+--
+--
+----------------------------------------------------------------------------
+define method .drawCurrentRotation(!args is ARRAY)
+
+  !rotation = !args[0].real()
+  !currentElem = !this.currentElement
+
+  !radius = !currentElem.lod * 8
+  handle ANY
+    !radius = 1000mm
+    !arcRadius = 900mm
+  elsehandle NONE
+    !arcRadius = !currentElem.lod * 7
+    if (!arcRadius.eq(0)) then
+      !radius = 1000mm
+      !arcRadius = 900mm
+    endif
+  endhandle
+
+  !pv1 = object POINTVECTOR(!currentElem.ppos[0], !this.zeroDir)
+
+  --get the current rotation direction in the world
+  if (!rotation.leq(90)) then
+    !ydist = !radius * !rotation.cosine()
+    !xdist = !radius * !rotation.sine()
+    !ydir = !this.zeroDir
+    !xdir = !this.ninetyDir
+  elseif (!rotation.leq(180)) then
+    !tempRot = !rotation - 90
+    !ydist = !radius * !tempRot.cosine()
+    !xdist = !radius * !tempRot.sine()
+    !ydir = !this.ninetyDir
+    !xdir = !this.oneEightyDir
+  elseif (!rotation.leq(270)) then
+    !tempRot = !rotation - 180
+    !ydist = !radius * !tempRot.cosine()
+    !xdist = !radius * !tempRot.sine()
+    !ydir = !this.oneEightyDir
+    !xdir = !this.twoSeventyDir
+  else
+    !tempRot = !rotation - 270
+    !ydist = !radius * !tempRot.cosine()
+    !xdist = !radius * !tempRot.sine()
+    !ydir = !this.twoSeventyDir
+    !xdir = !this.zeroDir
+  endif
+
+  !pv1.direction = !ydir
+  !pv5 = !pv1.offset(!ydist)
+  !pv5.direction = !xdir
+  !pv6 = !pv5.offset(!xdist)
+  !pv7 = !pv1.towards(!pv6.position)
+  !currentDir = !pv7.direction
+
+  --get a through point (i.e the centrepoint of the rotation arc)
+  !rotationThroughAngle = !rotation / 2
+  if (!rotationThroughAngle.leq(90)) then
+    !ydistRotArc = !arcRadius * !rotationThroughAngle.cosine()
+    !xdistRotArc = !arcRadius * !rotationThroughAngle.sine()
+    !xdirRot = !this.ninetyDir
+    !ydirRot = !this.zeroDir
+  elseif (!rotationThroughAngle.leq(180)) then
+    !tempRotationThroughAngle = !rotationThroughAngle - 90
+    !ydistRotArc = !arcRadius * !tempRotationThroughAngle.cosine()
+    !xdistRotArc = !arcRadius * !tempRotationThroughAngle.sine()
+    !xdirRot = !this.oneEightyDir
+    !ydirRot = !this.ninetyDir
+  elseif (!rotationThroughAngle.leq(270)) then
+    !tempRotationThroughAngle = !rotationThroughAngle - 90
+    !ydistRotArc = !arcRadius * !tempRotationThroughAngle.cosine()
+    !xdistRotArc = !arcRadius * !tempRotationThroughAngle.sine()
+    !xdirRot = !this.twoSeventyDir
+    !ydirRot = !this.oneEightyDir
+  else
+    !tempRotationThroughAngle = !rotationThroughAngle - 90
+    !ydistRotArc = !arcRadius * !tempRotationThroughAngle.cosine()
+    !xdistRotArc = !arcRadius * !tempRotationThroughAngle.sine()
+    !xdirRot = !this.zeroDir
+    !ydirRot = !this.twoSeventyDir
+  endif
+
+  --get the direction from the axis to the arc through point
+  !pv1.direction = !ydirRot
+  !pv5 = !pv1.offset(!ydistRotArc)
+  !pv5.direction = !xdirRot
+  !pv6 = !pv5.offset(!xdistRotArc)
+  !pv7 = !pv1.towards(!pv6.position)
+  !arcDir = !pv7.direction
+
+  --now calculate the 3 points required to make a dimension arc
+  !pv1.direction = !this.zeroDir
+  !pv8 = !pv1.offset(!arcRadius)
+  !pv1.direction = !arcDir
+  !pv9 = !pv1.offset(!arcRadius)
+  !pv1.direction = !currentDir
+  !pv10 = !pv1.offset(!arcRadius)
+  !pv11 = !pv1.offset(!radius)
+  !pvText = !pv11.offset(50)
+
+  --finally get the positions for the three point arc and text marker
+  !arcStartPos = !pv8.position
+  !arcMidPos = !pv9.position
+  !arcEndPos = !pv10.position
+  !textpos1 = !pvText.position
+  !textpos2 = !pvText.offset(-((!arcRadius / 2) + 100mm)).position
+
+  --clear any existing aids
+  aid clear line $!this.aidfeedback
+  handle ANY
+  endhandle
+  aid clear text $!this.aidfeedback
+  handle ANY
+  endhandle
+  aid clear arc $!this.aidfeedback
+  handle ANY
+  endhandle
+
+  --draw the new angle mark, arc and text
+  aid line number $!this.aidfeedback $!currentElem.ppos[0] to $!pv11.position
+  aid text number $!this.aidfeedback |$!args[0]| at $!textpos1
+
+  --add a new text aid showing the current direction of the rotation aid
+  !direction = !pv10.direction.string().before('WRT')
+  aid text number $!this.aidfeedback |$!direction| at $!textpos2
+
+  aid arc number $!this.aidfeedback $!arcStartPos to $!arcEndPos thru $!arcMidPos
+
+endmethod
+----------------------------------------------------------------------------
+-- Method .direction
+--
+-- call from the form direction gadget if the text changes it sets the
+-- component direction
+--
+----------------------------------------------------------------------------
+define method .direction( !object is GADGET, !dummyAction is STRING)
+
+  !previousRotationAngle = !this.form.dirCont.getCurrentRotation()
+  --we need to be able to perform different actions here depending upon which mode the control is in. if we are
+  --in rotate mode and enter an angle we don't want to try and apply a direction
+  !controlMode = !this.form.dirCont.getMode()
+
+  --validate the input rotation
+  if (!controlMode.eq('ROT')) then
+
+    !angle = !object.val.real()
+
+    !negative = FALSE
+    if (!angle.lt(0)) then
+      !negative = TRUE
+    endif
+
+    --remove any negatives from the angle and if it is a silly angle such as 720 account for this with
+    --360 degree subtractions
+    !angle = !angle.abs()
+    do
+      if (!angle.gt(360)) then
+        !angle = !angle - 360
+        skip
+      else
+        break
+      endif
+    enddo
+
+    --deal with any supplied negative values
+    if (!angle.eq(360)) then
+      !angle = 0
+    elseif (!negative) then
+      !angle = 360 - !angle
+    endif
+    --do we have bolt hole constraints enabled?
+    if (!this.boltHoleRotation.isCurrentBolted() and !this.form.dirCont.boltsOn()) then
+
+      --is the supplied rotation angle a multiple of 360 / number of bolts? if it is then just rotate the single selected component
+      !rotationIncrement = 360 / !this.boltHoleRotation.numberOfBolts
+      !allowRotation = FALSE
+      do !i from 1 to !this.boltHoleRotation.numberOfBolts
+        if (!angle.eq(0)) then
+          !allowRotation = TRUE
+        else
+          !incrementAngle = !i * !rotationIncrement
+          if (!incrementAngle.eq(!angle)) then
+            !allowRotation = TRUE
+            break
+          endif
+        endif
+      enddo
+
+      if (!allowRotation.not()) then
+        !!alert.error('This component is constrained to rotation increments of $!rotationIncrement degrees cannot continue with the supplied value unless bolt hole constraints are disabled')
+        !object.val = !previousRotationAngle.string()
+        return
+      endif
+
+    endif
+
+    --finally subtract the previous angle from the input value to get the appropriate
+    --increment angle that will rotate the current angle to where it is required
+    !this.form.dirCont.resetRotationGraphics(!angle)
+    !angle = !angle - !previousRotationAngle
+    !value = !angle.string()
+
+  else
+
+    !value = !object.val
+
+  endif
+
+  !args = object ARRAY()
+  !args[0] = !value
+  !args[1] = !controlMode
+
+  !this.onReturnedValue(!args)
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method .ce
+--
+-- method called from the form when the current element changes
+-- first it clears the aid elements then if we are at an elbow it draws a
+-- set of axes
+--
+----------------------------------------------------------------------------
+define method .ce()
+
+  --reactivate the directionControl as the currentElement should be valid
+  !this.form.dirCont.activate()
+
+  if (!this.modeChanged().not()) then
+    if (!!ce.eq(!this.currentElement)) then
+      !this.resetAidAxes(FALSE)
+      return
+    endif
+  endif
+
+  !this.currentElement = !!ce
+  !this.currentMode = !this.form.dirCont.getMode()
+
+  --setup the arrive position of the current element in terms of the current mode forwards or backwards
+  !arrive = !this.getArrive()
+  !leave = !this.getLeave()
+
+  !this.arrivePosition = !this.currentElement.ppos[!arrive].wrt( /* )
+
+  !type = !this.currentElement.type
+  if (!type.eq('REDU')) then
+    if (!this.isConcentric(!this.currentElement)) then
+      !type = 'REDU'
+    else
+      --this is an eccentric reducer
+      !type = 'ECCREDU'
+    endif
+  endif
+
+  !this.form.dirCont.setType(!type, !arrive)
+
+  --check the current element for bolts
+  !this.boltHoleRotation = object BOLTHOLEROTATION(!this.currentElement)
+
+  if (!this.boltHoleRotation.isCurrentBolted()) then
+    !this.form.dirCont.setBoltHoleMode(!this.boltHoleRotation.numberOfBolts, TRUE)
+  else
+    !this.form.dirCont.setBoltHoleMode(0, FALSE)
+  endif
+
+
+  !this.aidClear()
+  !this.setupRotationAxes()
+  !this.drawAxes()
+
+  --setup the form direction textbox
+  if (!this.currentMode.eq('DIR')) then
+    --it's direction mode. set the direction tag text
+    !this.form.direction.tag = 'Direction'
+    !this.currentDirection = !this.currentElement.pdir[!leave].wrt( /* ).string()
+    !this.form.direction.val = !this.currentDirection
+  else
+    --it's rotate mode. set the direction tag text
+    !this.form.direction.tag = 'Rotation'
+    --reset the object and form rotation values to zero
+    !this.form.direction.val = '0'
+    !this.currentRotation = '0'
+  endif
+
+endmethod
+----------------------------------------------------------------------------
+-- Method .default
+--
+-- method called from the form when the current element changes to an invalid branch
+-- component. This removes the aid graphics and resets the direction control to an inactive state
+--
+----------------------------------------------------------------------------
+define method .default()
+  --this method assumes that the current element is not a valid component
+  --so we must setup the control to be in a semi inactive state and remove any aid graphics
+  !this.aidClear()
+
+  --deactivate the direction control as
+  !this.form.dirCont.deactivate()
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method .drawAxes
+--
+-- draws a set of axes on the passed component
+--
+----------------------------------------------------------------------------
+define method .drawAxes()
+
+  !currentElem = !this.currentElement
+
+  !arrive = !this.getArrive()
+
+  --setup a ppos attribute, default is 0 but this will be altered dynamically for eccentric reducers
+  !ppos = 0
+
+  !arrivePosition = !this.arrivePosition
+
+  !this.aidClear()
+
+  !currentElem = !this.currentElement
+
+  if (!this.currentMode.eq('DIR')) then
+
+    !diameter = !currentElem.lod * 8
+    handle ANY
+      !diameter = 1000mm
+    elsehandle NONE
+      if (!diameter.eq(0)) then
+        !diameter = 1000mm
+      endif
+    endhandle
+    !pv = object POINTVECTOR()
+    !pv.position = !arrivePosition
+    var !coord coord
+    if (!coord.eq('ENU')) then
+      !x = split('N S E W D U')
+    else
+      !x = split('Y -Y X -X -Z Z')
+    endif
+    do !a values !x
+      !pv.direction = object DIRECTION('axis $!a')
+      !newPoint = !pv.offset(!diameter)
+      aid line number $!this.aidnumber $!pv.position to $!newPoint.position
+      aid text number $!this.aidnumber '$!a' at $!newPoint.position
+    enddo
+
+  else
+
+    !type = !currentElem.type
+    if (!type.eq('REDU')) then
+      if (!this.isConcentric(!currentElem)) then
+        !type = 'REDU'
+      else
+        --this is an eccentric reducer
+        !type = 'ECCREDU'
+      endif
+    endif
+
+    !diameter = !currentElem.lod * 8
+    handle ANY
+      !diameter = 1000mm
+    elsehandle NONE
+      if (!diameter.eq(0)) then
+        !diameter = 1000mm
+      endif
+    endhandle
+
+    !currentElem = !this.currentElement
+
+    if (!type.eq('ECCREDU')) then
+      !pv = object POINTVECTOR(!currentElem.ppos[!arrive], !this.zeroDir)
+      !ppos = !arrive
+    else
+      !pv = object POINTVECTOR(!currentElem.ppos[0], !this.zeroDir)
+    endif
+
+    !pv1 = !pv.offset(!diameter)
+    !pv.direction = !this.ninetyDir
+    !pv2 = !pv.offset(!diameter)
+    !pv.direction = !this.oneEightyDir
+    !pv3 = !pv.offset(!diameter)
+    !pv.direction = !this.twoSeventyDir
+    !pv4 = !pv.offset(!diameter)
+
+    !zeroPos = !pv1.position.wrt( /* )
+    !ninetyPos = !pv2.position.wrt( /* )
+    !oneEightyPos = !pv3.position.wrt( /* )
+    !twoSeventyPos = !pv4.position.wrt( /* )
+
+    !pv1 = !pv1.offset(50)
+    !pv2 = !pv2.offset(50)
+    !pv3 = !pv3.offset(50)
+    !pv4 = !pv4.offset(50)
+
+    !zeroPosText = !pv1.position.wrt( /* )
+    !ninetyPosText = !pv2.position.wrt( /* )
+    !oneEightyPosText = !pv3.position.wrt( /* )
+    !twoSeventyPosText = !pv4.position.wrt( /* )
+
+    aid line number $!this.aidnumber $!currentElem.ppos[$!ppos] to $!zeroPos
+    aid line number $!this.aidnumber $!currentElem.ppos[$!ppos] to $!ninetyPos
+    aid line number $!this.aidnumber $!currentElem.ppos[$!ppos] to $!oneEightyPos
+    aid line number $!this.aidnumber $!currentElem.ppos[$!ppos] to $!twoSeventyPos
+
+    aid text number $!this.aidnumber '0' at $!zeroPosText
+    aid text number $!this.aidnumber '90' at $!ninetyPosText
+    aid text number $!this.aidnumber '180' at $!oneEightyPosText
+    aid text number $!this.aidnumber '270' at $!twoSeventyPosText
+
+  endif
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method .aidClear
+--
+-- utility method to clear the current aid lines and text
+--
+----------------------------------------------------------------------------
+define method .aidClear()
+
+  aid clear line $!this.aidnumber
+  handle ANY
+  endhandle
+
+  aid clear text $!this.aidnumber
+  handle ANY
+  endhandle
+
+  aid clear line $!this.aidfeedback
+  handle ANY
+  endhandle
+
+  aid clear text $!this.aidfeedback
+  handle ANY
+  endhandle
+
+  aid clear arc $!this.aidfeedback
+  handle ANY
+  endhandle
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method .setupRotationAxes()
+--
+-- method draw the rotation axes
+--
+----------------------------------------------------------------------------
+define method .setupRotationAxes()
+
+  !currentElem = !this.currentElement
+  !pv = object POINTVECTOR(!currentElem.ppos[0], N)
+
+  !leave = !this.getLeave()
+  !arrive = !this.getArrive()
+
+  if (!currentElem.type inset('VALV','TEE','CROS','OLET','INST','PCOM')) then
+
+    if (!currentElem.ppls.size().lt(3).or(!currentElem.ppls.findfirst(3).unset())) then
+      !zeroDir = !currentElem.ori.zdir().wrt( /* )
+      !oneEightyDir = !zeroDir.opposite()
+      !ninetyDir = !zeroDir.cross(!currentElem.pdir[!leave].wrt( /* ))
+      !twoSeventyDir = !ninetyDir.opposite()
+    else
+
+      --arrive is at p3 of the tee or cross
+      if (!arrive.gt(2)) then
+        if (!arrive.eq(3)) then
+          !zeroPos = !currentElem.ppos[!leave].wrt( /* )
+          !pv = !pv.towards(!zeroPos)
+          handle (2,891)
+            --the p0 and p3 position are at the same place so just use the !leave direction to direct !pv
+            !pv.direction = !currentElem.pdir[!leave]
+          endhandle
+          --!zeroDir = !pv.direction.wrt( /* )
+          !zeroDir = !currentElem.pdir[!leave].wrt( /* )
+          !oneEightyDir = !zeroDir.opposite()
+          !ninetyDir = !zeroDir.cross(!currentElem.pdir[!arrive].wrt( /* ).opposite())
+          !twoSeventyDir = !ninetyDir.opposite()
+        else
+          -- its a strange component with arrive and leave not 1 2 or 3
+          !zeroDir = !currentElem.ori.zdir().wrt( /* )
+          !oneEightyDir = !zeroDir.opposite()
+          !ninetyDir = !zeroDir.cross(!currentElem.pdir[!leave].wrt( /* ))
+          !twoSeventyDir = !ninetyDir.opposite()
+        endif
+      else
+        --leave is at p3
+        if (!leave.gt(2)) then
+          if (!leave.eq(3)) then
+            !zeroPos = !currentElem.ppos[3].wrt( /* )
+            !pv = !pv.towards(!zeroPos)
+            handle (2,891)
+              --the p0 and p3 position are at the same place so just use the !leave direction to direct !pv
+              !pv.direction = !currentElem.pdir[3]
+            endhandle
+            !zeroDir = !pv.direction.wrt( /* )
+            !oneEightyDir = !zeroDir.opposite()
+            !ninetyDir = !zeroDir.cross(!currentElem.pdir[!arrive].wrt( /* ).opposite())
+            !twoSeventyDir = !ninetyDir.opposite()
+          else
+            -- its a strange component with arrive and leave not 1 2 or 3
+            !zeroDir = !currentElem.ori.zdir().wrt( /* )
+            !oneEightyDir = !zeroDir.opposite()
+            !ninetyDir = !zeroDir.cross(!currentElem.pdir[!leave].wrt( /* ))
+            !twoSeventyDir = !ninetyDir.opposite()
+          endif
+        else
+          !zeroPos = !currentElem.ppos[3].wrt( /* )
+          !pv = !pv.towards(!zeroPos)
+          handle (2,891)
+            --the p0 and !leave position are at the same place so just use the !leave direction to direct !pv
+            !pv.direction = !currentElem.pdir[3]
+          endhandle
+          !zeroDir = !pv.direction.wrt( /* )
+          !oneEightyDir = !zeroDir.opposite()
+          !ninetyDir = !zeroDir.cross(!currentElem.pdir[!leave].wrt( /* ))
+          !twoSeventyDir = !ninetyDir.opposite()
+        endif
+      endif
+    endif
+  elseif (!currentElem.type.eq('ELBO') or !currentElem.type.eq('BEND')) then
+
+    !zeroPos = !currentElem.ppos[$!leave].wrt( /* )
+    !pv = !pv.towards(!zeroPos)
+    !zeroDir = !pv.direction.wrt( /* )
+    !oneEightyDir = !zeroDir.opposite()
+
+    !ninetyDir = !zeroDir.cross(!currentElem.pdir[!arrive].wrt( /* ).opposite())
+    !twoSeventyDir = !ninetyDir.opposite()
+
+  else
+    !zeroDir = !currentElem.ori.zdir().wrt( /* )
+    !oneEightyDir = !zeroDir.opposite()
+    !ninetyDir = !zeroDir.cross(!currentElem.pdir[!leave].wrt( /* ))
+    !twoSeventyDir = !ninetyDir.opposite()
+  endif
+
+  !this.zeroDir = !zeroDir
+  !this.ninetyDir = !ninetyDir
+  !this.oneEightyDir = !oneEightyDir
+  !this.twoSeventyDir = !twoSeventyDir
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method .resetAidAxes(!resetRotation is BOOLEAN)
+--
+-- method reset the aid axes
+--
+----------------------------------------------------------------------------
+define method .resetAidAxes(!resetRotation is BOOLEAN)
+
+  !current = !this.currentElement
+
+  --setup the arrive position of the current element
+  !arrive = !this.getArrive()
+  !this.arrivePosition = !current.ppos[!arrive].wrt( /* )
+
+  !type = !current.type
+  if (!type.eq('REDU')) then
+    if (!this.isConcentric(!current)) then
+      !type = 'REDU'
+    else
+      --this is an eccentric reducer
+      !type = 'ECCREDU'
+    endif
+  endif
+
+  !this.aidClear()
+  if (!resetRotation) then
+    !this.form.dirCont.setType(!type, !arrive)
+    !this.setupRotationAxes()
+    --reset the current rotation angle to 0 since we have reset the aid axes
+    !this.currentRotation = '0'
+    !this.form.direction.val = '0'
+  endif
+  !this.drawAxes()
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method .getArrive() is REAL
+--
+-- method to return arrive ppoint in the direction of the current mode(back/forw)
+--
+----------------------------------------------------------------------------
+define method .getArrive() is REAL
+  --make sure that the current leave direction is shown in the direction gadget
+  var !mode mode
+  if (!mode.upcase().eq('BACKWARDS')) then
+    !arrive = !this.currentElement.leave
+  else
+    !arrive = !this.currentElement.arrive
+  endif
+
+  return !arrive
+endmethod
+
+----------------------------------------------------------------------------
+-- Method .getLeave() is REAL
+--
+-- method to return leave ppoint in the direction of the current mode(back/forw)
+--
+----------------------------------------------------------------------------
+define method .getLeave() is REAL
+  --make sure that the current leave direction is shown in the direction gadget
+  var !mode mode
+  if (!mode.upcase().eq('BACKWARDS')) then
+    !leave = !this.currentElement.arrive
+  else
+    !leave = !this.currentElement.leave
+  endif
+  return !leave
+endmethod
+
+----------------------------------------------------------------------------
+-- Method .isConcentric(!component is DBREF) is BOOLEAN
+--
+-- method to check if a reducer is eccentric
+--
+----------------------------------------------------------------------------
+define method .isConcentric(!component is DBREF) is BOOLEAN
+
+  !arrive = !component.arrive
+  !leave = !component.leave
+
+  !paPos = !component.ppos[!arrive].wrt( /* )
+  !plPos = !component.ppos[!leave].wrt( /* )
+
+  !paDir = !component.pdir[!arrive].wrt( /* )
+
+  !pv1 = object POINTVECTOR(!paPos, !paDir.opposite())
+  !pv2 = !pv1.through(!plPos)
+
+  !dist = !pv2.position.distance(!plPos).abs()
+
+  if (!dist.lt(0.5)) then
+    --this is a concentric reducer
+    return TRUE
+  else
+    --this is eccentric
+    return FALSE
+  endif
+
+endmethod
+
+
+----------------------------------------------------------------------------
+-- Method .setPSLDir(!point is Real,!slopeDir is STRING )
+--
+-- method to set the PSLDir on inline wobbly components
+--
+----------------------------------------------------------------------------
+
+define method .setPSLDir(!point is REAL,!slopeDir is STRING )
+
+  !dir= object DIRECTION(!slopeDir)
+  handle (2,183)
+    !!alert.error('Invalid Direction')
+    return
+  endhandle
+
+  -- make sure that the direction is wrt world
+  !dir.wrt(/* )
+
+  -- unset the nomdir if its set
+  !test = !!ce.nomdir
+  handle any
+  elsehandle none
+    nomdir unset
+    -- nomdir unset makes the nomdir an invalid direction but this is ok in subsequent calls
+  endhandle
+
+   -- set the psldir for the point
+   pSldir $!point $!slopeDir
+   handle ANY
+   endhandle
+
+
+  if !!ce.psldir[!point].string().eq('Unset') then
+    -- psldir is not set we can't have a pactdir so we can return
+    return
+  endif
+
+  !test = !!ce.pactdir[!point].wrt(/* )
+  handle any
+    return
+  endhandle
+
+  -- if the direction is in line with the point, get rid of the pslodir
+  if (!!ce.pactdir[!point].wrt(/* ).eq(!dir )) then
+    psldir $!point unset
+  elseif (!point.lt(0)) then
+    !setpoint = !point.abs()
+    pSldir $!setpoint unset
+    handle ANY
+    endhandle
+  endif
+
+endmethod
+
+----------------------------------------------------------------------------
+-- Method .getOriPoint(!component is DBREF ) is ARRAY
+--
+-- method to check forwards and backwards to see how we are orientating
+-- tee type components
+--
+----------------------------------------------------------------------------
+define method .getOriPoint(!component is DBREF ) is ARRAY
+
+  var !mode mode
+  if (!mode.eq('Forwards')) then
+    !oripoint[1] = !component.arrive
+  else
+    !oripoint[1] = !component.leave
+  endif
+  !oripoint[2] = 6 - (!component.arrive + !component.leave)
+  return !oripoint
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:  .fixedDirectionCallback(!gadget is GADGET, !action is STRING  )
+--
+-- Description: This method is the method for directing a ppoint in a single
+-- direction
+------------------------------------------------------------------------
+define method .alternateDirection(!args is ARRAY)
+
+  !direction = object DIRECTION('axis $!args[0]')
+  handle any
+      !!alert.error('Cannot convert string $!args[0] into a direction')
+      return
+   endhandle
+
+  if (!this.slope.gt(0)) then
+    -- call the alternative direct method
+    !direction = object DIRECTION('axis $!args[0]')
+    !dir = !this.form.slopeList.combineSlope(!direction, !this.form.dirCont.slope(),!this.form.slopeList.getSlope()  )
+    !dirString = !dir.string()
+  else
+    !dirString = !args[0]
+  endif
+
+  !this.form.undoAdd('Setting Flat direction')
+
+  -- select the current point from the point display
+  !directionpoint = !this.form.points.selection().real()
+
+  if !this.form.dirCont.pointMode().eq(0) then
+     -- we are rotating a component
+     !this.form.slopeList.alignOrthogonal(!this.form.points.selection().real(),!direction )
+  else
+    -- we are directing a component
+    if !this.form.slopeList.wobblyPPoints.findfirst(!directionpoint).unset() then
+       -- This point is not wobbly
+       !!alert.error('Unable to orientate the current slope - the selected point is fixed ')
+       PSLDIR $!directionpoint unset
+    else
+       PSLDIR $!directionpoint $!dirString
+      handle any
+        -- it seems that psldir can be set even if the component is not wobbly
+      endhandle
+    endif
+
+  endif
+  !this.form.componentfeedback.element(!!ce)
+  !this.form.direction.val = !dirString
+   -- Set end mark for UNDO
+  !this.form.undo.endUndoable()
+
+  endmethod
+
+--End of Code

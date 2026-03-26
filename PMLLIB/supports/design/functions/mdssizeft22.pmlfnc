@@ -1,0 +1,212 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:  mdssizeft22.pmlfnc
+--   Type:  Function Definition
+--   Group:  Multi Discipline Supports Application
+--     Keyword:  MDS
+--   Module:  design
+--   Replaces:          IPS146
+--
+-- Author:  D Flannery
+-- Created:  25 Feb 04
+--
+--
+-- Description:
+-- Function to sort sizes for form ft22
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         STRING      'Modify' is passed if the support already exists
+--     2     R         STRING      Name of support as a string
+--     3     R         STRING      SoftType name
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdssizeft22(!suppType is STRING, !subType is STRING, !changeType is STRING)
+  !ce = !!ce
+
+  !dtext = ARRAY()
+  !rtext = ARRAY()
+
+  if (!!mdsSupportEditor.method.set()) then
+    !method = 'MODIFY'
+  else
+    !method = 'CREATE'
+  endif
+
+  if (!changeType eq 'PROP') then
+    !!ce = !!mdsSupportEditor.support.stru
+    delete stru mem
+    !!mdsCreateFt('FT22', !method & 'PROP')
+    return
+  elseif (!changeType.occurs('SIZE') gt 0) then
+    -- Access box 1
+    !!ce = box 1 of subs 1 of $!!mdsSupportEditor.support.stru
+    handle NONE
+      !!ce.xlen = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+      !!ce.ylen = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension2')
+      !!ce.zlen = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension3')
+      !p3dir = p3 dir
+      !p3dirString = !p3dir.string().before('WRT').trim()
+      pin 1 at stru
+      move $!p3dirString clear 0 inf pin 1
+      pin 1 off
+    elsehandle ANY
+    endhandle
+    return
+  endif
+
+  !selectionType = !!mdsSupportEditor.selectA.rtext[!!mdsSupportEditor.selectA.val]
+  !templateName = !!mdsOptions.templates.val
+
+  !mdsTemp  = |$!<templateName>/$!<suppType>|
+  !strudesc =  desc of $!<templateName>
+
+  !bedPlateHeight = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension4')
+
+  if (!suppType eq 'FT22' and !selectionType eq 'G' ) then
+    -- test for ft22f to set variable height
+    if (!strudesc eq 'Initec Industrial Templates') then
+      !!mdsSupportEditor.dimCont1.setDimensionActive('dimension4', false)
+    else
+      !!mdsSupportEditor.dimCont1.setDimensionActive('dimension4', true)
+    endif
+    -- Navigate to the template and find max height top of plate 1 to bottom plate2
+
+    if (!strudesc eq 'Initec Industrial Templates') then
+      $!mdsTemp/1$!<ftype>-SUBS1
+--      /MDS/FT22/1$!<ftype>-SUBS1
+      !maxHeight = 0
+    else
+      !xCount = !!mdsSupportEditor.selectB.rtext[!!mdsSupportEditor.selectB.val]
+      handle any
+        !!mdsSupportEditor.selectB.clear()
+        return
+      endhandle
+      !ftype ='G'
+      $!mdsTemp/$!<xCount>$!<ftype>-SUBS1
+      handle any
+        !!mdsSupportEditor.selectB.clear()
+        return
+      endhandle
+
+      $!mdsTemp/$!<xCount>$!<ftype>-SUBS1
+      !maxHeight = !!ce.length
+    endif
+
+    if (!suppType eq 'FT22' and !subType eq 'HEIGHT' ) then
+
+      -- <wd>2apr2004 - WHY isn't the MINIMUM HEIGHT CHECKED for TYPE 'F'???
+      --                an ATTRIBUTES at the SUBS1 needs to be SET and CHECKED for MINIMUM Height!!!!
+      --                NO DIMENSIONAL DETAILS provided for checking the MINIMUM HEIGHT values
+      -- <wd>2apr2004
+
+      if (!bedPlateHeight gt $!maxHeight ) then
+        !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension4',!maxHeight)
+        $!!mdsSupportEditor.support.stru
+        box 2 of subs1
+        --<wd>2apr2004 -- In CREATE MODE - BOX2 of SUBS1 Does NOT exist YET!
+        handle (2,113)
+          -- BOX2 of SUBS1 - NOT Built YET!
+          !!alert.error('ERROR: Maximum height allowed is $!maxHeight')
+          return
+        endhandle
+
+        !dist = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension4')
+        RULE SET POS DYNAMIC (D ( $!dist - ( 0.5 * ATTRIB ZLEN ) ) FROM PP 3 OF BOX 1 OF SUBSTRUCTURE )
+        return error 1 'Max Height for FT22 is "$!maxHeight". Height adjusted'
+      else
+        $!!mdsSupportEditor.support.stru
+        box 2 of subs1
+        handle ANY
+          -- NOT BUILT YET
+          return
+        elsehandle NONE
+          !dist = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension4')
+          RULE SET POS DYNAMIC (D ( $!dist - ( 0.5 * ATTRIB ZLEN ) ) FROM PP 3 OF BOX 1 OF SUBSTRUCTURE )
+          rule execute all
+          return
+        endhandle
+      endif
+    else
+      !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension4',!maxHeight)
+    endif
+
+  else
+    !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension4',0)
+    !!mdsSupportEditor.dimCont1.setDimensionActive('dimension4', false)
+  endif
+
+  !current = !!ce
+
+  $!mdsTemp
+  handle any
+  elsehandle NONE
+    var !struColl COLL all STRU for CE
+  endhandle
+  !!ce = !current
+
+  do !count from 1 TO !struColl.size()
+    -- Navigate to template & find sizes
+    $!mdsTemp/$!<count>$!<subType>-SUBS1
+    handle any
+      skip
+    endhandle
+
+    !func = func of stru
+
+    BOX1
+
+    !xlen = XLEN
+    -- get format
+    !!kFormatText.text.val = !xlen
+    !xFormat = !!kFormatText.text.val.string(!!$!!kFormatText.text.format)
+    !xFormat = !xFormat.replace('.00','')
+
+    !ylen = YLEN
+    -- get format
+    !!kFormatText.text.val = !ylen
+    !yFormat = !!kFormatText.text.val.string(!!$!!kFormatText.text.format)
+    !yFormat = !yFormat.replace('.00','')
+
+    !zlen = ZLEN
+    -- get format
+    !!kFormatText.text.val = !zlen
+    !zFormat = !!kFormatText.text.val.string(!!$!!kFormatText.text.format)
+    !zFormat = !zFormat.replace('.00','')
+
+    if (!func.eq('')) then
+      !dtext.append(!xFormat & ' x ' & !yFormat & ' x ' &  !zFormat & ' thk.')
+    else
+      !dtext.append(!xFormat & ' x ' & !yFormat & ' x ' &  !zFormat & ' thk.' + ' ($!func)')
+    endif
+    !rtext.append(!count.string())
+
+  enddo
+
+  -- set gadgets for current size
+  !!mdsSupportEditor.selectB.clear()
+  !!mdsSupportEditor.selectB.dtext = !dtext
+  !!mdsSupportEditor.selectB.rtext = !rtext
+
+  !!ce = !ce
+
+  !!ce = !!mdsSupportEditor.support.stru
+  delete stru mem
+
+  !!mdsCreateFt('FT22', 'MODIFY')
+
+  -- update SUPPORT code on the form
+--  !!mdsSetSuppCode('SELECT',!!mdsft22config.name.string(),'FT22','XXXXXX')
+
+endfunction

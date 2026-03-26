@@ -1,0 +1,675 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslumaterial.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:10:50 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslumaterial()                   -
+--  aslumaterial(FORM,BOOLEAN)       -
+--  aslumaterial(FORM,GADGET,BOOLEAN) -
+--  calculate()                      DBREF
+--  clear()                          -
+--  construct()                      -
+--  create(DBREF,BOOLEAN)            -
+--  default(DBREF)                   -
+--  empty()                          BOOLEAN
+--  findfirst(STRING,STRING)         REAL
+--  load(DBREF,BOOLEAN,BOOLEAN)      -
+--  loadDB(STRING,BOOLEAN,BOOLEAN)   -
+--  loadGadget(STRING)               -
+--  loadMaterial(DBREF)              -
+--  loadSpco(DBREF)                  -
+--  notValid()                       BOOLEAN
+--  save(DBREF)                      -
+--  saveAll(DBREF)                   -
+--  set()                            -
+--
+define object ASLUMATERIAL
+
+member .mForm is FORM
+member .mOption is GADGET
+member .mDensity is ARRAY
+member .mDtext is ARRAY
+member .mRtext is ARRAY
+member .mAllowNone is BOOLEAN
+member .mOnlyScreeds is BOOLEAN
+member .mOnlyMetals is BOOLEAN
+member .mAny is BOOLEAN
+member .mMetals is ARRAY
+member .mConcretes is ARRAY
+member .mScreeds is ARRAY
+
+endobject
+--------------------------------------------------
+define method .aslumaterial()
+-- Constructor
+!this.mAllowNone = false
+!this.mOnlyScreeds = false
+!this.mOnlyMetals = false
+!this.construct()
+
+endmethod
+--------------------------------------------------
+define method .aslumaterial(!aForm is FORM, !aAllowNone is BOOLEAN)
+-- Constructor
+!this.mForm = !aForm
+!this.mOnlyScreeds = false
+!this.mOnlyMetals = false
+!this.mOption = !aForm.gMaterial
+!this.mAllowNone = !aAllowNone
+!this.construct()
+
+endmethod
+--------------------------------------------------
+define method .aslumaterial(!aForm is FORM, !aOption is GADGET, !aAllowNone is BOOLEAN)
+-- Constructor
+!this.mForm = !aForm
+!this.mOnlyScreeds = true
+!this.mOnlyMetals = false
+!this.mOption = !aOption
+!this.mAllowNone = !aAllowNone
+!this.construct()
+
+endmethod
+--------------------------------------------------
+define method .construct()
+-- Save materials
+
+--    var !Sdens coll all SDEN with (SREF of OWNER eq |STD| and PRES eq -100000 and TEMP eq -100000)
+var !vSdens coll all SDEN with (type of owner of owner eq 'SOLI' and PRES eq -100000 and TEMP eq -100000 )
+if(!vSdens.size() gt 0) then
+    !vRefe = !vSdens[1]
+    !vSoli = !vRefe.dbref().owner.owner
+    !vAttribute = object STRING()
+    if (!vSoli.attributes().findfirst('Purpose').set() ) then
+        !vAttribute = 'Purpose'
+    endif
+    !vAll = object ARRAY()
+    !vOthers = object ARRAY()
+    do !vString values !vSdens
+        !vSden = !vString.dbref()
+        !vAll.append(!vSden)
+        if (!vAttribute.set() ) then
+            if (!vSden.owner.owner.attribute(!vAttribute) eq 'CONC' ) then
+                !this.mConcretes.append(!vSden)
+            elseif (!vSden.owner.owner.attribute(!vAttribute) eq 'SCRE' ) then
+                !this.mScreeds.append(!vSden )
+            elseif (!vSden.owner.owner.attribute(!vAttribute) eq 'STEE' ) then
+                !this.mMetals.append(!vSden )
+            else
+                !vOthers.append(!vSden)
+            endif
+        else
+             !this.mConcretes.append(!vSden )
+             !this.mScreeds.append(!vSden )
+             !this.mMetals.append(!vSden )
+        endif
+    enddo
+-- If we have no materials of the correct type use all SDEN elements
+    if (!this.mConcretes.size() le 0 ) then
+        !this.mConcretes = !vAll
+    endif
+    if (!this.mScreeds.size() le 0 ) then
+        !this.mScreeds = !this.mConcretes
+    endif
+    if (!this.mMetals.size() le 0 ) then
+        !this.mMetals = !vOthers
+    endif
+endif
+
+!this.mAny = false
+
+endmethod
+--------------------------------------------------
+define method .loadGadget(!aDBName is STRING)
+-- Load option gadgets
+!vDtext = object ARRAY()
+!vRtext = object ARRAY()
+!this.mDensity = object ARRAY()
+if (!this.mAny) then
+    do !vDbref values !this.mMetals
+        skip if (!vDbref.badref() )
+        skip if (!aDBName ne '' and !vDbref.dbname ne !aDBName )
+        !vDescription = !vDbref.owner.owner.desc.trim()
+        if (!vDescription.empty() ) then
+            !vDescription = !vDbref.owner.owner.flnn
+        endif
+        !vDtext.append( !vDescription  )
+        !vRtext.append( !vDbref.owner.owner.string() )
+        !this.mDensity.append(!vDbref.density)
+    enddo
+    do !vDbref values !this.mConcretes
+        skip if (!vDbref.badref() )
+        skip if (!aDBName ne '' and !vDbref.dbname ne !aDBName )
+        !vDescription = !vDbref.owner.owner.desc.trim()
+        if (!vDescription.empty() ) then
+            !vDescription = !vDbref.owner.owner.flnn
+        endif
+        !vDtext.append( !vDescription  )
+        !vRtext.append( !vDbref.owner.owner.string() )
+        !this.mDensity.append(!vDbref.density)
+    enddo
+    do !vDbref values !this.mScreeds
+        skip if (!vDbref.badref() )
+        skip if (!aDBName ne '' and !vDbref.dbname ne !aDBName )
+        if (!vRtext.findfirst(!vDbref.owner.owner.string() ).unset() ) then
+            !vDescription = !vDbref.owner.owner.desc.trim()
+            if (!vDescription.empty() ) then
+                !vDescription = !vDbref.owner.owner.flnn
+            endif
+            !vDtext.append( !vDescription  )
+            !vRtext.append( !vDbref.owner.owner.string() )
+            !this.mDensity.append(!vDbref.density)
+        endif
+    enddo
+elseif (!this.mOnlyScreeds) then
+    do !vDbref values !this.mScreeds
+        skip if (!vDbref.badref() )
+        skip if (!aDBName ne '' and !vDbref.dbname ne !aDBName )
+        !vDescription = !vDbref.owner.owner.desc.trim()
+        if (!vDescription.empty() ) then
+            !vDescription = !vDbref.owner.owner.flnn
+        endif
+        !vDtext.append( !vDescription  )
+        !vRtext.append( !vDbref.owner.owner.string() )
+        !this.mDensity.append(!vDbref.density)
+    enddo
+elseif (!this.mOnlyMetals ) then
+    do !vDbref values !this.mMetals
+        skip if (!vDbref.badref() )
+        skip if (!aDBName ne '' and !vDbref.dbname ne !aDBName )
+        !vDescription = !vDbref.owner.owner.desc.trim()
+        if (!vDescription.empty() ) then
+            !vDescription = !vDbref.owner.owner.flnn
+        endif
+        !vDtext.append( !vDescription  )
+        !vRtext.append( !vDbref.owner.owner.string() )
+        !this.mDensity.append(!vDbref.density)
+    enddo
+else
+    do !vDbref values !this.mConcretes
+        skip if (!vDbref.badref() )
+        skip if (!aDBName ne '' and !vDbref.dbname ne !aDBName )
+        !vDescription = !vDbref.owner.owner.desc.trim()
+        if (!vDescription.empty() ) then
+            !vDescription = !vDbref.owner.owner.flnn
+        endif
+        !vDtext.append( !vDescription  )
+        !vRtext.append( !vDbref.owner.owner.string() )
+        !this.mDensity.append(!vDbref.density)
+    enddo
+endif
+if (!this.mAllowNone) then
+    !vDtext.append('None')
+    !vRtext.append('nulref')
+endif
+
+!this.mDtext = !vDtext
+!this.mRtext = !vRtext
+!this.mOption.dtext = !this.mDtext
+!this.mOption.rtext = !this.mRtext
+if (!this.mDtext.size() eq 0) then
+    !vDtext[1] = 'None available'
+    !vRtext[1] = 'nulref'
+    !this.mOption.dtext = !vDtext
+    !this.mOption.rtext = !vRtext
+endif
+
+return
+
+endmethod
+--------------------------------------------------
+define method .load(!aElement is DBREF, !aError is BOOLEAN, !aScreed is BOOLEAN)
+-- Load element material
+!this.mOnlyScreeds = !aScreed
+!this.mAny = false
+if (!aElement.owner.attributes().findfirst('DUnion').set() ) then
+    if (!aElement.owner.dunion eq 0) then
+        !this.mOnlyMetals = true
+    else
+        !this.mOnlyMetals = false
+    endif
+else
+    !this.mAny = true
+endif
+!this.loadGadget('')
+if (!this.mOption.dtext.size() gt 0) then
+    if (!aElement.set() and not !aElement.matref.badref() ) then
+        !this.mOption.select('RTEXT', !aElement.matref.string() )
+        handle (61,567)
+-- F&M Cannot find required field in list/menu
+            !this.mOption.val = 1
+        endhandle
+        !vIndex = !this.mOption.val
+        !vDtext = !this.mOption.dtext
+        !vRtext = !this.mOption.rtext
+        if (!this.mOption.dtext.size() gt 1 and !vRtext.last() eq 'nulref' ) then
+            !vDtext.removelast()
+            !vRtext.removelast()
+            !this.mOption.dtext = !vDtext
+            !this.mOption.rtext = !vRtext
+            !this.mOption.val = !vIndex
+        endif
+    else
+        if (!aError) then
+            !!alert.warning('Material not valid')
+        endif
+        if (!this.mAllowNone) then
+            !this.mOption.val = !this.mOption.dtext.size()
+        else
+            !vDtext = !this.mOption.dtext
+            !vRtext = !this.mOption.rtext
+            if (!this.mOption.dtext.size() gt 1 and !vRtext.last() ne 'nulref' ) then
+                !vDtext.append('None')
+                !vRtext.append('nulref')
+                !this.mOption.dtext = !vDtext
+                !this.mOption.rtext = !vRtext
+            endif
+            !this.mOption.val = !vDtext.size()
+        endif
+    endif
+    if (!this.mOption.val eq !this.mOption.dtext.size() and !this.mOption.selection() eq 'nulref') then
+        !this.mOption.settooltip('0 kg/m3' )
+    else
+        !this.mOption.settooltip( !this.mDensity[!this.mOption.val] & ' kg/m3' )
+    endif
+endif
+
+endmethod
+--------------------------------------------------
+define method .loadDB(!aDBName is STRING, !aOnlyMetals is BOOLEAN, !aOnlyScreeds is BOOLEAN)
+-- Load element material
+!this.mOnlyScreeds = !aOnlyScreeds
+!this.mOnlyMetals = !aOnlyMetals
+!this.mAny = false
+!this.mAllowNone = false
+!this.loadGadget(!aDBName)
+
+endmethod
+--------------------------------------------------
+define method .loadMaterial(!aMatref is DBREF)
+-- Load element material
+if (!this.mOption.dtext.size() gt 0) then
+    if (!aMatref.badref() ) then
+        if (!this.mAllowNone) then
+            !this.mOption.val = !this.mOption.dtext.size()
+            !this.mOption.settooltip('0 kg/m3' )
+        endif
+    else
+        !this.mOption.select('RTEXT', !aMatref.string() )
+        handle (61,567)
+-- F&M Cannot find required field in list/menu
+            !this.mOption.val = 1
+        endhandle
+        !this.mOption.settooltip( !this.mDensity[!this.mOption.val] & ' kg/m3' )
+    endif
+endif
+
+endmethod
+--------------------------------------------------
+define method .loadSpco(!aSpref is DBREF)
+-- Load element specification
+
+if (!aSpref.badref() or !aSpref.type ne 'SPCO' ) then
+-- Forget it if wrong element passed
+    return
+else
+    !vMatref = object DBREF()
+    !vPurpose = object STRING()
+    if (not !aSpref.matref.badref() ) then
+-- Matref of spco set
+        !vMatref = !aSpref.matref
+    elseif (not !aSpref.matpurp.empty() ) then
+-- matpurpose of spco set
+        !vPurpose = !aSpref.matpurpose
+    else
+        !vSpec = !aSpref.ownlst[2]
+        if (not !vSpec.matref.badref() ) then
+-- Matref of spec set
+            !vMatref = !vSpec.matref
+        elseif (not !vSpec.matpurp.empty() ) then
+-- matpurpose of spec set
+            !vPurpose = !vSpec.matpurpose
+        endif
+    endif
+endif
+-- Load an array with all valid matrefs
+!vMatrefs = object ARRAY()
+if (not !vMatref.badref() ) then
+-- Load gadgets with this and only this SOLI
+    !vMatrefs[1] = !vMatref
+elseif(!vPurpose.set() ) then
+    var !vSolis collect all SOLI with purpose eq |$!vPurpose|
+    do !vSoli values !vSolis
+        !vMatrefs.append(!vSoli.dbref() )
+    enddo
+endif
+
+-- Load gadget arrays
+!vDtext = ARRAY()
+!vRtext = ARRAY()
+!this.mDensity = object ARRAY()
+
+if (!vMatrefs.size() gt 0) then
+    do !vMatref values !vMatrefs
+-- For each valid material
+        !vDescription = !vMatref.desc.trim()
+        if (!vDescription.empty() ) then
+            !vDescription = !vMatref.flnn
+        endif
+        !vDtext.append( !vDescription  )
+        !vRtext.append( !vMatref.string() )
+        !vDensity = object REAL()
+        do !vTden values !vMatref.members
+            skip if (!vTden.type ne 'TDEN' )
+            do !vSden values !vTden.members
+                skip if (!vSden.type ne 'SDEN')
+                !vDensity = !vSden.density
+                if (!vSden.pressure lt -1000 and !vSden.temperature lt -1000) then
+                    break
+                endif
+            enddo
+        enddo
+        if (!vDensity.set() ) then
+            !this.mDensity.append(!vDensity)
+        else
+            !this.mDensity.append(0)
+        endif
+    enddo
+else
+-- Load all materials
+     do !vDbref values !this.mMetals
+        skip if (!vDbref.badref() )
+        !vDescription = !vDbref.owner.owner.desc.trim()
+        if (!vDescription.empty() ) then
+            !vDescription = !vDbref.owner.owner.flnn
+        endif
+        !vDtext.append( !vDescription  )
+        !vRtext.append( !vDbref.owner.owner.string() )
+        !this.mDensity.append(!vDbref.density)
+    enddo
+    do !vDbref values !this.mConcretes
+        skip if (!vDbref.badref() )
+        !vDescription = !vDbref.owner.owner.desc.trim()
+        if (!vDescription.empty() ) then
+            !vDescription = !vDbref.owner.owner.flnn
+        endif
+        !vDtext.append( !vDescription  )
+        !vRtext.append( !vDbref.owner.owner.string() )
+        !this.mDensity.append(!vDbref.density)
+    enddo
+    do !vDbref values !this.mScreeds
+        skip if (!vDbref.badref() )
+        if (!vRtext.findfirst(!vDbref.owner.owner.string() ).unset() ) then
+            !vDescription = !vDbref.owner.owner.desc.trim()
+            if (!vDescription.empty() ) then
+                !vDescription = !vDbref.owner.owner.flnn
+            endif
+            !vDtext.append( !vDescription  )
+            !vRtext.append( !vDbref.owner.owner.string() )
+            !this.mDensity.append(!vDbref.density)
+        endif
+    enddo
+    if (!this.mAllowNone) then
+        !vDtext.append('None')
+        !vRtext.append('nulref')
+        !this.mDensity.append(0)
+    endif
+endif
+
+!this.mDtext = !vDtext
+!this.mRtext = !vRtext
+!this.mOption.dtext = !this.mDtext
+!this.mOption.rtext = !this.mRtext
+if (!this.mDtext.size() eq 0) then
+    !vDtext[1] = 'None available'
+    !vRtext[1] = 'nulref'
+    !this.mOption.dtext = !vDtext
+    !this.mOption.rtext = !vRtext
+endif
+
+!this.mOption.settooltip( !this.mDensity[!this.mOption.val] & ' kg/m3' )
+
+endmethod
+--------------------------------------------------
+define method .create(!aOwner is DBREF, !aScreed is BOOLEAN )
+-- Load default material
+!this.mOnlyScreeds = !aScreed
+!this.mAny = false
+if (!aOwner.attributes().findfirst('DUnion').set() ) then
+    if (!aOwner.dunion eq 0) then
+        !this.mOnlyMetals = true
+    else
+        !this.mOnlyMetals = false
+    endif
+else
+    !this.mAny = true
+endif
+!this.loadGadget('')
+!this.default(!aOwner)
+
+endmethod
+
+--------------------------------------------------
+define method .clear()
+-- Clear all values except 'none'
+
+!vDtext[1] = 'None'
+!vRtext[1] = 'nulref'
+!this.mOption.dtext = !vDtext
+!this.mOption.rtext = !vRtext
+
+endmethod
+
+--------------------------------------------------
+define method .empty() is BOOLEAN
+-- True if gadget is empty or with 'none'
+
+if (!this.mOption.dtext.size() eq 0) then
+    return true
+elseif(!this.mOption.rtext[1] eq 'nulref' ) then
+    return true
+endif
+return false
+
+endmethod
+
+--------------------------------------------------
+define method .calculate() is DBREF
+-- Calculate material that corresponds to gadgets
+
+if (!this.mOption.dtext.size() gt 0) then
+    if (!this.mOption.selection() eq 'nulref') then
+        return object DBREF()
+    else
+        return !this.mOption.selection().dbref()
+    endif
+else
+    return object DBREF()
+endif
+
+endmethod
+
+--------------------------------------------------
+define method .findfirst(!aText is STRING, !aString is STRING) is REAL
+-- Find first position that corresponds to texts
+
+if (!this.mDtext.size() gt 0) then
+    !rResult = 1
+    !vUText = !aText.upcase()
+    !vUString = !aString.upcase()
+    do !vIndex indices !this.mDtext
+        !vDesc = !this.mDtext[!vIndex].upcase()
+        if (!vDesc.match(!vUText) gt 0) then
+            !rResult = !vIndex
+            break
+        elseif (!vDesc.match(!vUString) gt 0) then
+            !rResult = !vIndex
+            break
+        endif
+    enddo
+    return !rResult
+else
+    return object REAL()
+endif
+
+endmethod
+
+--------------------------------------------------
+define method .default(!aElement is DBREF)
+-- Calculate material by default
+!vSize = !this.mOption.dtext.size()
+if (!vSize gt 1) then
+
+    !vOwner = !aElement
+    do
+        if (!vOwner.attributes().findfirst('Matref').set() ) then
+            if (not !vOwner.matref.badref() ) then
+                !this.loadMaterial(!vOwner.matref)
+                break
+            endif
+        endif
+        !vOwner = !vOwner.owner
+
+        if (!vOwner.type eq 'STRU' or !vOwner.type eq 'ZONE' or !vOwner.type eq 'SITE') then
+            !this.mOption.val = 1
+            break
+        endif
+
+    enddo
+
+    if (!this.mOption.val eq !vSize and !this.mOption.selection() eq 'nulref') then
+        !this.mOption.settooltip('0 kg/m3' )
+    else
+        !this.mOption.settooltip( !this.mDensity[!this.mOption.val] & ' kg/m3' )
+    endif
+endif
+
+endmethod
+--------------------------------------------------
+define method .notValid() is BOOLEAN
+-- Check gadget value is valid
+!vSize = !this.mOption.dtext.size()
+if (!vSize gt 0) then
+    if (!this.mOption.val eq !vSize and !this.mOption.selection() eq 'nulref' ) then
+        if (not !this.mAllowNone) then
+            !!alert.error('Element must have a material')
+            !vDtext = !this.mOption.dtext
+            !vRtext = !this.mOption.rtext
+            !vDtext.removelast()
+            !vRtext.removelast()
+            !this.mOption.dtext = !vDtext
+            !this.mOption.rtext = !vRtext
+            !this.default(!!ce)
+            return true
+        endif
+    endif
+endif
+return false
+
+endmethod
+--------------------------------------------------
+define method .save(!aElement is DBREF)
+--Save value
+!vMatref = !this.calculate()
+if (not !vMatref.badref() ) then
+    !aElement.matref = !vMatref
+else
+    !vReference = !!ce
+    !!ce = !aElement
+    matref unset
+    !!ce = !vReference
+endif
+
+return
+
+endmethod
+--------------------------------------------------
+define method .saveAll(!aElement is DBREF)
+--Save value
+!vMatref = !this.calculate()
+if (not !vMatref.badref() ) then
+    !vElementString = !aElement.string()
+    !vElement.matref = !vMatref
+    if (!aElement.type eq 'FRMW' ) then
+        var !vList collect all ( CWALL CFLOOR SBFR STWALL WALL GWALL FLOOR SCREED PANE SCTN GENSEC ) for $!vElementString
+    elseif (!aElement.type eq 'CSCREED' ) then
+        var !vList collect all ( STWALL WALL GWALL FLOOR SCREED PANE SCTN GENSEC ) for $!vElementString
+    else
+        var !vList collect all ( STWALL WALL GWALL FLOOR PANE SCTN GENSEC ) for $!vElementString
+    endif
+    !vElements = ARRAY()
+    do !vElementString values !vList
+        !vDbref = !vElementString.dbref()
+        if (!vDbref.matref ne !vMatref ) then
+            !vElements.append( !vDbref )
+            enhance $!vElementString colour clash
+        endif
+    enddo
+    if (not !vElements.empty() ) then
+        if (!!alert.confirm('Change material of components' ) eq 'YES' ) then
+            do !vDbref values !vElements
+                !vDbref.matref = !vMatref
+                !vElementString = !vDbref.string()
+                unenhance $!vElementString
+            enddo
+        else
+            do !vDbref values !vElements
+                !vElementString = !vDbref.string()
+                unenhance $!vElementString
+            enddo
+        endif
+    endif
+
+else
+    !vReference = !!ce
+    !!ce = !aElement
+    matref unset
+    !!ce = !vReference
+endif
+
+return
+
+endmethod
+
+--------------------------------------------------
+define method .set()
+--Save position of option gadget
+!vSize = !this.mOption.dtext.size()
+if (!vSize gt 0) then
+    if (!this.mOption.val eq !vSize and !this.mOption.selection() eq 'nulref' ) then
+        if (!this.mAllowNone) then
+            !this.mOption.settooltip('0 kg/m3')
+        else
+            !!alert.warning('Element must have a material')
+            !vDtext = !this.mOption.dtext
+            !vRtext = !this.mOption.rtext
+            !vDtext.removelast()
+            !vRtext.removelast()
+            !this.mOption.dtext = !vDtext
+            !this.mOption.rtext = !vRtext
+            !this.default(!!ce)
+        endif
+    else
+        !this.mOption.settooltip( !this.mDensity[!this.mOption.val] & ' kg/m3' )
+    endif
+else
+    !this.mOption.settooltip('0 kg/m3')
+endif
+
+endmethod

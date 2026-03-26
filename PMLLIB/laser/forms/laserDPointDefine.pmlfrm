@@ -1,0 +1,518 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            laserDPointDefine.pmlfrm
+--   Type:          Form Definition
+--   Group:         Laser
+--
+--     Keyword:
+--   Module:        design
+--   Replaces:
+--  Author:          Undefined
+--  Created:         Fri Jul 27 10:30:12 2012
+--
+--
+-- Description:  Select scan views interactively
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  buttonCallback()                 -                   General callback for all button presses
+--  draw()                           -                   Draw the dPoint
+--  formCallback()                   -                   Callback for closing the dialog
+--  initCallback()                   -                   Setup the form on open
+--  laserDPointDefine()              -                   Constructor
+--  offsetPick()                     -                   wish to display the occupancy cells under current element
+--  okAction()                       -                   wish to display the occupancy cells under current element
+--  pickPoint(ANY)                   -                   Define EDG event for picking point
+--  serviceCallback()                -                   wish to display the occupancy cells under current element
+--
+------------------------------------------------------------------------
+--
+
+setup form !!laserDPointDefine resize
+  !this.formTitle     = 'D-Point definition'
+  !this.iconTitle     = ''
+
+  !frameWidth         = 50
+  !sliderWidth        = 32
+  !textWidth          = 6
+
+  paragraph  .dPointDefineMessage            anchor left +right +top +bottom  width $!frameWidth lines 1
+  path down
+
+  frame .dPointOffsetFrame 'D-Point offset'  anchor left +right      +bottom width $!frameWidth
+     path right
+     text   .dPointOffsetValue               anchor left +top        +bottom width $!textWidth is REAL format !!distanceFmt
+     slider .dPointOffsetSlider   horizontal anchor left +right                       callback '!this.serviceCallback(' range -5000 +5000 step 100 val 0 width $!sliderWidth
+     button .pick                            anchor right            +bottom |Pick|   callback '!this.buttonCallback('
+     path down
+  exit
+
+  frame .dPointBoreFrame 'D-Point bore'      anchor left +right      +bottom width $!frameWidth
+     path right
+     text   .dPointBoreValue                 anchor left        +top +bottom width $!textWidth is REAL format !!boreFmt
+     slider .dPointBoreSlider     horizontal anchor left +right                       callback '!this.serviceCallback(' range 0 +500 step 10 val 100 width $!sliderWidth
+     path down
+  exit
+  path down
+
+  button    .OKButton             at xmin    anchor left             +bottom |OK|     callback '!this.buttonCallback(' OK
+  path right
+  button    .CancelButton                    anchor left             +bottom |Cancel| callback '!this.buttonCallback(' CANCEL
+
+  -- Form Members
+  member    .dPoint               is DBREF
+  member    .aidNumbers           is ARRAY
+exit
+-- End of form definition
+
+------------------------------------------------------------------------
+--
+-- Method:      laserDPointDefine
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .laserDPointDefine()
+   !this.dPointDefineMessage.val        = 'Modify D-Point'
+
+   !this.dPointOffsetValue.validateCall = '!this.serviceCallback('
+   !this.dPointBoreValue.validateCall   = '!this.serviceCallback('
+
+   !this.initCall                       = '!this.formCallback('
+   !this.cancelCall                     = '!this.formCallback('
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      serviceCallback
+--
+-- Description: wish to display the occupancy cells under current element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .serviceCallback(!gadget   is ANY,  $
+                               !action   is STRING)
+
+   if (!gadget eq !this.dPointOffsetSlider) then
+      !this.dPointOffsetValue.val       = !this.dPointOffsetSlider.val
+      !this.dPointOffsetValue.refresh()
+
+   elseif (!gadget eq !this.dPointOffsetValue) then
+      !this.dPointOffsetSlider.val      = !this.dPointOffsetValue.val
+      handle ANY
+         -- The value is out of range so extend the range
+         !range                         = !this.dPointOffsetSlider.range
+         !range[2]                      = !this.dPointOffsetValue.val
+         !this.dPointOffsetSlider.range = !range
+         !this.dPointOffsetSlider.val   = !this.dPointOffsetValue.val
+      endhandle
+      !this.dPointOffsetSlider.refresh()
+
+   elseif (!gadget eq !this.dPointBoreSlider) then
+      !this.dPointBoreValue.val         = !this.dPointBoreSlider.val
+      !this.dPointBoreValue.refresh()
+
+   elseif (!gadget eq !this.dPointBoreValue) then
+      !this.dPointBoreSlider.val        = !this.dPointBoreValue.val
+      handle ANY
+         -- The value is out of range so extend the range
+         !range                         = !this.dPointBoreSlider.range
+         !range[2]                      = !this.dPointBoreValue.val
+         !this.dPointBoreSlider.range   = !range
+         !this.dPointBoreSlider.val     = !this.dPointBoreValue.val
+      endhandle
+      !this.dPointBoreSlider.refresh()
+
+   endif
+
+   -- Draw the dPoint
+   !this.draw()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      okAction
+--
+-- Description: Apply the changes
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .okAction()
+
+   -- Calculate the new dPoint attributes
+   !dPoint                           = !this.dPoint
+   !offset                           = !this.dPointOffsetValue.val
+   !bore                             = !this.dPointBoreValue.val.real()
+
+   !orientation                      = !dPoint.orientation
+   handle ANY
+      return
+   endhandle
+   !direction                        = !orientation.zDir()
+   !position                         = !dPoint.position.offset(!direction, !offset)
+
+   -- Add undo mark
+   !undo = object UNDOABLE()
+   !undo.description('Edit of D-Point')
+   !undo.add()
+
+   -- Suspend the unloading of the laser data
+   VAR !result LMI DRIVER 'aveva' EXT 'DLM'
+
+   !this.dPoint.position             = !position
+   !this.dPoint.bore                 = object BORE(!bore)
+
+   !!fmsys.currentDocument().view.refresh()
+
+   -- Remove the suspension the unloading of the laser data
+   VAR !result LMI DRIVER 'aveva' EXT 'ELM'
+
+   -- close undo
+   !undo.endUndoable()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      pickPoint
+--
+-- Description: Define EDG event for picking point
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .pickPoint(!data is ANY)
+
+   -- Calculate the new dPoint attributes
+   !dPointPlane                         = object PLANE(!this.dPoint.position, !this.dPoint.orientation)
+   !pointVector                         = object POINTVECTOR(!data.position, !this.dPoint.orientation.zDir())
+   !intersection                        = !pointVector.intersection(!dPointPlane)
+   !offset                              = !intersection.distance(!data.position)
+
+   if ((!intersection.direction(!data.position).east  ne !pointVector.direction.east)  or $
+       (!intersection.direction(!data.position).north ne !pointVector.direction.north) or $
+       (!intersection.direction(!data.position).up    ne !pointVector.direction.up))   then
+      !offset                           = -!offset
+   endif
+
+   !this.dPointOffsetValue.val          = !offset
+   !this.dPointOffsetValue.refresh()
+
+   -- Draw the dPoint
+   !this.draw()
+
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      offsetPick
+--
+-- Description: wish to display the occupancy cells under current element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .offsetPick()
+
+  -- Initialise Variables
+  !packet = object EDGPACKET()
+  !packet.definePosition('')
+  !packet.pickpacket.picks[1].prompt    = 'From point'
+  !packet.action                        = '!!laserDPointDefine.pickPoint(!this.return[1])'
+  !packet.remove                        = true
+
+  -- Start EDG
+  !!edgCntrl.add(!packet)
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      buttonCallback
+--
+-- Description: General callback for all button presses
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .buttonCallback(!gadget  is ANY, $
+                              !action  is STRING)
+
+   if     (!action eq 'OK') then
+      !this.okAction()
+      !this.formCallback(!gadget, 'CANCEL')
+
+   elseif (!action eq 'SELECT') then
+      !this.offsetPick()
+
+   elseif (!gadget eq !this.okButton) then
+      !this.formCallback(!gadget, 'CANCEL')
+
+   endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      initCallback
+--
+-- Description: Setup the form on open
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .initCallback()
+   !bore = !this.dPoint.bore.real()
+   if (!bore.unset()) then
+      !bore = 1.0
+   endif
+
+   -- Setup the offset slider
+   !this.dPointOffsetValue.val  = 0
+   !this.dPointOffsetValue.refresh()
+
+   !range           = object ARRAY()
+   !lowerValue      = -5000mm
+   !upperValue      = 5000mm
+   !rangeValue      = (!upperValue - !lowerValue)
+   !stepVal         = !rangeValue / 100
+   !stepValue       = !stepVal.int()
+
+   !lowerVal        = (!lowerValue / !stepValue)
+   !lowerRange      = (!lowerVal.int() * !stepValue)
+
+   !upperRange      = !lowerRange + (100 * !stepValue)
+   !stepRange       = !stepValue.int()
+
+
+   !range[1]        = !lowerRange
+   !range[2]        = !upperRange
+   !range[3]        = !stepRange
+
+   !this.dPointOffsetSlider.range = !range
+   !this.dPointOffsetSlider.val = 0
+   !this.dPointOffsetSlider.refresh()
+
+   -- Setup the bore slider
+   !this.dPointBoreValue.val = !bore
+   !this.dPointBoreValue.refresh()
+
+   if (!bore le 0.0) then
+      !step         = 1.0mm
+      !lowerBore    = 0.0mm
+      !upperBore    = 100.0mm
+   else
+      !step         = ((!bore * 2) - (!bore / 2)) / 100
+      if (!step.int() le 6.0mm) then
+         !step      = 1.0in
+      else
+         !step      = !step.int()
+      endif
+
+      !lowerBore    = !bore - (25 * !step)
+      !lowerValue   = !lowerBore / !step
+      !lowerBore    = !lowerValue.int() * !step
+      if (!lowerBore le 0.1) then
+         !lowerBore = !step.int()
+      endif
+
+      !upperBore = !lowerBore +(!step * 100)
+      if (!upperBore le (!lowerBore * 5)) then
+         !upperBore = (!lowerBore * 10)
+      else
+         !upperBore = !lowerBore +(!step * 100)
+      endif
+   endif
+
+   !range           = object ARRAY()
+   !range[1]        = !lowerBore.int()
+   !range[2]        = !upperBore.int()
+   !range[3]        = !step.int()
+
+   !this.dPointBoreSlider.range = !range
+   handle ANY
+   endhandle
+   !this.dPointBoreSlider.val   = !bore
+
+   !this.dPointBoreSlider.refresh()
+
+   -- Draw the dPoint
+   !this.draw()
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      formCallback
+--
+-- Description: Callback for closing the dialog
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .formCallback(!gadget  is ANY, $
+                            !action  is STRING)
+
+   if (!action eq 'INIT') then
+      !this.initCallback()
+
+   else
+      -- Clear the display and refresh the interface
+      do !aidNumber indices !this.aidNumbers
+         AID CLEAR ALL $!aidNumber
+         !!aidNumbers.remove(!aidNumber)
+         handle ANY
+         endhandle
+      enddo
+
+      !this.aidNumbers.clear()
+      !!laserDPoints.listSetCallback(|LIST|)
+   endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      draw
+--
+-- Description: Draw the dPoint
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .draw()
+   -- Iterate over the dPoints drawing them
+   !offset                 = !this.dPointOffsetValue.val
+   !bore                   = !this.dPointBoreValue.val.real()
+
+   if (undefined(!!aidNumbers)) then
+      pml load form !!aidconstructs
+   endif
+
+   !dPointString           = !this.dPoint.string()
+   !aidNumber              = 0
+
+   do !aidNumber indices !this.aidNumbers
+      !dbString            = !this.aidNumbers[!aidNumber]
+      if (!dbString eq !dPointString) then
+         break
+      endif
+   enddo
+
+   !dPoint = !this.dPoint
+
+   -- Display the AID graphics
+   !height                 = 3.0 * !bore
+   !prop                   = 0.25
+   !orientation            = !dPoint.orientation
+   !direction              = !orientation.zDir()
+   !position               = !dPoint.position.offset(!direction, !offset)
+
+   !endPosition            = !position.offset(!direction, !height)
+
+   -- There is not a GPHARROW so we have to use lines
+   !line                   = object LINE(!position, !endPosition)
+
+   -- Add to the AID construct system and we can pick the AID graphic
+   if ((not !dPoint.bore.unset()) and (!bore gt 0.0)) then
+      !arc                 = object ARC()
+      !arc.radius          = 0.5 * !bore
+      !arc.position        = !position
+      !arc.orientation     = !orientation
+      !arc.startAngle      = 0
+      !arc.endAngle        = 360
+      !arc.sense           = true
+      !gCircle             = object GPHCIRCLE(!arc)
+      !gCircle.tag         = false
+      !gCircle.detail      = false
+      if (!aidNumber eq 0) then
+         !aidNumber        = !!aidNumbers.add(!gCircle)
+         !this.aidNumbers.insert(!aidNumber, !dPointString)
+      else
+         !gCircle.draw(!aidNumber)
+      endif
+   else
+      !graphicLine         = object GPHLINE(!line)
+      !graphicLine.tag     = false
+
+      if (!aidNumber eq 0) then
+         !aidNumber        = !!aidNumbers.add(!graphicLine)
+         !this.aidNumbers.insert(!aidNumber, !dPointString)
+      else
+         -- !gLine.draw(!aidNumber)
+      endif
+      AID SPHERE NUMBER $!aidNumber $!position DIA 200
+   endif
+
+   AID ARROW NUMBER $!aidNumber AT $!position DIRECTION $!direction HEIGHT $!height prop $!prop
+
+   !!gph3ddesign1.view.refresh()
+   handle ANY
+   endhandle
+
+endmethod
+-- End of method

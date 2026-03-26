@@ -1,0 +1,564 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            asloddsespref.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  asloddsespref(DBREF,DBREF,STRING,STRING) -
+--  asloddsespref(DBREF,STRING,STRING) -
+--  asloddsespref(DBREF,STRING,STRING,ARRAY) -
+--  attribute(DBREF)                 STRING
+--  checkAttribute(DBREF,REAL)       BOOLEAN
+--  checkRange(DBREF,REAL,REAL)      BOOLEAN
+--  create(ARRAY,ARRAY,BOOLEAN)      DBREF
+--  createAttribute(ARRAY,ARRAY,STRING,REAL,REAL,BOOLEAN) DBREF
+--  deleteDDSE()                     -
+--  find(DBREF,ARRAY)                BOOLEAN
+--  findAttribute()                  STRING
+--  findValue()                      REAL
+--  findValues()                     ARRAY
+--  justificationProfilesValue(REAL) ARRAY
+--  justifications()                 ARRAY
+--  justificationsRange(REAL,REAL)   ARRAY
+--  justificationsValue(REAL)        ARRAY
+--  loadOption(GADGET)               -
+--  loadOptionValue(GADGET,REAL)     -
+--  name(DBREF,STRING,REAL,REAL,BOOLEAN) -
+--  profilesValue(REAL)              ARRAY
+--  sprefs()                         ARRAY
+--  sprefsRange(REAL,REAL)           ARRAY
+--  sprefsValue(REAL)                ARRAY
+--  tidy(ARRAY)                      -
+--
+define object ASLODDSESPREF
+
+member .mDbref is DBREF
+member .mType is STRING
+member .mCode is STRING
+member .mDDATs is ARRAY
+member .mDDSE is DBREF
+member .mAttribute is STRING
+
+endobject
+--------------------------------------------------
+define method .asloddsespref(!aDefaults is DBREF, !aAssembly is DBREF, !aType is STRING, !aCode is STRING)
+-- Constructor for two possible owners
+!this.mType = !aType
+!this.mCode = !aCode
+if (!this.find(!aAssembly, object ARRAY() ) ) then
+    !this.mDbref = !aAssembly
+else
+    !this.find(!aDefaults, object ARRAY() )
+    !this.mDbref = !aDefaults
+endif
+
+endmethod
+--------------------------------------------------
+define method .asloddsespref(!aOwner is DBREF,  !aType is STRING, !aCode is STRING)
+
+-- Constructor for known owner
+!this.mDbref = !aOwner
+!this.mType = !aType
+!this.mCode = !aCode
+!this.find(!aOwner, object ARRAY() )
+
+endmethod
+--------------------------------------------------
+define method .asloddsespref(!aOwner is DBREF,  !aType is STRING, !aCode is STRING, !aExclude is ARRAY)
+-- Constructor for known owner
+!this.mDbref = !aOwner
+!this.mType = !aType
+!this.mCode = !aCode
+!this.find(!aOwner, !aExclude )
+
+endmethod
+--------------------------------------------------
+define method .find(!aOwner is DBREF, !aExclude is ARRAY ) is BOOLEAN
+-- Does data for given dkey already exist under passed owner
+if (not !aOwner.badref() and !aOwner.mcount gt 0) then
+    do !vDDSE values !aOwner.members
+        skip if (!vDDSE.type ne 'DDSE' )
+        skip if (!vDDSE.purpose ne 'SLH' )
+        skip if (!vDDSE.function ne !this.mType )
+        !this.mDDSE = !vDDSE
+        do !vDDAT values !vDDSE.members
+            skip if (!vDDAT.type ne 'DDAT' )
+            skip if (!vDDAT.purpose ne 'SPRE' )
+            skip if ( !aExclude.findfirst( !vDDAT).set() )
+            if (!vDDAT.dkey eq !this.mCode) then
+                !vAttribute = !this.attribute(!vDDAT)
+                if (!vAttribute.set() ) then
+                    !this.mAttribute = !vAttribute
+                endif
+                !this.mDDATs.append( !vDDAT )
+            endif
+        enddo
+        if (!this.mDDATs.size() gt 0 ) then
+        endif
+    enddo
+else
+    return false
+endif
+
+if ( !this.mDDATs.size() gt 0 ) then
+    return true
+else
+    return false
+endif
+
+endmethod
+--------------------------------------------------
+define method .findAttribute() is STRING
+-- return attribute used to filter values
+!rString = !this.mAttribute
+
+return !rString
+
+endmethod
+--------------------------------------------------
+define method .findValue() is REAL
+-- return biggest range value
+!rValue = 0
+
+do !vDDAT values !this.mDDATs
+    if (!vDDAT.maxmin.set() and !vDDAT.maxmin.size() gt 0 ) then
+        if (!vDDAT.maxmin[1] gt !rValue) then
+            !rValue = !vDDAT.maxmin[1]
+        endif
+        if (!vDDAT.maxmin.size() gt 1 and !vDDAT.maxmin[2] gt !rValue) then
+            !rValue = !vDDAT.maxmin[2]
+        endif
+    endif
+enddo
+
+return !rValue
+
+endmethod
+--------------------------------------------------
+define method .findValues() is ARRAY
+-- return range values
+!vValues[1] = 0
+do !vDDAT values !this.mDDATs
+    if (!vDDAT.maxmin.set() and !vDDAT.maxmin.size() gt 0 ) then
+        !vValues.append( !vDDAT.maxmin[1] )
+        if (!vDDAT.maxmin.size() gt 1 ) then
+            !vValues.append( !vDDAT.maxmin[2] )
+        endif
+    endif
+enddo
+-- Remove duplicates
+-- Sort into order
+!rValues = !vValues.sortunique()
+
+return !rValues
+
+endmethod
+--------------------------------------------------
+define method .loadOption(!aOption is GADGET)
+-- Load list of sprefs
+!vDtext = object ARRAY()
+!vRtext = object ARRAY()
+if (!this.mDDATs.size() gt 0 ) then
+    do !vDDAT values !this.mDDATs
+        do !vVValue values !vDDAT.members
+        -- Find matching VValues
+            skip if (!vVValue.type ne 'VVALUE' )
+            !vDbref = !vVValue.validvalue.after('ID').replace(')','',-1).trim().dbref()
+            handle (2,813)
+        --    Cannot convert string to DBREF
+            elsehandle (2,107)
+            --    Undefined reference
+            elsehandle (2,109)
+        --  Undefined name
+            elsehandle NONE
+                !vDtext.append(!vDbref.flnn)
+                !vRtext.append(!vDbref.string() & ' ' & !vVValue.purpose )
+            endhandle
+        enddo
+    enddo
+endif
+
+!aOption.dtext = !vDtext
+!aOption.rtext = !vRtext
+
+return
+endmethod
+--------------------------------------------------
+define method .loadOptionValue(!aOption is GADGET, !aValue is REAL)
+-- Load list of sprefs
+!vDtext = object ARRAY()
+!vRtext = object ARRAY()
+if (!this.mDDATs.size() gt 0 ) then
+    do !vDDAT values !this.mDDATs
+        skip if (not !this.checkAttribute(!vDDAT, !aValue) )
+        do !vVValue values !vDDAT.members
+        -- Find matching VValues
+            skip if (!vVValue.type ne 'VVALUE' )
+            !vDbref = !vVValue.validvalue.after('ID').replace(')','',-1).trim().dbref()
+            handle (2,813)
+        --    Cannot convert string to DBREF
+            elsehandle (2,107)
+            --    Undefined reference
+            elsehandle (2,109)
+        --  Undefined name
+            elsehandle NONE
+                !vDtext.append(!vDbref.flnn)
+                !vRtext.append(!vDbref.string() & ' ' & !vVValue.purpose )
+            endhandle
+        enddo
+    enddo
+endif
+
+!aOption.dtext = !vDtext
+!aOption.rtext = !vRtext
+
+return
+endmethod
+--------------------------------------------------
+define method .checkAttribute(!aDDAT is DBREF, !aValue is REAL)  is BOOLEAN
+-- Check attribute
+!vAttribute =  !this.attribute(!aDDAT)
+if (!this.mAttribute.set() and !vAttribute.set() and !this.mAttribute eq !vAttribute ) then
+-- Check value is in range
+    !vMaxmin = !aDDAT.maxmin
+    if (!vMaxmin.size() gt 0 and !vMaxmin[1] gt 0 ) then
+        if(!aValue gt !vMaxmin[1] ) then
+            return false
+        elseif (!vMaxmin.size() gt 1) then
+            if(!aValue lt !vMaxmin[2] ) then
+                return false
+            endif
+        endif
+    endif
+endif
+
+return true
+
+endmethod
+--------------------------------------------------
+define method .checkRange(!aDDAT is DBREF, !aMinimum is REAL, !aMaximum is REAL)  is BOOLEAN
+-- Check attribute
+!vAttribute =  !this.attribute(!aDDAT)
+if (!this.mAttribute.set() and !vAttribute.set() and !this.mAttribute eq !vAttribute ) then
+-- Check value is in range
+    !vMaxmin = !aDDAT.maxmin
+    if (!vMaxmin.size() gt 0 and !vMaxmin[1] gt 0 ) then
+        if(!aMaximum.set() and !aMaximum lt !vMaxmin[1] ) then
+            return false
+        elseif (!vMaxmin.size() gt 1) then
+            if(!aMinimum.set() and !aMinimum gt !vMaxmin[2] ) then
+                return false
+            endif
+        endif
+    elseif(!vMaxmin.size() gt 1) then
+        if(!aMaximum.set() and !aMaximum ge !vMaxmin[2] ) then
+            return false
+        endif
+    endif
+endif
+
+return true
+
+endmethod
+--------------------------------------------------
+define method .attribute(!aDDAT is DBREF)  is STRING
+-- Extract controlling attribute from DDAT
+!rAttribute = object STRING()
+if (!aDDAT.ddproperty.set() ) then
+    if (!aDDAT.ddproperty.match('ATTRIB RPRO') gt 0 ) then
+        !rAttribute = !aDDAT.ddproperty.after('ATTRIB RPRO').before(')').trim()
+    elseif( !aDDAT.ddproperty.match('ATTRIB PROP') gt 0 ) then
+        !rAttribute = !aDDAT.ddproperty.after('ATTRIB PROP').before(')').trim()
+    endif
+endif
+
+return !rAttribute
+
+endmethod
+--------------------------------------------------
+define method .sprefsRange(!aMinimum is REAL, !aMaximum is REAL)  is ARRAY
+-- Find sprefs
+!rSprefs = object ARRAY()
+if (!this.mDDATs.size() gt 0 ) then
+    do !vDDAT values !this.mDDATs
+        skip if (not !this.checkRange(!vDDAT, !aMinimum, !aMaximum) )
+        !vObject = object ASLOVVALUEID(!vDDAT, object STRING() )
+        !rSprefs.appendarray(!vObject.find() )
+    enddo
+endif
+
+return !rSprefs
+
+endmethod
+--------------------------------------------------
+define method .profilesValue(!aValue is REAL)  is ARRAY
+-- Find sprefs that point at a profile
+!rSprefs = object ARRAY()
+if (!this.mDDATs.size() gt 0 ) then
+    do !vDDAT values !this.mDDATs
+        skip if (not !this.checkAttribute(!vDDAT, !aValue) )
+        !vObject = object ASLOVVALUEID(!vDDAT, object STRING() )
+        !rSprefs.appendarray(!vObject.findProfiles() )
+    enddo
+endif
+
+return !rSprefs
+
+endmethod
+--------------------------------------------------
+define method .sprefsValue(!aValue is REAL)  is ARRAY
+-- Find sprefs
+!rSprefs = object ARRAY()
+if (!this.mDDATs.size() gt 0 ) then
+    do !vDDAT values !this.mDDATs
+        skip if (not !this.checkAttribute(!vDDAT, !aValue) )
+        !vObject = object ASLOVVALUEID(!vDDAT, object STRING() )
+        !rSprefs.appendarray(!vObject.find() )
+    enddo
+endif
+
+return !rSprefs
+
+endmethod
+--------------------------------------------------
+define method .sprefs()  is ARRAY
+-- Find sprefs
+!rSprefs = object ARRAY()
+if (!this.mDDATs.size() gt 0 ) then
+    do !vDDAT values !this.mDDATs
+        !vObject = object ASLOVVALUEID(!vDDAT, object STRING() )
+        !rSprefs.appendarray(!vObject.find() )
+    enddo
+endif
+
+return !rSprefs
+
+endmethod
+--------------------------------------------------
+define method .justificationsRange(!aMinimum is REAL, !aMaximum is REAL)  is ARRAY
+-- Find sprefs
+!rJustifications = object ARRAY()
+if (!this.mDDATs.size() gt 0 ) then
+    do !vDDAT values !this.mDDATs
+        skip if (not !this.checkRange(!vDDAT, !aMinimum, !aMaximum) )
+        !vObject = object ASLOVVALUEID(!vDDAT, object STRING() )
+        !rJustifications.appendarray(!vObject.findPurposes() )
+    enddo
+endif
+
+return !rJustifications
+
+endmethod
+--------------------------------------------------
+define method .justificationProfilesValue(!aValue is REAL)  is ARRAY
+-- Find sprefs
+!rJustifications = object ARRAY()
+if (!this.mDDATs.size() gt 0 ) then
+    do !vDDAT values !this.mDDATs
+        skip if (not !this.checkAttribute(!vDDAT, !aValue) )
+        !vObject = object ASLOVVALUEID(!vDDAT, object STRING() )
+        !rJustifications.appendarray(!vObject.findProfilesPurposes() )
+    enddo
+endif
+
+return !rJustifications
+
+endmethod
+--------------------------------------------------
+define method .justificationsValue(!aValue is REAL)  is ARRAY
+-- Find sprefs
+!rJustifications = object ARRAY()
+if (!this.mDDATs.size() gt 0 ) then
+    do !vDDAT values !this.mDDATs
+        skip if (not !this.checkAttribute(!vDDAT, !aValue) )
+        !vObject = object ASLOVVALUEID(!vDDAT, object STRING() )
+        !rJustifications.appendarray(!vObject.findPurposes() )
+    enddo
+endif
+
+return !rJustifications
+
+endmethod
+--------------------------------------------------
+define method .justifications()  is ARRAY
+-- Find sprefs
+!rJustifications = object ARRAY()
+if (!this.mDDATs.size() gt 0 ) then
+    do !vDDAT values !this.mDDATs
+        !vObject = object ASLOVVALUEID(!vDDAT, object STRING() )
+        !rJustifications.appendarray(!vObject.findPurposes() )
+    enddo
+endif
+
+return !rJustifications
+
+endmethod
+--------------------------------------------------
+define method .create(!aSprefs is ARRAY, !aJustifications is ARRAY, !aAutoName is BOOLEAN) is DBREF
+-- Create DDSE for available sprefs
+!rDDAT = object DBREF()
+!rDDAT = !this.createAttribute(!aSprefs, !aJustifications, object STRING(), object REAL(), object REAL(), !aAutoName )
+
+return !rDDAT
+
+endmethod
+--------------------------------------------------
+define method .createAttribute(!aSprefs is ARRAY, !aJustifications is ARRAY, !aAttribute is STRING, !aMinimum is REAL, !aMaximum is REAL, !aAutoName is BOOLEAN) is DBREF
+-- Create DDSE for available sprefs qualified by attribute
+!vReference = !!ce
+if (!this.mDDSE.badref() ) then
+-- Create DDSE
+    !!ce = !this.mDbref
+    NEW DDSE
+    !this.mDDSE = !!ce
+    !this.mDDSE.purpose = 'SLH'
+    !this.mDDSE.function =  !this.mType
+    if (!aAutoName and !this.mDbref.isnamed) then
+        !this.mDDSE.name = !this.mDbref.name & '/' & !this.mType
+        handle (41,303)
+-- Too many values specified for attribute NAME - it has been truncated
+        elsehandle (41,12)
+-- Name  already used.
+        endhandle
+    endif
+    NEW DDAT
+    !vDDAT = !!ce
+    !vDDAT.purpose = 'SPRE'
+    !vDDAT.dkey = !this.mCode
+    !this.name(!vDDAT,  !aAttribute, !aMinimum, !aMaximum, !aAutoName )
+    !this.mDDATs.append(!vDDAT)
+elseif (!this.mDDATs.size() eq 0 ) then
+-- Create DDAT
+    !!ce = !this.mDDSE
+    NEW DDAT
+    !vDDAT = !!ce
+    !vDDAT.purpose = 'SPRE'
+    !vDDAT.dkey = !this.mCode
+    !this.name(!vDDAT,  !aAttribute, !aMinimum, !aMaximum, !aAutoName )
+    !this.mDDATs.append(!vDDAT)
+endif
+!vDDAT = !this.mDDATs[1]
+if(!aAttribute.set() ) then
+-- Save Range
+    !vDDAT.ddproperty = 'PROP ' & !aAttribute
+    !vDDAT.ptype = 'DIST'
+    !vMaxmin = object ARRAY()
+    !vSave = false
+    if (!aMaximum.set() ) then
+        !vMaxmin[1] = !aMaximum
+        !vSave = true
+    else
+        !vMaxmin[1] = 0mm
+    endif
+    if (!aMinimum.set() ) then
+        !vMaxmin[2] = !aMinimum
+        !vSave = true
+    else
+        !vMaxmin[2] = 0mm
+    endif
+--    if (!vSave) then
+        !vDDAT.maxmin = !vMaxmin
+--    endif
+else
+    !vDDAT.ddproperty =  '( 0 mm )'
+    !vDDAT.ptype = 'DIST'
+    !vMaxmin[1] = 0mm
+    !vDDAT.maxmin = !vMaxmin
+endif
+
+!vObject = object ASLOVVALUEID( !vDDAT, object STRING() )
+!vObject.save( !aSprefs, !aJustifications, !aAutoName, 'FITT' )
+!!ce = !vReference
+
+return !this.mDDATs[1]
+endmethod
+--------------------------------------------------
+define method .tidy(!aExclude is ARRAY )
+-- Delete all unwanted DDATs not in array
+!reference = !!ce
+!vDDATs = !this.mDDSE.members
+do !vDDAT values !vDDATs
+    skip if (!vDDAT.type ne 'DDAT' )
+    skip if (!vDDAT.purpose ne 'SPRE' )
+    skip if ( !aExclude.findfirst( !vDDAT).set() )
+    if (!vDDAT.dkey eq !this.mCode) then
+        !!ce = !vDDAT
+        delete DDAT
+    endif
+enddo
+if ( not !reference.badref() ) then
+    !!ce = !reference
+endif
+
+endmethod
+--------------------------------------------------
+define method .name(!aDDAT is DBREF, !aAttribute is STRING, !aMinimum is REAL, !aMaximum is REAL, !aAutoName is BOOLEAN)
+-- Name a DDAT element
+if (!aAutoName and !this.mDDSE.isnamed) then
+    if (!aAttribute.unset() ) then
+        !aDDAT.name = !this.mDDSE.name & '/' & !this.mCode
+        handle (41,303)
+-- Too many values specified for attribute NAME - it has been truncated
+        elsehandle (41,12)
+-- Name  already used.
+        endhandle
+    elseif (!aMinimum.set() and !aMaximum.set() ) then
+        !aDDAT.name = !this.mDDSE.name & '/' & !this.mCode & '/' & !aMinimum & '-' & !aMaximum
+        handle (41,303)
+-- Too many values specified for attribute NAME - it has been truncated
+        elsehandle (41,12)
+-- Name  already used.
+        endhandle
+    elseif (!aMinimum.set()  ) then
+        !aDDAT.name = !this.mDDSE.name & '/' & !this.mCode & '/' & !aMinimum & '-'
+        handle (41,303)
+-- Too many values specified for attribute NAME - it has been truncated
+        elsehandle (41,12)
+-- Name  already used.
+        endhandle
+    elseif (!aMaximum.set() ) then
+        !aDDAT.name = !this.mDDSE.name & '/' & !this.mCode & '/' &  '-' & !aMaximum
+        handle (41,303)
+-- Too many values specified for attribute NAME - it has been truncated
+        elsehandle (41,12)
+-- Name  already used.
+        endhandle
+    else
+        !aDDAT.name = !this.mDDSE.name & '/' & !this.mCode
+        handle (41,303)
+-- Too many values specified for attribute NAME - it has been truncated
+        elsehandle (41,12)
+-- Name  already used.
+        endhandle
+    endif
+endif
+endmethod
+------------------------------------------------------------------------
+define method .deleteDDSE()
+-- delete DDSE
+!vReference = !!ce
+
+if (not !this.mDDSE.badref() ) then
+    !!ce = !this.mDDSE
+    DELETE DDSE
+    !!ce = !vReference
+endif
+
+return
+
+endmethod

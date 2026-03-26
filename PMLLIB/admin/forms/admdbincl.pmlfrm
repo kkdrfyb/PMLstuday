@@ -1,0 +1,811 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            admdbincl.pmlfrm
+--   Type:          Form Definition
+--   Group:         General Application
+--     Keyword:     GEN
+--   Module:        admin
+--   Replaces:
+--
+-- Author:          E.conba
+-- Created:         Mon Oct 20 13:11:12 BST 1997
+--
+--
+-- Description:
+-- Form definition to allow inclusion of foreign databases. Only
+-- database that have a 'free' DBNO will be displayed in the form.
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  admDbIncl()                      -
+--  cbApply()                        -                   method to include foreign databases
+--  cbUser(GADGET)                   -                   Callback method to the user name gadget on the Include
+--  dbGet()                          ARRAY               method to return the store array of valid databases.
+--  dbList()                         -                   method to display and maintain the list of databases that are
+--  dbLoad()                         -                   method to load an array of DB objects in the Include Foreign
+--  init()                           -                   method to initialise the Foreign Database Inclusion form.
+--  prjGet()                         PROJECT             method to return a PROJECT() object for the current
+--  prjLoad()                        -                   method to load an array of projects objects into the Foreign
+--  prjSel()                         -                   Callback method for a user selection of a foreign project.
+--  prjSet(STRING)                   -                   method to set the selected foreign project. Selection is
+--  projectSelection(ARRAY)          -                   Constructor
+--  refresh()                        -                   method to refresh the contents of the DB list in the Include Database
+--
+------------------------------------------------------------------------
+--+import 'Aveva.Core.Presentation.DataGrid'
+import 'GridControl'
+handle any
+endhandle
+--+  using namespace 'Aveva.Core.Presentation.DataGrid'
+using namespace 'Aveva.Core.Presentation'
+
+-- Define form
+setup form !!admDbIncl at xr 0.35 yr 0.1 resize
+
+  frame .projectsFrame at xmin ymax 'Foreign Projects' anchor t+l+r width 62 height 6
+    container .projectsContainer NOBOX PMLNETControl 'Foreign Projects' dock fill
+  exit
+
+  frame .projAccessFrame 'Access Project As' at xmin ymax+.25 anchor t+l+r width 62
+    text .user at xmin ymin anchor left+right |Username|  width 30 scroll 49 STRING
+    text .pass at xmin ymax+0.25  anchor left |Password|  width 15 noecho scroll 15 STRING
+  exit
+
+  frame .dbFrame2 at xmin.projAccessFrame ymax.projAccessFrame+.25 'Foreign Databases' anchor all width 62 height 12
+    container .dbContainer NOBOX PMLNETControl 'Foreign Databases' dock fill
+  exit
+
+  button .apply   'Apply'  at xmax form-10-size ymax+.25 anchor b+r width 8 APPLY
+  button .dismiss 'Cancel' at xmax+1 ymin anchor b+r width 8 CANCEL
+
+  -- Member definitions
+    -- Array of project objects
+    member .projArray  is ARRAY
+    -- Array of valid DBS from selected project
+    member .dbArray    is ARRAY
+    -- Selected project (CODE)
+    member .projCode   is STRING
+
+    member .projectsGrid is NETGRIDCONTROL
+    member .dbGrid is NETGRIDCONTROL
+
+exit
+-- End of form definition for !!admDbIncl
+
+------------------------------------------------------------------------
+--
+-- Method:      admdbincl
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .admDbIncl()
+
+  -- Form Properties
+  !!admDbIncl.formTitle     = 'Include Foreign Database'
+  !!admDbIncl.iconTitle     = 'FOREIGN DB'
+  !!admDbIncl.callback      = '!!admDbIncl.init()'
+  !!admDbIncl.formRevision  = ' $Revision: 1.12 $ '
+
+  -- Callbacks
+  !this.pass.callback  = '!!admChkPassword(!this.pass)'
+  !this.apply.callback = '!this.cbApply()'
+
+  -- Define Grids
+  using namespace 'Aveva.Core.Presentation'
+  !this.projectsGrid = object NETGRIDCONTROL()
+  !this.dbGrid = object NETGRIDCONTROL()
+  !this.projectsContainer.control = !this.projectsGrid.handle()
+  !this.dbContainer.control = !this.dbGrid.handle()
+  !this.projectsGrid.addEventHandler('AfterSelectChange', !this, 'projectSelection')
+
+  -- Grid Properties
+  !this.projectsGrid.columnExcelFilter(true)
+  !this.projectsGrid.outlookGroupStyle(false)
+  !this.projectsGrid.fixedRows(false)
+  !this.projectsGrid.columnSummaries(false)
+  !this.projectsGrid.singleRowSelection(true)
+  !this.projectsGrid.splitGrid(false)
+
+  !this.dbGrid.columnExcelFilter(true)
+  !this.dbGrid.outlookGroupStyle(true)
+  !this.dbGrid.fixedRows(false)
+  !this.dbGrid.columnSummaries(false)
+  !this.dbGrid.singleRowSelection(false)
+  !this.dbGrid.splitGrid(false)
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .cbApply()
+--
+-- Description: method to include foreign databases
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .cbApply()
+
+  -- Initialise variables
+  !curPos    = !!ce
+  !project   = !this.projectsGrid.getSelectedRows()[1][2]
+  !user      = !this.user.val
+  !password  = !this.pass.val
+  !selection = !this.dbGrid.getSelectedRows()
+  !locTeams  = ARRAY()
+  !dbNames   = ARRAY()
+  !newTeam   = false
+  !update    = false
+
+  -- Check for selected databases
+  if (!selection.size() eq 0) then
+    return
+  endif
+
+  -- Check that the username and password are set
+  if (!user.empty() or !user eq 'unset') then
+
+    -- No username
+     !!messageFile.error(141, 101, !!messageFile.messageString(141, 812))
+
+  elseif (!password.empty() or !password eq 'unset') then
+
+    -- No password
+     !!messageFile.error(141, 102, !!messageFile.messageString(141, 812))
+
+  endif
+
+  -- Get an array of teams in the local project
+  !!ce       = !!dbrAdminGetWorld('TEAM')
+  !locTeams  = !!collectAllFor('TEAM','',!!ce)
+  !tBlock    = object BLOCK(|!locTeams[!evalIndex].name.substring(3)|)
+  !teamNames = !locTeams.evaluate(!tBlock)
+
+  -- Get the array of foreign databases
+  !databases = !this.prjGet().dbList()
+  do !db values !databases
+    !dbNames.append(!db.name)
+  enddo
+
+  -- Process the set of databases
+  do !db values !selection
+
+    -- Find database object
+    !index     = !dbNames.findFirst(!db[1])
+    if (!index.unset()) then
+
+      -- Not found in foreign project
+      !!messageFile.error(141, 178, !db[1], !project)
+      handle (06, 178)
+        -- Dummy handle
+        skip
+      endhandle
+
+    endif
+
+    -- Check that the team exists
+    if (!teamNames.findFirst(!db[1].before('/')).unset()) then
+
+      -- Required team does not exist
+      -- See if user wishes to create it
+      !answer = !!alert.question(!!messageFile.messageString(141, 180, !db[1], !db[1].before('/')))
+      if (!answer eq 'NO') then
+
+        -- Cancel include process
+        return
+
+      elseif (!answer eq 'YES') then
+
+        -- Create the team (with no users)
+        !!ce       = !!dbrAdminGetWorld('TEAM')
+        !name      = |/*|+ !db[1].before('/')
+        call !!admCommand( 'NEW TEAM ' + !name )
+        handle any
+
+          -- Could not create team
+          call !!admCommand('DELETE TEAM')
+          !!messageFile.error(141, 181, !name, !db)
+          handle (06, 181)
+            skip
+          endhandle
+
+        elsehandle none
+
+          -- Add new team to list of names
+          !newTeam   = true
+          !teamNames.append(!name.substring(3))
+
+        endhandle
+
+      else
+
+        -- Skip this db
+        skip
+
+      endif
+
+    endif
+
+    -- Include the database
+    !command   = 'INCLUDE DB '+ !db[1] +' FROM PROJ '+ !project +' USER '+ '|'+ !user + '|' + '/'+ !password
+    !!messageFile.prompt(141, 179, !!messageFile.messageString(141, 814), !db[1], !project)
+
+    call !!admCommand(!command)
+    handle (1,4)
+
+      -- DB Name already defined
+      !!messageFile.error(141, 153, !db[1])
+      handle (06, 153)
+        -- Dummy handle
+      endhandle
+
+    elsehandle (1,253)
+
+      -- DBNO already allocated
+      !!messageFile.error(141, 158, !!error.text.after(')').part(3))
+      handle (06, 158)
+        -- Dummy handle
+      endhandle
+
+    elsehandle any
+
+      -- Non-specific error
+      !!messageFile.error(141, 182, !!messageFile.messageString(141, 813), !db[1], !!error.text)
+      handle (06, 182)
+        -- Dummy handle
+      endhandle
+
+    elsehandle none
+
+      -- Database was included
+      !update    = true
+
+    endhandle
+
+    !!prompt(0)
+
+  enddo
+
+  -- Update the forms as required
+  if (!newTeam) then
+    !!adminElem.update('TEAM')
+  endif
+  if (!update) then
+    !!adminElem.update('DB')
+  endif
+
+endmethod
+-- End of method definition for .cbApply()
+
+------------------------------------------------------------------------
+--
+--Method: .dbGet()
+--
+-- Description: method to return the store array of valid databases.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .dbGet() is ARRAY
+
+  -- Return the array
+  return !this.dbArray
+
+endmethod
+-- End of method definition for .dbGet() ARRAY
+
+------------------------------------------------------------------------
+--
+--Method: .dbList()
+--
+-- Description:method to display and maintain the list of databases that are
+-- present in the current selected foreign project.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .dbList()
+
+  -- Initialise variables
+  !project             = !this.prjGet()
+  !databases           = !this.dbGet()
+
+  -- Display a prompt
+  !!messageFile.prompt(141, 4, !this.formTitle, !!messageFile.messageString(141, 811))
+
+  -- Dismiss the prompt
+  !!prompt(0)
+
+  !headings = ARRAY()
+  !headings.append('Name')
+  !headings.append('Type')
+  !headings.append('DB Number')
+  !headings.append('Description')
+
+  !data = ARRAY()
+
+  !dbSort = !databases.sortedIndices()
+  !databases.reIndex(!dbSort)
+
+  -- Process the array of databases
+  do !db values !databases
+
+    skip if (!db.foreign eq 'FOREIGN')
+
+    !row[1] = !db.name
+    !row[2] = !db.type
+    !row[3] = !db.number
+  	!description = !db.description
+  	if (!description.empty()) then
+  	  !row[4] = 'unset'
+    else
+  	  !row[4] = !description
+  	endif
+
+    !data.append(!row)
+  enddo
+
+  !this.dbGrid.clearGrid()
+  using namespace 'Aveva.Core.Presentation'
+  !nds = object NETDATASOURCE('DBs', !headings, !data, false)
+  !this.dbGrid.bindToDataSource(!nds)
+  !this.dbGrid.columnSummaries(false)
+  !this.dbGrid.refreshAllFilters()
+  !this.dbGrid.refreshVisibleRegion()
+  !this.dbGrid.autofitColumns()
+
+endmethod
+-- End of method definition for .dbList()
+
+------------------------------------------------------------------------
+--
+--Method: .dbLoad()
+--
+-- Description: method to load an array of DB objects in the Include Foreign
+-- Database form, that are valid for inclusion to the current project.
+-- These must have teams that exist in the project and DBNO values that
+-- do not already exists.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .dbLoad()
+
+  -- Initialise variables
+  !curPos    = !!ce
+  !project   = !this.prjGet()
+  !databases = !project.dbList()
+  !dbArray   = ARRAY()
+
+  -- Get the current projects teams and databases
+  !!ce       = !!dbrAdminGetWorld('TEAM')
+  !lDbs      = !!collectAllFor('DB','',!!ce)
+
+  -- Get the team names and DBNOS
+  !block     = object BLOCK(|!lDbs[!evalIndex].dbNo.string() & ' ' & !lDbs[!evalIndex].file.substring(-4,4)|)
+  !locDbno   = !lDbs.evaluate(!block)
+  !locDbno.unique()
+
+  -- Process remote database and find those
+  -- with teams and DBNO's in the local project
+  do !db values !databases
+
+    -- Check the database number
+    skip if (!locDbno.findFirst(!db.number & ' ' & !db.file.substring(-4,4)).set())
+
+    -- Db is valid
+    !dbArray.append(!db)
+
+  enddo
+
+  -- Assign the array value
+  !this.dbArray  = !dbArray
+
+  -- Restore database position
+  !!ce       = !curPos
+
+endmethod
+-- End of method definition for .dbLoad()
+
+
+------------------------------------------------------------------------
+--
+--Method: .init()
+--
+-- Description: method to initialise the Foreign Database Inclusion form.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .init()
+
+  -- Set for gadget values
+  !this.user.val   = |unset|
+  !this.pass.val   = ||
+
+  -- Load the projects
+  !this.prjLoad()
+
+  -- Check that we have some foreign project in the environment
+  if (!this.projArray.size() eq 0) then
+
+    -- No foreign project so don't show the form
+    !!messageFile.error(141, 177)
+
+  endif
+
+  -- Select the first project
+  !this.prjSet('')
+  !this.prjSel()
+
+endmethod
+-- End of method definition for .init()
+
+------------------------------------------------------------------------
+--
+--Method: .prjGet()
+--
+-- Description: method to return a PROJECT() object for the current
+-- selected project.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    PROJECT     Current selected project
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .prjGet() is PROJECT
+
+  -- Initialise variables
+  !code       = !this.projCode
+  !projArray  = !this.projArray
+  !codeArray  = ARRAY()
+  !returnVal  = object PROJECT()
+
+  -- Check the code is set
+  if (!code.set()) then
+
+    -- Get the project codes
+    do !proj values !projArray
+      !codeArray.append(!proj.code().upcase())
+    enddo
+
+    -- Find the project code
+    !index      = !codeArray.findFirst(!code)
+    if (!index.set()) then
+      !returnVal  = !projArray[!index]
+    endif
+
+  endif
+
+  -- Return the result
+  return !returnVal
+
+endmethod
+-- End of method definition for .prjGet() PROJECT
+
+------------------------------------------------------------------------
+--
+--Method: .prjLoad()
+--
+-- Description: method to load an array of projects objects into the Foreign
+-- Database form.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .prjLoad()
+
+  -- Initialise variables
+  !projObjects = PROJECTS
+  !currentProj = CURRENT PROJECT
+  !projects    = ARRAY()
+  !headings    = ARRAY()
+
+  !headings.append('Name')
+  !headings.append('Code')
+  !headings.append('Description')
+
+--  !order = !projObjects.sortedIndices()
+--  !projObjects.reIndex(!order)
+
+  !data = ARRAY()
+   -- Create an array of project (except the current one)
+  do !proj values !projObjects
+    skip if (!proj.evar.substring(1,3) eq !currentProj.code().upcase())
+    !projects.append(!proj)
+    if (!proj.id().unset()) then
+    	!row[1] = !proj.code().upcase()
+    else
+    	!row[1] = !proj.id()
+    endif
+    !row[2] = !proj.code().upcase()
+    !row[3] = !proj.description()
+    !data.append(!row)
+  enddo
+
+  -- Store the array of projects
+  !this.projArray  = !projects
+
+  !this.projectsGrid.clearGrid()
+  using namespace 'Aveva.Core.Presentation'
+  !nds  = object NETDATASOURCE('Projects', !headings, !data)
+  !this.projectsGrid.bindToDataSource(!nds)
+  !this.projectsGrid.autofitColumns()
+
+  if( !data.empty().not() ) then
+    !this.projectsGrid.selectRow(1)
+    -- Select the default project
+    !this.prjSet(!data[1][2])
+  endif
+
+endmethod
+-- End of method definition for .prjLoad()
+
+------------------------------------------------------------------------
+--
+-- Method:      projectSelection(!dummyArray is ARRAY)
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .projectSelection(!dummyArray is ARRAY)
+
+  !this.prjSel()
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: prjSel()
+--
+-- Description: Callback method for a user selection of a foreign project.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .prjSel()
+
+  if (!this.projectsGrid.getSelectedRows().unset()) then
+  	return
+  endif
+
+  -- Initialise variables
+  !selection    = !this.projectsGrid.getSelectedRows()[1][2]
+  !curSelection = !this.prjGet()
+
+  -- See if the selection is different
+  if (!selection neq !curSelection.code()) then
+
+    -- Set the new selection
+    !this.prjSet(!selection)
+
+    -- Display a prompt
+    !!messageFile.prompt(141, 4, !this.formTitle, $
+            !!messageFile.messageString(141, 811))
+
+    -- the update methods
+    !this.dbLoad()
+    !this.dbList()
+
+    -- Dismiss the prompt
+    !!prompt(0)
+
+  endif
+
+endmethod
+-- End of method definition for .prjSel()
+
+------------------------------------------------------------------------
+--
+--Method: .prjSet()
+--
+-- Description: method to set the selected foreign project. Selection is
+-- based on the project code.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Project Code
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .prjSet(!code is STRING)
+
+  -- Initialise variables
+  !projects   = !this.projArray
+  !codeArray  = ARRAY()
+
+  -- Get the project codes
+  do !proj values !this.projArray
+    !codeArray.append(!proj.code().upcase())
+  enddo
+  -- Check that the passed code is valid
+  if (!codeArray.findFirst(!code).unset()) then
+
+    -- Bad code was passed
+    !this.projCode  = STRING()
+
+  else
+
+    -- Code is valid
+    !this.projCode  = !code
+  endif
+
+endmethod
+-- End of method definition for .prjSet(STRING)
+
+------------------------------------------------------------------------
+--
+--Method: .refresh()
+--
+-- Description: method to refresh the contents of the DB list in the Include Database
+-- Form.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .refresh()
+
+  -- Check the form is displayed
+  if (!!admDbIncl.shown()) then
+
+    -- Display a prompt
+    !!messageFile.prompt(141, 004, !this.formTitle, 'DB')
+
+    -- the update methods
+    !this.dbLoad()
+    !this.dbList()
+
+    -- Dismiss the prompt
+    !!prompt(0)
+
+  endif
+
+endmethod
+-- End of method definition for .refresh()
+
+------------------------------------------------------------------------
+--
+--Method: .cbUser()
+--
+-- Description: Callback method to the user name gadget on the Include
+-- Foreign Database form, to check the validity of the entry.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   RW     GADGET      Username gadget
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .cbUser(!gadget is GADGET)
+
+  -- Initialise variables
+  !name        = !gadget.val
+  !occurrences  = REAL()
+
+  -- Check that the input string does not contain numbers [0-9]
+  !occurrences  = !name.occurs('0')
+  !occurrences  = !occurrences + !name.occurs('1')
+  !occurrences  = !occurrences + !name.occurs('2')
+  !occurrences  = !occurrences + !name.occurs('3')
+  !occurrences  = !occurrences + !name.occurs('4')
+  !occurrences  = !occurrences + !name.occurs('5')
+  !occurrences  = !occurrences + !name.occurs('6')
+  !occurrences  = !occurrences + !name.occurs('7')
+  !occurrences  = !occurrences + !name.occurs('8')
+  !occurrences  = !occurrences + !name.occurs('9')
+
+  if (!occurrences gt 0) then
+
+    -- User names cannot contain numbers
+    !gadget.val  = |unset|
+    -- Raise error
+    !!messageFile.error(141, 113)
+
+  endif
+
+  -- Force the value to uppercase and return
+  !gadget.val  = !name.upcase()
+  return
+
+endmethod
+-- End of method definition for .cbUser(GADGET)

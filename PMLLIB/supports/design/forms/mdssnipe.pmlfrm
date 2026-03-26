@@ -1,0 +1,793 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--      Keyword:     Undefined
+--  Author:          Undefined
+--------------------------------------------------------------------------------
+--
+-- File: mdssnipe.pmlfrm
+--   Type:Form Definition
+--   Group: MDS application
+--   Module:Design
+--   Replaces:
+--
+-- Author : Richard Martin and Karel Pleschner
+-- Created: Wednesday 19th June 2006
+--
+--
+-- Description:
+-- Form Definition for Snipe creation
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aidlines()                       -
+--  allfoursnipes(STRING)            -
+--  auto()                           -
+--  create()                         -
+--  deletefitt()                     -
+--  dismiss()                        -
+--  edgCallback()                    -
+--  edgentry()                       -
+--  foursnipes()                     -
+--  getSectionByCE()                 -
+--  initialiseSnipes(DBREF)          BOOLEAN
+--  mdssnipe()                       -
+--  modify()                         -
+--  pick(EDGPICKDATA)                -
+--  setSnipeData(DBREF)              -
+--  setbuttons()                     -
+--  setsize(GADGET)                  -
+--  storesnipe()                     -
+--  update(BOOLEAN)                  -
+--
+
+-- Define Form
+setup form !!mdssnipe
+
+  frame .currentSectionFrame 'Modifying Section'
+    button .ce 'CE'   at xmin ymin callback |!this.getSectionByCE()|
+    text .currmember  at xmax+.25 wid 27 is STRING
+  exit
+
+  button .pick toggle pixmap width 16 height 16 at xmax.currentSectionFrame ymin.currmember callback '!this.edgentry()' tooltip 'Pick section end'
+  button .auto 'Auto' toggle width 3 height 0.8 at xmax+.25 ymin callback '!this.auto()' tooltip 'Enable/Disable automatic creation of snipes'
+
+  frame .endFrame 'Select Sniped End' at xmin.currentSectionFrame ymax.currentSectionFrame width 22.25
+    rtoggle .start 'Start'
+    rtoggle .end 'End'
+  exit
+
+  frame .legframe 'Select Angle Leg' at xmax+.25 ymin.endFrame
+    rtoggle .top 'Top'
+    rtoggle .left 'Left' at xmax ymin
+  exit
+
+  frame .setSizeFrame 'Set Size' at xmin.endFrame ymax.endFrame
+    text .len 'Snipe Length' callback |!this.setsize(!this.len)| at xmin ymin tagwid 10 wid 7 is REAL format !!distanceFMT
+    text .hei 'Snipe Height' callback |!this.setsize(!this.hei)| at xmin ymax+.25 tagwid 10 width 7 is REAL format !!distanceFMT
+    button .locksize 'Lock' toggle pixmap width 16 heig 16 at xmax+0.2 ymin-0.5
+  exit
+
+  frame .allcorners 'Apply to All' at xmax+.25 ymin.setSizeFrame width.legframe height.setSizeFrame
+    toggle .allfour 'Four Snipes' callback |!this.foursnipes()|
+  exit
+
+  button .create     'Create' at xmax form-30-size ymax+.25  width 8 callback |!this.create()|
+  button .modify     'Modify' at xmax+1            ymin      width 8 callback |!this.modify()|
+  button .deletefitt 'Delete' at xmax+1            ymin      width 8 callback |!this.deletefitt()|
+  button .dismiss    'Cancel' at xmax+1            ymin      width 8 CANCEL
+
+  -- define members
+  -- holds the current member element being manipulated
+  member .member is DBREF
+  member .snipe is ARRAY
+  member .current is MDSSNIPE
+  member .aidnumber is REAL
+  member .pickMode is BOOLEAN
+
+exit
+
+-----------------------------------------------------------------------------------------------------------
+define method .mdssnipe()
+
+  !this.formtitle    = |Snipes|
+  !this.icontitle    = ||
+  !this.formrevision = | $Revision: 1.1.19.1 $ |
+  !this.cancelcall = '!this.dismiss()'
+
+  -- Set the callback on the specified FRAME/RTOGGLE gadgets
+  !this.endFrame.callback = '!this.update(true)'
+  !this.legframe.callback = '!this.update(true)'
+
+  !pickicon = !!pml.getpathname('navigate16.png')
+  !this.pick.addpixmap(!pickicon)
+
+  !this.aidnumber = !!aidnumbers.add(!this)
+
+  !this.currmember.seteditable(FALSE)
+
+  !this.locksize.addpixmap(!!pml.getpathname('lock_16.png'))
+
+endmethod
+
+
+-------------------------------------------------------------------------------------------------------------
+define method .setSnipeData(!section is DBREF)
+
+  !steelworkUtill = object MDSSTEELWORKUTILS(!section)
+
+  if (!steelworkUtill.specVersion().eq(1)) then
+    !this.snipe[1][1] = object MDSSNIPE(!section,'START','RTTA')
+    !this.snipe[1][2] = object MDSSNIPE(!section,'START','LBOA')
+    !this.snipe[2][1] = object MDSSNIPE(!section,'END','RTTA')
+    !this.snipe[2][2] = object MDSSNIPE(!section,'END','LBOA')
+  elseif (!steelworkUtill.specVersion().eq(2)) then
+    !this.snipe[1][1] = object MDSSNIPE(!section,'START','RBOT')
+    !this.snipe[1][2] = object MDSSNIPE(!section,'START','LTOP')
+    !this.snipe[2][1] = object MDSSNIPE(!section,'END','RBOT')
+    !this.snipe[2][2] = object MDSSNIPE(!section,'END','LTOP')
+  endif
+
+  !this.member = !section
+  !this.currmember.val = !section.namtyp
+  !this.endFrame.val = 1
+  !this.legframe.val = 1
+  !this.auto.active = !this.pick.val
+  !this.allfour.val = FALSE
+  !this.foursnipes()
+
+  !this.update(TRUE)
+
+endmethod
+
+
+-------------------------------------------------------------------------------------------------------------
+define method .getSectionByCE()
+
+  !this.pickMode = false
+
+  if (undefined(!!findSupportsSection)) then
+    !!findSupportsSection = object MDSFINDSUPPORTSSECTION()
+  endif
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+
+  !!findSupportsSection.find(true, 'MODIFY', !edgCallbackObject, true, false, true, '')
+
+endmethod
+
+
+--------------------------------------------------------------------------------------------------------------
+define method .update(!aidgraphic is BOOLEAN)
+
+  !end = !this.endFrame.val
+  !pline = !this.legframe.val
+
+  !this.current = !this.snipe[!end][!pline]
+
+  -- if snipe doesn't exist then calculate size
+  if (!this.current.snipe.badref()) then
+
+    !this.current.calculate()
+    -- if zero size has been calculated remove reference to stiffener and calculate it again
+    if (!this.current.leng.eq(0).or(!this.current.widt.eq(0))) then
+      !this.current.stiff = nulref
+      !this.current.calculate()
+    endif
+  endif
+
+  !this.len.val = !this.current.leng
+  !this.hei.val = !this.current.widt
+
+  !this.setbuttons()
+
+  if (!aidgraphic) then
+    !this.aidlines()
+  endif
+
+
+endmethod
+
+
+---------------------------------------------------------------------------------------------------------------
+define method .setbuttons()
+
+  !cractive = !this.current.snipe.badref()
+
+  !modactive = !cractive.not()
+  !delactive = !modactive
+  !sizeactive = TRUE
+
+  !this.len.active = !modactive
+  !this.hei.active = !modactive
+
+  !applicable = TRUE
+  if (!this.endFrame.val.eq(1)) then
+    !join = 'jois'
+    !perpendicularend = !this.member.zdir.isparallel(!this.member.drns)
+  else
+    !join = 'joie'
+    !perpendicularend = !this.member.zdir.isparallel(!this.member.drne)
+  endif
+
+  if (!this.member.$!<join>.badref().not()) then
+    !nojoint = !this.member.$!<join>.catr.badref()
+  else
+    !nojoint = TRUE
+  endif
+
+  !applicable = !nojoint.and(!perpendicularend)
+
+  !nozerosize = !this.current.leng.eq(0).or(!this.current.widt.eq(0)).not()
+
+  if (!cractive) then
+    !cractive = !applicable
+  endif
+
+  if (!cractive) then
+    !cractive = !nozerosize
+  endif
+
+  if (!modactive) then
+    !modactive = !nozerosize
+  endif
+
+  !this.create.active = !cractive
+  !this.modify.active = !modactive
+  !this.deletefitt.active = !delactive
+  !this.hei.active = !sizeactive
+  !this.len.active = !sizeactive
+
+endmethod
+
+
+---------------------------------------------------------------------------------------------------------------
+define method .create()
+
+  if (!this.allfour.val) then
+    -- Create ALL FOUR SNIPES
+    !this.allfoursnipes('CREATE')
+  else
+    !this.current.create()
+    !this.storesnipe()
+    !this.setbuttons()
+    !this.aidlines()
+    -- Set the PURPOSE attribute to 'XGUI' to INDICATE the EXTRA(X) MDS SNIPE
+    -- has been created MANUALLY via the MDSSNIPE FORM(GUI)
+    PURP XGUI
+  endif
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------------
+define method .storesnipe()
+
+  !pline = !this.legframe.val
+  !end = !this.endFrame.val
+
+  !this.snipe[!end][!pline] = !this.current
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------------
+define method .modify()
+
+  if (!this.allfour.val) then
+    -- Create ALL FOUR SNIPES
+    !this.allfoursnipes('MODIFY')
+  else
+    !this.current.modify()
+    !this.storesnipe()
+  endif
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------------
+define method .setsize(!size is GADGET)
+
+  !dist = !size.val
+  !minsize = !this.current.minsize
+
+  -- check length if set and correct
+  if (!dist.unset()) then
+    !dist = 0
+  endif
+  !sizeerror = !this.current.checksize(!dist,!this.current.pline)
+  if (!sizeerror.eq(1)) then
+    -- value is too small
+    !dist = !minsize
+  elseif (!sizeerror.eq(2)) then
+    -- value is too big
+    if (!size.name().eq('LEN').or(!this.locksize.val)) then
+      !dist = !this.current.leng
+    endif
+  endif
+
+  if (!this.locksize.val) then
+    !this.len.val = !dist
+    !this.hei.val = !dist
+  else
+    !size.val = !dist
+  endif
+
+  !this.current.setsize(!this.len.val,!this.hei.val)
+
+  !this.setbuttons()
+
+  !this.aidlines()
+
+endmethod
+
+
+---------------------------------------------------------------------------------------------------------------
+define method .deletefitt()
+
+  if (!this.allfour.val) then
+    -- DELETE ALL FOUR SNIPES
+    !this.allfoursnipes('DELETE')
+  else
+    !this.current.deletesnipe()
+    !this.storesnipe()
+    !this.setbuttons()
+    !this.aidlines()
+  endif
+
+endmethod
+
+
+---------------------------------------------------------------------------------------------------------------
+define method .aidlines()
+
+  !numb = !this.aidnumber
+
+  -- clear any existing aidlines
+  !!aidnumbers.hide(!numb)
+
+  -- calculate data to draw snipe
+  !leng = !this.current.leng
+  !heig = !this.current.widt
+  !pline = !this.current.pline
+  !section = !this.current.sctn
+
+  if (!this.current.end.eq('START')) then
+    !pos = !section.plst.$!pline
+    !heigdir = !section.zdir
+  else
+    !pos = !section.plen.$!pline
+    !heigdir = !section.zdir.opposite()
+  endif
+
+  !gensec = object MDSGENSEC(!section)
+  if (!pline.eq('RBOT')) then
+    !zdir = !gensec.getPlineDir('RNA')
+  else
+    !zdir = !gensec.getPlineDir(!pline)
+  endif
+  !lengdir = !zdir.opposite()
+
+  -- tag snipe
+  if (!this.current.snipe.badref()) then
+    !text = 'Snipe Not Built'
+    !diam = 5mm
+  else
+    !text = 'Snipe'
+    !diam = 3mm
+  endif
+  aid text number $!numb '$!text' at $!pos
+
+  -- escape if zero snipe
+  if (!leng.eq(0).or(!heig.eq(0))) then
+    return
+  endif
+
+  if (!pline.eq('LBOA')) then
+    !extrdir = !gensec.getPlineDir('TOAX')
+    !extrheig = $!section.para[3] mm
+  elseif (!pline.eq('RTTA')) then
+    !extrdir = !gensec.getPlineDir('TOAY')
+    !extrheig = $!section.para[3] mm
+  elseif (!pline.eq('LTOP')) then
+    !extrdir = !gensec.getPlineDir('RNA')
+    !extrheig = $!section.para[5]
+  elseif (!pline.eq('RBOT')) then
+    !extrdir = !gensec.getPlineDir('NA')
+    !extrheig = $!section.para[6]
+  endif
+
+  !lengpos = !pos.offset(!lengdir,!leng)
+  !heigpos = !pos.offset(!heigdir,!heig)
+  !snipedir = !lengpos.direction(!heigpos)
+
+  !cyli[1] = object PLANE(!pos.midpoint(!lengpos),z is $!lengdir )
+  !cyliheig[1] = !leng
+  !cyli[2] = object PLANE(!pos.midpoint(!heigpos),z is $!heigdir )
+  !cyliheig[2] = !heig
+  !cyli[3] = object PLANE(!lengpos.midpoint(!heigpos),z is $!snipedir )
+  !cyliheig[3] = !lengpos.distance(!heigpos)
+  !corner[1] = !pos
+  !corner[2] = !lengpos
+  !corner[3] = !heigpos
+
+  -- draw snipe
+  do !c from 1 to 3
+    !tmppos = !corner[!c].offset(!extrdir,!extrheig / 2 )
+    aid cylinder number $!numb pos $!cyli[$!c].position ori $!cyli[$!c].orientation diameter $!diam heig $!cyliheig[$!c] filled on
+    aid cylinder number $!numb pos $!tmppos ori z is $!extrdir diameter $!diam heig $!extrheig filled on
+    aid sphere number $!numb $!corner[$!c] diameter $!diam
+    !cyli[!c].position = !cyli[!c].position.offset(!extrdir,!extrheig)
+    !corner[!c] = !corner[!c].offset(!extrdir,!extrheig)
+    aid cylinder number $!numb pos $!cyli[$!c].position ori $!cyli[$!c].orientation diameter $!diam heig $!cyliheig[$!c] filled on
+    aid sphere number $!numb $!corner[$!c] diameter $!diam
+  enddo
+
+endmethod
+
+-- invoke EDG mode to select end and leg of section to create snipe on
+---------------------------------------------------------------------------------------------
+define method .edgentry()
+  !this.pickMode = true
+  if (!this.pick.val.not()) then
+    !this.auto.active = FALSE
+    !this.auto()
+    !!edgcntrl.remove('Pick Section')
+    return
+  endif
+
+  !this.auto.active = TRUE
+  !this.auto()
+
+  if (undefined(!!findSupportsSection)) then
+    !!findSupportsSection = object MDSFINDSUPPORTSSECTION()
+  endif
+
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !!mdssnipe
+  !!findSupportsSection.find(true, 'MODIFY', !edgCallbackObject, true, true, false, 'Pick SNIPE edge or end of leg of angle where you want it to be created')
+
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG
+--
+----------------------------------------------------------------------
+
+define method .edgCallback()
+
+  unenhance all
+  if (!!findSupportsSection.selectedSections.size().eq(0)) then
+    return
+  endif
+
+  if ((!!findSupportsSection.selectedSections[1].gtyp inset ('ANG','ANGL')) eq FALSE) then
+    !!alert.error('Element must be of gtypes ANG or ANGL')
+    !this.pick.val = false
+    !this.auto.active = false
+    !this.auto()
+    return
+  endif
+
+  if (!this.initialiseSnipes(!!findSupportsSection.selectedSections[1]).not()) then
+    !!alert.error('Connected section is not valid')
+    !this.pick.val = false
+    !this.auto.active = false
+    !this.auto()
+    return
+  endif
+
+  if (!this.pickMode) then
+
+    if (!!findSupportsSection.pickData.size().eq(0)) then
+      !this.pick.val = false
+      !this.auto.active = false
+      !this.auto()
+      return
+    endif
+    !this.pick(!!findSupportsSection.pickData[1])
+  else
+
+    !!ce = !!findSupportsSection.selectedSections[1]
+    !this.setSnipeData(!!findSupportsSection.selectedSections[1])
+
+    if (!this.shown().neq(TRUE)) then
+      !this.show('FREE')
+    endif
+
+  endif
+
+endmethod
+
+
+-- re-initialise form after EDG pick
+---------------------------------------------------------------------------------------------------------------
+define method .pick(!edgpick is EDGPICKDATA)
+
+  !section = !edgpick.item
+  !steelworkUtils = object MDSSTEELWORKUTILS(!section)
+
+  if (!section.type.eq('GENSEC').or(!section.type.eq('SCTN')).or(!section.type.eq('HSTIFF')).not()) then
+    !this.edgentry()
+    return
+  endif
+
+  if ((!section.catr.gtyp inset ('ANG','ANGL','EANG','UEAN')) eq FALSE)then
+    !this.edgentry()
+    return
+  endif
+
+  if (!steelworkUtils.specVersion().eq(1)) then
+    !lboa = object LINE(!section.plst.lboa,!section.plen.lboa)
+    !rtta = object LINE(!section.plst.rtta,!section.plen.rtta)
+  elseif (!steelworkUtils.specVersion().eq(2)) then
+    !ltop = object LINE(!section.plst.ltop,!section.plen.ltop)
+    !rbot = object LINE(!section.plst.rbot,!section.plen.rbot)
+  endif
+
+  !pickline = !edgpick.pickline.line(1000)
+
+
+  if (!steelworkUtils.specVersion().eq(1)) then
+    if (!lboa.distance(!edgpick.pickline.line(100)).lt(!rtta.distance(!edgpick.pickline.line(100)))) then
+      !pline = 'LBOA'
+      !leg = 2
+    else
+      !pline = 'RTTA'
+      !leg = 1
+    endif
+  elseif (!steelworkUtils.specVersion().eq(2)) then
+    if (!ltop.distance(!edgpick.pickline.line(100)).lt(!rbot.distance(!edgpick.pickline.line(100)))) then
+      !pline = 'LTOP'
+      !leg = 2
+    else
+      !pline = 'RBOT'
+      !leg = 1
+    endif
+  endif
+
+  !plinexpick = !$!<pline>.intersection(!pickline)
+  if (!plinexpick.distance(!$!<pline>.startposition).lt(!plinexpick.distance(!$!<pline>.endposition))) then
+    !end = 1
+  else
+    !end = 2
+  endif
+
+  !this.endFrame.val = !end
+  !this.legframe.val = !leg
+
+  if (!steelworkUtils.specVersion().eq(1)) then
+    !this.snipe[1][1] = object MDSSNIPE(!section,'START','RTTA')
+    !this.snipe[1][2] = object MDSSNIPE(!section,'START','LBOA')
+    !this.snipe[2][1] = object MDSSNIPE(!section,'END','RTTA')
+    !this.snipe[2][2] = object MDSSNIPE(!section,'END','LBOA')
+  elseif (!steelworkUtils.specVersion().eq(2)) then
+    !this.snipe[1][1] = object MDSSNIPE(!section,'START','RBOT')
+    !this.snipe[1][2] = object MDSSNIPE(!section,'START','LTOP')
+    !this.snipe[2][1] = object MDSSNIPE(!section,'END','RBOT')
+    !this.snipe[2][2] = object MDSSNIPE(!section,'END','LTOP')
+  endif
+
+  !this.member = !section
+  !this.currmember.val = !section.namtyp
+  !!ce = !section
+  !this.update(FALSE)
+
+  if (!this.current.snipe.badref().and(!this.auto.val).and(!this.create.active)) then
+    !this.create()
+    !this.setbuttons()
+  else
+    !this.update(TRUE)
+  endif
+
+  !this.edgentry()
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------------
+define method .dismiss()
+
+  -- unregister form from !!aidnumbers
+  !!aidnumbers.remove(!this.aidnumber)
+
+  unenhance all
+
+  -- close EDG graphical mode
+  !!edgcntrl.remove('Pick Section')
+
+endmethod
+
+
+
+--temporary method to fix toggle button bug
+-- toggle is coloured orange/normal to indicate on/off state
+-------------------------------------------------------------
+define method .auto()
+
+  -- store original value of col 128
+  var !col128 colour 128
+
+  --temporary reset colour 128
+  if (!this.auto.val.and(!this.auto.active)) then
+    colour 128 Mix Red 100 Green 79 Blue 47
+  else
+    colour 128 Mix Red 96 Green 96 Blue 94
+  endif
+
+  !this.auto.background = 128
+
+  -- reset colour 128 back to its original value
+  colour 128 $!col128
+
+  !this.auto.refresh()
+
+endmethod
+
+---------------------------------------------------------------------------------------------------
+-- Method to TOGGLE between Activate and Deactivate the FRAMES .endFrame and .legframe
+---------------------------------------------------------------------------------------------------
+define method .foursnipes()
+
+  -- Alternately Deactivate/Activate the Single Snipe FRAMES .endFrame and .legframe
+  -- when the TOGGLE .allfour gadget value is set to TRUE or FALSE
+  if (!this.allfour.val) then
+    !this.endFrame.active = FALSE
+    !this.legframe.active = FALSE
+    !!aidnumbers.remove(!this.aidnumber)
+  else
+    !this.endFrame.active = TRUE
+    !this.legframe.active = TRUE
+    !this.update(TRUE)
+  endif
+
+endmethod
+
+---------------------------------------------------------------------------------------------------
+-- Method to CREATE, MODIFY or DELETE all FOUR SNIPES on the ANGLE SCTN
+---------------------------------------------------------------------------------------------------------------
+define method .allfoursnipes(!mode is STRING)
+
+  -- All of the MDS SNIPE objects are stored in the FORM member ARRAY !this.snipe,
+  -- i.e.
+  -- !this.snipe[1][1] = object MDSSNIPE(!section,'START','RTTA')
+  -- !this.snipe[1][2] = object MDSSNIPE(!section,'START','LBOA')
+  -- !this.snipe[2][1] = object MDSSNIPE(!section,'END','RTTA')
+  -- !this.snipe[2][2] = object MDSSNIPE(!section,'END','LBOA')
+
+  -- Initialise Variables and Store Current FORM Settings
+  !snipes = !this.snipe
+  !xcurr  = !this.current
+  !xstart = !this.start.val
+  !xtop   = !this.top.val
+
+  !leng = !this.len.val
+  !heig = !this.hei.val
+
+  -- LOOP through ALL FOUR of the MDS SNIPE OBJECTS and CREATE the SNIPES
+  do !value values !snipes
+    do !indx indices !value
+      -- Update the FORM FRAME RTOGGLE gadgets for the Current SNIPE Object
+      !this.current = !value[!indx]
+      !this.current.leng = !leng
+      !this.current.widt = !heig
+
+      -- Update the FORM RTOGGLE .start or .end gadgets
+      if (!value[!indx].end.upcase().eq('START')) then
+        !this.start.val = TRUE
+      elseif (!value[!indx].end.upcase().eq('END')) then
+        !this.end.val = TRUE
+      endif
+      -- Update the FORM RTOGGLE .top or .left gadgets
+      if (!value[!indx].pline.upcase() inset ('RTTA', 'RBOT')) then
+        !this.top.val = TRUE
+      elseif (!value[!indx].pline.upcase() inset ('LBOA', 'LTOP')) then
+        !this.left.val = TRUE
+      endif
+
+      if ((!mode.upcase().eq('CREATE')) or (!mode.upcase().eq('MODIFY'))) then
+        -- Delete the existing MDS SNIPE(FITTING) before CREATING or MODIFYING a NEW SNIPE(FITTING)
+        -- The 'MODIFY' mode for ALL FOUR SNIPES has to operate the same as the 'CREATE' mode, as
+        -- ONLY ONE SNIPE may exist on the ANGLE SCTN member
+        !!ce = !this.current.snipe
+        handle ANY
+          -- IGNORE the ERROR as the SNIPE (FITTING) may be unset or a badref etc...
+        elsehandle NONE
+          delete fixing
+        endhandle
+
+        -- Emulate the existing .create() method
+        !this.current.create()
+        !this.storesnipe()
+        !this.setbuttons()
+        !this.aidlines()
+        -- Set the PURPOSE attribute to 'XGUI' to INDICATE ALL FOUR of the EXTRA(X)
+        -- MDS SNIPES have been created MANUALLY via the MDSSNIPE FORM(GUI)
+        PURP XGUI
+
+      elseif (!mode.upcase().eq('DELETE')) then
+        -- Skip if the MDS SNIPE does NOT exist
+        skip if (!this.current.snipe.badref())
+
+        -- Emulate the existing .deletefitt() method
+        !this.current.deletesnipe()
+        !this.storesnipe()
+        !this.setbuttons()
+        !this.aidlines()
+
+      endif
+    enddo
+  enddo
+
+  -- Restore the Existing Settings of the FORM gadgets and members
+  !this.current = !xcurr
+
+  if (!xstart) then
+    !this.start.val = TRUE
+  else
+    !this.end.val = TRUE
+  endif
+
+  if (!xtop) then
+    !this.top.val = TRUE
+  else
+    !this.left.val = TRUE
+  endif
+
+  -- Update FORM gadgets and members
+  !this.update(TRUE)
+
+endmethod
+
+--method to check whether or not a sctn is valid for a snipe
+define method .initialiseSnipes(!section is DBREF) is BOOLEAN
+
+  --check that the connected sctn is an angle
+  !endatus = !!kCollectAllFor('ENDATU', '', !section)
+  if (!endatus.empty().not()) then
+    !connectedSctn = !endatus[1].ownref
+  endif
+  if (defined(!connectedSctn)) then
+
+    !rttaName = 'RTTA'
+    !lboaName = 'LBOA'
+
+    !steelworkUtils = object MDSSTEELWORKUTILS(!section)
+    if (!steelworkUtils.specVersion().eq(2)) then
+      !rttaName = 'RBOT'
+      !lboaName = 'LTOP'
+    endif
+
+    if (!connectedSctn.type.eq('GENSEC')) then
+      !gensec= object MDSGENSEC(!connectedSctn)
+      !pl1 = !gensec.getPlineOri(!rttaName)
+      handle (2,224)
+        !pl1 = object ORIENTATION()
+      endhandle
+      !pl2 = !gensec.getPlineOri(!lboaName)
+      handle (2,224)
+        !pl2 = object ORIENTATION()
+      endhandle
+    else
+      --check that the sctn has 'RTTA' and 'LBOA' plines
+      !pl1 = !connectedSctn.plori.$!rttaName
+      handle (2,224)
+        !pl1 = object ORIENTATION()
+      endhandle
+      !pl2 = !connectedSctn.plori.$!lboaName
+      handle (2,224)
+        !pl2 = object ORIENTATION()
+      endhandle
+    endif
+
+    if (!pl1.unset() or !pl2.unset()) then
+      return false
+    endif
+  endif
+  return true
+endmethod

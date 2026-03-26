@@ -1,0 +1,173 @@
+----------------------------------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           mdscreateftsixtynine.pmlobj
+--  Type:           Object Definition
+--  Group:
+--  Keyword:
+--  Module:
+--  Replaces:
+--  Author:         Joe Wyatt
+--  Created:        19/06/2014
+--
+--  Description:    Object to create FT69 support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createft69(STRING)               BOOLEAN             Create FT69 framework support
+--  mdsCreateFtSixtyNine()           -                   Constructor
+--
+----------------------------------------------------------------------------------------------------
+define object MDSCREATEFTSIXTYNINE
+
+  member .softType            is STRING
+  member .currentUnits        is COMUNITS
+
+endobject
+
+----------------------------------------------------------------------------------------------------
+--
+-- Method:      mdsCreateFtSixtyNine
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+----------------------------------------------------------------------------------------------------
+define method .mdsCreateFtSixtyNine()
+
+  --constructor
+  !this.currentUnits = object COMUNITS()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createft69
+--
+-- Description: Create FT69 framework support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createft69(!dummyMethod is STRING) is BOOLEAN
+  -- Find current units and set the distance unit to metric
+  !currentUnits = !!kGetSetUnits()
+
+  -- Initialise variables
+  call !!mdsResetPins(1,10)
+
+  !form      = !!mdsSupportEditor
+  !support   = !form.support
+  !selection = !!mdsSetSteel.size.selection('Rtext')
+  !datum     = !support.datum
+  !stru      = !support.stru
+  !name      = !stru.name
+  !softType  = !support.softType
+  !dim[1]    = !form.dimCont1.getDimensionValueById('dimension1')
+
+  -------------------------------------------------------------------------------------------------------
+  --Find an appropriate template which is valid for the dimensions of the support and bore of the pipe
+  !continue = !!mdsSelectTemplate(!selection, !currentUnits)
+  if (!continue[3] eq FALSE) then
+    --If a template could not be found, display the error message and return
+    !!alert.error(!continue[2])
+    !!kRestoreUnits(!this.currentUnits)
+    !!mdsSupportEditor.restoreDims()
+    return FALSE
+  endif
+  --Set the same template if it is valid, or set the new template if a new valid template was found.
+  !selection = !continue[1]
+  -------------------------------------------------------------------------------------------------------
+
+  --Check template is valid
+  !templatesName = !!mdsOptions.templates.val
+  !tmpl = $!templatesName/$!softType/$!selection
+  handle any
+    !!mdsResetPins(1,9)
+    !!alert.error('Could not find MDS GENSEC template $!templatesName/$!softType/$!this.selection . This should be located under APPLDW $!templatesName . Please update your Aveva Plant Sample (APS) and Aveva Catalogue (ACP) projects.')
+    return FALSE
+  elsehandle none
+    var !sctn coll all sctn for $!tmpl
+    if (!sctn.set()) then
+      !!mdsResetPins(1,9)
+      !!alert.error('Template $!templatesName/$!softType/$!this.selection contains SCTN elements, it should contain GENSEC based templates only. Please update your Aveva Plant Sample (APS) and Aveva Catalogue (ACP) projects.')
+      return FALSE
+    endif
+  endhandle
+
+  if (!dim[1].eq(0).or(!dim[1].unset())) then
+    !bar = object DBREF(!tmpl.name & '-BAR-1')
+    !dim[1] = !bar.cutl
+  endif
+  !form.dimCont1.setDimensionValueById('dimension1',!dim[1])
+
+  --Build STRU
+  !hplane = object PLANE(!datum.ppos[9],Y is N wrt world and Z is U wrt world)
+  !ydir = !datum.ldir.projected(!hplane)
+  !hplane.orientation = object ORIENTATION('Y is ' & !ydir & ' and Z is U wrt world')
+  -- !leng = !dim[1]
+
+  !name = !stru.name
+  !tmplfrmw = object DBREF(!tmpl.name & '-FRMW1')
+  !!ce = !stru
+  delete STRU memb
+  !!ce.pos = !hplane.position
+  !!ce.ori = !hplane.orientation
+  !!ce.:mdscheck = !tmpl.:mdscheck
+  !!ce.:mdsframirror = !tmpl.:mdsframirror
+  !!ce.desc = !tmpl.desc
+
+  new FRMW
+  !!ce.name = !name & '/MAIN'
+  copy attrib of $!tmplfrmw
+  copy mem of $!tmplfrmw rename $!tmpl.name $!name
+
+  !crossbar = object DBREF(!name & '-BAR-1')
+  !!ce = !crossbar
+  !!ce.:mdsattaref[1] = !datum
+
+  !gensec = object MDSGENSEC(!!ce)
+  !extend = (!dim[1] - cutl) / 2
+  !gensec.extend('START',!extend)
+  !gensec.extend('END',!extend)
+
+  --revisit - this rule update can be removed once dynamic rules are fixed for gensecs (jww)
+  --Execute rules for positioning on fixings
+  var !jldatus coll all JLDATU for $!stru
+  do !jldatu values !jldatus
+    !!ce = !jldatu.dbref()
+    rule exe all
+  enddo
+
+  -- re-select SREF atta
+  --  !!ce = !this.sref()
+  --  !styp = 'FT69-' & !tmpl.sequ
+  --  SEL SPREF WITH STYP '$!styp' SPEC /MDF
+
+  --Set length as despar on STRU
+  !ssrefe = !datum.members[1]
+  !!ce = !ssrefe
+  !!ce.desp = !dim
+  !!ce = !stru
+
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+  CALL !!mdsResetPins(1,10)
+
+  return TRUE
+
+endmethod

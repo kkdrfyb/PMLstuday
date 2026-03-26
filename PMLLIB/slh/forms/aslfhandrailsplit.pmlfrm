@@ -1,0 +1,718 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslfhandrailsplit.pmlfrm
+--  Type:            Form Definition
+--  Group:           Stairs, Ladders and Handrails
+--  Keyword:         SLH
+--  Module:          Design
+--  Author:          S Bentley
+--  Created:         Wed Jun 19 14:00:00 2012
+--
+--  Description:     SLH Handrail Split form
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslfHandrailSplit()              -
+--  cancel()                         -                   form cancellation callback
+--  checkOrder()                     -                   From Start the expected pick is nearest then furthest
+--  close()                          -                   close the form
+--  distancePosition(STRING,STRING)  -                   invoke edg mode to pick new position of the Rail or Kickplate start/End distance
+--  distancePosition(STRING,STRING,EDGPOSITIONDATA) -                   split Rail or Kick End to the new position snapped onto handrail boundary edge
+--  initialise()                     -                   Initialise Form
+--  load(DBREF)                      -                   Load the form for a given handrail
+--  pickedElement(EDGPICKDATA,STRING) -                   EDG picked post or term to be made current
+--  selectCE()                       -                   Callback when CE is selected
+--  setDistance(STRING,STRING,ARRAY) -                   Set Start/End distances for rails and kicks
+--  splitOnElement()                 -                   Split on Element
+--  splitRail()                      -                   init EDG mode to pick element on split
+--  splitRail(EDGPICKDATA)           -                   Split single rail on passed element
+--  splitTwoPicks()                  -                   invoke EDG session to pick rail or kick to be split
+--
+
+setup form !!aslfHandrailSplit Dialog
+
+  !this.formTitle   = 'Split Rails'
+  !this.icontitle   = 'HANDRA'
+  !this.callback    = '!this.initialise()'
+  !this.cancelcall  = '!this.close()'
+  !this.firstShownCall  = ''
+
+  member .mElement            is DBREF
+  member .mFirstElement       is DBREF
+  member .mSecondElement      is DBREF
+  member .handrail            is ASLOHANDRAIL
+
+  -- EDG Description
+  member .edgDescription      is STRING
+
+  -- Aid Numbers for indication of selected gate
+  member .aidNumber           is REAL
+  member .enhanced            is COMENHANCE
+
+  --Undoable member
+  member .mUndo               is UNDOABLE
+
+  path down
+  vdist 0.2
+  hdist 0.2
+
+  path down
+
+  frame .createHere 'Handrail' at x0 y0 anchor t+l+r width 30
+    button .ce tooltip 'Set Handrail' anchor r+l+t  at x1 ymax callback |!this.selectCE()| pixmap width 15  height 15
+    para .hereName at xmax+1 ymin text '' width 25 lines 2
+  exit
+
+  text   .gClearance  anchor T+L+R at x0.5 ymax+0.25 |Clearance| call || width 18 is REAL format !!distanceFmt
+  toggle .gAngleSplit    |Cut Plane|   at xmin ymax+0.2  callback ||
+  button .gSplitOnElement  'Split Rails on Element'  at xmin   ymax+0.2 anchor T+L callback '!this.splitOnElement()' width 30
+  button .gSplitBetweenPoints  'Split Rails between 2 points'  at xmin   ymax+0.2 anchor T+L callback '!this.splitTwoPicks()' width 30
+
+  button      .gDismiss linklabel 'List of Tasks' at x4 ymax anchor B+L callback |!this.close()| width 23
+  paragraph   .gDismissIcon                              at xmin-1.2-size ymin      anchor B+L pixmap width 15  height 15
+
+exit
+
+------------------------------------------------------------------------
+--
+-- Method:      aslfHandrailSplit
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+---------------------------------------------
+define method .aslfHandrailSplit()
+
+  -- Constructor
+  !this.edgDescription = 'Handrail Split EDG'
+
+--  !ceIcon      = !!pml.getPathname('ce16.png')
+  !ceIcon = 'AvevaSharedIcons>ID_CURRENT_ELEMENT>16'
+  !this.ce.addPixmap(!ceIcon)
+
+  !backIcon       = !!pml.getPathname('back.png')
+  !this.gDismissIcon.addPixmap(!backIcon)
+
+  -- Yes we need this
+  if (defined(!!asloCentralData)) then
+    --OK
+  else
+    !!asloCentralData = object ASLOCENTRALDATA()
+    !!asloCentralData.readStandards()
+    !!asloCentralData.readAslSettings()
+    !!asloCentralData.setCurrentSetting()
+  endif
+
+  -- Undoable gadgets
+  !this.gSplitOnElement.setUndoable(!!aslfHandrailSplit.mUndo)
+  !this.gSplitBetweenPoints.setUndoable(!!aslfHandrailSplit.mUndo)
+  !this.gClearance.val = 0mm
+  !this.gAngleSplit.val = true
+
+  -- Ribbon or not
+  !ribbon = !!appdesmain.isRibbon()
+  handle ANY
+    !ribbon = false
+  endhandle
+  !this.gDismiss.visible = false
+  !this.gDismissIcon.visible = false
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      initialise
+--
+-- Description: Initialise Form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initialise()
+
+  -- register form in !!aidNumbers
+  !this.aidNumber        = !!aidNumbers.add('SLH Handrail Split Aids')
+
+  -- Initialise Variables
+  !this.selectCE()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      cancel
+--
+-- Description: form cancellation callback
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .cancel()
+
+  -- tidy up
+  !test = false
+  do !item values !this.enhanced.enhanceList
+    !test = !item.badref()
+    if (!test) then
+      break
+    endif
+  enddo
+  if (!test.not()) then
+    -- clear highlight
+    !this.enhanced.clear()
+  endif
+
+  -- escape from any EDG session
+  !!edgCntrl.remove(!this.edgDescription & '[1]')
+  !!edgCntrl.remove(!this.edgDescription & '[2]')
+
+  -- remove handrail object from aid numbers
+  !this.handrail.remFromAidNumbers()
+  -- remove form from aid numbers
+  !!aidNumbers.remove(!this.aidNumber)
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      load
+--
+-- Description: Load the form for a given handrail
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .load(!vElement is DBREF)
+
+  -- Remove any previous handrail aids
+  !!aidNumbers.hide(!this.handrail.aidNumber)
+  !!aidNumbers.hide(!this.aidNumber)
+
+  !this.mElement = !vElement
+  !this.handrail = object ASLOHANDRAIL(!this.mElement)
+  !this.handrail.rpath.segment(!this.handrail.closeFlag())
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      close
+--
+-- Description: close the form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .close()
+
+  !this.cancel()
+  !this.hide()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      selectCE
+--
+-- Description: Callback when CE is selected
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .selectCE()
+
+  !red = object COLOUR('BrightRed')
+  !white = object COLOUR('White')
+  !this.hereName.background = !white.code
+
+  -- Find the first choice handrail that we can
+  var !handrail HANDRA
+  handle ANY
+    SITE
+    handle ANY
+      !this.hereName.val = 'Navigate to a Handrail!'
+      !this.hereName.background = !red.code
+      return
+    endhandle
+    var !c COLLECT ALL HANDRA FOR CE
+    if (!c.size().gt(0)) then
+      !handrail = !c[1]
+    else
+      WORLD
+      var !c COLLECT ALL HANDRA FOR CE
+      if (!c.size().gt(0)) then
+        !handrail = !c[1]
+      else
+        !this.hereName.val = 'Navigate to a Handrail!'
+        !this.hereName.background = !red.code
+        return
+      endif
+    endif
+  endhandle
+
+  !handrailElement = object DBREF(!handrail)
+  !this.hereName.val = 'HANDRA ' & !handrailElement.name
+
+  !!ce = !handrailElement
+
+  !this.load(!!ce)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      splitTwoPicks
+--
+-- Description: invoke EDG session to pick rail or kick to be split
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .splitTwoPicks()
+
+  !this.mFirstElement = object DBREF()
+  !this.mSecondElement = object DBREF()
+
+  -- Initialise Variables for EDG
+  !packet = object EDGPACKET()
+  !packet.elementPick('Pick rail or kickplate to split')
+  !packet.description = !this.edgDescription & '[1]'
+  !packet.action   = !this.fullname() & '.pickedElement(!this.return[1], |RAIL|)'
+  !packet.remove = false
+  !packet.close  = ''
+
+  -- Add event to system
+  !!edgCntrl.add(!packet)
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      pickedElement
+--
+-- Description:  EDG picked rail or kick to split
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+--    1     R    EDGPICKDATA    From EDG Pick Element
+--    2     R    STRING         RAIL or KICKPL
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .pickedElement(!data is EDGPICKDATA, !dummyType is STRING)
+
+  !element = !!dtbFindOwnerOfType(!data.item, 'RAIL', false)
+
+  if (!element.unset()) then
+    -- Try for a Kickplate
+    !element = !!dtbFindOwnerOfType(!data.item, 'KICKPL', false)
+    if (!element.unset()) then
+      !!alert.error('Wrong type of element picked')
+      return
+    endif
+  endif
+
+  !type = !element.type
+
+  -- remove the previous packet
+  !!edgCntrl.remove(!this.edgDescription & '[1]')
+  if (!type eq 'RAIL') then
+    !this.distancePosition('RAIL', 'EZDIST')
+  elseif (!type eq 'KICKPL') then
+    !this.distancePosition('KICK', 'EZDIST')
+  else
+  !!alert.error('Wrong type of element picked')
+  return
+  endif
+
+  -- Navigate to the picked element
+  !!ce = !element
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      distancePosition
+--
+-- Description: invoke edg mode to pick new position of the Rail or Kickplate start/End distance
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING     RAIL or KICK
+--    2    R     STRING     SZDIST or EZDIST
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .distancePosition(!type is STRING, !attribute is STRING)
+
+  -- Initialise Variables for EDG
+  !prompt               = 'Pick Split Position'
+  !packet               = object EDGPACKET()
+  !packet.description   = !this.edgDescription & '[2]'
+  !packet.remove        = false
+  if (!type eq 'RAIL' and !attribute eq 'EZDIST') then
+    !packet.action        = !this.fullname() & |.distancePosition('RAIL', 'EZDIST', !this.return[1])|
+  elseif (!type eq 'RAIL' and !attribute eq 'SZDIST') then
+    !packet.action        = !this.fullname() & |.distancePosition('RAIL', 'SZDIST', !this.return[1])|
+  elseif (!type eq 'KICK' and !attribute eq 'EZDIST') then
+    !packet.action        = !this.fullname() & |.distancePosition('KICK', 'EZDIST', !this.return[1])|
+  elseif (!type eq 'KICK' and !attribute eq 'SZDIST') then
+    !packet.action        = !this.fullname() & |.distancePosition('KICK', 'SZDIST', !this.return[1])|
+  endif
+  !packet.close         = ''
+  !pickPacket = object EDGPICKPACKET()
+  !pickPacket.stdPosition(!prompt)
+  !packet.pickPacket = !pickPacket
+
+  -- Add event to system
+  !!edgCntrl.add(!packet)
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      distancePosition
+--
+-- Description: split Rail or Kick End to the new position snapped onto handrail boundary edge
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]         [Description]
+--    1    R     STRING     RAIL or KICK
+--    2    R     STRING     SZDIST or EZDIST
+--    3    R     EDGPOSITIONDATA     position data from EDG pick
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .distancePosition(!type is STRING, !attribute is STRING, !edgData is EDGPOSITIONDATA)
+
+  -- get position from edg pick
+  !pickedPosition = !edgData.position
+  handle ANY
+    !!alert.error(!!error.text)
+    return
+  endhandle
+
+  !array = ARRAY()
+  !array[1] = !pickedPosition
+  !this.setDistance(!type, !attribute, !array)
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      setDistance
+--
+-- Description:  Set Start/End distances for rails and kicks
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+--    1    R     STRING     RAIL or KICK
+--    2    R     STRING     SZDIST or EZDIST
+--    1    R      EDGPOSITIONDATA     position data from EDG pick
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setDistance(!type is STRING, !attribute is STRING, !data is ARRAY)
+
+  !rpath = !this.handrail.rpath
+
+  !atPos = !data[1]
+
+  -- calculate new position
+  !edge = !rpath.near(!atPos,!this.handrail.closeFlag)
+  if !edge.size().eq(0) then
+    !!alert.error('No valid handrail segment found for this position')
+    return
+  endif
+
+  !pickedEdge = !edge.indices()[1]
+  !pickedVertex = !rpath.refe[!pickedEdge]
+  -- Does the picked edge have a radius
+  -- Special case kickplate
+  if (!!ce.type eq 'KICKPL') then
+    if (!!ce.bendCorners.not() or (!pickedVertex.ppos[2] eq !pickedVertex.ppos[0])) then
+      !radius = 0mm
+    else
+      !radiusLine = object LINE(!pickedVertex.ppos[2], !pickedVertex.ppos[0])
+      !radius = !radiusLine.length()
+    endif
+  elseif (!!ce.type eq 'RAIL') then
+    if (!pickedVertex.ppos[2] eq !pickedVertex.ppos[0]) then
+      !radius = 0mm
+    else
+      !radiusLine = object LINE(!pickedVertex.ppos[2], !pickedVertex.ppos[0])
+      !radius = !radiusLine.length()
+    endif
+  endif
+
+  !newPos = !edge.first().near(!atPos.wrt(world))
+  !newPosition = !newPos.wrt(!pickedVertex)
+
+  !calc1 = !newPosition.east * !newPosition.east
+  !calc2 = !newPosition.north * !newPosition.north
+  !calc3 = !calc1 + !calc2
+  !calc4 = (!calc3.sqrt() - !radius)
+
+  !remember = !!ce
+  if (!type eq 'RAIL' and !attribute eq 'EZDIST') then
+    NEW RAIL copy prev
+  elseif (!type eq 'KICK' and !attribute eq 'EZDIST') then
+    NEW KICKPL copy prev
+  endif
+  !this.mSecondElement = !!ce
+  !!ce = !remember
+
+  if (!type eq 'RAIL') then
+    if (!attribute eq 'SZDIST') then
+      !!ce.staRef = !pickedVertex
+      !!ce.szDistance = !calc4
+      DRNS PERP
+    else
+      !this.mFirstElement = !!ce
+      !!ce.endRef = !pickedVertex
+      !!ce.ezDistance = !calc4
+      DRNE PERP
+    endif
+  elseif (!type eq 'KICK') then
+    if (!attribute eq 'SZDIST') then
+      !!ce.staRef = !pickedVertex
+      !!ce.szDistance = !calc4
+      DRNS PERP
+    else
+      !this.mFirstElement = !!ce
+      !!ce.endRef = !pickedVertex
+      !!ce.ezDistance = !calc4
+      DRNE PERP
+    endif
+  endif
+
+  if (!type eq 'RAIL' and !attribute eq 'EZDIST') then
+    !!ce = !this.mSecondElement
+    -- remove the previous packet
+    !!edgCntrl.remove(!this.edgDescription & '[2]')
+    !this.distancePosition('RAIL', 'SZDIST')
+  elseif (!type eq 'KICK' and !attribute eq 'EZDIST') then
+    !!ce = !this.mSecondElement
+    -- remove the previous packet
+    !!edgCntrl.remove(!this.edgDescription & '[2]')
+    !this.distancePosition('KICK', 'SZDIST')
+  endif
+
+  -- End distance is done first then finally start distance
+  if (!attribute eq 'SZDIST') then
+    -- remove the previous packet
+    !!edgCntrl.remove(!this.edgDescription & '[2]')
+    -- If the picking order was wrong we may need to flip them
+    !this.checkOrder()
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkOrder
+--
+-- Description:  From Start the expected pick is nearest then furthest
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     True if expected pick order
+--
+------------------------------------------------------------------------
+define method .checkOrder()
+
+  -- Element order will be !this.mFirstElement followed by !this.mSecondElement
+  !!ce = !this.mFirstElement
+--  !closed = !this.mElement.closeFlag
+
+  -- Interested in EZDIST and ENDREF of !this.mFirstElement
+  !ezdist = !this.mFirstElement.ezdist
+  !endRef = !this.mFirstElement.endRef
+  !endSequence = !endRef.sequ
+  -- Interested in SZDIST and STAREF of !this.mSecondElement
+  !szdist = !this.mSecondElement.szdist
+  !staRef = !this.mSecondElement.staRef
+  !startSequence = !staRef.sequ
+
+  if (!startSequence lt !endSequence) then
+    -- Values need to be reversed
+    !this.mFirstElement.endRef = !staRef
+    !this.mSecondElement.staRef = !endRef
+    !this.mFirstElement.ezdist = !szdist
+    !this.mSecondElement.szdist = !ezdist
+  elseif ((!startSequence eq !endSequence) and (!szdist lt !ezdist)) then
+    -- Values need to be reversed
+    !this.mFirstElement.ezdist = !szdist
+    !this.mSecondElement.szdist = !ezdist
+  else
+    return
+  endif
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      splitOnElement
+--
+-- Description:  Split on Element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .splitOnElement()
+
+  !!ce = !this.mElement
+--  !form = !!aslmHandra('SPLIT SINGLE RAIL', !this.mElement)
+--  !form.splitRail()
+  !this.splitRail()
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      splitRail
+--
+-- Description: init EDG mode to pick element on split
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .splitRail()
+
+  -- there must be some rail within current handrail
+  if !this.handrail.collection('RAIL',handra).unset() then
+    !!alert.error('There are no rails below current handrail')
+    return
+  endif
+
+  -- init handrail object
+  !handrail = object ASLOHANDRAIL(handra)
+  handle ANY
+    !!alert.error(!!error.text)
+    return
+  endhandle
+
+  -- undo callback must be declared in fullname format (not using !this shortcut) as it will be called externally
+--  !handrail.undoCall = '!!asloHandrailPresenter.undo(''$!handrail.refe'')'
+--  !this.handrail = !handrail
+
+  -- Initialise Variables for EDG
+  !prompt               = 'Pick the element on which to split the rails/kickplates'
+  !packet               = object EDGPACKET()
+  !packet.elementPick(!prompt)
+  !packet.description   = !this.edgDescription
+  !packet.remove        = true
+  !packet.action        = !this.fullname() & '.splitRail(!this.return[1])'
+  !packet.close         = !this.fullname() & '.setActive(true)'
+  !packet.pickPacket.picks[1].prompt = ''
+
+  -- make all gadgets inactive
+  !this.setActive(false)
+
+  -- Add event to system
+  !!edgCntrl.add(!packet)
+
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      splitRail
+--
+-- Description: Split single rail on passed element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+--    1   R      EDGPICKDATA   result from EDG pick
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .splitRail(!edgData is EDGPICKDATA)
+
+  -- init
+  !item = !edgData.item
+
+  if !item.badref() then
+    return
+  endif
+
+  -- avoid handrail itself
+  !!ce = !item
+  !handrail = HANDRA
+  handle ANY
+    !handrail = object DBREF()
+  endhandle
+  if !handrail.set() then
+    if !handrail.eq(!this.handrail.refe) then
+      !!alert.error('You cannot pick the same handrail you want to split')
+      return
+    endif
+  endif
+
+  -- pass item to handrail object
+  !this.handrail.splitRail(!item)
+  handle ANY
+    !!alert.error('You cannot split on this element')
+    -- the error might come from desclash mode so try to exit from it
+    exit
+    handle ANY
+    endhandle
+    return
+  endhandle
+
+endmethod
+-- End of method

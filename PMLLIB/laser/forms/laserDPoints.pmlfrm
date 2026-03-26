@@ -1,0 +1,985 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            laserDPoints.pmlfrm
+--   Type:          Form Definition
+--   Group:         Laser
+--
+--     Keyword:
+--   Module:        design
+--   Replaces:
+--  Author:          Undefined
+--  Created:         Fri Jul 27 10:30:21 2012
+--
+--
+-- Description:  Select scan views interactively
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  buttonCallback()                 -                   button press callback
+--  clearDPSE()                      -                   Clear the display
+--  drawDPCA()                       -                   Draw the D-Point
+--  drawDPSE()                       -                   Draw the D-Point set
+--  drawDPoints()                    -                   Recursively draw D-Points
+--  edgDPoint(ANY)                   -                   Pick a D-Point of a XGEOM
+--  edgSelectXGEOM(ANY)              -                   Pick a D-Point of a XGEOM
+--  formCallback()                   -                   Draw the D-Points on opening the interface
+--  laserDPoints()                   -                   Constructor
+--  listPopupCallback()              -
+--  listSelectCallback()             -
+--  listSetCallback(STRING)          -                   Set the columns to be displayed in the D-Point list gadget
+--  populateDPoints()                -                   Recursively populate D-Points
+--  setXGeomID()                     -
+--  tableDPSE()                      -                   Build a table of the D-Point set
+--  trackCallback()                  -
+--  undoRedo()                       INTEGER             Update the dialog only if it is visible
+--
+------------------------------------------------------------------------
+--
+
+setup form !!laserDPoints dialog dock
+  !this.formTitle     = 'D-Point Information'
+  !this.iconTitle     = ''
+
+  !labelWidth         = 6
+  !resultWidth        = 18
+  !buttonWidth        = 15
+  !frameWidth         = 51
+  !listWidth          = 47
+  !listLength         = 22
+  !single             = 1
+
+  -- Popup menu for DPointList component
+  menu       .listPopup popup
+
+  path down
+  -- Set D-Point display
+  frame .dPointFrame 'Display XGEOM D-Points'       anchor all                              width $!frameWidth
+     path right
+     paragraph .xGeomLabel                          anchor left        +top                 width $!labelWidth  lines $!single
+     paragraph .xGeomDBRef                          anchor left +right +top                 width $!resultWidth lines $!single
+     button    .setxGeomIdButton   'CE'             anchor       right +top                                           callback '!this.buttonCallback('
+     button    .pickXGEOM          'Select'         anchor       right +top                                           callback '!this.buttonCallback('
+     button    .refreshDPointList  'Refresh'        anchor       right +top                                           callback '!this.buttonCallback('
+     path down
+     list      .list                                anchor all at xmin.xGeomLabel columns multi width $!listWidth length $!listLength
+     button    .allButton          'All'            anchor left             +bottom                                   callback '!this.buttonCallback(' width $!buttonWidth
+     path right
+     button    .selectDPoint       'Select'         anchor left +right      +bottom                                   callback '!this.buttonCallback(' width $!buttonWidth
+     button    .noneButton         'None'           anchor       right      +bottom                                   callback '!this.buttonCallback(' width $!buttonWidth
+
+     path down
+  exit
+
+  track |DBCHANGED| call |!!laserDPoints.trackCallback(|
+
+  -- Aid Number
+  member .aidDPointNumbers            is ARRAY
+
+  -- XGEOM D-Points to display
+  member .xGeomRef                    is DBREF
+  member .dPointPrevious              is ARRAY
+exit
+-- End of form definition
+
+------------------------------------------------------------------------
+--
+-- Method:      laserDPoints
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .laserDPoints()
+   -- On closing the dialog clear up the graphics
+   !this.initCall             = '!this.formCallback('
+   !this.cancelCall           = '!this.formCallback('
+   !this.list.callback        = '!this.listSelectCallback()'
+
+   !this.xGeomLabel.val       = 'Element: '
+   !this.xGeomDBRef.val       = 'unset'
+
+    -- Aid graphic numbers
+   !this.aidDPointNumbers     = object ARRAY()
+
+   !submenu                   = !this.newMenu('laserDPointsAlign')
+   !submenu.add('CALLBACK',         'Up',              '!this.listPopupCallback(', 'DPointUp')
+   !submenu.add('CALLBACK',         'Down',            '!this.listPopupCallback(', 'DPointDown')
+   !submenu.add('CALLBACK',         'North',           '!this.listPopupCallback(', 'DPointNorth')
+   !submenu.add('CALLBACK',         'South',           '!this.listPopupCallback(', 'DPointSouth')
+   !submenu.add('CALLBACK',         'East',            '!this.listPopupCallback(', 'DPointEast')
+   !submenu.add('CALLBACK',         'West',            '!this.listPopupCallback(', 'DPointWest')
+   !submenu.add('CALLBACK',         'Two points',      '!this.listPopupCallback(', 'DPointAlign')
+   !submenu.add('CALLBACK',         'Align...',        '!this.listPopupCallback(', 'DPointDotDotDot')
+
+   !this.listPopup.add('CALLBACK',  'Edit...',         '!this.listPopupCallback(', 'Edit')
+   !this.listPopup.add('CALLBACK',  'Rename...',       '!this.listPopupCallback(', 'Rename')
+   !this.listPopup.add('CALLBACK',  'Double bore',     '!this.listPopupCallback(', 'DoubleBore')
+   !this.listPopup.add('CALLBACK',  'Goto D-Point',    '!this.listPopupCallback(', 'DPoint')
+   !this.listPopup.add('CALLBACK',  'Delete D-Point',  '!this.listPopupCallback(', 'Delete')
+   !this.listPopup.add('MENU',      'Align',                                       'laserDPointsAlign')
+   !this.listPopup.add('CALLBACK',  'Create cylinder', '!this.listPopupCallback(', 'CreateCylinder')
+   !this.listPopup.add('CALLBACK',  'Columns...',      '!this.listPopupCallback(', 'Columns')
+
+   !this.list.setPopup(!this.listPopup)
+
+   !this.listSetCallback(|INIT|)
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setxGeomId
+--
+-- Description: wish to display the D-Points under current element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .setXGeomID()
+   -- Clear the current DPSE
+   !this.clearDPSE()
+
+   !this.list.setRows(object ARRAY())
+   !dText = object ARRAY()
+   !rText = object ARRAY()
+
+   if (!this.xGeomRef.set()) then
+      !this.populateDPoints(!this.xGeomRef, !dText, !rText)
+      !this.drawDPoints(!this.xGeomRef, false)
+   endif
+
+   -- Populate the D-Point list gadget
+   !this.list.setRows(!dText)
+   !this.list.rText = !rText
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      undoRedo
+--
+-- Description: Update the dialog only if it is visible
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .undoRedo() is INTEGER
+   -- check if dialog is visible
+   if (!this.showOn()) then
+      !this.setXGeomID()
+   endif
+
+   return 0
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      populateDPoints
+--
+-- Description: Recursively populate D-Points
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .populateDPoints(!dbRef             is DBREF,  $
+                               !dText             is ARRAY,  $
+                               !rText             is ARRAY)
+
+   !members    = !dbRef.members
+   handle ANY
+      return
+   endhandle
+
+   -- Recurse over all the XGEOM elements for there D-points
+   -- Iterate over the DPSE
+   do !member values !members
+      if ((!member.type eq 'XGEOM') or $
+          (!member.type eq 'EQUI')  or $
+          (!member.type eq 'ZONE')) then
+         !this.populateDPoints(!member, !dText, !rText)
+      elseif (!member.type eq 'DPSE') then
+         !this.tableDPSE(!member, !dText, !rText)
+      endif
+   enddo
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      drawDPoints
+--
+-- Description: Recursively draw D-Points
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .drawDPoints(!dbRef             is DBREF,    $
+                           !label             is BOOLEAN)
+
+   !members    = !dbRef.members
+   handle ANY
+      return
+   endhandle
+
+   -- Recurse over all the XGEOM elements for there D-points
+   -- Iterate over the DPSE
+   do !member values !members
+      if ((!member.type eq 'XGEOM') or $
+          (!member.type eq 'EQUI')  or $
+          (!member.type eq 'ZONE')) then
+         !this.drawDPoints(!member, !label)
+      elseif (!member.type eq 'DPSE') then
+         !this.drawDPSE(!member, !label)
+      endif
+   enddo
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      formCallback
+--
+-- Description: Draw the D-Points on opening the interface
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .trackCallback(!gadget    is ANY, $
+                             !action    is STRING)
+
+   if (!action eq 'DBCHANGED') then
+      -- Populate the D-Point list gadget
+      !!laserDPoints.listSetCallback(|LIST|)
+   endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      formCallback
+--
+-- Description: Draw the D-Points on opening the interface
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .formCallback(!gadget    is ANY, $
+                            !action    is STRING)
+
+   if     (!action eq 'INIT') then
+      if (not !this.aidDPointNumbers.unset()) then
+         do !number indices !this.aidDPointNumbers
+            !!aidNumbers.draw(!number)
+         enddo
+      endif
+   elseif (!action eq 'CANCEL') then
+      if (not !this.aidDPointNumbers.unset()) then
+         do !number indices !this.aidDPointNumbers
+            !!aidNumbers.hide(!number)
+         enddo
+      endif
+   endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      clearDPSE
+--
+-- Description: Clear the display
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .clearDPSE()
+   if (not !this.aidDPointNumbers.unset()) then
+      do !number values !this.aidDPointNumbers.indices()
+         !!aidconstructors.remove(!number)
+         handle ANY
+         endhandle
+      enddo
+      !this.aidDPointNumbers.clear()
+   endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      listSetCallback
+--
+-- Description: Set the columns to be displayed in the D-Point list gadget
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .listSetCallback(!action   is STRING)
+   -- If the point columns for has not been built then build it
+   if (undefined(!!laserDPointColumns)) then
+      pml load form !!laserDPointColumns
+   endif
+
+
+   -- Populate list of D-Points headings
+   !headings = object ARRAY()
+
+   --!this.list.setHeadings(!headings)
+   !headings = object ARRAY()
+   if (!!laserDPointColumns.columnsVisible[1]) then
+      !headings.append('Name')
+   endif
+   if (!!laserDPointColumns.columnsVisible[2]) then
+      !headings.append('Number')
+   endif
+   if (!!laserDPointColumns.columnsVisible[3]) then
+      !headings.append('Connection')
+   endif
+   if (!!laserDPointColumns.columnsVisible[4]) then
+      !headings.append('Bore')
+   endif
+   if (!!laserDPointColumns.columnsVisible[5]) then
+      !headings.append('East')
+      !headings.append('North')
+      !headings.append('Up')
+   endif
+   if (!!laserDPointColumns.columnsVisible[6]) then
+      !headings.append('Orientation')
+   endif
+
+   !this.list.setHeadings(!headings)
+
+   if (!action eq |LIST|) then
+      !this.setXGeomID()
+   endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      tableDPSE
+--
+-- Description: Build a table of the D-Point set
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .tableDPSE(!dpse     is ANY,   $
+                         !dText    is ARRAY, $
+                         !rText    is ARRAY)
+   -- Iterate over the DPSE
+   do !member values !dpse.members
+      if (!member.type eq 'DPCA') then
+         !name = !member.fullname.replace('of XGEOMETRY', '').replace('of DPSET 1 ', '').replace('DPCARTESIAN ', 'D-Point of ')
+
+         -- Populate list of D-Points
+         !row = object ARRAY()
+         if (!!laserDPointColumns.columnsVisible[1]) then
+            !row.append(!name)
+         endif
+         if (!!laserDPointColumns.columnsVisible[2]) then
+            !row.append(string(!member.number))
+         endif
+         if (!!laserDPointColumns.columnsVisible[3]) then
+            !row.append(!member.dconnection)
+         endif
+         if (!!laserDPointColumns.columnsVisible[4]) then
+            !row.append(string(!member.bore,  !!borefmt))
+
+         endif
+         if (!!laserDPointColumns.columnsVisible[5]) then
+            !position    = !member.position.wrt(World)
+            !row.append(string(!position.east,  !!distancefmt))
+            !row.append(string(!position.north, !!distancefmt))
+            !row.append(string(!position.up,    !!distancefmt))
+
+         endif
+         if (!!laserDPointColumns.columnsVisible[6]) then
+            !orientation = !member.orientation.wrt(World)
+            !row.append(string(!orientation))
+         endif
+
+         !dText.append(!row)
+         !rText.append(!member.string())
+      endif
+   enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      drawDPCA
+--
+-- Description: Draw the D-Point
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .drawDPCA(!element    is ANY, $
+                        !label      is BOOLEAN)
+
+   !height                     = 3.0 * !element.bore.real()
+   !prop                       = 0.25
+   !position                   = !element.position.wrt(World)
+   !orientation                = !element.orientation.wrt(World)
+   !direction                  = !orientation.zDir()
+
+   !endPosition                = !position.offset(!direction, !height)
+
+   -- There is not a GPHARROW so we have to use lines
+   !line                       = object LINE(!position, !endPosition)
+
+   -- Add to the AID construct system and we can pick the AID graphic
+   if ((not !element.bore.unset()) and (!element.bore gt 0.0)) then
+      !arc                     = object ARC()
+      !arc.radius              = 0.5 * !element.bore.real()
+      !arc.position            = !position
+      !arc.orientation         = !orientation
+      !arc.startAngle          = 0
+      !arc.endAngle            = 360
+      !arc.sense               = true
+      !gCircle                 = object GPHCIRCLE(!arc)
+      !gCircle.tag             = !label
+      !gCircle.description     = '$!element.name'
+      !gCircle.detail          = false
+      !aidNumber               = !!aidconstructors.add(!gCircle)
+   else
+      !graphicLine             = object GPHLINE(!line)
+      !graphicLine.tag         = !label
+      !graphicLine.description = '$!element.name'
+
+      !aidNumber               = !!aidconstructors.add(!graphicLine)
+
+       AID SPHERE NUMBER $!aidNumber $!position DIA 200
+   endif
+
+   !this.aidDPointNumbers.insert(!aidNumber, !element.ref.string())
+   !!aidNumbers.draw(!aidNumber)
+   AID ARROW NUMBER $!aidNumber AT $!position DIRECTION $!direction HEIGHT $!height prop $!prop
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      drawDPSE
+--
+-- Description: Draw the D-Point set
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .drawDPSE(!dpse    is ANY, $
+                        !label   is BOOLEAN)
+
+   if (undefined(!!aidconstructors)) then
+      pml load form !!aidconstructs
+   endif
+
+   -- Iterate over the DPSE
+   do !member values !dpse.members
+      if (!member.type eq 'DPCA') then
+         !this.drawDPCA(!member, !label)
+      endif
+   enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      dPointListPopupCallback
+--
+-- Description:
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .listPopupCallback(!gadget    is ANY, $
+                                 !action    is STRING)
+   if (!gadget.pickedFieldName eq 'Columns') then
+      WAITON !!laserDPointColumns
+
+      return
+   endif
+
+   !row   = !this.list.selection()
+   if (!row.unset()) then
+      return
+   endif
+
+   if     (!gadget.pickedFieldName eq 'Edit') then
+      if (!row.size() ne 1) then
+         return
+      endif
+
+      if (undefined(!!laserDPointDefine)) then
+         pml load form !!laserDPointDefine
+      endif
+
+      !!laserDPointDefine.dPoint       = !row[1].dbRef()
+      show !!laserDPointDefine
+      --WAITON !!laserDPointDefine
+
+   elseif (!gadget.pickedFieldName eq 'Rename') then
+      !element                       = !row[1].dbRef()
+      !elementName                   = ''
+      if (!element.isnamed) then
+         !elementName                = !element.name
+      endif
+
+      !elementName                   = !!alert.input('Element name', !elementName)
+      if (!elementName ne '') then
+         !elementName = !!checkName(!elementName, |NEW|)
+         if (!elementName.unset()) then
+            -- Error in name already reported
+            return
+         endif
+
+         !element.name               = !elementName
+      endif
+
+      -- Populate the D-Point list gadget
+      !!laserDPoints.listSetCallback(|LIST|)
+
+   elseif (!gadget.pickedFieldName eq 'DoubleBore') then
+      -- Add undo mark
+      !undo                          = object UNDOABLE()
+      !undo.description('Double of D-Point bore')
+      !undo.undoAction('!!laserDPoints.undoRedo()')
+      !undo.redoAction('!!laserDPoints.undoRedo()')
+      !undo.add()
+
+      -- Suspend the unloading of the laser data
+      VAR !result LMI DRIVER 'aveva' EXT 'DLM'
+
+      do !element values !row
+         !dPoint                     = !element.dbRef()
+         !dPoint.bore                = object BORE(2 * !dPoint.bore.real())
+      enddo
+
+      !!fmsys.currentDocument().view.refresh()
+
+      -- Remove the suspension the unloading of the laser data
+      VAR !result LMI DRIVER 'aveva' EXT 'ELM'
+
+      -- close undo
+      !undo.endUndoable()
+
+      -- Populate the D-Point list gadget
+      !!laserDPoints.listSetCallback(|LIST|)
+
+   elseif (!gadget.pickedFieldName eq 'DPoint') then
+      if (!row.size() ne 1) then
+         return
+      endif
+      !!ce = !row[1].dbRef()
+
+   elseif (!gadget.pickedFieldName eq 'Delete') then
+      -- Add undo mark
+      !undo                          = object UNDOABLE()
+      !undo.description('Deletion of D-Point')
+      !undo.undoAction('!!laserDPoints.undoRedo()')
+      !undo.redoAction('!!laserDPoints.undoRedo()')
+      !undo.add()
+
+      !currentElement                = !!ce
+
+      -- Suspend the unloading of the laser data
+      VAR !result LMI DRIVER 'aveva' EXT 'DLM'
+
+      do !element values !row
+         !!ce                        = !element.dbRef()
+         DELETE DPCA
+      enddo
+
+      !!fmsys.currentDocument().view.refresh()
+
+      -- Remove the suspension the unloading of the laser data
+      VAR !result LMI DRIVER 'aveva' EXT 'ELM'
+
+      !!ce                           = !currentElement
+
+      -- close undo
+      !undo.endUndoable()
+
+      -- Populate the D-Point list gadget
+      !!laserDPoints.listSetCallback(|LIST|)
+
+   elseif ((!gadget.pickedFieldName eq 'DPointUp')    or $
+           (!gadget.pickedFieldName eq 'DPointDown')  or $
+           (!gadget.pickedFieldName eq 'DPointNorth') or $
+           (!gadget.pickedFieldName eq 'DPointSouth') or $
+           (!gadget.pickedFieldName eq 'DPointEast')  or $
+           (!gadget.pickedFieldName eq 'DPointWest')) then
+
+      if     (!gadget.pickedFieldName eq 'DPointUp')    then
+         !orientation                = object ORIENTATION('Y IS N AND Z IS U')
+
+      elseif (!gadget.pickedFieldName eq 'DPointDown')  then
+         !orientation                = object ORIENTATION('Y IS N AND Z IS D')
+
+      elseif (!gadget.pickedFieldName eq 'DPointNorth') then
+         !orientation                = object ORIENTATION('Y IS U AND Z IS N')
+
+      elseif (!gadget.pickedFieldName eq 'DPointSouth') then
+         !orientation                = object ORIENTATION('Y IS U AND Z IS S')
+
+      elseif (!gadget.pickedFieldName eq 'DPointEast')  then
+         !orientation                = object ORIENTATION('Y IS U AND Z IS E')
+
+      elseif (!gadget.pickedFieldName eq 'DPointWest')  then
+         !orientation                = object ORIENTATION('Y IS U AND Z IS W')
+
+      endif
+
+      -- Add undo mark
+      !undo = object UNDOABLE()
+      !undo.description('Align of D-Points')
+      !undo.undoAction('!!laserDPoints.undoRedo()')
+      !undo.redoAction('!!laserDPoints.undoRedo()')
+      !undo.add()
+
+      -- Suspend the unloading of the laser data
+      VAR !result LMI DRIVER 'aveva' EXT 'DLM'
+
+      do !element values !row
+         !dbRef                      = !element.dbRef()
+         !dbRef.ori                  = !orientation
+      enddo
+
+      !!fmsys.currentDocument().view.refresh()
+
+      -- Remove the suspension the unloading of the laser data
+      VAR !result LMI DRIVER 'aveva' EXT 'ELM'
+
+      -- close undo
+      !undo.endUndoable()
+
+      -- Populate the D-Point list gadget
+      !!laserDPoints.listSetCallback(|LIST|)
+
+   elseif (!gadget.pickedFieldName eq 'DPointAlign') then
+      if (!row.size() ne 2) then
+         return
+      endif
+
+      -- Add undo mark
+      !undo = object UNDOABLE()
+      !undo.description('Align of D-Points')
+      !undo.undoAction('!!laserDPoints.undoRedo()')
+      !undo.redoAction('!!laserDPoints.undoRedo()')
+      !undo.add()
+
+      !currentElement                = !!ce
+      !elementStart                  = !row[1].dbRef()
+      !elementEnd                    = !row[2].dbRef()
+
+      -- Suspend the unloading of the laser data
+      VAR !result LMI DRIVER 'aveva' EXT 'DLM'
+
+      $!elementStart
+      ORI Z IS TOWARDS $!elementEnd
+      $!elementEnd
+      ORI Z IS TOWARDS $!elementStart
+
+      !!fmsys.currentDocument().view.refresh()
+
+      -- Remove the suspension the unloading of the laser data
+      VAR !result LMI DRIVER 'aveva' EXT 'ELM'
+
+      !!ce                           = !currentElement
+
+      -- close undo
+      !undo.endUndoable()
+
+   elseif (!gadget.pickedFieldName eq 'DPointDotDotDot') then
+      if (!row.size() ne 2) then
+         return
+      endif
+
+      -- Add undo mark
+      !undo = object UNDOABLE()
+      !undo.description('Align of D-Points')
+      !undo.undoAction('!!laserDPoints.undoRedo()')
+      !undo.redoAction('!!laserDPoints.undoRedo()')
+      !undo.add()
+
+      !currentElement                = !!ce
+      !elementStart                  = !row[1].dbRef()
+      !elementEnd                    = !row[2].dbRef()
+
+      -- Suspend the unloading of the laser data
+      VAR !result LMI DRIVER 'aveva' EXT 'DLM'
+
+      $!elementStart
+      ORI Z IS TOWARDS $!elementEnd
+      $!elementEnd
+      ORI Z IS TOWARDS $!elementStart
+
+      !!fmsys.currentDocument().view.refresh()
+
+      -- Remove the suspension the unloading of the laser data
+      VAR !result LMI DRIVER 'aveva' EXT 'ELM'
+
+      !!ce                           = !currentElement
+
+      -- close undo
+      !undo.endUndoable()
+
+   elseif (!gadget.pickedFieldName eq 'CreateCylinder') then
+      if (!row.size() ne 2) then
+         return
+      endif
+
+      !elementStart                  = !row[1].dbRef()
+      !elementEnd                    = !row[2].dbRef()
+
+      NEW CYLI
+      !cylinder                      = !!ce
+      !cylinder.position             = !elementStart.position.midPoint(!elementEnd.position)
+      !cylinder.height               = !elementStart.position.distance(!elementEnd.position)
+      !cylinder.orientation          = !elementStart.orientation
+      !cylinder.diameter             = REAL(!elementStart.bore)
+
+   else
+
+   endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      listSelectCallback
+--
+-- Description: wish to display the occupancy cells under current element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .listSelectCallback()
+
+   if (not !this.dPointPrevious.unset()) then
+      do !previousRow values !this.dPointPrevious
+         do !index indices !this.list.rText
+            if (!this.list.rText[!index] eq !previousRow) then
+               !stringRef = !this.list.rText[!index]
+               handle NONE
+                  do !aidNumber indices !this.aidDPointNumbers
+                     if (!this.aidDPointNumbers[!aidNumber] eq !stringRef) then
+                        AID CLEAR TEXT $!<aidNumber>
+                        handle ANY
+                        endhandle
+                     endif
+                  enddo
+               elsehandle ANY
+               endhandle
+            endif
+         enddo
+      enddo
+   endif
+
+   !rows   = !this.list.selection()
+   -- Clear the current DPSE
+   -- !this.clearDPSE()
+
+   do !row values !rows
+      -- Test reference exists
+      !dbRef        = !row.dbRef()
+      handle NONE
+         !this.drawDPCA(!dbRef, true)
+      elsehandle ANY
+      endhandle
+   enddo
+
+   !this.dPointPrevious = !rows
+endmethod
+-- End of method
+
+-----------------------------------------------------------------------
+--
+-- Method:      .edgDPoint
+--
+-- Description: Pick a D-Point of a XGEOM
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .edgDPoint(!data is ANY)
+   -- Select point in list, first clear the selection
+   !this.setXGeomID()
+   !this.list.select('rtext', !!aidNumbers.numbers[!data.ppoint].description)
+
+   -- Update the display by calling the parameter change callback
+   !this.listSelectCallback()
+endmethod
+
+-----------------------------------------------------------------------
+--
+-- Method:      .edgSelectXGEOM
+--
+-- Description: Pick a D-Point of a XGEOM
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .edgSelectXGEOM(!data is ANY)
+   !this.xGeomRef                                 = !data.item
+   !this.setXGeomID()
+   !this.xGeomDBRef.val                           = !data.item.name
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:     buttonCallback
+--
+-- Description:  button press callback
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .buttonCallback(!gadget        is ANY, $
+                              !action        is STRING)
+
+   if     (!gadget eq !this.setxGeomIdButton) then
+      !this.xGeomRef                              = !!ce
+      !this.setXGeomID()
+      !this.xGeomDBRef.val                        = !!ce.name
+
+   elseif (!gadget eq !this.pickXGEOM) then
+      -- Initialise EDG
+      !packet                                     = object EDGPACKET()
+      !packet.definePosition('Select D-Point:')
+      !packet.elementPick('Pick XGEOM')
+
+      !rule                                       = 'TYPE eq |XGEOM|'
+
+      !packet.pickPacket.picks[1].pick.input[3]   = !rule
+      !packet.pickPacket.picks[1].pick.modifiable = false
+
+      !packet.action                              = '!!laserDPoints.edgSelectXGEOM(!this.return[1])'
+      !packet.remove                              = true
+
+      -- Start EDG
+      !!edgCntrl.add(!packet)
+
+   elseif (!gadget eq !this.refreshDPointList) then
+      !this.setXGeomID()
+
+   elseif (!gadget eq !this.selectDPoint) then
+      -- Initialise EDG
+      !packet                                     = object EDGPACKET()
+      !packet.definePosition('Select D-Point:')
+      !packet.pickPacket.picks[1].stdAid('Pick AID graphic')
+
+      !packet.action                              = '!!laserDPoints.edgDPoint(!this.return[1])'
+      !packet.remove                              = true
+
+      -- Start EDG
+      !!edgCntrl.add(!packet)
+
+   elseif (!gadget eq !this.allButton) then
+      !rText                                     = !this.list.rText
+
+      !this.list.select('Rtext', !rText)
+      !this.listSelectCallback()
+
+
+   elseif (!gadget eq !this.noneButton) then
+      !this.setXGeomID()
+
+   endif
+
+endmethod
+-- End of method

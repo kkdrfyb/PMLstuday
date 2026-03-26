@@ -1,0 +1,765 @@
+--    Type:          Form Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+-------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            Mdsfhanger.pmlfrm
+--  Author:          Richard Martin
+--  Created:         15 August 2014
+--
+--  Description:  <form definition for template hangers>
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  applyCreate()                    -
+--  applyUpdate()                    -
+--  cancel()                         -
+--  frameTabCallback(GADGET,STRING)  -                   <callback performed when the tab is changed from fixed to variable>
+--  getFilteredFixedHangerFields()   ARRAY               <get the filtered field data from the global instance of !!mdsHangerSelectionObj to display>
+--  getFilteredVariableHangerFields() ARRAY               <get the filtered field data from the global instance of !!mdsHangerSelectionObj to display>
+--  hangViewerCallback()             -                   <callback to show the hanger viewer>
+--  mdsFHanger()                     -                   <Constructor method, build up the allhanger list members>
+--  saveCurrSelection(ARRAY)         -                   when the user selects an element in the grid control the Dtext and Rtext is saved to a member of the form
+--  setGrid(STRING,ARRAY,ARRAY,ARRAY) -                   This method is called to populate the grid with the Dtext and Rtext.
+--  setListActions()                 -                   <set up the plot file viewer and hanger viewer based upon current selected type>
+--  setupDataGrids(NETGRIDCONTROL)   -                   setup data grid properties
+--  updateGrids()                    -                   <update the grid gadget contents with the valid types stored in the .hangerSupportObject member>
+--
+import 'GridControl'
+handle any
+endhandle
+
+
+setup form !!mdsFHanger
+
+  !!mdsFHanger.formtitle    = |Template Hanger Creation|
+  !!mdsFHanger.icontitle    = ||
+  !!mdsFHanger.callback     = ||
+  !!mdsFHanger.formrevision = | $Revision: 1.1.19.1 $ |
+
+  -- Body of Form
+
+  path down
+  vdist 0.1
+
+  !length = '14'
+
+  path down
+
+  --setup a tabbed frame that contains lists of fixed and variable hangers
+  frame .tabset TABSET at xmin form
+
+    frame .fixedFrame |Fixed Hangers|
+      if (!length.eq('1')) then
+        container .fixedContainer NOBOX PMLNetControl 'NET' dock fill width 40 length $!length
+      else
+        container .fixedContainer NOBOX PMLNetControl 'NET' dock fill width 58 length $!length
+      endif
+    exit
+
+    frame .variableFrame |Variable Hangers|
+      if (!length.eq('1')) then
+        container .variableContainer NOBOX PMLNetControl 'NET' dock fill width 40 length $!length
+      else
+        container .variableContainer NOBOX PMLNetControl 'NET' dock fill width 58 length $!length
+      endif
+    exit
+
+  exit
+
+  path right
+
+  frame .dimensionControlFrame 'Preview' anchor t + r width 60 lines 8
+    container .dimensionControlContainer NOBOX PMLNetControl 'NET' dock fill height 16.44
+  exit
+
+  -- OK we have decided what interface set the members to tell to use set the active variables
+  path down
+
+  -- Bottom Line
+  button .view   |View...|        at xmin ymax+.25 width 8 Call |!!mdsAddPlot('show', !!mdsFHanger)|
+  button .viewC  |View Config...| at xmax+1 ymin width 10 Call |!this.hangViewerCallback()|
+
+  button .ok     |OK|     at xmax form-10-size ymin.view width 8 call |!this.applyCreate()|
+  button .cancel |Cancel| at xmax+1 ymin width 8 call |!this.cancel()| cancel
+
+  -- Form Members
+
+  -- Support Manufacturers Interface
+  member .configNumber is REAL
+  member .tuberef is DBREF
+  member .beamRef is ARRAY
+
+  --Members to store the current Dtext and Rtext on selection
+  member .currRtext is STRING
+  member .currDtext is STRING
+  member .currDescription is STRING
+
+  --revisit, make sure this is required
+  member .hangerCategory is STRING
+
+  -- Save suppFunction for later on list button
+  --revisit, is this required? comment out for now
+  --member .oldFunction  is STRING
+
+  -- User replacement text for support name
+  member .replacement  is STRING
+
+  -- Form Loading Members etc...
+  member .error is BOOLEAN
+  member .emess is STRING
+
+  --Member to store pml net control
+  using namespace 'Aveva.Core.Presentation'
+  member .fixedDataGrid is NETGRIDCONTROL
+  member .variableDataGrid is NETGRIDCONTROL
+
+  -- Add the dimension control
+  using namespace 'Aveva.Supports.Presentation.DimensionControl'
+  member .dimensionControl is SUPPORTDIMENSIONCONTROL
+
+  member .currentSupport is DBREF
+
+exit
+
+
+----------------------------------------------------------------------
+--
+-- Method:      mdsFHanger
+--
+-- Description: <Constructor method, build up the allhanger list members>
+--
+----------------------------------------------------------------------
+define method .mdsFHanger()
+
+  --build the list of all ancillaries that will be used to filter valid responses from for each hanger type
+  !this.fixedFrame.callback = |!this.frameTabCallback(|
+  !this.variableFrame.callback = |!this.frameTabCallback(|
+
+  using namespace 'Aveva.Core.Presentation'
+
+  --Create instance of Net control for fixed hangers
+  !this.fixedDataGrid = object NETGRIDCONTROL()
+  !this.setupDataGrids(!this.fixedDataGrid)
+  !this.fixedContainer.control = !this.fixedDataGrid.handle()
+
+  !this.fixedDataGrid.addEventHandler('AfterSelectChange', !this, 'saveCurrSelection')
+
+  --Create instance of Net control for variable hangers
+  !this.variableDataGrid = object NETGRIDCONTROL()
+  !this.setupDataGrids(!this.variableDataGrid)
+  !this.variableContainer.control = !this.variableDataGrid.handle()
+
+  !this.variableDataGrid.addEventHandler('AfterSelectChange', !this, 'saveCurrSelection')
+
+  --setup the dimension control
+  using namespace 'Aveva.Supports.Presentation.DimensionControl'
+  !this.dimensionControl = object SUPPORTDIMENSIONCONTROL()
+  !this.dimensionControl.isDimensioned(false)
+  !this.dimensionControlContainer.control = !this.dimensionControl.handle()
+
+  !this.currentSupport = object DBREF()
+
+
+endmethod
+
+
+
+-- Set icons
+--revisit, not sure this is needed?
+--!!mdsSetIconBack(!!mdsFHanger,'white')
+
+-- Set the DEFAULT settings for the form Members
+--revisit, not sure this is needed
+
+--!this.error = TRUE
+--!this.emess = 'No MDS Fixed Hangers available.'
+
+
+--revisit, not sure this is how prelim hangers will be handled
+--------------------------------------------------------------------------
+----
+---- Method:      testPreliminarySupportName
+----
+---- Description: Check if preliminary support name in name box.
+----
+---- Method Type: Procedure
+---- Arguments:
+----   [#] [R/RW] [Data Type]      [Description]
+---- Return:
+----   [Data Type]       [Description]
+----
+--------------------------------------------------------------------------
+--define method .testPreliminarySupportName() is BOOLEAN
+--
+--  -- check if support with given name exists already (can be preliminary support)
+--  !fromAtta = false
+--  if (!this.name.val.neq('unset')) then
+--    !datum = object DBREF('/' & !this.name.val)
+--    handle ANY
+--    elsehandle NONE
+--      !isPreliminarySupp = !!mdsSoftTypeList(!datum.:MDSSuppType).eq('PR01')
+--      handle ANY
+--      elsehandle NONE
+--        !fromAtta = !isPreliminarySupp
+--      endhandle
+--    endhandle
+--  endif
+--  return !fromAtta
+--
+--endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setListActions
+--
+-- Description: <set up the plot file viewer and hanger viewer based upon current selected type>
+--
+----------------------------------------------------------------------
+define method .setListActions()
+  !currentUnits = !!kGetSetUnits()
+  mm bore mm dist
+
+  if (!this.currRtext.set()) then
+    !!mdsAddPlot('',!this)
+  endif
+
+  --reinitialise the hanger viewer to the current hanger type
+  if (!!mdsHangView.shown()) then
+    !!mdsHangView.init(!this)
+  endif
+
+  !!kRestoreUnits(!currentUnits)
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      applyCreate
+--
+-- Description: <continue hanger creation with the selected hanger type>
+--
+----------------------------------------------------------------------
+define method .applyCreate()
+
+  if (!this.currentSupport.badref().not()) then
+    !!ce = !this.currentSupport
+    delete suppo
+  endif
+
+  !this.currentSupport = object DBREF()
+
+  !currentUnits = !!kGetSetUnits()
+  mm bore mm dist
+
+  --make sure that the hanger viewer is hidden if the mdsFHanger form is closed
+  if (defined(!!mdsHangView)) then
+    if (!!mdsHangView.shown()) then
+      !!mdsHangView.hideHangView()
+    endif
+  endif
+
+  --does this selection require an additional associated ancillary?
+  if (!!mdsSupportEditor.support.mdsHangerSupportObject.associatedSupportRequired(!this.currRtext)) then
+    --an additional support component or Lug is required for this support so create it before any further hanger actions are performed
+    --reset the mdsancill suppelement member to default to ensure that we are creating a new component
+    !!mdsancill.suppelement = object DBREF()
+    !!mdsSupportEditor.support.mdsHangerSupportObject.createAssociatedSupport(!this.currRtext)
+    handle any
+      !!alert.error('$!!error.text')
+      !this.currentSupport = !!mdsSupportEditor.support.mdsHangerSupportObject.suppo
+      return
+    endhandle
+  else
+    --no additional support required so just create the hanger
+    !!mdsSupportEditor.support.mdsHangerSupportObject.createHanger(!this.currRtext)
+    handle 1
+      !!alert.error('$!!error.text')
+      !!mdsFHanger.hide()
+      !!ce = !!mdsSupportEditor.support.mdsHangerSupportObject.suppo
+      delete SUPPO
+      handle any
+      endhandle
+      return
+    elsehandle any
+      !!alert.error('$!!error.text')
+      !this.currentSupport = !!mdsSupportEditor.support.mdsHangerSupportObject.suppo
+      return
+    endhandle
+
+    --hide the form
+    !!mdsFHanger.hide()
+
+  endif
+
+  !this.currentSupport = object DBREF()
+
+  !!kRestoreUnits(!currentUnits)
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      applyUpDate
+--
+-- Description: <continue hanger creation with the selected hanger type>
+--
+----------------------------------------------------------------------
+define method .applyUpdate()
+
+  --make sure that the hanger viewer is hidden if the mdsFHanger form is closed
+  if (defined(!!mdsHangView)) then
+    if (!!mdsHangView.shown()) then
+      !!mdsHangView.hideHangView()
+    endif
+  endif
+
+  --create the hanger
+  !!mdsSupportEditor.support.mdsHangerSupportObject.changeHangerTemplate(!this.currRtext)
+
+  --hide the form
+  !this.hide()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      cancel
+--
+-- Description: <cancel hanger creation>
+--
+----------------------------------------------------------------------
+define method .cancel()
+
+  if (!this.currentSupport.badref().not()) then
+    !!ce = !this.currentSupport
+    delete suppo
+  endif
+  --make sure that the hanger viewer is hidden if the mdsFHanger form is closed
+  if (defined(!!mdsHangView)) then
+    if (!!mdsHangView.shown()) then
+      !!mdsHangView.hideHangView()
+    endif
+  endif
+
+  if(!this.tuberef.set() and (not !this.tuberef.badref())) then
+    !toUnEnhance = !this.tuberef
+    unenhance pipe of $!toUnEnhance
+  endif
+
+  if(!this.beamRef.set() and !this.beamRef.size() gt 0) then
+    -- unenhance previous beams
+    do !beamToUnEnhance values !this.beamRef
+      if(!beamToUnEnhance.set() and (not !beamToUnEnhance.badref()))then
+        unenhance $!beamToUnEnhance
+      endif
+    enddo
+  endif
+
+endmethod
+
+--revisit, when we know what we are doing with prelims for hangers in E3D2
+--define method .fromExistingAtta()
+--  !!mdsIdPreliminarySupp(!this)
+--  if (!!mdsFHanger.name.val NEQ 'unset') then
+--    !!mdsFHanger.tuberef = object DBREF('/' & !!mdsFHanger.name.val)
+--  endif
+--
+--endmethod
+
+----revisit, when we know what we are doing with prelims for hangers in E3D2
+--define method .checkPrelim() is BOOLEAN
+--
+--  !preliminary = object DBREF('/' & !this.name.val)
+--  handle ANY
+--    --the prelim data does not exist so just run the hanger creation
+--    return TRUE
+--  elsehandle none
+--    -- test if the selected item has the same support function as the preliminary support
+--    -- if no then show warning - if the answer is 'YES' then replace :mdssuppfunc of new atta
+--    !listChoice = !this.standard.selection()
+--
+--    --try and find the SUPF entry for !listChoice in the MDS/APPDEFAULTS db
+--    !appDefName = '/MDS/HANGER/DEFAULTS/' + '$!listChoice' + '/GEN/SUPF'
+--    !appDefRef = !appDefName.dbref()
+--    handle ANY
+--      !hangSuppFunc = 'UNDEFINED'
+--    elsehandle NONE
+--      !hangSuppFunc = $!appDefRef.ppro
+--    endhandle
+--
+--    !prelimSuppFunc = !preliminary.:mdssuppfunc
+--
+--    if ((!hangSuppFunc neq !prelimSuppFunc) and (!prelimSuppFunc.unset().not() and !prelimSuppFunc.neq(''))) then
+--      !result = !!alert.confirm('The selected preliminary support has a support function of ' + !prelimSuppFunc + ' but the chosen vessel support function is ' + !hangSuppFunc + '. Do you want to continue?')
+--      if (!result eq 'YES') then
+--        return TRUE
+--      else
+--        return FALSE
+--      endif
+--    else
+--      return TRUE
+--    endif
+--
+--  endhandle
+--
+--endmethod
+
+--revisit, new methods for e3d. remove this line when we are up and running
+-------------
+----------------------------------------------------------------------
+--
+-- Method:      updateGrids
+--
+-- Description: <update the Grid gadget contents with the valid types stored in the .hangerSupportObject member>
+--
+----------------------------------------------------------------------
+define method .updateGrids()
+
+  --get the grid data arrays that will allow us to populate the grids
+  !fixedList = !this.getFilteredFixedHangerFields()
+  !variableList = !this.getFilteredVariableHangerFields()
+
+  --split the fixed list array into dtext, rtext and description fields
+  !fixedDtext = object ARRAY()
+  !fixedRtext = object ARRAY()
+  !fixedDesc = object ARRAY()
+  do !i from 1 to !fixedList.size()
+    !fixedDtext.append(!fixedList[!i][1])
+    !fixedRtext.append(!fixedList[!i][2])
+    !fixedDesc.append(!fixedList[!i][3])
+  enddo
+
+  --split the variable list array into dtext, rtext and description fields
+  !variableDtext = object ARRAY()
+  !variableRtext = object ARRAY()
+  !variableDesc = object ARRAY()
+  do !i from 1 to !variableList.size()
+    !variableDtext.append(!variableList[!i][1])
+    !variableRtext.append(!variableList[!i][2])
+    !variableDesc.append(!variableList[!i][3])
+  enddo
+
+  --set the grids with the returned hanger data
+  !this.setGrid('fixedHangers', !fixedDtext, !fixedRtext, !fixedDesc)
+  !this.setGrid('variableHangers', !variableDtext, !variableRtext, !variableDesc)
+
+  --ensure that both frames are initially active
+  !this.fixedFrame.active = TRUE
+  !this.variableFrame.active = TRUE
+
+  if (!fixedList.size().eq(0) and !variableList.size().eq(0)) then
+    --there are no valid filtered types for this scenario, deactivate both frames so that we can test for this during the creation process and quit out
+    !this.fixedFrame.active = FALSE
+    !this.variableFrame.active = FALSE
+  elseif (!fixedList.size().eq(0) and !variableList.size().gt(0)) then
+    -- the first tab is empty so select the second one
+    !this.variableFrame.selected = TRUE
+    !this.variableDataGrid.selectRow(1)
+    -- deactivate the fixedFrame
+    !this.fixedFrame.active = FALSE
+  elseif (!fixedList.size().gt(0) and !variableList.size().eq(0)) then
+    -- the opposite case
+    !this.fixedFrame.selected = TRUE
+    !this.fixedDataGrid.selectRow(1)
+    -- deactivate the variableFrame
+    !this.variableFrame.active = FALSE
+  else
+    --both grids are active so select the first item in the fixed grid
+    !this.fixedFrame.selected = TRUE
+    !this.fixedDataGrid.selectRow(1)
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .setGrid(!dtext is ARRAY, !rtext is ARRAY)
+--
+-- Description: This method is called to populate the grid with the Dtext and Rtext.
+
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R          String     The Dtext of an element
+--     2     R          STRING     The Rtext of an element
+--
+------------------------------------------------------------------------
+
+define method .setGrid(!gridName is STRING, !dtext is ARRAY, !rtext is ARRAY, !description is ARRAY)
+
+  !headings = 'Rtext/Hanger Type/Description'
+
+  !hangerList = object ARRAY()
+  -- create an array of arrays to suit the grid control
+  do !a index !dtext
+    !temp[1] = !rtext[!a]
+    !temp[2] = !dtext[!a]
+    !temp[3] = !description[!a]
+    !hangerList.append(!temp)
+  enddo
+
+  using namespace  'Aveva.Core.Presentation'
+  !netAncilDataSource = object NETDATASOURCE(!gridName, !headings.split('/'),  !hangerList)
+  if (!gridName.eq('fixedHangers')) then
+    !this.fixedDataGrid.bindToDataSource(!netAncilDataSource)
+    !this.fixedDataGrid.setColumnVisibility(1, FALSE)
+
+    if (!this.fixedDataGrid.getRows().size().gt(0)) then
+      !this.fixedDataGrid.selectRow(1)
+    endif
+  else
+    !this.variableDataGrid.bindToDataSource(!netAncilDataSource)
+    !this.variableDataGrid.setColumnVisibility(1, FALSE)
+
+    if (!this.variableDataGrid.getRows().size().gt(0)) then
+      !this.variableDataGrid.selectRow(1)
+    endif
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      hangViewerCallback
+--
+-- Description: <callback to show the hanger viewer>
+--
+----------------------------------------------------------------------
+define method .hangViewerCallback()
+
+  if (!this.fixedFrame.selected) then
+    --we are looking at fixed hangers
+    !!mdsHangView.init(!!mdsFHanger)
+  else
+    --we are looking at variable hangers
+    !!mdsHangView.init(!!mdsFHanger)
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      frameTabCallback
+--
+-- Description: <callback performed when the tab is changed from fixed to variable>
+--
+----------------------------------------------------------------------
+define method .frameTabCallback(!dummyGadget is GADGET, !dummyAction is STRING)
+
+  !args = ARRAY()
+  !this.saveCurrSelection(!args)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setupDataGrids
+--
+-- Description: setup data grid properties
+--
+------------------------------------------------------------------------
+define method .setupDataGrids(!grid is NETGRIDCONTROL)
+
+  -- Declare namespace where position control exists
+  using namespace 'Aveva.Core.Presentation'
+
+  !grid.allGridEvents(TRUE)
+
+  -- clear the grid
+  !grid.clearGrid()
+
+  -- clear instance of .Net control
+  !grid.clearGridData()
+  !grid.columnExcelFilter(true)
+  !grid.excelFilterCaseSensitivity(false)
+  !grid.outlookGroupStyle(false)
+  !grid.fixedHeaders(true)
+  !grid.fixedRows(false)
+  !grid.gridHeight(100.0)
+  !grid.singleRowSelection(true)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .saveCurrSelection(!args is ARRAY )
+--
+-- Description: when the user selects an element in the grid control the Dtext and Rtext is saved to a member of the form
+--
+------------------------------------------------------------------------
+define method .saveCurrSelection(!dummyArgs is ARRAY)
+
+  !fixedRows = !this.fixedDataGrid.getRows()
+  !variableRows = !this.variableDataGrid.getRows()
+
+  if (!this.fixedFrame.selected) then
+    if (!this.fixedDataGrid.getSelectedRows().empty()) then
+      return
+    elseif (!fixedRows.unset()) then
+      !this.currRtext = ''
+      !this.currDtext = ''
+      !this.currDescription = ''
+    else
+      !this.currRtext = !this.fixedDataGrid.getSelectedRows()[1][1]
+      !this.currDtext = !this.fixedDataGrid.getSelectedRows()[1][2]
+      !this.currDescription = !this.fixedDataGrid.getSelectedRows()[1][3]
+    endif
+  else
+    if (!this.variableDataGrid.getSelectedRows().empty()) then
+      return
+    elseif (!variableRows.unset()) then
+      !this.currRtext = ''
+      !this.currDtext = ''
+      !this.currDescription = ''
+    else
+      !this.currRtext = !this.variableDataGrid.getSelectedRows()[1][1]
+      !this.currDtext = !this.variableDataGrid.getSelectedRows()[1][2]
+      !this.currDescription = !this.variableDataGrid.getSelectedRows()[1][3]
+    endif
+  endif
+
+  --if we have no rtext then we have no row data so we need top reset the hanger image to blank and deactivate the ok button
+  if (!this.currRtext.eq('')) then
+    !this.ok.active = false
+    !this.dimensionControl.show('NO-TEMPLATE')
+    return
+  else
+    !this.ok.active = true
+  endif
+
+
+  --get the hanger config from the mds appdefaults
+  !hangerData = /MDS/HANGER/DEFAULTS/$!<this.currRtext>/CONFIG/DATA
+  !hangerConfig = $!hangerData.ppro
+  !hangerConfig = !hangerConfig.replace(' ', '')
+  !hangerConfig = !hangerConfig.replace(',', '|')
+
+  --add a correction for hanger types that have no defined middle type (select the m1 picture as it is plain rod)
+  if (!hangerConfig.split('|')[2].eq('')) then
+    !hangerConfigArray = !hangerConfig.split('|')
+    !hangerConfigArray[2] = 'm1'
+    !hangerConfig = !hangerConfigArray[1] + '|' + !hangerConfigArray[2] + '|' + !hangerConfigArray[3]
+  endif
+
+  --get the support image code
+  !templateRefString = !!mdsoptions.templateHangers.val
+  !softType = !!mdsHangerSelectionObj.getTemplateHardType(!this.currRtext)
+  !templateRefString = !templateRefString + '/' + !softType
+  !templateRef = !templateRefString.dbref()
+  !templateRef = !templateRef
+  !templateHangerGroup = !templateRef.:MDSHangGroup
+  if (!templateHangerGroup.string() inset('1', '2', '6', '17','18','20', '21', '25', '600')) then
+    !supportConfig = 'HANGER-SINGLE-ONE-ROD'
+  else
+    !supportConfig = 'HANGER-DOUBLE-ONE-ROD'
+  endif
+
+  --Pihasa supports contain an M5 spring component which requires a special top connection of the form t1m5 so we need to swap the original top connection code here
+  if (!hangerConfig.lowcase().match('m5').gt(0)) then
+    !hangerConfigArray = !hangerConfig.split('|')
+    !hangerConfigArray[1] = !hangerConfigArray[1] + 'm5'
+    !hangerConfig = !hangerConfigArray[1] + '|' + !hangerConfigArray[2] + '|' + !hangerConfigArray[3]
+  elseif (!supportConfig.match('HANGER-DOUBLE').gt(0)) then
+    --if we have a double configuration we need to update !hangerConfig with the d suffix config names i.e. t1d|m1d|b13 is the code for a double hanger
+    !hangerConfigArray = !hangerConfig.split('|')
+    !hangerConfigArray[1] = !hangerConfigArray[1] + 'd'
+    !hangerConfigArray[2] = !hangerConfigArray[2] + 'd'
+    !hangerConfig = !hangerConfigArray[1] + '|' + !hangerConfigArray[2] + '|' + !hangerConfigArray[3]
+  endif
+
+  --a B3 and B4 code is also available for Pihasa but these are the same icon as a B5
+  if (!hangerConfig.lowcase().match('b3').gt(0)) then
+    !hangerConfig = !hangerConfig.lowcase().replace('b3', 'b5')
+  elseif (!hangerConfig.lowcase().match('b4').gt(0)) then
+    !hangerConfig = !hangerConfig.lowcase().replace('b4', 'b5')
+  endif
+
+  if (!hangerConfig.split('|')[3] inset ('B15','B16','B17')) then
+    !hangerConfig = !hangerConfig.split('|')[3]
+  endif
+
+  !this.dimensionControl.showWithImage(!supportConfig, !hangerConfig.lowcase(),'','')
+  handle ANY
+    !this.dimensionControl.show('NO-TEMPLATE')
+  endhandle
+
+  !this.setListActions()
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getFilteredFixedHangerFields
+--
+-- Description: <get the filtered field data from the global instance of !!mdsHangerSelectionObj to display>
+--
+----------------------------------------------------------------------
+define method .getFilteredFixedHangerFields() is ARRAY
+
+  !hangerList = !!mdsHangerSelectionObj.fixedFilteredHangerTypes()
+
+  !fieldList = object ARRAY()
+  do !i from 1 to !hangerList.size()
+
+    !tempList = object ARRAY()
+    !dtextName = '/MDS/HANGER/DEFAULTS/' + !hangerList[!i] + '/GEN/CCOD'
+    !dtextProp = !dtextName.dbref().ppro
+    var !dtext $!dtextProp
+
+    !rtext = !hangerList[!i]
+
+    !descName = '/MDS/HANGER/DEFAULTS/' + !hangerList[!i] + '/GEN/DESC'
+    !descProp = !descName.dbref().ppro
+    var !desc $!descProp
+
+    !tempList.append(!dtext)
+    !tempList.append(!rtext)
+    !tempList.append(!desc)
+    !fieldList.append(!tempList)
+
+  enddo
+
+  return !fieldList
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getFilteredVariableHangerFields
+--
+-- Description: <get the filtered field data from the global instance of !!mdsHangerSelectionObj to display>
+--
+----------------------------------------------------------------------
+define method .getFilteredVariableHangerFields() is ARRAY
+
+  !hangerList = !!mdsHangerSelectionObj.variableFilteredHangerTypes()
+  !fieldList = object ARRAY()
+  do !i from 1 to !hangerList.size()
+
+    !tempList = object ARRAY()
+    !dtextName = '/MDS/HANGER/DEFAULTS/' + !hangerList[!i] + '/GEN/CCOD'
+    !dtextProp = !dtextName.dbref().ppro
+    var !dtext $!dtextProp
+
+    !rtext = !hangerList[!i]
+
+    !descName = '/MDS/HANGER/DEFAULTS/' + !hangerList[!i] + '/GEN/DESC'
+    !descProp = !descName.dbref().ppro
+    var !desc $!descProp
+
+    !tempList.append(!dtext)
+    !tempList.append(!rtext)
+    !tempList.append(!desc)
+    !fieldList.append(!tempList)
+
+  enddo
+
+  return !fieldList
+
+endmethod

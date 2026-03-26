@@ -1,0 +1,491 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:          MdsConvToSpec.pmlfrm
+--   Type:        Form Definition
+--   Group:       Multi Discipline Supports Application
+--     Keyword:   MDS
+--   Module:      Design
+--   Replaces:
+--
+-- Author:        N.Morris
+-- Created:       Mon 2nd Feb 2004
+--
+--
+-- Description:
+-- Form Definition for converting a standard to special using the same name
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkNumber()                    -                   validate the special number given by user
+--  convertToSpecial(DBREF)          -                   convert the given support to special one
+--  edgCallback()                    -                   The method to call from EDG
+--  init(DBREF)                      -                   initialize this form
+--  ok()                             -                   called when the OK button is clicked
+--
+------------------------------------------------------------------------
+
+-- Kill existing form definition
+kill !!mdsConvToSpec
+
+setup form !!mdsConvToSpec
+
+  !this.formTitle = 'Convert to Special'
+
+  -- Body of Form
+  path down
+  para .name text 'Name                               '
+  text .number    'Number' callback '!this.checkNumber()' width 29 name
+
+
+  button .ok      'OK'     wid 8 at xmax form-10-size ymax + 0.5 call |!this.ok()|
+  path right
+  button .cancel  'Cancel' wid 8 at xmax + 1 cancel
+
+  -- Member variables
+  member .suppRef     is DBREF
+
+exit
+
+--------------------------------------------------------------------------------
+--
+-- Method:      init
+--
+-- Description: initialize this form with the given support element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .init(!element is DBREF)
+
+
+  -- Is the passed element a support
+  !suppRef = SUPPORT OF $!element
+  handle ANY
+    !!alert.error('Selected element is not a support!')
+    unenhance $!element
+    return
+  endhandle
+
+  --!supportName = !!mdsGetSuppName(!suppRef)
+  --if !supportName.eq('ABORT') then
+  --  return
+  --endif
+
+  !!ce = !suppRef
+
+  -- Is it a framework?
+  !struRefs = !!collectAllFor('STRU', '', !suppRef)
+  if (!struRefs.empty()) then
+    !!alert.error('Selected support is not a framework and cannot be converted to a special!')
+    unenhance $!element
+    return
+  endif
+
+  !struRef = !struRefs.first()
+
+  -- Is it a special type?
+  !supportType = !struRef.:MDSSuppType
+  if (!supportType.eq('SPECIAL')) then
+    !!alert.error('Selected support is already a special!')
+    unenhance $!element
+    return
+  endif
+
+  -- Check to see if it is a 'FRAMATOME' electrical support
+  !description = !!mdsOptions.templates.val.dbref().desc
+  if (!description.upCase().eq('FRAMATOME TEMPLATES')) then
+
+    !suppRefs = !!collectAllFor('ANCI', '', !suppRef)
+    if (!suppRefs.empty().not()) then
+      if (!suppRef.spref.badref().not() and !suppRef.spref.name.match('/MDF/FR').eq(1)) then
+        !!alert.error('Selected support is an electrical support and cannot be converted to a special!')
+        unenhance $!element
+        return
+      endif
+    endif
+
+  endif
+
+  !this.suppRef = !suppRef
+
+  !prefix = ''
+  if (defined(!!mdsOptions)) then
+    !prefix = !!mdsOptions.specPre
+  endif
+
+  -- Set the name gadget
+  !this.name.val = 'Name   ' + !suppRef.namn
+  !this.number.val = !prefix
+
+  -- Finally show form if the user has to complete a SPS number
+  --  if defined(!!mdsSpecOn) then
+  --    !mdsSpecOn = !!mdsSpecOn.boolean()
+  --    handle ANY
+  --      !mdsSpecOn = false
+  --    endhandle
+  --    if !mdsSpecOn then
+  --      !this.show()
+  --    else
+  --      !this.ok()
+  --    endif
+  --  else
+  --    !this.show()
+  --  endif
+
+  if (!!mdsOptions.specFla) then
+    !this.show()
+  else
+    !this.ok()
+  endif
+
+  unenhance $!element
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      ok
+--
+-- Description: called when the OK button is clicked
+--              validate the special number and convert the selected support to special
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .ok()
+
+  if (!this.suppRef.badref()) then
+    !name = !this.name.val.trim().subString(5).trim()
+    !!alert.error('Cannot get the support ' + !name + '! (invalid reference)')
+    return
+  endif
+
+  -- Check and abort the MDS creation procedure if the there is a problem with the MDS Default zone.
+  !zoneCheck = !!mdsZoneCheck()
+  if (!zoneCheck.not()) then
+    return
+  endif
+
+  if (undefined(!!mdsSupportEditor)) then
+    pml load form !!mdsSupportEditor
+  endif
+
+  if (!!mdsSupportEditor.shown()) then
+    -- Make sure the support being converted to a special is not currently being modified in the support editor
+    !suppName = '/' + !!mdsSupportEditor.name.val
+    if (!this.suppRef.name.eq(!suppName)) then
+      !!alert.error('Support currently being created/modified using the Support Editor form, please complete support creation/modification before converting the support to a special support')
+      return
+    endif
+  endif
+
+  !number = !this.number.val.trim()
+  !this.number.val = !number
+
+  !uniqueName = !!mdsOptions.specFla
+
+  if (!uniqueName) then
+
+    !prefix = !!mdsOptions.specPre
+
+    -- check if the given name is empty or not
+    if (!number.empty() or !number.eq(!prefix)) then
+      !!alert.error('Please set a Special Support number before continuing!')
+      !this.number.val = !prefix
+      return
+    endif
+
+    -- check if the name starts with the special prefix
+    if (!prefix.set() and !prefix.empty().not() and !number.match(!prefix).neq(1)) then
+      !!alert.error('The number entered ($!number) does not start with the special number prefix ($!prefix)!')
+      !this.number.val = !prefix
+      return
+    endif
+
+    -- check if the name is already used
+    !collection = object COLLECTION()
+    !collection.type('STRU')
+    !collection.filter(object EXPRESSION(|:MDSSpecialNo EQ '$!number'|))
+    !results = !collection.results()
+    if (!results.empty().not()) then
+      !!alert.error('The number entered ($!number) has been used by  and cannot be used again. Please enter a unique support number!')
+      !this.number.val = !prefix
+      return
+    endif
+  endif
+
+  -- Check with user it is OK
+  !answer = !!alert.confirm('Are you sure you want to change support ' &  after(!this.suppRef.name, '/') & ' to a special?')
+  if (!answer.eq('NO')) then
+    return
+  endif
+
+  !!mdsUndo('MARK', 'MDSCANCELSPECIAL', FALSE)
+
+  !this.convertToSpecial(!this.suppRef)
+  handle ANY
+    !!alert.error(!!error.text)
+  elsehandle NONE
+    !modSupport = object MDSMODIFYSUPPORT()
+    !modSupport.modifySupport(!this.suppRef)
+    !!mdsSupportEditor.cancel.callback = 'call !!mdsUndo(|UNDOCONVSPEC|, |MDSCANCELSPECIAL|, FALSE)'
+    !!mdsSupportEditor.quitcall = 'call !!mdsUndo(|UNDOCONVSPEC|, |MDSCANCELSPECIAL|, TRUE)'
+  endhandle
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      convertToSpecial
+--
+-- Description: convert the specified support to special one
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--    1    RW     DBREF       support element
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .convertToSpecial(!suppRef is DBREF)
+
+  -- Navigate to selected support
+  !!ce = !suppRef
+
+  -- Check to see if the user has set a special number if the MDSSPECON exists and is set to true
+  !specPrefix = ''
+  if (defined(!!mdsOptions)) then
+    !specPrefix = !!mdsOptions.specPre
+  endif
+
+  !number = !this.number.val.trim()
+
+  -- get STRU element
+  !struRefs = !!collectAllFor('STRU', '', !suppRef)
+  if (!struRefs.empty()) then
+    -- this might not happen
+    return
+  endif
+
+  !struRef = !struRefs.first()
+  !struRef.desc = ''
+  !struRef.:MDSSuppType = 'SPECIAL'
+
+  !oldNames = object ARRAY()
+  !newNames = object ARRAY()
+  !sections = !!collectAllFor('GENSEC', '', !struRef)
+  do !section values !sections
+    !oldNames.append(!section.name)
+
+    !!ce = !section
+
+    :MdsAttaRef DEFAULT
+    UNNAME
+
+  enddo
+
+  -- Reset the SSREFE to a special
+  !suppMem = object MDSSUPPORTMEMBERS(!struRef)
+
+  if(!suppMem.ssrefe.empty().not()) then
+    !!ce = !suppMem.ssrefe.first()
+    sel with styp 'SPECIAL' spec /MDS-Ancillaries
+  endif
+
+  -- Rename all GENSEC elements using V naming convention
+  do !i indices !sections
+
+    -- rename GENSEC element
+    !section = !sections[!i]
+    !section.name = !suppRef.name & '-V' & !i
+    !newNames.append(!section.name)
+
+    -- rename welds
+    !weldList = object MDSWELDLIST(!section, true)
+
+  enddo
+
+
+  -- Modification to name PNOD and PJOI when converted to special
+  !description = !!mdsOptions.templates.val.dbref().desc
+  if (!description.upCase().eq('FRAMATOME TEMPLATES')) then
+
+    -- unname all PNOD elements
+    !pnodRefs = !!collectAllFor('PNOD', '', !struRef)
+    do !pnodRef values !pnodRefs
+      !!ce = !pnodRef
+      UNNAME
+      handle ANY
+      endhandle
+
+      -- unname PJOI element
+      !pjoiRefs = !!collectAllFor('PJOI', '', !pnodRef)
+      do !pjoiRef values !pjoiRefs
+        !!ce = !pjoiRef
+        UNNAME
+        handle ANY
+        endhandle
+      enddo
+    enddo
+
+    -- rename
+    do !pnodRef values !pnodRefs
+
+      -- rename PJOI element
+      !pjoiRefs = !!collectAllFor('PJOI', '', !pnodRef)
+      if (!pjoiRefs.empty().not()) then
+
+        !pjoiRef = !pjoiRefs.first()
+
+        if (!pjoiRef.cref.badref().not()) then
+          !prevSctnName = !pjoiRef.cref.name
+        else
+          !prevSctnName = NAME OF PREV GENSEC OF $!pjoiRef
+          handle ANY
+            -- no previous section element
+            skip
+          endhandle
+        endif
+
+        !pjoiRef.name = !prevSctnName & '/PJOI'
+        handle ANY
+          do !i from 1 to 100
+            !pjoiRef.name = !prevSctnName & '/PJOI' & !i
+            handle ANY
+              skip
+            elsehandle NONE
+              break
+            endhandle
+          enddo
+        endhandle
+
+        -- rename PNOD element
+        !pnodRef.name = !prevSctnName & '/PNOD'
+        handle ANY
+          do !i from 1 to 100
+            !pnodRef.name = !prevSctnName & '/PNOD' & !i
+            handle ANY
+              skip
+            elsehandle NONE
+              break
+            endhandle
+          enddo
+        endhandle
+
+      endif
+    enddo
+
+  endif
+  -- End Of Mod
+
+  -- now go and fix all of the welds to set their intersect values
+  do !section values !sections
+    !!ce = !section
+    !weldList = object MDSWELDLIST(!section, !oldNames, !newNames)
+  enddo
+
+  -- rename the temporary welds to proper ones
+  !tmplRefs = !!collectAllFor('TMPL', '', !struRef)
+  if (!tmplRefs.empty().not()) then
+    !!ce = !tmplRefs.first()
+    RENAME ALL /SWELD /WELD
+  endif
+
+  -- set special number
+  !struRef.:MDSSpecialNo = !number
+
+  !!ce = !suppRef
+
+  !this.hide()
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      checkNumber
+--
+-- Description: validate the special number given by user
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .checkNumber()
+
+  !uniqueName = !!mdsOptions.specFla
+
+  if (!uniqueName) then
+
+    !number = !this.number.val.trim()
+    !this.number.val = !number
+
+    !prefix = !!mdsOptions.specPre
+
+    -- check if the given name is empty or not
+    if (!number.empty() or !number.eq(!prefix)) then
+      !!alert.error('Please set a Special Support number before continuing!')
+      !this.number.val = !prefix
+      return error noalert
+    endif
+
+    -- check if the name starts with the special prefix
+    if (!prefix.set() and !prefix.empty().not() and !number.match(!prefix).neq(1)) then
+      !!alert.error('The number entered ($!number) does not start with the special number prefix ($!prefix)!')
+      !this.number.val = !prefix
+      return error noalert
+    endif
+
+    -- check if the name is already used
+    !collection = object COLLECTION()
+    !collection.type('STRU')
+    !collection.filter(object EXPRESSION(|:MDSSpecialNo EQ '$!number'|))
+    !results = !collection.results()
+    if (!results.empty().not()) then
+      !!alert.error('The number entered ($!number) has been used by  and cannot be used again. Please enter a unique support number!')
+      !this.number.val = !prefix
+      return error noalert
+    endif
+  endif
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG
+--
+----------------------------------------------------------------------
+define method .edgCallback()
+
+  if (!!findSupports.selectedSupports.size().eq(0)) then
+    return
+  endif
+
+  !selectedSupport = !!findSupports.selectedSupports[1]
+
+  !this.init(!selectedSupport)
+
+endmethod

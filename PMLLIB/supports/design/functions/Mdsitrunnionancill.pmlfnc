@@ -1,0 +1,224 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+--   File:       Mdsitrunnionancill.pmlfnc
+--   Type:       Function Definition
+--   Group:      Multi Discipline Supports Application
+--   Keyword:    MDS
+--   Module:     design
+--   Replaces:
+--
+-- Author:    M.Board
+-- Created:   Fri Oct 24th 2014
+--
+--
+-- Description:
+-- Function to initialise create ancillary component form for trunnion ancillaries
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        STRING        Type of support being created, CTSUPP or ANCI
+--     2     R        DBREF         DBREF of identified element to be supported
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+define function !!mdsITrunnionAncill(!softType is STRING, !id is DBREF, !end is STRING, !comp is STRING)
+
+  -- Set title text to default
+  !!mdsAncill.formtitle  = 'Ancillary Selection '
+  !!mdsAncill.hide()
+
+  -- clear existing list entries
+  !!mdsAncill.ancilDataGrid.allGridEvents(FALSE)
+  !!mdsAncill.ancilDataGrid.clearGrid()
+  !!mdsAncill.ancilDataGrid.allGridEvents(TRUE)
+  !!mdsAncill.ok.active = true
+  !!mdsAncill.view.active = true
+
+  !!mdsAncill.suppelement = !id
+  !!mdsAncill.selectedElement = !id
+
+  --need to set up material etc. here
+
+  !ancillGadgetRtext = !!mdsAllAncill.standard.rtext
+  !ancillGadgetDtext = !!mdsAllAncill.standard.dtext
+  !ancillGadgetDesc = !!mdsAllAncill.description
+
+  !maxSlope = !!mdsOptions.slope.val
+
+  !!mdsAncillaryObj.clearLists()
+  if (!end eq 'HEAD') then
+    !!mdsAncillaryObj.validatetrunnion(!id.name, !ancillGadgetRtext, !softType, TRUE, '', !end, !comp, !maxSlope)
+    !supportMembers = object MDSSUPPORTMEMBERS(!id)
+    !ssrefe = !supportMembers.ssrefe.first()
+    !trunnion = object MDSTRUNNION(!ssrefe.:MDSSuppType, !supportMembers.trunni.first())
+    if (!trunnion.tranci.styp.neq('PIPE-REST')) then
+      !!mdsAncillaryObj.appendErrorMessage(!trunnion.tranci.styp, 'This ancillary type is not valid at the trunnion head position')
+    endif
+  else
+    !!mdsAncillaryObj.validatetrunnion(!id.name, !ancillGadgetRtext, !softType, FALSE, !id.name, !end, !comp, !maxSlope)
+  endif
+
+  !!mdsFilterInvalidAnciTypes(!!mdsAncillaryObj.validSupportStrings(), FALSE, !softType, !id)
+
+  !linkRefTypes = ARRAY()
+  !linkedTypes = ARRAY()
+  !linkedTypes.append('GT')
+  !linkedTypes.append('ST')
+  !linkedTypes.append('AT')
+  !linkedTypes.append('AN')
+
+  -- remove those types which already exists
+  do !type values !!mdsLinkRefTypes(!id)
+    !index = !linkedTypes.findFirst(!type)
+    if(!index.set()) then
+      !linkRefTypes.append(!type)
+    endif
+  enddo
+
+  if (undefined(!!mdsSelectionCriteria)) then
+    !!mdsSelectionCriteria = object MDSSELECTIONCRITERIA()
+  endif
+
+  --ensure that if we are modifying the tranci of a trunnion then we have pipe rest included as a valid option to
+  --change the head plate back to
+  !vStyps = !!mdsAncillaryObj.validSupportStrings()
+
+  do !validStyp values !vStyps
+    --add universal members
+    !tempErrList = !!mdsSelectionCriteria.passed(!id, !id)
+    if (!tempErrList.empty().not()) then
+      do !error values !tempErrList
+        !!mdsAncillaryObj.appendErrorMessage(!validStyp, !error)
+      enddo
+      skip
+    endif
+  enddo
+
+  !vStyps = !!mdsAncillaryObj.validSupportStrings()
+
+  if (!id.type.eq('TRANCI')) then
+    if (!id.styp.neq('PIPE-REST')) then
+      !vStyps.append('PIPE-REST')
+      !vStyps.unique()
+    endif
+  endif
+
+  -- Set up the invalid ancillary grid
+  !irtext = ARRAY()
+  !idtext = ARRAY()
+  !idescription = ARRAY()
+  -- Organise and prepare invalid styps for adding to the grid
+  do !invalidStyp values !!mdsAncillaryObj.invalidSupportStrings()
+    !index = !ancillGadgetRtext.findFirst(!invalidStyp)
+    !irtext.append(!ancillGadgetRtext[!index])
+    !idtext.append(!ancillGadgetDtext[!index])
+    !idescription.append(!ancillGadgetDesc[!index])
+  enddo
+
+  !irtext.compress()
+  !idtext.compress()
+  !idescription.compress()
+  !dtextSortedIndices = !idtext.sortedIndices()
+  !idtext.reIndex(!dtextSortedIndices)
+  !irtext.reIndex(!dtextSortedIndices)
+  !idescription.reIndex(!dtextSortedIndices)
+
+  !rtext = ARRAY()
+  !dtext = ARRAY()
+  !desc = ARRAY()
+
+  do !validStyp values !vStyps
+    if (unset(!linkRefTypes.find(!validStyp.subString(1,2)))) then
+      !index = !ancillGadgetRtext.findFirst(!validStyp)
+      !rtext.append(!ancillGadgetRtext[!index])
+      !dtext.append(!ancillGadgetDtext[!index])
+      !desc.append(!ancillGadgetDesc[!index])
+    endif
+  enddo
+
+  !rtext.compress()
+  !dtext.compress()
+  !desc.compress()
+  !dtextSortedIndices = !dtext.sortedIndices()
+  !dtext.reIndex(!dtextSortedIndices)
+  !rtext.reIndex(!dtextSortedIndices)
+  !desc.reIndex(!dtextSortedIndices)
+
+  !restIndex = !rtext.findFirst('PIPE-REST')
+  if (!restIndex.set()) then
+    !tempRtext = !rtext.remove(!restIndex)
+    !rtext.insert(1, !tempRtext)
+    !tempDtext = !dtext.remove(!restIndex)
+    !dtext.insert(1, !tempDtext)
+    !tempDesc = !desc.remove(!restIndex)
+    !desc.insert(1, !tempDesc)
+  endif
+
+  if (!rtext.size().eq(0)) then
+    --if ancillary already has all available ancillaries then are no available options
+    !!mdsAncill.ok.active = false
+    !!mdsAncill.view.active = false
+    if (!end.eq('HEAD')) then
+      !!alert.error('Cannot select head component. No valid head component available for this support.')
+    else
+      !!alert.error('Cannot add an ancillary as this support already has all available ancillaries. Please remove one in order to create another.')
+    endif
+    return error 1 || noalert
+  endif
+
+  --Set up the criteria for the form
+  !cbore = !id.lbor
+  !critInsu = inth of $!id
+  !temp = !id.owner.temp
+
+  !critMate = :MDSPipeMat of spec of lstu of $!id
+
+  if (!critInsu.unset()) then
+    !critInsu = 0
+  endif
+
+  !critZ = !id.position.wrt(world).up.nint()
+
+  !!mdsAncill.criteria.clear()
+  !!mdsAncill.criteria.append(!cbore.string())
+  !!mdsAncill.criteria.append(!critMate)
+  !!mdsAncill.criteria.append(!critInsu.string())
+  !!mdsAncill.criteria.append(!temp.string())
+  !!mdsAncill.criteria.append(!critZ.string())
+
+  -- set the list gadget display and replacement texts with the valid attachments
+  !!mdsAncill.allidtext = !idtext
+  !!mdsAncill.allirtext = !irtext
+  !!mdsAncill.alliDescription = !idescription
+  !!mdsAncill.setInvalidGrid(!idtext, !irtext, !idescription)
+  !!mdsAncill.allDtext = !dtext
+  !!mdsAncill.allRtext = !rtext
+  !!mdsAncill.allDescription = !desc
+  !!mdsAncill.setGrid(!dtext, !rtext, !desc)
+
+  -- Append the Hide Form Command to the .action array
+  !!mdsAncill.action[10] = '!!mdsAncill.hide()'
+
+  -- Store the OK callback array
+  !!mdsAncill.storeaction = !!mdsAncill.action
+
+  --set up of the cancel actions
+  !!mdsAncill.cancelAction.clear()
+
+  if (!!mdsAncill.ancilDataGrid.getrows().size().eq(1) AND !!mdsOptions.ancilSelect.val.not()) then
+    !!mdsAncill.ancilDataGrid.selectRow(1)
+    !!mdsAncill.apply()
+  else
+    !!mdsAncill.show()
+    !!mdsAncill.ancilType.selected = true
+    !!mdsAncill.ancilDataGrid.setColumnWidth(2, 100)
+  endif
+endfunction

@@ -1,0 +1,541 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            componentThroughPlane.pmlfrm
+--   Type:          Form Definition
+--   Group:         Piping Application
+--
+--     Keyword:     PIPING
+--   Module:        design
+--   Replaces:
+--
+-- Author:          Tony Martin
+-- Created:        21/12/2012 10:01:38
+--
+--
+-- Description:
+-- Pipe component creation form
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  apply(REAL)                      -                   apply the new position
+--  calculateOffsetPlane()           ARRAY
+--  cancel()                         -                   reverses the through command and closes the form
+--  componentThroughPlane()          -                   constructor method
+--  dismiss()                        -                   clear the planes and hide the form
+--  drawCurrentPlane(PLANE)          -
+--  drawcurrentline(LINE)            -
+--  getBasePlanes()                  ARRAY               get the basic e,n,u plane through the through position
+--  getLeaveDirection(DBREF)         -
+--  getPlanePositions()              -                   get the three planes
+--  getPlaneSize()                   REAL
+--  getplanes()                      ARRAY
+--  ok()                             -
+--  setup()                          -                   initialisation method - called on show
+--  toggle(REAL)                     -
+--
+layout form !!componentThroughPlane
+  --
+
+  !this.iconTitle = 'Components'
+  !this.formTitle = 'Position Through'
+  !this.callback  = '!this.setup()'
+  !this.formRevision  = ' $Revision: 1.14 $ '
+  !this.autoscroll = FALSE
+
+  frame .optionframe 'Select Position Plane'
+    path right hdist 2
+    button .rad1     pixmap "AvevaSharedIcons>ID_PLANE_THROUGH_VERT>32"    tooltip 'Select Orthogonal Plane 1'       call '!this.toggle(1)'
+    button .rad2     pixmap "AvevaSharedIcons>ID_PLANE_THROUGH_ELEV>32"    tooltip 'Select Orthogonal Plane 2'       call '!this.toggle(2)'
+    button .rad3     pixmap "AvevaSharedIcons>ID_PLANE_THROUGH_ELEV>32"    tooltip 'Select Orthogonal Plane 3'       call '!this.toggle(3)'
+    button .pos1     pixmap "AvevaSharedIcons>ID_PLANE_THROUGH_PERP>32"    tooltip 'Perpendicular Plane'                call '!this.toggle(4)'
+  exit
+
+  path down
+  button .ok 'OK' call |!this.ok()|
+  -- button .apply 'Apply' call '!this.apply()'
+  path right
+  --option .point 'Use' Call '!this.calculateAlternatePositions()' width 10
+
+  button .dismiss 'Cancel' at xmax form -size call |!this.cancel()|
+
+  member .orthogonalPlane is ARRAY
+  member .orthogonalPlane2 is PLANE
+  member .orthogonalPlane3 is PLANE
+  member .orthogonalPlane4 is PLANE
+  member .normalPlane      is PLANE
+  member .component is DBREF
+  member .startPosition is POSITION
+  member .startDirection is DIRECTION
+  member .throughPosition is POSITION
+  member .planeTag is REAL
+  member .elmentText is STRING
+  member .leaveComponent is DBREF
+  member .startVector is POINTVECTOR
+  member .arriveDir is DIRECTION
+  member .leaveDir is DIRECTION
+
+  -- Undo for repeat positioning
+  member .undo                  is UNDOABLE
+
+exit
+------------------------------------------------------------------------
+--
+-- Method: .componentThroughPlane()
+--
+-- Description:constructor method
+--
+------------------------------------------------------------------------
+define method .componentThroughPlane()
+
+  !this.planeTag = !!aidNumbers.add('Pipe positioning Plane')
+
+endmethod
+------------------------------------------------------------------------
+
+define method .setup()
+
+  !!ce = !this.component
+  handle ANY
+  endhandle
+  --ori
+  handle ANY
+  endhandle
+
+  -- get the starting position/direction
+  --         replaced                      --!this.getStartEnd()
+  !this.getLeaveDirection(!this.component )
+
+  -- get the positions for the three options
+  !this.getPlanePositions()
+
+  !this.pos1.val = TRUE
+  !this.undo.add()
+  -- set option 1 and draw the plane
+  !this.toggle(1)
+  --!this.rad1.setfocus()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: .toggle
+--
+-- Description: switches between the three planes and draws them
+--
+------------------------------------------------------------------------
+define method .toggle(!switch is REAL )
+
+  if (!switch.eq( 1 )) then
+    !plane = !this.orthogonalPlane[3][1]
+    !this.rad1.setfocus()
+  elseif (  !switch.eq( 2 )) then
+    !plane = !this.orthogonalPlane[3][2]
+  elseif (  !switch.eq( 3 )) then
+    !plane = !this.orthogonalPlane[3][3]
+  else
+    !plane = !this.normalPlane
+  endif
+
+  !this.drawCurrentPlane(!plane  )
+  !this.apply(!switch)
+
+endmethod
+------------------------------------------------------------------------
+
+define method .drawcurrentline(!line is LINE)
+
+  !a = !line.startPosition
+  !b=  !line.endPosition
+
+  aid line numb 1001 $!a to $!b
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method: .drawCurrentPlane(!plane is PLANE )
+--
+-- Description: draw the passed plane in the graphics
+--
+------------------------------------------------------------------------
+define method .drawCurrentPlane(!plane is PLANE )
+
+  aid clear Sphere $!this.planeTag
+  handle ANY
+  endhandle
+  !diameter = !this.component.lod + 20
+  -- get the size of the plane based on the bore
+  !psize = !this.getPlaneSize()
+
+  !planePos =  !plane.position
+  !planeDrn  = !plane.orientation.zDir()
+  -- draw the plane box
+  aid translucency 35
+  $M "%PMLUI%\des\clib\gplane" $!psize $<plane $!planeDrn through $!planePos $> $<$> true $<$> $<$> $< $!this.planeTag $> $< ON $>
+  -- AID TEXT NUM $!this.planeTagId 'Plane Origin' AT $!planePos
+  aid translucency 0
+  -- aid Sphere number $!this.planeTag  $!planePos   diameter $!diameter
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method: .getPlaneSize()is REAL
+--
+-- Description: adjust the plane size according to the pipe size.
+-- the plane should always be a metre larger than the pipe od
+--
+------------------------------------------------------------------------
+define method .getPlaneSize()is REAL
+
+  !diameter = !this.component.lod
+  handle ANY
+    return 2000
+  endhandle
+  -- the plane size will only change if the pipe od is gt 1000
+  !test = 2000 - !diameter
+  if (!test.lt(1000)) then
+    return !diameter + 1000
+  else
+    return 2000
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getLeaveDirection
+--
+-- Description: this method finds the constrained centreline from the pl
+-- of the previous component
+--
+------------------------------------------------------------------------
+define method .getLeaveDirection(!source is DBREF )
+
+  !this.startDirection = object DIRECTION()
+  -- we should be at a component before the form is initialised.
+  !order = !source.order
+  var !mode mode
+  if (!mode.eq('Forwards')) then
+    !this.arriveDir = !this.component.aDir.wrt( /* )
+    !this.leaveDir  = !this.component.lDir.wrt( /* )
+    if (!order.gt(1)) then
+      -- find the constrained centreline defined by the leave
+      !this.leaveComponent = !source.owner.members[!order - 1]
+      !this.startPosition  = !this.leaveComponent.lPos
+      !this.startDirection = !this.leaveComponent.lDir.wrt(/* )
+    else
+      -- its a branch
+      !this.leaveComponent    = !source.owner
+      !this.startPosition     = !this.leaveComponent.hPos
+      !this.startDirection    = !this.leaveComponent.hDir.wrt(/* )
+    endif
+  else
+    -- mode is Backwards
+    !this.arriveDir =  !this.component.lDir.wrt( /* )
+    !this.leaveDir  = !this.component.aDir.wrt( /* )
+    if (!order.lt(!source.owner.members.size())) then
+      -- find the constrained centreline defined by the arrive of the previous
+      !this.leaveComponent = !source.owner.members[!order + 1]
+      !this.startPosition  = !this.leaveComponent.apos
+      !this.startDirection = !this.leaveComponent.aDir.wrt(/* )
+    else
+      -- its a branch
+      !this.leaveComponent = !source.owner
+      !this.startPosition = !this.leaveComponent.tpos
+      !this.startDirection = !this.leaveComponent.tDir.wrt(/* )
+    endif
+  endif
+
+  if (!this.arriveDir.opposite().neq(!this.startDirection)) then
+    !newdir = !this.startDirection.opposite()
+    if (!mode.eq('Forwards')) then
+      ORIENTATE pa is $!newdir and pl is $!this.leaveDir
+      handle any
+        ORIENTATE
+      endhandle
+    else
+      ORIENTATE pa is $!newdir and pa is $!this.leaveDir
+      handle any
+        ORIENTATE
+      endhandle
+    endif
+  endif
+
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method: getPlanes
+--
+-- Description: get one two or three planes
+--
+------------------------------------------------------------------------
+define method .getplanes( ) is ARRAY
+
+  !this.startVector = object POINTVECTOR()
+  !this.startVector.position = !this.startPosition
+  !this.startVector.direction = !this.startDirection
+
+  -- project a pointVector through the through position. This is the normal plane
+  !this.normalPlane = !this.startVector.through(!this.throughPosition).plane()
+
+  !planes = !this.getBasePlanes()
+  !newposition = ARRAY()
+  !distance = ARRAY()
+  !directions = ARRAY()
+  !remainingPlanes= array()
+  do !a values !planes
+    !newposition.append(!this.startVector.intersection(!a))
+    handle (2,875)
+      -- if there are no intersections it means that this direction is not needed
+      skip
+    endhandle
+    !directions.append(!a.pointvector().direction)
+    !distance.append(!this.startVector.position.distance(!newposition[!newposition.size()]))
+    !remainingPlanes.append(!a)
+  enddo
+
+  !index =  !distance.sortedindices()
+
+  !return[1]     = !newposition.reindex(!index)
+  !return[2]     = !directions.reindex(!index)
+  !return[3]     = !remainingPlanes.reindex(!index)
+
+  return !return
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getBasePlanes
+--
+-- Description: get the basic e,n,u plane through the through position
+--
+----------------------------------------------------------------------
+define method .getBasePlanes() is ARRAY
+
+  !vector = object POINTVECTOR()
+  !vector.direction = E WRT /*
+  !vector.position  = !this.throughPosition
+  !planes[1] = !vector.plane()
+  !vector.direction = N WRT /*
+  !planes[2] = !vector.plane()
+  !vector.direction = U WRT /*
+  !planes[3] = !vector.plane()
+
+  return !planes
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      .calculateOffsetPlane() is ARRAY
+--
+-- Description: tries to work out a plane using the leave direction
+-- of the current element
+--
+----------------------------------------------------------------------
+
+define method .calculateOffsetPlane() is ARRAY
+
+  -- set up a pointvector at the current element
+  !pv = object POINTVECTOR()
+  !pv.position  = !this.component.position.wrt(/* )
+  -- get the arrive and leave directions
+  !constrainedVector  = object POINTVECTOR()
+  !constrainedVector.direction = !this.leaveDir
+
+  -- get the direction at 90 degrees to the arrive and leave
+  !cross1 = !this.arriveDir.cross(!this.leaveDir)
+  handle any
+    -- if we get the error (2,891) it means that an invalid direction has been given and we
+    -- should spend no more time looking for directions
+    return ARRAY()
+  endhandle
+
+  -- if we dont get an error then
+  !pv.direction = !cross1
+  !cross2 = !cross1.cross(!this.leaveDir)
+  -- cross2 is the direction of the plane which in theory should give us the direction of the plane through the next
+  !pv.direction = !cross2
+
+  -- position the plane at the throughposition
+  !pv.position = !this.throughPosition
+  !slopingplane= !pv.plane()
+
+  !this.drawCurrentPlane(!slopingplane  )
+  !newposition = !this.startVector.intersection(!slopingplane)
+  handle any
+  elsehandle none
+    !slopingplane.position = !this.component.position.wrt(/* )
+    !return[1] = !newposition
+    !return[2] = !pv.direction
+    !return[3] = !slopingplane
+    return !return
+  endhandle
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method: .getPlanePositions()
+--
+-- Description: get the three planes
+--
+------------------------------------------------------------------------
+define method .getPlanePositions()
+
+  -- this works out the available planes and returns a normal plane and a set of directions
+  !directions = !this.getplanes( )
+  -- !directions is a three part array of positions, directions and planes
+
+  if (!directions[1].size().eq(1)) then
+    --the product of direction and position have only found one plane
+    !newplanes = !this.calculateOffsetPlane()
+    if !directions.size().eq(0) then
+      -- this is an error situation
+      !!alert.error('Problem with component alignment. Please try re-orientating the component')
+      return
+    endif
+    !directions = ARRAY()
+    !directions[1][1] = !newplanes[1]
+    !directions[2][1] = !newplanes[2]
+    !directions[3][1] = !newplanes[3]
+  endif
+
+  !this.orthogonalPlane = !directions
+
+  do !a from 1 to 3
+    !string = '!this.rad' & !a & '.active = false'
+    $!string
+  enddo
+
+  do !a index  !this.orthogonalPlane[1]
+    !string = '!this.rad' & !a & '.active = true'
+    $!string
+    !string = '!this.rad' & !a & '.settooltip(|PLANE ' & !this.orthogonalPlane[2][!a] & '|)'
+    $!string
+  enddo
+
+endmethod
+------------------------------------------------------------------------
+
+
+------------------------------------------------------------------------
+--
+-- Method: .apply
+--
+-- Description: apply the new position
+--
+------------------------------------------------------------------------
+define method .apply(!switch is REAL)
+
+  !!ce= !this.component
+  handle ANY
+    !!alert.error('Component $!this.component no longer exists')
+    !this.dismiss()
+    return
+  endhandle
+
+  -- is it a group
+  !selection = object SELECTION()
+  !selection.getCurrent()
+  !list = !selection.getSelection()
+
+  if (!list.size().gt(1)) then
+    -- is a selection
+    !select = TRUE
+  else
+    !select = FALSE
+  endif
+
+  if (!switch.eq(1)) then
+    !direction = !this.orthogonalPlane[3][1].orientation.zDir()
+  elseif (!switch.eq(2)) then
+    !direction = !this.orthogonalPlane[3][2].orientation.zDir()
+  elseif (!switch.eq(3)) then
+    !direction = !this.orthogonalPlane[3][3].orientation.zDir()
+  elseif (!switch.eq(4)) then
+    !direction = !this.startDirection
+  else
+    !direction = !this.leaveDir
+  endif
+
+  if (!select) then
+    drag move $!direction through $!this.throughPosition
+    handle any
+    endhandle
+  else
+    plane $!direction through $!this.throughPosition
+  endif
+
+  if (!switch.eq(5)) then
+    !this.dismiss()
+    --return error 77 noalert
+  endif
+
+endmethod
+------------------------------------------------------------------------
+
+------------------------------------------------------------------------
+--
+-- Method: .dismiss
+--
+-- Description: clear the planes and hide the form
+--
+------------------------------------------------------------------------
+define method .dismiss()
+
+  aid clear box $!this.planeTag
+  handle ANY
+  endhandle
+  aid clear arrow $!this.planeTag
+  handle ANY
+  endhandle
+  aid clear sphere $!this.planeTag
+  handle ANY
+  endhandle
+
+  !this.hide()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: .dismiss
+--
+-- Description: clear the planes and hide the form
+--
+------------------------------------------------------------------------
+define method .ok()
+
+  -- Save the undo
+  !this.undo.endUndoable()
+  !this.dismiss()
+
+endmethod
+------------------------------------------------------------------------
+------------------------------------------------------------------------
+--
+-- Method: .cancel
+--
+-- Description: reverses the through command and closes the form
+--
+------------------------------------------------------------------------
+define method .cancel()
+
+  -- this is a bit worrying in case nothing happened and the cancel button
+  -- is pressed. I could undo something else
+  undodb
+  !this.dismiss()
+
+endmethod
+-- end of code

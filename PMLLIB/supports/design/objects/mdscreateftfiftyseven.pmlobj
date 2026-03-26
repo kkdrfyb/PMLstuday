@@ -1,0 +1,600 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           mdscreateftfiftyseven.pmlobj
+--  Type:           Object Definition
+--  Group:
+--  Keyword:
+--  Module:
+--  Replaces:
+--  Author:         Michael Board
+--  Created:        24/09/2013
+--
+--  Description:     Object to create FT support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createft57(STRING)               BOOLEAN             Create FT57 framework support
+--  mdsCreateFtFiftySeven()          -                   Constructor
+--
+define object MDSCREATEFTFIFTYSEVEN
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsCreateFtFiftySeven
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsCreateFtFiftySeven()
+
+  --constructor
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createft57
+--
+-- Description: Create FT57 framework support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createft57(!method is STRING) is BOOLEAN
+
+  -- Find current units and set the distance unit to metric
+  !currentUnits = !!kGetSetUnits()
+
+  -- Initialise variables
+  call !!mdsResetPins(1,9)
+
+  !idType = 4
+  !support   = !!mdsSupportEditor.support
+  !desc = desc of /MDS/TEMPLATES
+  handle ANY
+    !desc = ''
+  endhandle
+  !selection = !!mdsSetSteel.size.selection('Rtext')
+  !datum     = !support.datum
+  !stru      = !support.stru
+  !name      = !stru.name
+  !softType  = !support.softType
+  !templatesName = !!mdsOptions.templates.val
+  !desc = desc of $!templatesName/$!softType/$!selection
+  -------------------------------------------------------------------------------------------------------
+  --Find an appropriate template which is valid for the dimensions of the support and bore of the pipe
+  !continue = !!mdsSelectTemplate(!selection, !currentUnits)
+  if (!continue[3] eq FALSE) then
+    --If a template could not be found, display the error message and return
+    !!alert.error(!continue[2])
+    return FALSE
+  endif
+  --Set the same template if it is valid, or set the new template if a new valid template was found.
+  !selection = !continue[1]
+  -------------------------------------------------------------------------------------------------------
+  var !fixingColl coll all FIXING with gtyp eq 'APAD' for $!stru
+  if (!fixingColl.size().neq(0)) then
+    !padsExist = TRUE
+  else
+    !padsExist = FALSE
+  endif
+
+  -- Does the support have attached/Associated supports
+  if (!!mdsgetconnectedsupp(!stru)) then
+    !!kRestoreUnits(!currentUnits)
+    return FALSE
+  endif
+
+  -- Update support object for P9dir/p10dir/p11dir in case it has been rotated
+  !!ce = !datum
+  !support.p9Dir  = P9 Dir wrt world
+  !support.p10Dir = P10 Dir wrt world
+  !support.p11Dir = P11 Dir wrt world
+  same
+
+  !form      = !!mdsSupportEditor
+
+  -- UPDATE the local !this.support object variable with the latest section data for pads
+  !!mdsSupportSCTNS(!form)
+  !support.mdsSCTNS = !form.support.mdsSCTNS
+
+  -- Always read the P9direction for the TRUE !ddir of the DATUM ATTA
+  -- HORIZONTAL and VERTICAL PIPES + SLOPING PIPES need the TRUE ORTHOGONAL DIRECTIONS
+  !ddir = !support.p9dir
+  var !p3p9dir const dir p3 of $!datum to p9 of $!datum
+  !udir = !p3p9dir.direction()
+  -------------------------------------------------
+  !directions = !!mdsremovegrad(!datum)
+  !support.datumorthdirs = !directions
+  !udir = !directions[4]
+  !ddir = !directions[3]
+
+  -- Orientate Structure of MDS Support
+  if (!support.rotatecur)then
+    !orix = !directions[5]
+  else
+    !orix = !directions[6]
+  endif
+  !oriz = !directions[3]
+
+  -- Store section name and matref for each member for resetting later
+  !storeMat = ARRAY()
+  !storeMat = !!mdsStoreMat(!name)
+
+  -- Check the MDS Template Structure according to the ALLOWABLE Min/Max bore sizes
+  !bore = !datum.abore
+
+  !templatesName = !!mdsOptions.templates.val
+
+  !mdstemp = $!templatesName/$!softType
+
+  var !strucoll collect all stru for $!mdstemp
+  handle any
+    !!alert.message('The MDS Framework Templates for the MDS support standard ''FT57'' do not exist - Aborting Creation')
+    !!kRestoreUnits(!currentUnits)
+    return FALSE
+  endhandle
+
+  -- Generate pin positions for each creation type
+  if (!method eq |CURSOR|)then
+    -- check selection is valid for this bore
+
+    if (!bore.real().leq(!strucoll[$!selection].dbref().:mdsmaxbore.real() ) and !bore.geq(!strucoll[$!selection].dbref().:mdsminbore.real() )) then
+    else
+      -- bore not in range for selected framework
+      !!alert.error('Selected template is not suitable for this pipe bore')
+      return FALSE
+    endif
+
+    do
+      !!mdsIdPick = object MDSIDPICK()
+      !picked = !!mdsIdPick.pick(!idType, 'Identify element to support off')
+      if (unset(!picked)) then
+        !!ce = !stru
+        !!kRestoreUnits(!currentUnits)
+        return FALSE
+      endif
+
+      !pick = !!ce
+      !testCe = !!mdsRelToDatum(!datum, !pick, !ddir, 0)
+      if (!testCe[1].upcase() eq 'UNSET')then
+        !!alert.error('Identified element is unsuitable to support from.')
+        --try again
+      elseif (!testCe[1].upcase() eq '')then
+        --try again
+      elseif (!testCe[1].upcase() eq 'EQUAL')then
+        !!alert.error('Identified element is at the same elevation as the datum atta')
+        --try again
+      elseif (!testCe[1].upcase() eq 'ABOVE')then
+        !!alert.error('Identified element is in the opposite direction of the datum atta')
+        --try again
+      else
+        break
+      endif
+    enddo
+
+    if (!pick.hardType eq 'PANE' or !pick.type eq 'BOX' or !pick.type.eq('HPLATE')) then
+      !plane = !testCe[2]
+      VAR !pDir CONST DIR $!plane
+    endif
+
+
+    -- Position Pins for CURSOR Mode
+    !!ce = !pick
+
+    if (!!ce.type.eq('STWALL') or !!ce.hardType.eq('GENSEC') or !!ce.type eq ('HSTIFF')) then
+
+      !start = plstart NA wrt world
+      !end   = plend NA wrt world
+      var !lineA CONS line JOIN $!start to $!end
+      var !lineB CONS line $!ddir THRO P0 of $!datum
+      var !tempInter CONS POS INT $!lineA $!lineB
+      !inter = !tempInter.position()
+
+      if (!inter.unset())then
+        !!alert.error('Unable to create support from identified section using this method. Use Dimensions')
+        !!kRestoreUnits(!currentUnits)
+        return FALSE
+      endif
+      !inter = !!kFlangeOrWeb(!pick, !datum.pos, !ddir)
+
+    else
+      PIN 1 AT $!pick
+      PIN 1 DIR $!pDir WRT WORLD
+      Var !tempInter CONST POS INTER PIN 1 $!plane
+      !inter = !tempInter.position()
+    endif
+
+    PIN 9 AT $!inter
+    PIN 9 DIR $!ddir
+    PIN 7 AT P0 of $!datum
+    PIN 7 DIR $!udir
+    PIN 7 plane PIN 7 THRO PIN 9
+    PIN 8 AT P0 of $!datum
+    PIN 8 DIR $!ddir
+
+  elseif (!method eq |DIMENSION|)then
+
+    -- check selection is valid for this bore
+
+    if (!bore.real().leq(!strucoll[$!selection].dbref().:mdsmaxbore.real() ) and !bore.geq(!strucoll[$!selection].dbref().:mdsminbore.real() )) then
+    else
+      -- bore not in range for selected framework
+      !!alert.error('Selected template is not suitable for this pipe bore')
+      return
+    endif
+
+    --Check to see if V1 exists and save the end and start directions for sloping decks
+    !!ce = $!<name>-V1
+    handle(2,109)
+    elsehandle NONE
+      if (!support.mirror) then
+        !farend = 1
+      else
+        !farend = 0
+      endif
+      -- because we are building by dimension, we need to save the plane of the ends
+      -- mdssaveends stores the end to trim !farend and the method used by mdsoverdim
+      !saveV1 = object MDSSAVEENDS(!!ce,!datum,!farend)
+    endhandle
+
+    -- Initialise variables for dimension check
+    !d1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+    if (!d1.eq(0))then
+      !!alert.error('Dimension 1 has to be set.')
+      !!kRestoreUnits(!currentUnits)
+      return FALSE
+    endif
+
+
+    -- Position pins for DIMENSION Mode
+    PIN 7 AT P0 of $!datum
+    PIN 7 DIR $!ddir
+    PIN 7 DIST $!d1
+    PIN 7 DIR $!udir
+    PIN 8 AT P0 of $!datum
+    PIN 8 DIR $!ddir
+  endif
+
+  !!ce = !stru
+  --<RM> 30/06/11 P-38756 add function call to remove pnod and pjoi rules that are causing errors when delete stru mem is run - start
+  !!mdsRemoveAutoPadRules(!stru)
+  --<RM> 30/06/11 P-38756 add function call to remove pnod and pjoi rules that are causing errors when delete stru mem is run - end
+  -- Pins now in position create framework
+  delete STRU MEM
+  handle (41,66) (2,113) (2,113)
+  endhandle
+
+  !mdstemp = /MDS/FT57/$!selection
+  :mdscheck $!mdstemp.:mdscheck
+  :mdsframirror $!mdstemp.:mdsframirror
+
+  -- Position the MDS STRU
+  if (!datum.styp inset ('AT60')) then
+    at p9 of $!datum
+  else
+    at $!datum
+  endif
+
+  NEW FRMW $!name/MAIN
+  !frmwSupport = !!ce
+
+  -- Copy required template/s Framework
+  !!ce = $!templatesName/$!softType/$!selection
+  !frmw = !!kCollectAllFor('FRMW', '', !!ce)
+  !frameFormat = before(!frmw[1].name, '-FRMW')
+  !desc = desc
+  !mdsBars = :MdsBars
+
+  -- Navigate back to support and create template elements
+  !!ce = !frmwSupport
+  COPY ATTRIB OF $!frmw[1]
+  COPY MEM OF $!frmw[1] RENAME $!frameFormat $!name
+
+  !frmw = !!kCollectAllFor('FRMW', '', !!ce)
+  !frameFormat = before(!frmw[1].name, '-FRMW')
+  !subs = !!kCollectAllFor('SUBS', '', !!ce)
+
+  -- Navigate back to support and create template elements
+  !!ce = !stru
+  do !i indices !subs
+    NEW SUBS $!name/SUBS$!i COPY ATTRIB OF $!subs[$!i]
+    COPY MEM OF $!subs[$!i] RENAME $!frameFormat $!name
+  enddo
+
+  -- Get direction of P9 of datum atta and dist between p9 and p0
+  !!ce = !stru
+
+  -- Set stru description for template recognition
+  desc '$!desc'
+  :MdsBars $!mdsBars
+  MOVE $!ddir THRO P0 OF $!datum
+
+  if (!datum.:mdsLinkRef.set() and !datum.:mdsLinkRef.first().badref().not()) then
+    !mdsLinkRef = !datum.:mdsLinkRef.first()
+    -- Only Move the STRU if the GUIDE is NOT on a TRUNNION Branch
+    if (!datum.catref.owner.:mdstrun.not()) then
+      MOVE $!ddir THRO P9 OF $!mdsLinkRef
+    endif
+  endif
+
+  -- Move the STRU to the Offset Position relative to the setting in the UDA
+  -- :MdsNudgeDist of the DATUM ATTA only.
+  !nudgeDist = !datum.:MDSNudgeDist
+  if (!nudgeDist.neq(0)) then
+    if (!nudgeDist.string().match('-').eq(1)) then
+      !nudgeDist = !nudgeDist.abs()
+    else
+      !nudgeDist = -!nudgeDist
+    endif
+    move $!support.pldir dist $!nudgeDist
+  endif
+
+  -------------------------------------------------
+  -- Calculate the MDS STRU orientation for Vertical, Sloping and True Horizontal Pipes
+
+  ori x is $!orix and z is $!oriz
+
+  if (!datum.styp inset ('AT60')) then
+    at p9 of $!datum
+  endif
+
+  -- If a trunnion is added to a support then we need to store the direction in a uda for later use
+  var !oriFrame dir y wrt /*
+  :MdsFrameDir $!oriFrame
+
+  -- Set Dimension 1
+
+  if (!method eq |CURSOR|) then
+
+    -- Dimension 1
+    !dim1 = !!kStrReal('CONST DIST PIN 8 TO PIN 7')
+    !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension1',!dim1)
+  endif
+
+  -- Set up arrays for holding gensecs to connect, and elements to connect to
+  !connectionGensecs = ARRAY()
+  !connect = ARRAY()
+
+  -- Extend Vertical leg
+  !!ce = $!<name>-V1
+  !gensec = object MDSGENSEC(!!ce)
+  !gensec.extend('START','PIN',7)
+
+  PIN 8 PLANE PIN 8 THRO P0 OF $!datum
+  PIN 6 AT P9 of $!datum
+  !gensec.extend('END','PIN',6)
+  -- Move section end to meet clamp
+
+  !radius = prop bpcd of $!datum
+  handle any
+    !radius = '0'
+  endhandle
+  !clampthickness = prop pthk of !datum
+  handle any
+    !clampthickness = '0'
+  endhandle
+
+  !steelworkUtils = object MDSSTEELWORKUTILS(!!ce)
+  !radClamp = (!radius.real() + !clampthickness.real())
+  !dept = !steelworkUtils.depth()
+  !halfDept = !dept.real() / 2
+  !sqLong = !radClamp * !radClamp
+  !sqHalfDept = !halfDept * !halfDept
+  !diff = !sqLong - !sqHalfDept
+  !moveEnd = (Sqrt(!diff))
+  !move = !radClamp - !moveEnd
+  !gensec.extend('END',!move)
+
+  !!ce = !stru
+
+  -- Adjust for slope on horizontal lines only
+  -- Check to see if the line is sloping (Datum atta only)
+  !!ce = !datum
+  !grad = pl grad
+
+  -- Vertical Pipes DO NOT need this CHECK and/or ADJUSTMENT etc...
+  -- Identified Pipe is a Horizontal or Sloping Horizontal Pipe
+  !adjust = 0
+  if (not !directions[1].string() inset ('D WRT /*', 'U WRT /*', '-Z WRT /*', 'Z WRT /*')) then
+    if (!grad.neq(0))then
+      if (!!ce.pDir[9].wrt(/* ).east.abs().eq(1)) then
+        !adjust = 0
+      elseif (!!ce.pDir[9].wrt(/* ).up.eq(0)) then
+        !adjust = 0
+      else
+
+        !strucElement = ARRAY()
+        !ref = $!<name>/SUBS1
+        handle NONE
+          !strucElement.append(!ref)
+          !vleg   = $!name-V1
+          !strucElement.append(!vleg)
+          !vlegh  = !!mdsAdjustSlope(!strucElement, !datum)
+          !adjust = !vlegh
+
+        elsehandle ANY
+          !adjust = 0
+        endhandle
+      endif
+
+    else
+
+      !adjust = 0
+    endif
+  endif
+
+  -- Adjust required elements
+  if (!adjust.gt(0))then
+    !!ce = $!<name>/SUBS1
+    handle NONE
+      MOVE $!directions[3]  DIST  $!adjust
+      !!ce = $!<name>-V1
+      pin 8 dir $!directions[3]
+      PIN 8 plane PIN 8 CLEAR 0 BEH $!<name>/SUBS1
+      EXTEND END THRO PIN 8
+    elsehandle ANY
+    endhandle
+  endif
+
+  -- Extra Code required to move the Cap Plate SUBS by its plate thickness in the orthogonal P9 direction,
+  -- when the P9 direction is truly horizontal or the Pipe is vertical, i.e. "Up or Down".
+  -- The END of the section vertical leg then needs adjusting the same amount.
+  if ((!datum.pDir[9].wrt(/* ).up.eq(0)) or (!datum.pDir[9].wrt(/* ).up.abs().eq(1))) then
+    !!ce = $!<name>/SUBS1
+    handle NONE
+      !platezlen = zlen of box 1
+      subs
+      move $!directions[3] dist $!platezlen
+      !!ce = $!<name>-V1
+      pin 8 dir $!directions[3]
+      pin 8 plane pin 8 clear 0 beh $!<name>/SUBS1
+      extend end thro pin 8
+    elsehandle ANY
+    endhandle
+  endif
+
+  if (!method.eq('DIMENSION')) then
+    !connect.append(object DBREF())
+  else
+    !connect.append(!pick)
+  endif
+
+  !!ce = $!<name>-V1
+
+  --Set which dimension to disable
+  !!ce.:MDSDimNum[1] = 1
+  !connectionGensecs.append(!!ce)
+
+  -- Set atta references
+  :MDSAttaRef $!datum
+
+  !support.barLen[1] = deri length of CE
+
+  !ssrefe = !datum.member[1]
+  !!ce = !ssrefe
+  -- Store dimensions in design parameters
+  !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+  DESPAR $!dim1
+  !!ce = !stru
+
+  -- Reset materials of sections
+  !!mdsResetMat(!storeMat)
+
+  !!ce = !stru
+
+  -- We need to check the opdi of the pjoi to see if it might be on the wrong side
+  if (desc of /MDS/TEMPLATES eq 'Framatome Templates') then
+    frmw 1
+    gensec 1
+    !poss = poss wrt /*
+    !pose = pose wrt /*
+    var !opdi const direction $!pose to $!poss
+    frmw 1
+    pjoi 1 of pnod 1
+    opdi $!opdi wrt /*
+    reconn recalc
+    !!ce = !stru
+  endif
+
+  -- Enhance elements using colour set for highlight
+  !colourList = ARRAY()
+  !colourList.append(!!ce)
+  !colourList.appendarray(!support.atta)
+  !colourList.appendarray(!support.joints)
+
+  -- Colour Support
+  call !!kEnhanceList(!colourList)
+
+  -- Reset all pins associated with this support
+  call !!mdsResetPins(1,9)
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !support
+
+
+  -- Copy weld locally
+  !unusedCopyWelds = object MDSWELDLIST(!!ce,!form)
+  -- reset :mdsancref attributes if set
+  !support.plateconns.restoreconns()
+  if (defined(!saveV1)) then
+    var !p0p9dist const dist p0 of $!datum to p9 of $!datum
+    !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+    var !dimtouse ($!dim1 - $!p0p9dist)
+    !saveV1.restoreplane(!dimtouse.real(),0)
+  endif
+
+  !!ce = !support.stru
+
+  -- Code for sloping decks
+  if (defined(!testCe[3])) then
+    if(!picked.type inset ('GENSEC', 'HSTIFF')) then
+      !!mdstrimplane($!name-V1 ,!support.mirror, !testCe[2],'start')
+      -- we have trimmed the length of the vertical section to suit the panel
+      -- now we need to reset the dimension
+      !dim1 = !!mdsgetoverdim($!datum , $!name-V1 ,0)
+      !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension1',!dim1)
+    endif
+  else
+    if (!method neq |DIMENSION|) then
+      !dim1 = !!mdsgetoverdim($!datum , $!name-V1 ,6)
+      !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension1',!dim1)
+    endif
+  endif
+
+  -- Store dimensions in design parameters
+  !!ce = !ssrefe
+  !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+  DESPAR $!dim1
+  !!ce = !stru
+
+  !!ce = !support.stru
+
+  !support = !form.support
+
+  ----------------------***** Connections *****--------------------------
+  -- Create the connections
+  do !i indices !connectionGensecs
+    !support = !!mdsCreateFrameworkConnection(!support, !connectionGensecs[!i], !connect[!i])
+  enddo
+  --------------------*******************--------------------------
+
+  -- Add pads if automatic pads option is on and a PANE or HPLATE has been picked
+  if (!!mdsOptions.autopads.selection().eq('ON')) then
+    !whichVerticals = 'ALL'
+    if (!method.eq('CURSOR') or !method.eq('CLEARANCE')) then
+      if (!pick.hardType.eq('PANE') or !pick.hardType.eq('HPLATE')) then
+        !!mdsaddpad(!support,!whichVerticals)
+      endif
+    elseif (!method.eq('DIMENSION') and !padsExist) then
+      !!mdsaddpad(!support,!whichVerticals)
+    endif
+  endif
+
+  -- Update support data held in form
+  !form.support = !support
+
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+
+  return TRUE
+
+endmethod

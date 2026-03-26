@@ -1,0 +1,404 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkEvaluatePipeRouteInfo.pmlobj
+--    Type:          Object Definition
+--    Group:         DC
+--      Keyword:     DC
+--    Module:        design
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  evaluate(ARRAY,BOOLEAN)          ARRAY               evaluate route info
+--  evaluate(DBREF,BOOLEAN)          ARRAY               evaluate route info
+--  evaluateOutDiameter(DBREF,DBREF,REAL,ARRAY) REAL                evaluate pipe out-diameter
+--  getElementDirection(DBREF,BOOLEAN) DIRECTION           get element direction
+--  getElementPosition(DBREF,BOOLEAN) POSITION            get element position
+--  getRouteOrientation(DIRECTION)   ORIENTATION         getRouteOrientation
+--  tidyFlangeList(ARRAY,DBREF)      -                   tidy flange list
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKEVALUATEPIPEROUTEINFO
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluate
+-- Description: evaluate route info
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       branch reference
+--    2    R     BOOLEAN     flag for tidy flange list
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      return to route info
+--
+------------------------------------------------------------------------
+define method .evaluate(!branchRef is DBREF, !tidyFlangeListFlag is BOOLEAN) is ARRAY
+  !tempArray[1] = !branchRef
+  !result = !this.evaluate(!tempArray, !tidyFlangeListFlag)
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluate
+-- Description: evaluate route info
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       branch reference list
+--    2    R     BOOLEAN     flag for tidy flange list
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      return to route info
+--
+------------------------------------------------------------------------
+define method .evaluate(!branchList is ARRAY, !tidyFlangeListFlag is BOOLEAN) is ARRAY
+  !result = object ARRAY()
+
+  if (!branchList.unset()) then
+    return !result
+  endif
+
+  !directions = object ARRAY()
+  !routeInfo  = object ARRAY()
+
+  do !branchRef values !branchList
+    skip if (!branchRef.hardType ne 'BRAN')
+
+    -- get branch members
+    !members  = !!chkPipeGetBranchMembers(!branchRef, false)
+
+    do !i index !members
+      !entry = !members[!i]
+
+      !leaveDir = !this.getElementDirection(!entry, false)
+
+      if (!i eq 1) then
+        !previousRef = !entry
+        !previousDir = !leaveDir
+        skip
+      endif
+
+      !isReducer = !entry.hardType eq 'REDU' or !previousRef.hardType eq 'REDU'
+
+      if (!isReducer.not()) then
+        -- check flow direction
+        if (!i eq !members.size()) then
+          !previousArriveDir = !this.getElementDirection(!previousRef, true)
+          skip if (!previousArriveDir eq !leaveDir)
+        else
+          skip if (!previousDir eq !leaveDir)
+        endif
+      endif
+
+      -- calculate flow direction
+      !from = !this.getElementPosition(!previousRef, true)
+      !to   = !this.getElementPosition(!entry, false)
+
+      !pathDir = !from.direction(!to)
+      handle (2,891)
+        skip
+      endhandle
+
+      -- skip if straight distance less than 1mm, it'll be skipped
+      !distance = !from.distance(!to)
+      skip if (!from.eq(!to) or  !distance lt 1mm)
+
+      -- calculate route orientation
+      !ori = !this.getRouteOrientation(!pathDir)
+
+      -- evaluate outdia of a straight section, segment type
+      !isTubeType = 1
+      !flangeList = object ARRAY()
+      !outDia = !this.evaluateOutDiameter(!previousRef, !entry, !isTubeType, !flangeList)
+      skip if (!outDia eq -1)
+
+      if (!tidyFlangeListFlag and !flangeList.set()) then
+        !this.tidyFlangeList(!flangeList, !previousRef.owner)
+      endif
+
+      -- define route segment
+      !segment = object CHKPIPEROUTESEGMENT()
+      !segment.flowDirection = !pathDir
+      !segment.flowLine      = object LINE(!from, !to)
+      !segment.fromElement   = !previousRef
+      !segment.toElement     = !entry
+      !segment.fromPoint     = !from
+      !segment.toPoint       = !to
+      !segment.midPoint      = !from.midPoint(!to)
+      !segment.length        = !distance
+      !segment.orientation   = !ori
+      !segment.flowOutDia    = !outDia
+      !segment.flangeList    = !flangeList
+      !segment.isFlowTypeTube= !isTubeType
+
+      -- insert route info
+      !index = !directions.findFirst(!pathDir)
+      if (!index.unset()) then
+        !directions.append(!pathDir)
+        !routeInfo[!routeInfo.size() + 1][1] = !segment
+      else
+        !routeInfo[!index].append(!segment)
+      endif
+
+      !previousRef = !entry
+      !previousDir = !leaveDir
+    enddo
+  enddo
+
+  return !routeInfo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getElementDirection
+-- Description: get element direction
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element  reference
+--    2    R     BOOLEAN     flag for getting arrive direction
+-- Return:
+--   [Data Type] [Description]
+--    DIRECTION  return to element direction
+--
+------------------------------------------------------------------------
+define method .getElementDirection(!element is DBREF, !getArriveDir is BOOLEAN) is DIRECTION
+  !result = object DIRECTION()
+
+  if (!element.hardType eq 'TUBI') then
+    !result = !element.aPos.direction(!element.lPos).wrt( /* )
+  else
+    !result = !element.aDir.wrt( /* )
+  endif
+
+  if (!getArriveDir.not()) then
+    if (!element.hardType eq 'TUBI') then
+      !result = !result.opposite()
+    else
+      !result = !element.lDir.wrt( /* )
+    endif
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getElementPosition
+-- Description: get element position
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element reference
+--    2    R     BOOLEAN     flag for getting arrive direction
+-- Return:
+--   [Data Type] [Description]
+--    POSITION   return to element position
+--
+------------------------------------------------------------------------
+define method .getElementPosition(!element is DBREF, !getArrivePos is BOOLEAN) is POSITION
+  !result = object POSITION()
+
+  if (!getArrivePos) then
+    !keyForTube = 'aPos'
+  else
+    !keyForTube = 'lPos'
+  endif
+
+  if (!element.hardType eq 'TUBI') then
+    !result = !element.$!<keyForTube>.wrt( /* )
+  else
+    !result = !element.pos.wrt( /* )
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getRouteOrientation
+-- Description: get route orientation
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DIRECTION   path direction
+-- Return:
+--   [Data Type] [Description]
+--    ORIENTATION return to route orientation
+--
+------------------------------------------------------------------------
+define method .getRouteOrientation(!pathDir is DIRECTION) is ORIENTATION
+  -- evaluate orientation for arc object
+  !tempDir   = !pathDir.cross(U)
+  handle (2,891)
+    !tempDir = !pathDir.cross(E)
+  endhandle
+
+  !crossDir = !pathDir.cross(!tempDir)
+
+  !result = object ORIENTATION('X is ' & !crossDir.string().before('WRT') & ' AND Z is ' & !pathDir.string().before('WRT'))
+  handle (2,813)
+    !result = object ORIENTATION('Z is Z')
+  endhandle
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateOutDiameter
+-- Description: evaluate pipe out-diameter
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       fromEntry
+--    2    R     DBREF       toEntry
+--    3    R     REAL        is tube type
+--    4    R     ARRAY       flange list
+-- Return:
+--   [Data Type] [Description]
+--    REAL       return to pipe out-diameter on area
+--
+------------------------------------------------------------------------
+define method .evaluateOutDiameter(!fromEntry is DBREF, !toEntry is DBREF, !isTubeType is REAL, !flangeList is ARRAY) is REAL
+  !result = -1
+
+  -- get from / to index
+  if (!fromEntry.hardType eq 'TUBI' and !fromEntry.osType eq 'BRAN') then
+    !fromIndex = 1
+  else
+    !fromIndex = !fromEntry.sequ
+  endif
+
+  !toIndex   = !toEntry.sequ
+
+  -- get owner members
+  !ownerMembers = !fromEntry.owner.members
+
+  !tubeRef   = object DBREF()
+  !flangeRef = object DBREF()
+
+--  -- if tube reference from a branch
+--  if (!fromEntry.owner.tGeom) then
+--    !tubeRef = il tube of $!<fromEntry.owner>
+--    !tubeOd  = para[2] of $!<tubeRef>
+--  endif
+
+  do !i from $!<fromIndex> to $!<toIndex>
+    !entry = !ownerMembers[!i]
+    if (!entry.hardType eq 'FLAN') then
+      !flangeRef = !ownerMembers[!i]
+      !flangeList.append(!flangeRef)
+    endif
+
+    skip if (!entry.hardType eq 'REDU')
+
+    if (!entry.tGeom) then
+      !tubeRef = il tube of $!<entry>
+    endif
+  enddo
+
+  if (!toEntry.hardType eq 'TUBI') then
+    !tubeRef = !toEntry
+  endif
+
+  if (!flangeRef.badRef() and !tubeRef.badRef()) then
+    return -1
+  endif
+
+  if (!flangeRef.badRef()) then
+    !isTubeType = 1
+    !result = para[2] of $!<tubeRef> + !tubeRef.ipara[1]
+  else
+    !isTubeType = 0
+    !localVolume = object LOCALVOLUME(!flangeRef, !flangeRef)
+    !result = !localVolume.box().zLength
+  endif
+
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      tidyFlangeList
+-- Description: tidy flange list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       flange list
+--    2    R     DBREF       branch reference
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .tidyFlangeList(!flangeList is ARRAY, !branchRef is DBREF)
+  !ownerMembers = !branchRef.members
+
+  -- tidy flange list
+  -- get one flange if flange set ( flange + gasket + flange, flange + flange)
+  !tempFlangeList = object ARRAY()
+  !skipFlag = false
+
+  if (!flangeList.size() eq 1) then
+    return !flangeList
+  endif
+
+  do !i indices !flangeList
+    break if (!i + 1 gt !flangeList.size())
+    skip if (!skipFlag)
+
+    !currentFlange = !flangeList[!i]
+    !nextFlange    = !flangeList[!i + 1]
+
+    !differenceOfSequence = !nextFlange.sequ - !currentFlange.sequ
+
+    -- if there is flange set, just first flange will be added on flange list
+    !skipFlag = false
+    if (!differenceOfSequence eq 2) then
+      !tempEntry = !ownerMembers[!currentFlange.sequ + 1]
+      if (!tempEntry.hardType eq 'GASK') then
+        !skipFlag = true
+      endif
+    else
+      !flangeGap = !currentFlange.pos.distance(!nextFlange.pos)
+      if (!flangeGap lt 1mm) then
+        !skipFlag = true
+      endif
+    endif
+
+    !tempFlangeList.append(!currentFlange)
+  enddo
+
+  !flangeList = !tempFlangeList
+endmethod
+-- End of method

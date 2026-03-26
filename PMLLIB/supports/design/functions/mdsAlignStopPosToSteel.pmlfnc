@@ -1,0 +1,190 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:  !!mdsAlignStopPosToSteel.pmlfnc
+--   Type:  Function Definition
+--   Group:  Multi Discipline Supports Application
+--   Keyword:  MDS
+--   Module:  design
+--   Replaces:
+--
+-- Author:  Robert Tymcio
+-- Created:  28/07/2015
+--
+--
+-- Description:
+-- Align Stop to SteelWork
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--    1     R        DBREF          Stop dbref
+--    2     R        DBREF          Steelwork dbref
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsAlignStopPosToSteel(!stop is DBREF, !steelwork is DBREF)
+
+  if (!!mdssupporteditor.support.softtype.substring(1,2).eq('FT')) then
+
+    !ce = !!ce
+    !!ce = !stop
+    pin 9 copy pl
+    pin 8 copy pin 9
+
+    !prevce = !!ce
+    !!ce = !steelwork
+
+    new gensec copy prev
+    do !mem values !!ce.members
+      if (!mem.type.eq('JLDATU')) then
+        !!ce = !mem
+        delete $!!ce.type
+      endif
+    enddo
+    pin 9 plane pin 9 clear 0 beh $!!ce
+    pin 8 plane pin 8 clear 0 inf $!!ce
+    delete gensec
+
+    !!ce = !prevce
+    var !pin9PosStr pos pin 9
+    var !pin8PosStr pos pin 8
+    !pin9Pos = object POSITION(!pin9PosStr)
+    !pin8Pos = object POSITION(!pin8PosStr)
+    !midPos = !pin8Pos.midpoint(!pin9Pos)
+
+    !alignNudgeDistance = 0
+    !alignIndex = 0
+    !alignNudgeDistanceArray = !!mdssupporteditor.support.alignNudgeDistance
+    do !index index !alignNudgeDistanceArray
+      if (!alignNudgeDistanceArray[!index][1].eq(!stop)) then
+        !alignIndex = !index
+        !alignNudgeDistance = !alignNudgeDistanceArray[!index][2]
+      endif
+    enddo
+
+    !nudgeDist = !!ce.:MDSNudgeDist
+    !userNudge = !nudgeDist - !alignNudgeDistance
+
+    if (!nudgeDist.neq(0)) then
+      if (!nudgeDist.string().match('-').eq(1)) then
+        !nudgeDist = !nudgeDist.abs()
+      else
+        !nudgeDist = -!nudgeDist
+      endif
+
+      move $!!mdssupporteditor.support.pldir dist $!nudgeDist
+
+      if (!!ce.owner.mCount eq 1) then
+        -- correction SUPC's position after moving ancillary
+        END
+        pos ph at pa of same
+        pos pt at pl of same
+        SAME
+      endif
+      !!ce.:MDSNudgeDist = 0
+    endif
+
+    pin 1 at p0
+    pin 2 at $!midPos
+
+    !dist1 = !!kStrReal(|CONST DIST PIN 2 TO PIN 1|)
+    !distp1to8 = !!kStrReal(|CONST DIST PIN 1 TO PIN 8|)
+    !distp1to9 = !!kStrReal(|CONST DIST PIN 1 TO PIN 9|)
+
+    if (!distp1to8.gt(!distp1to9)) then
+      !dist1 = -!dist1
+    endif
+
+    if (!dist1.neq(0)) then
+      !alignArray[1] = !stop
+      !alignArray[2] = !dist1
+      if (!alignIndex.neq(0)) then
+        !!mdssupporteditor.support.alignNudgeDistance[!alignIndex] = !alignArray
+      else
+        !!mdssupporteditor.support.alignNudgeDistance.append(!alignArray)
+      endif
+
+      move $!!mdsSupportEditor.support.pldir dist $!dist1
+      if (!!ce.owner.mCount eq 1) then
+        END
+        pos ph at pa of same
+        pos pt at pl of same
+        SAME
+      endif
+      !!ce.:MDSNudgeDist = !dist1 + !userNudge
+
+      !prevce = !!ce
+      !stopNumber = !stop.name.after('.')
+      if (!!ce.:mdsLinkRef.set()) then
+        !firsbolt = false
+        do !linkRef values !!ce.:mdslinkref
+
+          !linkRefNumber = !linkRef.name.after('.')
+
+          if (!stopNumber.lt(!linkRefNumber)) then
+
+            !!ce = !linkRef
+            if (!linkRef.stype.substring(1,2) inset('BT') ) then
+              if (!stop.stype.substring(1,4) inset('ST09') ) then
+                if (!firsbolt.not()) then
+                  !pos = p4 pos of $!stop
+                  !b1 = !pos.midpoint(p5 pos of $!stop)
+                  pin1 at $!b1
+                  pos p9 at $!b1
+                  move p0 thr pa of $!stop
+                  !ce = !!ce
+                  SUPC
+                  pos ph at pa of 1
+                  pos pt at pl of 1
+                  !firsbolt = true
+                  !!ce = !ce
+                else
+                  !pos = p6 pos of $!stop
+                  !b2 = !pos.midpoint(p7 pos of $!stop)
+                  pos p9 at $!b2
+                  move p0 thr pa of $!stop
+                  !ce = !!ce
+                  SUPC
+                  pos ph at pa of 1
+                  pos pt at pl of 1
+                  !!ce = !ce
+                endif
+                !nudgeDist = !!ce.:MDSNudgeDist
+                move $!!mdsSupportEditor.support.pldir dist $!nudgeDist
+              else
+                POS AT $!stop
+                !nudgeDist = !!ce.:MDSNudgeDist
+                move $!!mdsSupportEditor.support.pldir dist $!nudgeDist
+              endif
+            else
+              POS AT $!stop
+              !nudgeDist = !!ce.:MDSNudgeDist
+              move $!!mdsSupportEditor.support.pldir dist $!nudgeDist
+
+            endif
+          endif
+        enddo
+      endif
+      !!ce = !prevce
+      move $!!mdsSupportEditor.support.pldir dist $!userNudge
+      !!mdsDistance(!!mdsSupportEditor)
+    endif
+
+
+
+    -- Update the Graphical Aid Text
+    !!mdsAidText(!!mdsSupportEditor)
+    !!mdsResetPins(1,10)
+    !!ce = !ce
+
+  endif
+
+endfunction

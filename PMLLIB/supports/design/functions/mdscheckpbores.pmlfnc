@@ -1,0 +1,213 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:  mdscheckpbores.pmlfnc
+--   Type:  Form
+--   Group:  Multi Discipline Supports Application
+--     Keyword:  MDS
+--   Module:  Design
+--   Replaces:
+--
+-- Author:  Neale Morris
+-- Created:  Wednesday 9th October 2002
+--
+--
+-- Description:
+-- Function to Check if the Selected Pipe Size is Allowed on the
+-- Support Currently being Created or Modified by the MDS Application.
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1      R        FORM       Form Object where the MDS Support is being Selected from.
+--     2      R        DBREF      Identified Pipe Component
+--     3      R        STRING     Error Message
+--     4      R        STRING     Current Project Units
+--
+-- Return:
+--    [Data Type]   [Description]
+--      BOOLEAN      Returns TRUE if the Identified Pipe Bore EXCEEDS the Allowable
+--                   Minimum or Maximum Nominal Pipe Size (NPS)
+--                   on the CURRENT MDS Steelwork Template
+--
+--------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
+--
+--Define Function
+define function !!mdscheckpbores(!form is FORM, !pipeComp is DBREF, !error is STRING,!currentUnits is COMUNITS) is BOOLEAN
+
+  -- Initialise Variables
+  !softType = !form.support.softType.upcase()
+
+  !getTemplateZoneName = object MDSFRAMEWORKCHECKER()
+  !templateZoneName = !getTemplateZoneName.getTemplate(!softType)
+
+  if (!softType inset(|FT24|)) then
+    !templateRef = object DBREF(!templateZoneName & |/A1|)
+    handle any
+      return FALSE
+    endhandle
+
+  elseif (!softType eq 'SPECIAL') then
+    !templateRef = object DBREF(!!mdsoptions.templateSpecials.val.replace('/FRAMES','') & '/PIPE')
+    handle any
+      return FALSE
+    endhandle
+
+  else
+    !selection   = !!mdssetsteel.size.selection(|RTEXT|)
+    !templateRef = object DBREF(!templateZoneName & |/| & !selection)
+    handle any
+      !templateRef = object DBREF(!templateZoneName & |H/| & !selection)
+      handle any
+        return FALSE
+
+      endhandle
+    endhandle
+  endif
+
+  !maxBore = !templateRef.:mdsMaxBore
+  !minBore = !templateRef.:mdsMinBore
+  !range = !templateRef.:mdsRange
+  !structureRef = !form.support.stru
+
+  -- Navigate to Identified Pipe Component
+  !pclBore = !pipeComp.lBore
+  handle (2,201) $* At Branch head
+    !pclBore = !pipeComp.hBore
+
+    --When user picked wrong element.
+    elsehandle(2,201)
+      return false
+
+    endhandle
+
+    ----------------------------------------------------------------------------
+    -- Do we need to use the :mdsRange or the :mdsMinBore and :mdsMaxBore uda settings
+    ----------------------------------------------------------------------------
+    if (!range.neq(|unset|)) then
+      ---------------------------------------------------------------------------------------------------------
+      -- Check Support Atta Bore Sizes and/or STRUCTURAL Template MIN/MAX - Dimensions using the UDA :MSDSRANGE
+      ---------------------------------------------------------------------------------------------------------
+      -- START Checking the :mdsRange values of the Selected MDS Template
+      -- Format should be "dimension number,from value,to value,max bore" and EACH Range delimited by a backslash
+      -- i.e. :mdsRange = 1,0,1830,80\1,0,610,250\(3/4),0,900,250
+
+      -- Find largest bore on support
+      !lBore = object ARRAY()
+      !lBore.append(!pclBore.real())
+      !largestBore = !lBore.first()
+      !ranges = !range.split(|\|)
+
+      -- Get the Bores from the :mdsRange
+      !bores = object ARRAY()
+
+      do !a values !ranges
+        !bores.append(!a.split(|,|)[4].real())
+
+      enddo
+
+      -- Organize the !ranges array so that the <DIMENSION>a nd <BORE> values are in Ascending Order
+      !index = !bores.sortedIndices()
+      !ranges.reIndex(!index)
+
+      -- Sort !bores array so that the LARGEST size is the LAST index in the array
+      -- Get the Maximum Pipe Bore Size allowed on the Selected MDS template from the LAST iteration of the array !bores
+      !bores.sort()
+      !templateMaxB = !bores.last()
+
+      ----------------------------------------------------------------------------------
+      -- FIRST Check that the MAXIMUM Bore is NOT EXCEEDED for the Selected MDS Template
+      ----------------------------------------------------------------------------------
+      if (!largestBore.gt(!templateMaxB)) then
+        !metMaxBor = !templateMaxB.bore()
+
+        if (!currentUnits.isImperialSavedBore()) then
+          INCH BORE
+
+          !pclBore = !pipeComp.lBore
+          handle (2,201) $* At Branch head
+            !pclBore = !pipeComp.hBore
+
+          endhandle
+
+          !impMaxBor  = !metMaxBor
+          !error = 'The identified bore size of $!<pclBore> exceeds the maximum allowed size of $!<impMaxBor> for the currently selected MDS Template.'
+          -- Return Bore Units to MM
+          MM BORE
+
+        else
+
+          !error = 'The identified bore size of $!<pclBore> exceeds the maximum allowed size of $!<metMaxBor> for the currently selected MDS Template.'
+        endif
+
+        !!ce = !structureRef
+
+        return true
+      endif
+    else
+      -- Check Minimum & Maximum Bore Settings of the current MDS Structural/Framework Template
+      if (!pclBore.real().lt(!minBore)) then
+        -- Check Minimum Bore
+        !metMinBore = !minBore.bore()
+
+        if (!currentUnits.isImperialSavedBore()) then
+          INCH BORE
+
+          !pclBore = !pipeComp.lBore
+          handle (2,201) $* At Branch head
+            !pclBore = !pipeComp.hBore
+          endhandle
+
+          !impMinBor = !metMinBore
+          !error = 'The identified pipe bore size of $!<pclBore> is below the minimum allowed size of $!<impMinBor> for the currently selected MDS Template.'
+          MM BORE
+        else
+          !pclBore = !pipeComp.lBore
+          handle (2,201) $* At Branch head
+            !pclBore = !pipeComp.hBore
+          endhandle
+
+          !error = 'The identified pipe bore size of $!<pclBore> is below the minimum allowed size of $!<metMinBore> for the currently selected MDS Template.'
+        endif
+
+        return true
+
+      elseif (!pclBore.real().gt(!maxBore)) then
+        -- Check Maximum Bore
+        !metMaxBor = !maxBore.bore()
+
+        if (!currentUnits.isImperialSavedBore()) then
+          INCH BORE
+
+          !pclBore = !pipeComp.lBore
+          handle (2,201) $* At Branch head
+            !pclBore = !pipeComp.hBore
+          endhandle
+
+          !impMaxBor = !metMaxBor
+          !error = 'The identified pipe bore size of $!<pclBore> exceeds the maximum allowed size of $!<impMaxBor> for the currently selected MDS Template.'
+
+          MM BORE
+        else
+          !pclBore = !pipeComp.lBore
+          handle (2,201) $* At Branch head
+            !pclBore = !!ce.hBore
+          endhandle
+
+          !error = 'The identified pipe bore size of $!<pclBore> exceeds the maximum allowed size of $!<metMaxBor> for the currently selected MDS Template.'
+        endif
+
+        return true
+
+      endif
+    endif
+
+    -- Return False if Identified Pipe NPS is within limits of MDS Steelwork template
+    return false
+
+  endfunction

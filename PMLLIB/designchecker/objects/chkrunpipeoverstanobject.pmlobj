@@ -1,0 +1,317 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkRunPipeOverStanObject.pmlobj
+--    Type:          Object Definition
+--    Group:         dc
+--      Keyword:     dc
+--    Module:        design
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:     object for check running pipe over stanchions
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkInterference(CHKPIPEROUTESEGMENT,ARRAY,REAL) DBREF               check interference
+--  chkRunPipeOverStanObject(DBREF,ARRAY,CHKGETRULE) -                   constructor
+--  evaluateOutdiaOnIntersectionPart(POSITION,REAL,REAL,ARRAY) REAL                evaluate outdia on intersection part
+--  evaluateStanchionsVolume(DBREF,STRING,STRING,STRING,STRING) ARRAY               evaluate stanchions volume
+--  inputErrorMessage(DBREF,DBREF)   -                   input error message
+--  inputErrorMessage(STRING,STRING) -                   input error message
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKRUNPIPEOVERSTANOBJECT
+    member .checkResult   is CHKRETURN
+    member .getRuleObject is CHKGETRULE
+    member .aidNumber     is REAL
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkRunPipeOverStanObject
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     ARRAY       check param
+--    3    R     CHKGETRULE  get rule object
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkRunPipeOverStanObject(!element is DBREF, !checkParam is ARRAY, !getRuleObject is CHKGETRULE)
+  -- initialise check result
+  !this.checkResult.passed = true
+  !this.checkResult.messages.clear()
+
+  !this.aidNumber = !!comGetAidNumber('PipeOverStanchion')
+  !this.getRuleObject = !getRuleObject
+
+  -- check whether element is connected with given equipment
+  do !param values !checkParam
+    !gType           = !param[1].upcase().trim()
+    !columnAttName   = !param[2].upcase().trim()
+    !columnAttVal    = !param[3]
+    !checkMaxHeightVal  = !param[4]
+    !searchScope     = !param[5]
+
+    -- check gType
+    if (!this.getRuleObject.isValidInputVariables(!gType).not()) then
+      !this.inputErrorMessage('Invalid Gtype in Rule : ' & !gType, 'Check Rule')
+      skip
+    endif
+
+    -- check max height
+    if (!this.getRuleObject.isValidInputVariables(!checkMaxHeightVal).not()) then
+      !this.inputErrorMessage('Invalid Check Max Height in Rule', 'Check Rule')
+      skip
+    endif
+
+    !checkMaxHeight = !checkMaxHeightVal.real()
+    handle (2,441)
+      -- cannot convert to number
+      !this.inputErrorMessage('Invalid Limit Height : ' & !checkMaxHeightVal, 'Check Rule')
+      skip
+    endhandle
+
+    -- check search scope
+    if (!this.getRuleObject.isValidInputVariables(!searchScope).not()) then
+      !searchScope = 'SITE'
+    endif
+
+    if (not (!searchScope inset ('SITE','ZONE','WORLD','/*'))) then
+      !this.inputErrorMessage('Invalid Search Scope in Rule : ' & !searchScope, 'Check Rule')
+    endif
+
+    -- collect stanchions
+    !stanchionsVolumes = !this.evaluateStanchionsVolume(!element, !gType, !columnAttName, !columnAttVal, !searchScope)
+    skip if (!stanchionsVolumes.unset())
+
+    !evalRouteInfo = object CHKEVALUATEPIPEROUTEINFO()
+    !routeInfo     = !evalRouteInfo.evaluate(!element, false)
+
+    -- check pipe spacing
+    do !groupData values !routeInfo
+      do !routeData values !groupData
+
+        !interferenceRef = !this.checkInterference(!routeData, !stanchionsVolumes, !checkMaxHeight)
+        skip if (!interferenceRef.badRef())
+
+        !this.inputErrorMessage(!element, !interferenceRef)
+      enddo
+    enddo
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkInterference
+-- Description: check interference
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     CHKPIPEROUTESEGMENT route segment
+--    2    R     ARRAY       obstruction volumes
+--    3    R     REAL        check max height
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       return to interfered reference
+--
+------------------------------------------------------------------------
+define method .checkInterference(!routeSegment is CHKPIPEROUTESEGMENT, !obstructionVolumes is ARRAY, !checkMaxHeight is REAL) is DBREF
+  !result = object DBREF()
+
+  !segmentLine = !routeSegment.flowLine
+
+  !branchMembers = !routeSegment.fromElement.owner.members
+
+  do !obstructData values !obstructionVolumes
+    !upperProfile = !obstructData.upperProfile
+
+    !intersections = !upperProfile.intersections(!segmentLine)
+    skip if (!intersections.unset())
+
+    !fromIndex = !routeSegment.fromElement.sequ
+    !toIndex   = !routeSegment.toElement.sequ
+
+    !nearPos = !segmentLine.near(!intersections[1])
+
+    !outDiaOnIntersectionPart = !this.evaluateOutdiaOnIntersectionPart(!nearPos, !fromIndex,!toIndex,!branchMembers)
+    skip if (!outDiaOnIntersectionPart eq 0)
+
+    !orthDir = !nearPos.direction(!intersections[1])
+    !segmentBottomPos = !nearPos.offset(!orthDir, !outDiaOnIntersectionPart * 0.5)
+    !distance = !segmentBottomPos.distance(!intersections[1])
+
+    skip if (!distance gt !checkMaxHeight)
+
+    !result = !obstructData.element
+    break
+  enddo
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateOutdiaOnIntersectionPart
+-- Description: evaluate outdia on intersection part
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     POSITION    near pos
+--    2    R     REAL        from index
+--    3    R     REAL        to index
+--    4    R     ARRAY       branch members
+-- Return:
+--   [Data Type] [Description]
+--    REAL       return to evaluated outdia on intersection part
+--
+------------------------------------------------------------------------
+define method .evaluateOutdiaOnIntersectionPart(!nearPos is POSITION, !fromIndex is REAL, !toIndex is REAL, !branchMembers is ARRAY) is REAL
+  !result = 0
+
+  do !i from !fromIndex to !toIndex
+    !checkEntry = !branchMembers[!i]
+    !checkLine  = object LINE(!checkEntry.aPos.wrt( /* ), !checkEntry.lPos.wrt( /* ))
+
+    !isValid = !checkLine.on(!nearPos, true) and !checkLine.on(!nearPos, true)
+    if (!isValid) then
+      !result = !checkEntry.aOd + !checkEntry.iParam[1]
+      break
+    endif
+
+    if (!checkEntry.tGeom) then
+      !tubeRef =  il tube of $!checkEntry
+      !checkLine = object LINE(!tubeRef.aPos.wrt( /* ), !tubeRef.lPos.wrt( /* ))
+      !isValid = !checkLine.on(!nearPos, true) and !checkLine.on(!nearPos, true)
+      if (!isValid) then
+        !result = !tubeRef.para[2] + !checkEntry.iParam[1]
+        break
+      endif
+    endif
+
+    if (!checkEntry.aGeom) then
+      !tubeRef =  ia tube of $!checkEntry
+      !checkLine = object LINE(!tubeRef.aPos.wrt( /* ), !tubeRef.lPos.wrt( /* ))
+      !isValid = !checkLine.on(!nearPos, true) and !checkLine.on(!nearPos, true)
+      if (!isValid) then
+        !result = !tubeRef.para[2] + !checkEntry.iParam[1]
+        break
+      endif
+    endif
+  enddo
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateStanchionsVolume
+-- Description: evaluate stanchions volume
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      gType
+--    3    R     STRING      column attribute name
+--    4    R     STRING      column att value
+--    5    R     STRING      scan level
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      return to evaluated stanchions volume
+--
+------------------------------------------------------------------------
+define method .evaluateStanchionsVolume(!element is DBREF, !gType is STRING,!columnAttName is STRING, !columnAttValue is STRING, !scanLevel is STRING) is ARRAY
+  !result = object ARRAY()
+
+  !attributeList[1] = !columnAttName
+  !operatorList[1]  = 'eq'
+  !attributeValues[1] = !columnAttValue
+
+  !scope = $!<scanLevel> of $!<element>
+
+  !stanchions = !this.getRuleObject.collectSourceElements(!scope, !gType, !attributeList, !operatorList, !attributeValues)
+  if (!stanchions.unset()) then
+    return !result
+  endif
+
+  -- collect valid obstructions
+  do !entry values !stanchions
+    !obstructObj = object CHKPIPEOBSTRUCTOBJ(!entry)
+    -- check obstructive element is upward or not
+    skip if (!obstructObj.upperDir.up.asin().abs().between(89.1, 90.99).not())
+    !result.append(!obstructObj)
+  enddo
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      error message
+--    2    R     STRING      tip message
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!errorMessage is STRING, !tipMessage is STRING)
+  !this.checkResult.passed = false
+
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('')
+  endif
+
+  !this.checkResult.messages.append(!errorMessage)
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('-.Tip : ' & !tipMessage)
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     DBREF       obst element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!element is DBREF, !obstElement is DBREF)
+  !this.checkResult.passed = false
+  !this.checkResult.messages.append('')
+  !this.checkResult.messages.append(|Pipe should not run over the tops of structural member|)
+  !this.checkResult.messages.append('-.Tip : Needs modify pipe line or structure')
+  !this.checkResult.messages.append('-.Branch element : ' & !element.flnm )
+  !this.checkResult.messages.append('-.Reference element : ' & !obstElement.flnm )
+endmethod
+-- End of method

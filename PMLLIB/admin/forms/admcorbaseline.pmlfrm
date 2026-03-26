@@ -1,0 +1,869 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            admcorbaseline.pmlfrm
+--    Type:          Form Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Thu Nov 28 15:53:58 2013
+--
+--  Description:     Define and build COR baselines
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  admCorBaseline()                 -                   Constructor Method
+--  applyCellUpdate(ARRAY)           -                   Update DB Element
+--  buildBaselineGrid()              -                   Build Baseline
+--  clearSummary()                   -                   Callback handler for COR setup runtime messages
+--  close()                          -                   Check that baseline code is set on closing the form
+--  corCallback(STRING)              -                   Callback handler for COR setup runtime messages
+--  createBaseline()                 -                   Run COR setup (not for global satellite)
+--  createMDB()                      -                   Run COR baseline MDB setup
+--  deleteBaseline()                 -                   Delete Selected Baseline
+--  getBaselines()                   ARRAY               Get all baselines
+--  init()                           -                   Initialise Method
+--  markBaselines()                  -                   Mark baselines in the grid if populated
+--  newBaseline()                    -                   Create New Baseline
+--  selectBaseline()                 -                   Update Baseline Grid
+--  setGadgets(ARRAY)                -                   Set Gadgets State
+--  showLogFile()                    -                   Show log file
+--  updateAdminElementsGrid()        -                   Update admin elements form
+--  updateBaselineGrid()             -                   Update Baseline Grid
+--  writeLogFile()                   -                   Output log file
+--
+------------------------------------------------------------------------
+
+
+import 'GridControl'
+handle any
+endhandle
+using namespace 'Aveva.core.presentation'
+
+layout form !!admCorBaseline resize
+
+  para  .para1 text 'Configure Interdisciplinary Project Baseline.'
+  frame .baselineGridFrame at xmin ymax+.25 anchor all width 64
+    container .baselineGridContainer nobox PmlNetControl 'NET' at xmin ymin dock fill height 7 width 64
+  exit
+
+  button .newBaseline    'New' at xmin.baselineGridFrame ymax+0.25 anchor b+l width 8
+  button .deleteBaseline 'Delete' at xmax+1              ymin   anchor b+l width 8
+
+    -- summary of results panel
+  frame .summaryFrame 'Baseline Databases' anchor b+r+l at xmin.baselineGridFrame ymax+0.25  width.baselineGridFrame
+    paragraph .baseName        at xmin  ymin   anchor r+b+l  text |Base Name: |  width 46
+    button .createBaseline 'Create Databases' at xmax+2  ymin   anchor b+r width 14
+    paragraph .summary1 anchor b+r+l at xmin.baseName  ymax+0.2  width 59
+    paragraph .summary2 anchor b+r+l at xmin  ymax+0.2  width 59
+    paragraph .summary3 anchor b+r+l at xmin  ymax+0.2  width 55
+    button    .logButton linklabel  'Details'  anchor b+r  at xmax+2 ymin width 5 callback '!this.showLogFile()'
+  exit
+  member .baselineGrid   is NETGRIDCONTROL
+  member .attributes     is ARRAY
+  member .headings       is ARRAY
+  member .baselines      is ARRAY
+  member .baselineWorld  is DBREF
+  -- Baseline ID attribute name
+  member .codeAttribute  is STRING
+  -- object that manages COR teams, MDBs and databases
+  member .commonObjectRevisioning is ADMENGINEERINGDATABASES
+  member .lastLogFile       is STRING
+
+exit
+------------------------------------------------------------------------
+--
+-- Method:      .admCorBaseline()
+--
+-- Description: Constructor Method
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .admCorBaseline()
+
+  -- Initialise variables
+  !globalProject  = !!admControl.isValid('Global')
+  if( !globalProject ) then
+    !hubRef = !!dbrGlbHubLocRf()
+    !isHub  = !!dbrGlbCurLocRf().eq(!hubRef)
+  else
+    -- behaviour for non global project and global hub is similar so isHub is set to true for non-global
+    !isHub  = true
+  endif
+
+  -- Form Properties
+  !this.formTitle = 'Baseline'
+  !this.initCall  = '!this.init()'
+  !this.quitCall = '!this.close()'
+
+  -- Callbacks
+  !this.newBaseline.callback = '!this.newBaseline()'
+  !this.deleteBaseline.callback = '!this.deleteBaseline()'
+  !this.createBaseline.callback = '!this.createBaseline()'
+
+  -- Initialise NETGRIDCONTROL
+  using namespace 'Aveva.core.presentation'
+  !this.baselineGrid = object NETGRIDCONTROL()
+  !this.baselineGridContainer.control = !this.baselineGrid.handle()
+
+  -- Add Event Handlers
+  !this.baselineGrid.addEventHandler('AfterSelectChange', !this, 'SetGadgets')
+  !this.baselineGrid.addEventHandler('BeforeCellUpdate', !this, 'ApplyCellUpdate')
+
+  -- Baseline Grid Properties
+  !this.baselineGrid.columnExcelFilter(false)
+  !this.baselineGrid.displayNulrefAs('Nulref')
+  !this.baselineGrid.displayUnsetAs('Unset')
+  !this.baselineGrid.editableGrid(!isHub)
+  !this.baselineGrid.fixedHeaders(true)
+  !this.baselineGrid.fixedRows(true)
+  !this.baselineGrid.headerSort(false)
+  !this.baselineGrid.outlookGroupStyle(false)
+  !this.baselineGrid.setLabelVisibility(false)
+  !this.baselineGrid.singleRowSelection(false)
+  !this.baselineGrid.updates(true)
+  !this.baselineGrid.unsetNameColumnImage()
+  handle any
+    -- handled in case this is ported to a version without this method
+  endhandle
+
+  !this.baselineWorld = !!dbrAdminGetWorld('BASELINE')
+  !this.codeAttribute = 'PRCODE'
+
+  -- initialise the control object
+  -- callback for runtime messages from object
+  !this.commonObjectRevisioning.setCallback('!!admCorBaseline.corCallback')
+
+  -- initialise global locations
+  if( !globalProject ) then
+    if( !isHub.not() ) then
+      -- at a satellite
+      !this.createBaseline.callback = '!this.createMDB()'
+      !this.createBaseline.tag      = 'Create Satellite MDB'
+      !this.newBaseline.active      = false
+      !this.deleteBaseline.active   = false
+    endif
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .init()
+--
+-- Description: Initialise Method
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .init()
+
+  !this.clearSummary()
+  -- Get Project Definition
+  !baseName          = !this.commonObjectRevisioning.getBaseName()
+  !projectDefinition = !this.commonObjectRevisioning.getProjectDefinitions()
+  if( !projectDefinition.empty() ) then
+    !projectDef = object DBREF()
+  else
+    !this.commonObjectRevisioning.initialiseForProjectDefinition(!projectDefinition[1])
+    !projectDef = !projectDefinition[1]
+  endif
+
+  -- If Project Definition not found, User cannot create baselines
+  if (!projectDef.unset()) then
+    !this.createBaseline.active = false
+    !this.deleteBaseline.active = false
+    !this.baseName.val          = ''
+  else
+    -- Set Gadgets Active State
+    !globalProject  = !!admControl.isValid('Global')
+    if( !globalProject ) then
+      !hubRef = !!dbrGlbHubLocRf()
+      !isHub  = !!dbrGlbCurLocRf().eq(!hubRef)
+    else
+      !isHub  = true
+    endif
+    !this.deleteBaseline.active = !isHub
+    !this.createBaseline.active = true
+    !this.baseName.val   = 'Base Name: ' + !baseName + '  Created on: ' + !this.commonObjectRevisioning.getProjectDefinitionDateString(!baseName)
+    handle any
+      !this.baseName.val = ''
+    endhandle
+  endif
+
+  -- Build The Baseline Grid
+  !this.buildBaselineGrid()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .buildBaselineGrid()
+--
+-- Description: Build Baseline
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .buildBaselineGrid()
+
+  -- Attributes
+  !this.attributes.clear()
+  !this.attributes.append('Name')
+  !this.attributes.append('PRCODE')
+  !this.attributes.append('Description')
+  !this.attributes.append('CRDATE')
+
+  -- Headings
+  !this.headings.clear()
+  !this.headings.append('Name')
+  !this.headings.append('ID (Required)')
+  !this.headings.append('Description')
+  !this.headings.append('Created')
+
+  -- Collect All Baseline
+  !this.baselines = !this.getBaselines()
+
+  -- Update The Baseline Grid
+  !this.updateBaselineGrid()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .updateBaselineGrid()
+--
+-- Description: Update Baseline Grid
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .updateBaselineGrid()
+
+  -- Bind Data To The Baseline Grid
+  !baselines = ARRAY()
+  do !bl values !this.baselines
+    !baselines.append(!bl.string())
+  enddo
+  using namespace 'Aveva.core.presentation'
+  !nds = object NETDATASOURCE('Baseline', !this.attributes, !this.headings, !baselines)
+  !this.baselineGrid.bindToDataSource(!nds)
+  !this.baselineGrid.autoFitColumns()
+  if (!this.baselineGrid.getRows().empty().not()) then
+    !this.baselineGrid.selectRow(1)
+  endif
+
+  !this.selectBaseline()
+
+  !this.markBaselines()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .selectBaseline()
+--
+-- Description: Update Baseline Grid
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .selectBaseline()
+
+   -- Select Row, Set Gadgets Inactive If Grid Empty
+  if (!this.baselineGrid.getRows().empty()) then
+    !this.deleteBaseline.active = false
+    !this.createBaseline.active = false
+  else
+    !rows = !this.baselineGrid.getSelectedRowTags()
+    if(!rows.empty()) then
+      !this.deleteBaseline.active = false
+      !this.createBaseline.active = false
+    else
+      -- Get Project Definition
+      !cor        = object ADMENGINEERINGDATABASES()
+      !baseName   = !cor.getBaseName()
+      !globalProject  = !!admControl.isValid('Global')
+      if( !globalProject ) then
+        !hubRef   = !!dbrGlbHubLocRf()
+        !isHub    = !!dbrGlbCurLocRf().eq(!hubRef)
+      else
+        -- behaviour for non global project and global hub is similar so isHub is set to true for non-global
+        !isHub    = true
+      endif
+      !deleteActive       = true
+      !createActive       = true
+      do !selected values !rows
+        !baseline         = !selected.dbref()
+        !populated        = !cor.isPopulatedBaseline(!baseline)
+        !deleteActive     = !deleteActive.and(!populated.not().and(!isHub))
+        !consumerExtracts = !cor.getConsumerRecordsForBaseline(!baseline)
+        if( !isHub ) then
+          -- create only active if not already created
+          !createActive   = !createActive.and(!cor.getAllRecordsForBaseline(!baseline).empty())
+        else
+          -- create MDB only active if baseline is populated
+          !createActive   = !createActive.and(!consumerExtracts.empty().not())
+        endif
+      enddo
+      !this.createBaseline.active = !createActive
+      !this.deleteBaseline.active = !deleteActive
+    endif
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .newBaseline()
+--
+-- Description: Create New Baseline
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .newBaseline()
+
+  !this.clearSummary()
+  -- Navigate To Last Member Of Baseline World
+  !!ce     = !this.baselineWorld
+  !members = !!ce.mem
+  if (!members.set()) then
+    !!ce   = !members.last()
+  endif
+
+  -- Create New Baseline
+  NEW BASLIN
+  !ref     = !!ce
+
+  -- Add New Baseline To Baseline Array
+  !this.baselines.append(!ref)
+
+  -- Update Baseline Grid
+  !this.updateBaselineGrid()
+
+  -- Get Index Of Edited Element In Grid
+  !rows  = !this.baselineGrid.getRows()
+  !index = 0
+  do !row values !rows
+    !index = !index + 1
+    break if(!row[1].eq(!ref.string()))
+  enddo
+
+  -- Re-select Row In Grid
+  !this.baselineGrid.selectRow(!index)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .getBaselines()
+--
+-- Description: Get all baselines
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getBaselines() is ARRAY
+
+  -- get baselines from baseline world
+  !collection = object COLLECTION()
+  !collection.scope(!this.baselineWorld)
+  !collection.addType('BASLIN')
+  !baselines  = !collection.results()
+  return !baselines
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .deleteBaseline()
+--
+-- Description: Delete Selected Baseline
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .deleteBaseline()
+
+  !this.clearSummary()
+  -- Get Project Definition
+  !baseName   = !this.commonObjectRevisioning.getBaseName()
+  !projectDef = !this.commonObjectRevisioning.getProjectDefinitionForBaseName(!baseName)
+  !selected   = !this.baselineGrid.getSelectedRowTags()
+  do !base values !selected
+    !baseline   = !base.dbref()
+    !populated  = !this.commonObjectRevisioning.isPopulatedBaseline(!baseline)
+    if(!populated) then
+      !!alert.error('Selected baselines cannot be deleted because data has been stored in baseline databases')
+      return
+    endif
+  enddo
+
+  -- Delete Selected Baseline
+  do !base values !selected
+    !baseline = !base.dbref()
+    !this.commonObjectRevisioning.deleteBaseline(!baseline)
+    !!ce      = !baseline
+    DELETE BASLIN
+  enddo
+
+  !this.baselines = !this.getBaselines()
+
+  -- Update Baseline Grid
+  !this.updateBaselineGrid()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .setGadgets(!dummyArray is ARRAY)
+--
+-- Description: Set Gadgets State
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setGadgets(!dummyArray is ARRAY)
+
+  -- Define Variables
+  !selectedRows = !this.baselineGrid.getSelectedRowTags()
+--  !allRows      = !this.baselineGrid.getRows()
+
+  if (!selectedRows.set()) then
+    !!ce = !selectedRows[1].dbref()
+  endif
+
+  !this.selectBaseline()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .applyCellUpdate(!data is ARRAY)
+--
+-- Description: Update DB Element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .applyCellUpdate(!data is ARRAY)
+
+  -- Get Project Definition
+  !cor        = object ADMENGINEERINGDATABASES()
+  !baseName   = !cor.getBaseName()
+  !projectDef = !cor.getProjectDefinitionForBaseName(!baseName)
+
+  -- Project Definition Set and Baseline Reference Set, user cannot modify code attribute
+  if (!data[2].upcase() eq 'PRCODE') then
+    !code            = !data[0]
+    !baseline        = !data[1].dbref()
+    !oldCode         = !baseline.attribute(!this.codeAttribute)
+    !usedBaselines   = ARRAY()
+    if (!projectDef.set()) then
+      !usedBaselines = !cor.getAllRecordsForBaseline(!baseline)
+      if( !usedBaselines.empty().not() ) then
+        !!alert.error('Baseline identifier cannot be modified once baseline extract databases have been created')
+        !code    = !oldCode
+        !data[0] = !code
+        !data[3] = FALSE
+      endif
+    endif
+
+    if(!data[3]) then
+      -- validate code
+      if (!code.isLettersAndDigits().not()) then
+        !!alert.error('Baseline ID is restricted to alphanumeric characters')
+        -- return to previous value
+        !code    = !oldCode
+        !data[0] = !code
+        !data[3] = FALSE
+      else
+        -- check for duplicate baseline
+        !results       = !this.getBaselines()
+        !duplicateCode = false
+        do !bl values !results
+          if(!code.eq(!bl.attribute(!this.codeAttribute)) and !bl.neq(!baseline)) then
+            !duplicateCode = true
+            break
+          endif
+        enddo
+        if (!duplicateCode) then
+          !!alert.error('Baseline identifier already exists, it must be unique.')
+          !data[0] = !oldCode
+          !data[3] = FALSE
+        endif
+      endif
+    endif
+
+  elseif(!data[2].upcase() eq 'NAME') then
+    !newName = !data[0]
+    -- validate the name
+    !name = !!checkName(!newName,'NEW')
+    if( !name.unset() ) then
+      !name = !data[1].dbref().name
+      !data[3] = FALSE
+    endif
+    -- make sure that name has /
+    !data[0] = !name
+
+  endif
+
+  if(!data[3]) then
+    -- Update Element Attributes Via The Grid
+    !this.baselineGrid.doDabaconCellUpdate(!data)
+  endif
+--  !this.baselineGrid.autoFitColumns()
+--  !this.baselineGrid.refreshVisibleRegion()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .close()
+--
+-- Description: Check that baseline code is set on closing the form
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .close()
+
+  -- Collect All Baseline Elements
+  !results = !this.getBaselines()
+  do !bl values !results
+    if(!bl.attribute(!this.codeAttribute).unset() or !bl.attribute(!this.codeAttribute).trim().empty()) then
+      !!alert.message('Baseline identifier attribute has not been set for at least one baseline.')
+      break
+    endif
+  enddo
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .createBaseline()
+--
+-- Description: Run COR setup (not for global satellite)
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createBaseline()
+
+  --initialise log file
+  !this.logButton.visible = false
+  !this.lastLogFile  = ''
+
+  -- set single location  for COR configuration
+  !isGlobalProject = !!admControl.isValid('Global')
+  if( !isGlobalProject ) then
+    !isHub = !!dbrGlbCurLocRf().eq(!!dbrGlbHubLocRf())
+  else
+    !isHub = false
+  endif
+
+  if( !isHub ) then
+    -- enable DB allocation if global hub
+    !currentLocation = !this.commonObjectRevisioning.getProjectDefinitionLocation(!this.commonObjectRevisioning.getBaseName())
+    !this.commonObjectRevisioning.setGlobalLocation(!currentLocation)
+  endif
+
+  -- run the COR set up
+  !baselines  = ARRAY()
+  !selectedBaselines = !this.baselineGrid.getSelectedRowTags()
+  do !selected values !selectedBaselines
+    !baseline = !selected.dbref()
+    if( !baseline.prcode.trim().empty() ) then
+      !this.summary1.val = 'Baseline data cannot be created with unset baseline ID'
+      !!alert.error(!this.summary1.val)
+      return
+    endif
+    !baselines.append(!baseline)
+  enddo
+
+  !result = !this.commonObjectRevisioning.createBaselines(!baselines)
+  if( !result.not() ) then
+    -- COR run failed
+    if( !this.commonObjectRevisioning.errorMessages.empty() ) then
+      !this.summary1.val = 'Unspecified error found during baseline configuration'
+    else
+      !this.summary1.val = !this.commonObjectRevisioning.errorMessages[1]
+    endif
+    !this.summary2.val = ' '
+    !this.summary3.val = ' '
+    !!alert.error(!this.summary1.val)
+  else
+    -- COR run OK
+    if( !this.commonObjectRevisioning.teamMessage.empty() ) then
+      !this.summary1.val = 'Teams created'
+    else
+      !this.summary1.val = 'At least one team was not created'
+    endif
+    if( !this.commonObjectRevisioning.databaseMessage.empty() ) then
+      !this.summary2.val = 'Databases created'
+    else
+      !this.summary2.val = 'At least one database was not created'
+    endif
+    if( !this.commonObjectRevisioning.mdbCreated ) then
+      if( !this.commonObjectRevisioning.mdbMessage.empty() ) then
+        !this.summary3.val = 'MDBs created'
+      else
+        !this.summary3.val = 'At least one MDB was not created'
+      endif
+    else
+      !this.summary3.val   = !this.commonObjectRevisioning.mdbMessage[1]
+    endif
+    -- output log file
+    !this.writeLogFile()
+    -- show log file details link
+    !this.logButton.visible = !this.lastLogFile.trim().empty().not()
+  endif
+
+  -- update gadgets on this form
+  !this.updateBaselineGrid()
+  -- update Admin elements form
+  !this.updateAdminElementsGrid()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .createMDB()
+--
+-- Description: Run COR baseline MDB setup
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createMDB()
+
+  --initialise log file
+  !this.logButton.visible = false
+  !this.lastLogFile       = ''
+
+  -- run the COR MDB set up
+  !baselines = ARRAY()
+  do !tag values !this.baselineGrid.getSelectedRowTags()
+    !baselines.append(!tag.dbref())
+  enddo
+  !result    = !this.commonObjectRevisioning.createOnlyBaselineMDB(!baselines)
+
+  if( !result.not() ) then
+    -- COR run failed
+    if( !this.commonObjectRevisioning.errorMessages.empty().not() ) then
+      !this.summary1.val = !this.commonObjectRevisioning.errorMessages[1]
+      !!alert.error(!this.summary1.val)
+    endif
+    !this.summary2.val = ' '
+    !this.summary3.val = ' '
+    !this.summary3.val = ' '
+    !this.logButton.visible = ( defined(!this.commonObjectRevisioning.mdbMessage[1]) )
+    if (!this.logButton.visible) then
+      !this.summary3.val = !this.commonObjectRevisioning.mdbMessage[1]
+    endif
+  else
+    -- COR run OK
+    if( !this.commonObjectRevisioning.mdbMessage.empty() ) then
+      !this.summary3.val = 'MDBs created'
+    else
+      !this.summary3.val = 'At least one MDB was not created'
+    endif
+    -- show log file details link
+    !this.logButton.visible = true
+  endif
+
+  if( !this.logButton.visible ) then
+    -- output log file
+    !this.writeLogFile()
+  endif
+
+  !this.updateAdminElementsGrid()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .markBaselines()
+--
+-- Description: Mark baselines in the grid if populated
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .markBaselines()
+
+  !populated  = ARRAY()
+  !projectDef = !this.commonObjectRevisioning.getCurrentBaselineLocationSet()
+
+  do !baselineRecord values !projectDef
+    !populated.append(!baselineRecord.baself.string())
+  enddo
+  !populated.unique()
+
+  !done     = !!pml.getPathname('valid12.png')
+  do !index from 1 to !this.baselineGrid.getNumberRows()
+    !rowTag = !this.baselineGrid.getRowTag(!index)
+    !found  = !populated.findFirst(!rowTag).set()
+    if( !found ) then
+      !this.baselineGrid.setCellImage(!index,1,!done)
+    endif
+  enddo
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .updateAdminElementsGrid()
+--
+-- Description: Update admin elements form
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .updateAdminElementsGrid()
+
+  -- update admin elements form
+  !!adminElem.update()
+  handle any
+  endhandle
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .writeLogFile()
+--
+-- Description: Output log file
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .writeLogFile()
+
+  !this.lastLogFile = !this.commonObjectRevisioning.recordLogFile()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .showLogFile()
+--
+-- Description: Show log file
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .showLogFile()
+
+  if( !this.lastLogFile.trim().empty() ) then
+    return
+  endif
+
+  !filename = !this.lastLogFile
+  syscom 'notepad $!filename &'
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .clearSummary()
+--
+-- Description: Callback handler for COR setup runtime messages
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .clearSummary()
+
+  !this.summary1.val = ''
+  !this.summary2.val = ''
+  !this.summary3.val = ''
+  !this.logButton.visible = false
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .corCallback()
+--
+-- Description: Callback handler for COR setup runtime messages
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .corCallback(!message is STRING)
+
+  !this.summary1.val = !message
+  !this.summary1.refresh()
+
+endmethod

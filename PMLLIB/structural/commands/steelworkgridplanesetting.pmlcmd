@@ -1,0 +1,226 @@
+--<000-1>-- Published PML 1.0.SP1 >--
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            steelworkgridplanesetting.pmlcmd
+--  Type:            Command Definition
+--  Keyword:         Undefined
+--  Module:          Undefined
+--  Author:          Undefined
+--  Created:         Mon Apr 16 11:15:32 2012
+--
+-- Group:        Design General
+-- Description:  Command object for text field showing picking filters in design
+--   This is a text field command supporting the standard command interface
+--   *** PLEASE NOTE*** This object is also used in DRAW for highlighting grid planes
+--   Please test DRAW as well as MODEL when making changes
+--
+------------------------------------------------------------------------
+setup command !!steelworkgridplanesetting
+
+  member .elementsTypesToTrack    is ARRAY
+
+exit
+
+------------------------------------------------------------------------
+-- Method:      designPickFilters
+-- Description: Constructor
+------------------------------------------------------------------------
+define method .steelworkgridplanesetting()
+  -- initialise events and command key
+  !this.key     = 'AVEVA.DesignGeneral.Commandsteelworkgridplanesetting'
+  !this.execute = 'execute'
+  !this.list    = 'list'
+  !this.refresh = 'refresh'
+  !filters             = object ARRAY()
+  !filters[1]          = 'INITIALISED'
+  !filters[2]          = 'CE'
+  !filters[3]          =  'FORM'
+  !this.refreshFilters = !filters
+
+  !this.elementsTypesToTrack = ARRAY()
+  !this.elementsTypesToTrack.append('GRIDPL')
+  -- In Draw we only want grid plane, as it is misleading to highlight
+  -- a single grid plane when one of these other elements is selected
+  if (!!module().appkey.upcase() ne 'DRA') then
+    !this.elementsTypesToTrack.append('REFGRD')
+    !this.elementsTypesToTrack.append('GRIDFA')
+    !this.elementsTypesToTrack.append('GRIDEL')
+    !this.elementsTypesToTrack.append('STRU')
+    !this.elementsTypesToTrack.append('FRMW')
+    !this.elementsTypesToTrack.append('SBFR')
+    !this.elementsTypesToTrack.append('GENSEC')
+    !this.elementsTypesToTrack.append('PANE')
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+-- Method:     execute
+-- Description: Execute event
+------------------------------------------------------------------------
+define method .execute(!dummyArgs is ARRAY)
+
+  --TFS166835 We DO need this in DRAW to highlight GRIDPLs in the 3d view
+  ---- Only run in Model
+  --if (!!comModuleCache.appkey.upcase() ne 'DES') then
+  --  return
+  --endif
+  !memory = !!ce
+  !selected = !this.value()
+  !!steelworkgSettings.setGridPlane(!selected)
+  !!steelworkLockGridPlane.enabled(!!steelworkgridplanesetting.value().neq('<unset>'))
+  !!ce = !memory
+
+endmethod
+
+------------------------------------------------------------------------
+-- Method:     refresh
+-- Description: Refresh event
+------------------------------------------------------------------------
+define method .refresh(!args is ARRAY)
+
+  --TFS166835 We DO need this in DRAW to highlight GRIDPLs in the 3d view
+  ---- Only run in Model
+  --if (!!comModuleCache.appkey.upcase() ne 'DES') then
+  --  return
+  --endif
+
+  -- tracking current element
+
+  -- Special code for when new REFGRD is created
+  !dbArgument = !args[0]
+  if (!dbArgument.objectType().eq('DBREF')) then
+    !!ce = !dbArgument
+    !argument = 'CE'
+  else
+    !argument = !args[0]
+  endif
+
+  if (!argument eq 'CE' ) then
+    if (!!steelworkgSettings.mIsDraw.not()) then
+      -- Do not track if using Manual Storage Area
+      if (!!steelworkControlProfileStorageManual.checked()) then
+        -- Do not track Grid storage is locked
+        if (!!steelworkManualStorageLock.checked()) then
+          return
+        endif
+        !rememberStru = !!steelworkSectionStorageStru.value()
+        !element = !!ce
+        !structure = !!dtbGetOwnerType(!element, 'STRU')
+        if (!structure.set() and !structure.badref().not()) then
+          !!steelworkSectionStorageStru.value(!structure.fullName)
+        endif
+        !subframe = !!dtbGetOwnerType(!element, 'SBFR')
+        if (!subframe.set() and !subframe.badref().not()) then
+          !!steelworkSectionStorageArea.value(!subframe.fullName)
+        else
+          -- No SBFR so look for FRMW
+          !frame = !!dtbGetOwnerType(!element, 'FRMW')
+          if (!frame.set() and !frame.badref().not()) then
+            !!steelworkSectionStorageArea.value(!frame.fullName)
+          else
+            if (!element.type.eq('STRU')) then
+              if (!rememberStru neq !!steelworkSectionStorageStru.value()) then
+                !!steelworkSectionStorageArea.value('<unset>')
+              endif
+            endif
+          endif
+        endif
+        return
+      endif
+      -- Do not track Grid storage is locked
+      if (!!steelworkgridplaneautomatic.checked()) then
+        return
+      endif
+    endif
+    -- Handle an error in Draw following a delete
+    !unusedTest = !this.elementsTypesToTrack.findFirst(!!ce.type).unset()
+    handle ANY
+      -- In Draw we only want the grid plane highlighted when it's the CE
+      if (!!steelworkgSettings.mIsDraw) then
+        !!steelworkgSettings.clearGridPlane()
+      else
+        return
+      endif
+      return
+    endhandle
+    if (!this.elementsTypesToTrack.findFirst(!!ce.type).unset() ) then
+      -- In Draw we only want the grid plane highlighted when it's the CE
+      if (!!steelworkgSettings.mIsDraw) then
+        !!steelworkgSettings.clearGridPlane()
+      endif
+      return
+    endif
+    if (!!ce.type eq 'GRIDPL' ) then
+      !!steelworkgSettings.setGridPlane(!!ce, true)
+    elseif (!!ce.type inset('GRIDFA','GRIDEL')) then
+      do !vGridPlane values !!ce.members
+        skip if (!vGridPlane.type ne 'GRIDPL' )
+        --$P Refresh $!vGridPlane.name
+        !!steelworkgSettings.setGridPlane(!vGridPlane, true)
+        break
+      enddo
+    elseif (!!ce.type eq 'REFGRD' ) then
+      !!steelworkgSettings.setRefGrid(!!ce)
+    elseif (!!ce.type eq 'FRMW' and not !!ce.grdref.badref() ) then
+      !!steelworkgSettings.setGridPlane(!!ce.grdref, true)
+    elseif (!!ce.type eq 'STRU' and not !!ce.grdref.badref() ) then
+      !!steelworkgSettings.setRefGrid(!!ce.grdref)
+    elseif (!!ce.type inset('SBFR','GENSEC','PANE')) then
+      -- See if we can find a FRMW
+      !frmw = !!dtbFindOwnerOfType(!!ce, 'FRMW', true)
+      if (!frmw.set() and !frmw.badref().not() and !frmw.grdref.badref().not()) then
+        !!steelworkgSettings.setGridPlane(!frmw.grdref, true)
+      endif
+    endif
+  elseif (!argument eq 'FORM' ) then
+    !form = !!fmsys.currentDocument()
+    !unusedView = !form.view
+    handle ANY
+      return
+    endhandle
+    !refreshView = ( !form.isGridRefView and !form.gridRef.set() and !form.gridRef.badref().not() )
+    handle any
+      -- not a standard structural 3D view
+      !refreshView = false
+    endhandle
+    if (!refreshView ) then
+      !!steelworkgSettings.setGridPlane(!form.gridRef, true)
+    endif
+  elseif (!argument eq 'INITIALISED' ) then
+    -- refresh the value in the displayed text field by resetting the value
+    -- this is necessary because the value is initialised before the ribbon is loaded
+    !this.enabled(true)
+    !this.value('<unset>')
+  endif
+
+  !!steelworkLockGridPlane.enabled(!!steelworkgridplanesetting.value().neq('<unset>'))
+  handle ANY
+    return
+  endhandle
+
+endmethod
+
+------------------------------------------------------------------------
+-- Method:     list
+-- Description: List event
+------------------------------------------------------------------------
+define method .list(!args is ARRAY)
+
+  if (!!steelworkSectionStorageStru.value().eq('<unset>')) then
+    !values = ARRAY()
+    !values.append('<unset>')
+    !args[0] = !values
+    return
+  endif
+  -- Always must update the possible list of Planes
+  !!steelworkgSettings.setRefGrid(!!steelworkgSettings.mCurrentGridPlane.owner.owner)
+  handle ANY
+  endhandle
+  !values = !!steelworkgSettings.getGridPlaneValues()
+
+  !args[0] = !values
+
+endmethod

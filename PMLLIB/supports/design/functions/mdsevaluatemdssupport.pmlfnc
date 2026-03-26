@@ -1,0 +1,226 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:                mdsevaluatemdssupport.pmlfnc
+-- Type:                Function Definition
+-- Group:               Multi Discipline Supports Application
+-- Keyword:             MDS
+-- Module:              design
+-- Replaces:
+--
+-- Author:              Jaehun.Choi (Daniel)
+-- Created:             19/12/2013
+--
+-- Description:
+-- function to evaluate MDS Support object
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         DBREF        support reference
+--
+-- Return:
+--    [Data Type]   [Description]
+--     1     R         MDSSUPPORT   return to evaluated MDSSUPPORT
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsEvaluateMDSsupport(!support is DBREF) is MDSSUPPORT
+
+  !suppElements = object MDSSUPPORTMEMBERS(!support)
+
+  !isFramework = !suppElements.stru.empty().not()
+  !isHanger = !suppElements.hang.empty().not()
+
+  !mdsSupport = object MDSSUPPORT()
+  !mdsSupport.modify = TRUE
+  !mdsSupport.position  = TRUE
+
+  if (!isHanger) then
+    !mdsSupport.bpnum = 0
+  else
+    !mdsSupport.bpnum = 2
+  endif
+
+  !mdsSupport.softType  = !!mdsGetSupportType(!support)
+  !mdsSupport.type      = !!mdsSoftTypeList(!mdsSupport.softType)
+
+  !mdsSupport.datum     = !suppElements.datum
+
+  if(!mdsSupport.datum.badref()) then
+    !!alert.error('Unable to evaluate support.')
+    return !mdsSupport
+  endif
+
+  if (!suppElements.stru.empty().not()) then
+    !mdsSupport.stru = !suppElements.stru.first()
+  endif
+
+  !mdsSupport.atta.append(!mdsSupport.datum)
+  !mdsSupport.atta.appendArray(!suppElements.anci)
+  !mdsSupport.atta.appendArray(!suppElements.refsupp)
+  !mdsSupport.atta.unique()
+
+  -- Set the direction of the datum anci for the support object
+  if (!mdsSupport.type.eq('CTSUPP')) then
+    !pa = 'p1'
+    !pl = 'p2'
+  else
+    !pa = 'pa'
+    !pl = 'pl'
+  endif
+
+  if (!isHanger.not()) then
+    !mdsSupport.pADir  = $!pa Dir of $!mdsSupport.datum wrt world
+    !mdsSupport.pLDir  = $!pl Dir of $!mdsSupport.datum wrt world
+    !mdsSupport.p9dir  = P9 dir of $!mdsSupport.datum wrt world
+    if (not(!mdsSupport.softType inset ('FT30'))) then
+      !mdsSupport.p10dir = P10 dir of $!mdsSupport.datum wrt world
+      !mdsSupport.p11dir = P11 dir of $!mdsSupport.datum wrt world
+    endif
+  endif
+
+  -- Always add ANCI to datum cross bar
+  if (!isFramework) then
+    if (!mdsSupport.bars.empty())  then
+      !mdsSupport.bars[1][1] = !mdsSupport.datum
+    else
+      !mdsSupport.bars[1].append(!mdsSupport.datum)
+    endif
+  endif
+
+  if (!mdsSupport.datum.:mdscp1.lowcase() ne 'unset') then
+    -- Get Specific data to frame from :MDSCp1 on datum anci
+    !data = !mdsSupport.datum.:mdscp1
+    !split = split(!data, ';')
+
+    if (!mdsSupport.type inset ('FT03','FT04','FT14','FT15','FT18','FT19','FT29')) then
+      !mdsSupport.config = !split[1].real()
+      if (!split[2] eq |T|)then
+        !mdsSupport.rotatecur = TRUE
+      else
+        !mdsSupport.rotatecur = FALSE
+      endif
+      if (!split[3] eq |T|)then
+        !mdsSupport.handedcur = TRUE
+      else
+        !mdsSupport.handedcur = FALSE
+      endif
+      !mdsSupport.rotated = !split[4].real()
+      if (!split[5] eq |T|)then
+        !mdsSupport.mirror = TRUE
+      else
+        !mdsSupport.mirror = FALSE
+      endif
+
+    elseif (!mdsSupport.type inset ('FT13','FT33','FT34A','FT34B','FT34C','FT39','FT68')) then
+      if (!split[1] eq |T|)then
+        !mdsSupport.rotatecur = TRUE
+      else
+        !mdsSupport.rotatecur = FALSE
+      endif
+
+      if (!split[2] eq |T|)then
+        !mdsSupport.handedcur = TRUE
+      else
+        !mdsSupport.handedcur = FALSE
+      endif
+
+      if (!split[3] eq |T|)then
+        !mdsSupport.mirror = TRUE
+      else
+        !mdsSupport.mirror = FALSE
+      endif
+
+      !mdsSupport.config = !split[4].real()
+
+      if (!mdsSupport.type inset ('FT33','FT34A','FT34B','FT34C')) then
+        !mdsSupport.rotated = !split[5].real()
+      endif
+
+    else
+      if (!split[1] eq |T|)then
+        !mdsSupport.rotatecur = TRUE
+      else
+        !mdsSupport.rotatecur = FALSE
+      endif
+      if (!split[2] eq |T|)then
+        !mdsSupport.handedcur = TRUE
+      else
+        !mdsSupport.handedcur = FALSE
+      endif
+      !mdsSupport.rotated = !split[3].real()
+      if (!split[4] eq |T|)then
+        !mdsSupport.mirror = TRUE
+      else
+        !mdsSupport.mirror = FALSE
+      endif
+
+      if (!mdsSupport.type.eq('FT17') and defined(!split[5])) then
+        !mdsSupport.offset = !split[5]
+      endif
+
+    endif
+  endif
+
+  -- Get number of existing crossbars
+  if(!isFramework) then
+    !bars = !!kcollectallfor('GENSEC', '((match(name, |-BAR-|) gt 0) and type of owner eq |FRMW|)', !mdsSupport.stru)
+
+    if (!bars.size().gt(0))then
+      do !i indices !bars
+        var !ref :MdsAttaRef of $!bars[$!i]
+        !split = split(!ref)
+        !references = ARRAY()
+        do !index indices !split
+          !references.append(!split[!index].dbref())
+          handle(2,107) (2,813)
+            --anci has been manually deleted
+          endhandle
+        enddo
+        -- Store Data in support object
+        !mdsSupport.bars[!i] = !references
+      enddo
+    endif
+
+    -- Get length of existing crossbars
+    do !v values !bars
+      !length = deri length of $!v
+      !mdsSupport.barlen.append(!length)
+    enddo
+  endif
+
+  -- Store section name and matref for each member
+  !storeMat = ARRAY()
+  !storeMat = !!mdsstoremat(!support.name)
+  !mdsSupport.material = !storeMat
+
+  -- Get bedplate references if set
+  if (!isFramework) then
+    var !bpref1 :mdsbpref1 of $!mdsSupport.stru
+    var !bpref2 :mdsbpref2 of $!mdsSupport.stru
+    if (!mdsSupport.stru.:mdsbpref1.badref().not()) then
+      !mdsSupport.bedplate1 = !bpref1.dbref()
+    endif
+    if (!mdsSupport.stru.:mdsbpref2.badref().not()) then
+      !mdsSupport.bedplate2 = !bpref2.dbref()
+    endif
+  endif
+
+  -- set support object connections
+  !endatus = !!kcollectallfor('ENDATU', '', !suppElements.supp.first())
+
+  do !i index !endatus
+    !mdsSupport.connections[!i] = object MDSCONNECTION(!endatus[!i])
+  enddo
+
+  -- set the connection object for using :mdsancref
+  !mdsSupport.plateconns = object MDSBPLATECONN(!mdsSupport)
+
+  return !mdsSupport
+endfunction

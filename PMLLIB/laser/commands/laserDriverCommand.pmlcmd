@@ -1,0 +1,167 @@
+-----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            laserDriverCommand.pmlcmd
+--   Type:          command
+--   Group:         Laser
+--
+--   Keyword:       laser
+--   Module:        design
+--   Replaces:
+--
+--  Author:          Undefined
+--  Created:         Fri Jul 27 10:31:02 2012
+
+--
+--  Description:     Command object for Load driver
+--
+----------------------------------------------------------------------
+
+setup command !!laserDriverCommand
+
+   member .toggleEdgeMode        is BOOLEAN
+exit
+
+------------------------------------------------------------------------
+--
+-- Method:      laserDriverCommand
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .laserDriverCommand()
+   -- initialise events and command key
+   !this.key                 = 'AVEVA.Laser.DriverCommand'
+   !this.execute             = 'execute'
+
+   !this.toggleEdgeMode      = false
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      execute
+--
+-- Description: General callback for the user interface interaction
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .execute(!args is ARRAY)
+   if (!args.size() gt 0) then
+      if     (!args[0] eq 'load') then
+         LMI DRIVER 'aveva' QUERY BANNER
+         handle (191, 900)
+            !!alert.error(!!error.text.replace('(191,900) ', ''))
+         endhandle
+
+      elseif (!args[0] eq 'create') then
+         -- Test XGEOM can be created at this point in the hierarchy
+         if ((!!ce.type eq 'WORL') or ((!!ce.list.findFirst('XGEOM').unset()) and $
+             (!!ce.parent.list.findFirst('XGEOM').unset()))) then
+            !!alert.error('Cannot create XGEOM at this level.  Navigate to any ZONE element in the hierarchy.')
+            return
+         endif
+         VAR !unusedBanner LMI DRIVER 'aveva' BANNER
+         handle (191, 900)
+            !!alert.error(!!error.text.replace('(191,900) ', ''))
+            return
+         endhandle
+
+         !callback               = '!!laserDriverCommand.surveyBrowse()'
+
+         -- Browse to locate laser survey, then create XGEOM
+         !!fileBrowser('C:\', '*.lfd', 'Laser survey', true, !callback)
+
+      elseif (!args[0] eq 'remap') then
+         !undo                   = object UNDOABLE()
+         !undo.description('Rebuild XGEOM spatial occupancy hierarchy.')
+         !undo.add()
+
+         LMI REMAP
+         handle (191, 900)
+            !!alert.error(!!error.text.replace('(191,900) ', ''))
+            return
+         endhandle
+
+         !undo.endUndoable()
+
+      elseif (!args[0] eq 'optimiseContrast') then
+         VAR !result LMI DRIVER 'aveva' EXT 'optimiseContrast'
+         handle NONE
+            VAR !result LMI DRIVER 'aveva' EXT 'FOR'
+         elsehandle ANY
+         endhandle
+
+         !!fmsys.currentDocument().view.refresh()
+
+      endif
+   endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      surveyBrowse
+--
+-- Description: File browser callback to create XGEOM element based
+-- on selected laser survey.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .surveyBrowse()
+
+   !filename                      = !!fileBrowser.file.name().split('\').last().replace('.lfd', '')
+
+   -- Add undo mark
+   !undo                          = object UNDOABLE()
+   !undo.description('Create XGEOM element.')
+   !undo.add()
+
+   NEW XGEOM /$!filename
+   handle(41,8)
+      !undo.endUndoable()
+      undodb
+      !!alert.error('Cannot create XGEOM at this level, navigate to any ZONE element in the Design hierarchy')
+      return
+
+   elsehandle(41,12)
+      !!alert.warning('Element of that name already exists, creating un-name element.')
+
+   elsehandle ANY
+      !undo.endUndoable()
+      undodb
+      !!alert.error(!!error.text)
+
+      return
+   endhandle
+
+   VENID 'aveva'
+   MODID '$!!fileBrowser.file'
+
+   REMOVE CE
+   ADD CE
+
+   -- LMI REMAP
+   END
+
+   -- close undo
+   !undo.endUndoable()
+
+endmethod

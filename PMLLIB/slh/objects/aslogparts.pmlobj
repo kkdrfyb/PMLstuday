@@ -1,0 +1,462 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslogparts.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 16:21:20 2008
+
+--
+--  Description:     Check write access
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslogparts(DBREF,STRING,STRING)  -
+--  aslogparts(STRING)               -
+--  aslogparts(STRING,STRING)        -
+--  equalToValue(REAL,STRING,REAL)   BOOLEAN
+--  filterLessThan(STRING,REAL)      BOOLEAN
+--  filterNotEqualTo(STRING,REAL)    BOOLEAN
+--  findDatasets()                   -
+--  findIndex(DBREF)                 REAL
+--  getString(REAL,STRING)           STRING
+--  getValue(REAL,STRING)            REAL
+--  reset()                          -
+--  rows()                           ARRAY
+--  rows(STRING)                     ARRAY
+--  rows(STRING,STRING)              ARRAY
+--  selected()                       ARRAY
+--
+define object ASLOGPARTS
+
+member .mGparts is ARRAY
+member .mDatasets is ARRAY
+member .mSelected is ARRAY
+member .mAttributes is ARRAY
+member .mMinimums is ARRAY
+member .mMaximums is ARRAY
+
+endobject
+----------------------------------------------------------------------
+define method .aslogparts(!aPurpose is STRING, !aType is STRING)
+-- Constructor scanning catalogue
+!this.mGparts = object ARRAY()
+var !vPrtwlds collect all PRTWLD with ( purpose eq |$!aPurpose| )
+
+do !vPrtwld values !vPrtwlds
+-- Find ladder templates
+    !vDbref = !vPrtwld.dbref()
+    !vCollection = object COLLECTION()
+    !vCollection.scope(!vDbref)
+    !vCollection.type('GPART')
+    !vCollection.filter( object EXPRESSION( 'PURPOSE eq |' & !aType & '|' ) )
+    !this.mGparts.appendarray( !vCollection.results() )
+    !this.mAttributes.append( '')
+    !this.mMaximums.append( object REAL() )
+    !this.mMinimums.append( object REAL() )
+enddo
+
+!this.findDatasets()
+!this.reset()
+
+endmethod
+----------------------------------------------------------------------
+define method .aslogparts(!aPurpose is STRING)
+-- Constructor scanning templates and catalogue fittings
+!this.mGparts = object ARRAY()
+
+var !vTemplateAreas collect all TMAR
+var !vFittings collect all SFIT with ( gtype eq |$!aPurpose| )
+
+do !vTemplateArea values !vTemplateAreas
+    !vDbref = !vTemplateArea.dbref()
+    do !vTemplate values !vDbref.members
+        skip if (!vTemplate.type ne 'TMPL' )
+        skip if (!vTemplate.purpose ne !aPurpose )
+        !this.mGparts.append( !vTemplate )
+    enddo
+enddo
+do !vFitting values !vFittings
+    !vDbref = !vFitting.dbref()
+    !this.mGparts.append( !vDbref )
+    !this.mAttributes.append( '')
+    !this.mMaximums.append( object REAL() )
+    !this.mMinimums.append( object REAL() )
+enddo
+
+!this.findDatasets()
+!this.reset()
+
+endmethod
+----------------------------------------------------------------------
+define method .aslogparts(!aDefault is DBREF, !aFunction is STRING, !aDkey is STRING)
+-- Constructor scanning default
+-- Find DDSE
+!vTargetDDSE = object DBREF()
+do !vDDSE values !aDefault.members
+    skip if (!vDDSE.type ne 'DDSE')
+    skip if (!vDDSE.purpose ne 'SLH')
+    skip if (!vDDSE.function ne !aFunction)
+    !vTargetDDSE = !vDDSE
+    break
+enddo
+-- Find DDAT
+!vTargetDDAT = object DBREF()
+if (not !vTargetDDSE.badref() ) then
+    do !vDDAT values !vTargetDDSE.members
+        skip if (!vDDAT.type ne 'DDAT')
+        skip if (!vDDAT.dkey ne !aDkey)
+        !vTargetDDAT = !vDDAT
+        break
+    enddo
+    if (not !vTargetDDAT.badref() ) then
+        do !vValue values !vTargetDDAT.members
+            skip if (!vValue.type ne 'VVALUE' )
+            !vDbref = !vValue.validvalue.after('ID').part(1).dbref()
+            handle  (2,813)
+    -- Cannot convert string to DBREF
+            elsehandle (2,107)
+    -- Undefined reference
+            elsehandle (2,109)
+    --    Undefined name
+            elsehandle NONE
+                if (!vDbref.type eq 'GPART') then
+                    !this.mGparts.append(!vDbref)
+                    if (!vTargetDDAT.ddproperty.set() and !vTargetDDAT.ddproperty.match('PROP') gt 0 ) then
+                        !this.mAttributes.append( !vTargetDDAT.ddproperty.after('PROP').before(')').trim() )
+                    else
+                        !this.mAttributes.append( '' )
+                    endif
+                    if (!vTargetDDAT.maxmin.size() gt 0) then
+                        !this.mMaximums.append( !vTargetDDAT.maxmin[1] )
+                    else
+                        !this.mMaximums.append( object REAL() )
+                    endif
+                    if (!vTargetDDAT.maxmin.size() gt 1) then
+                        !this.mMinimums.append( !vTargetDDAT.maxmin[2] )
+                    else
+                        !this.mMinimums.append( object REAL() )
+                    endif
+                endif
+            endhandle
+        enddo
+    endif
+endif
+
+!this.findDatasets()
+!this.reset()
+
+endmethod
+----------------------------------------------------------------------
+define method .findDatasets()
+-- For each part find corresponding dataset (could be DDSE or DTSE)
+!this.mDatasets = object ARRAY()
+do !vGpart values !this.mGparts
+    if (!vGpart.type eq 'SFIT') then
+-- Catalogue Fitting
+        if(not !vGpart.dtref.badref() ) then
+            !this.mDatasets.append(!vGpart.dtref )
+        else
+            !this.mDatasets.append( object DBREF() )
+        endif
+    elseif (!vGpart.type eq 'TMPL') then
+-- Template Fitting
+        !vFound = false
+        do !vMember values !vGpart.members
+            skip if (!vMember.type ne 'DDSE')
+            !this.mDatasets.append(!vMember )
+            !vFound = true
+            break
+        enddo
+        if (not !vFound) then
+            !this.mDatasets.append( object DBREF() )
+        endif
+    elseif (not !vGpart.catref.badref() ) then
+-- Catalogue Part
+        if(not !vGpart.catref.dtref.badref() ) then
+            !this.mDatasets.append(!vGpart.catref.dtref )
+        else
+            !this.mDatasets.append( object DBREF() )
+        endif
+    elseif (not !vGpart.tmpref.badref() ) then
+-- Template Part
+        !vFound = false
+        do !vMember values !vGpart.tmpref.members
+            skip if (!vMember.type ne 'DDSE')
+            !this.mDatasets.append(!vMember )
+            !vFound = true
+            break
+        enddo
+        if (not !vFound) then
+            !this.mDatasets.append( object DBREF() )
+        endif
+    endif
+enddo
+
+
+endmethod
+----------------------------------------------------------------------
+define method .findIndex(!aElement is DBREF) is REAL
+-- Return index of element in list
+!rIndex = !this.mGparts.findfirst(!aElement)
+
+return !rIndex
+
+endmethod
+----------------------------------------------------------------------
+define method .rows() is ARRAY
+-- Return array of rows
+!rRows = object ARRAY()
+do !vIndex values !this.mSelected
+    !vGpart = !this.mGparts[!vIndex]
+    !vRow[1] = !vGpart.flnn
+    !vRow[2] = !vGpart.description
+    if (!vGpart.type eq 'GPART') then
+        !vRow[3] = !vGpart.comment
+    elseif(!vGpart.type eq 'TMPL') then
+        !vRow[3] = !vGpart.function
+    else
+        !vRow[3] = ''
+    endif
+    !rRows.append(!vRow)
+enddo
+
+return !rRows
+
+endmethod
+----------------------------------------------------------------------
+define method .rows(!aDkey is STRING) is ARRAY
+-- Return array of rows
+!rRows = object ARRAY()
+do !vIndex values !this.mSelected
+    !vGpart = !this.mGparts[!vIndex]
+    !vRow[1] = !vGpart.flnn
+    !vRow[2] = !vGpart.description
+    !vRow[3] = !this.getString(!vIndex, !aDkey)
+    !rRows.append(!vRow)
+enddo
+
+return !rRows
+
+endmethod
+----------------------------------------------------------------------
+define method .rows(!aFirstDkey is STRING, !aSecondDkey is STRING) is ARRAY
+-- Return array of rows
+!rRows = object ARRAY()
+do !vIndex values !this.mSelected
+    !vGpart = !this.mGparts[!vIndex]
+    !vRow[1] = !vGpart.flnn
+    !vRow[2] = !vGpart.description
+    !vRow[3] = !this.getString(!vIndex, !aFirstDkey)
+    !vRow[4] = !this.getString(!vIndex, !aSecondDkey)
+    !rRows.append(!vRow)
+enddo
+
+return !rRows
+
+endmethod
+----------------------------------------------------------------------
+define method .getString(!aIndex is REAL, !aDkey is STRING) is STRING
+-- Calculate distance value as string
+!vValue = !this.getValue(!aIndex, !aDkey)
+if (!vValue.unset() ) then
+    !rString = 'Variable'
+else
+    !rString = !vValue.string(!!distancefmt)
+endif
+
+return !rString
+
+endmethod
+----------------------------------------------------------------------
+define method .reset()
+-- Select all
+!this.mSelected = object ARRAY()
+do !vIndex indices !this.mGparts
+    !this.mSelected.append(!vIndex)
+enddo
+
+endmethod
+----------------------------------------------------------------------
+define method .selected() is ARRAY
+-- return array of DBREFs of selected elements
+!rSelected = object ARRAY()
+do !vIndex values !this.mSelected
+    !rSelected.append(!this.mGparts[!vIndex] )
+enddo
+
+return !rSelected
+
+endmethod
+----------------------------------------------------------------------
+define method .filterLessThan(!aDkey is STRING, !aValue is REAL) is BOOLEAN
+-- Select any elements that have a parameter greater than passed value
+!vNewSelection = object ARRAY()
+do !vIndex values !this.mSelected
+-- For each element already selected
+-- Check value from defaults range
+    if (!aDkey eq !this.mAttributes[!vIndex] ) then
+-- Range specified
+        if ( !this.mMaximums[!vIndex].unset() or !this.mMaximums[!vIndex] gt !aValue ) then
+        -- Find value from part
+            !vValue = !this.getValue(!vIndex, !aDkey)
+            if (!vValue.unset() ) then
+        -- Assuming variable so include
+                !vNewSelection.append(!vIndex)
+            elseif (!vValue gt !aValue) then
+        -- Satisfies criteria
+                !vNewSelection.append(!vIndex)
+            endif
+        endif
+    else
+-- Find value from part
+        !vValue = !this.getValue(!vIndex, !aDkey)
+        if (!vValue.unset() ) then
+    -- Assuming variable so include
+            !vNewSelection.append(!vIndex)
+        elseif (!vValue gt !aValue) then
+    -- Satisfies criteria
+            !vNewSelection.append(!vIndex)
+        endif
+    endif
+enddo
+
+!this.mSelected = !vNewSelection
+
+if (!this.mSelected.size() gt 0) then
+    return true
+else
+    return false
+endif
+
+endmethod
+----------------------------------------------------------------------
+define method .filterNotEqualTo(!aDkey is STRING, !aValue is REAL) is BOOLEAN
+-- Remove any elements that are not equal to passed value
+
+!vNewSelection = object ARRAY()
+do !vIndex values !this.mSelected
+-- For each element already selected
+-- Check value from defaults range
+    if (!aDkey eq !this.mAttributes[!vIndex] ) then
+-- Range specified
+        if ( !this.mMaximums[!vIndex].unset() or !this.mMaximums[!vIndex] ge !aValue ) then
+            if ( !this.mMinimums[!vIndex].unset() or !this.mMinimums[!vIndex] le !aValue ) then
+            -- Find value from part
+                !vValue = !this.getValue(!vIndex, !aDkey)
+                if (!vValue.unset() ) then
+            -- Assuming variable so include
+                    !vNewSelection.append(!vIndex)
+                elseif (!vValue eq !aValue) then
+            -- Satisfies criteria
+                    !vNewSelection.append(!vIndex)
+                endif
+            endif
+        endif
+    else
+-- Find value from part
+        if (!this.equalToValue( !vIndex, !aDkey, !aValue ) ) then
+    -- Assuming variable so include
+            !vNewSelection.append(!vIndex)
+        endif
+    endif
+enddo
+
+!this.mSelected = !vNewSelection
+
+if (!this.mSelected.size() gt 0) then
+    return true
+else
+    return false
+endif
+
+endmethod
+----------------------------------------------------------------------
+define method .equalToValue(!aIndex is REAL, !aDkey is STRING, !aValue is REAL) is BOOLEAN
+-- Find limiting value
+!vDataset = !this.mDatasets[!aIndex]
+!vGpart = !this.mGparts[!aIndex]
+do !vData values !vDataset.members
+-- Search in dataset for required dkey
+    skip if (!vData.type ne 'DDAT' and !vData.type ne 'DATA' )
+    skip if (!vData.dkey ne !aDkey)
+    if (!vData.type eq 'DATA') then
+-- Catalogue dataset
+        !vValue = !vGpart.rpro.$!aDkey
+        if (!vValue.set() and !vData.purpose inset ('PARA','EXPR') ) then
+            if (!vData.desc.upcase().eq('VARIABLE')) then
+              return true
+            else
+              if ( !vValue eq !aValue ) then
+                  return true
+              endif
+            endif
+        endif
+    elseif (!vData.maxmin.set()and !vData.maxmin.size() ge 1) then
+-- Template dataset, try start of range
+        if ( !aValue le !vData.maxmin[1] and !aValue ge !vData.maxmin[2] ) then
+            return true
+        endif
+    else
+-- Otherwise try converting property to real number
+        !vValue = !vData.ddproperty.before(')').after('(').real()
+        handle  (2,441)
+--  CALCULATOR ERROR: Unable to convert string ' ' to a number (element )
+        elsehandle NONE
+              if (!vValue eq !aValue) then
+                 return true
+              endif
+        endhandle
+        if (!vData.desc.upcase().eq('VARIABLE')) then
+          return true
+        endif
+    endif
+    break
+enddo
+
+return false
+
+endmethod
+----------------------------------------------------------------------
+define method .getValue(!vIndex is REAL, !aDkey is STRING) is REAL
+-- Find limiting value
+!rValue = object REAL()
+!vDataset = !this.mDatasets[!vIndex]
+!vGpart = !this.mGparts[!vIndex]
+do !vData values !vDataset.members
+-- Search in dataset for required dkey
+    skip if (!vData.type ne 'DDAT' and !vData.type ne 'DATA' )
+    skip if (!vData.dkey ne !aDkey)
+    if (!vData.type eq 'DATA') then
+-- Catalogue dataset
+        !vValue = !vGpart.rpro.$!aDkey
+        if (!vValue.set() and !vData.purpose inset ('PARA','EXPR') ) then
+          if (!vData.desc.upcase().eq(|VARIABLE|)) then
+          else
+            !rValue = !vValue
+          endif
+        endif
+    elseif (!vData.maxmin.set()and !vData.maxmin.size() ge 1) then
+-- Template dataset, try start of range
+        !rValue = !vData.maxmin[1]
+    else
+-- Otherwise try converting property to real number
+        !rValue = !vData.ddproperty.before(')').after('(').real()
+        handle  (2,441)
+--  CALCULATOR ERROR: Unable to convert string ' ' to a number (element )
+        endhandle
+    endif
+    break
+enddo
+
+return !rValue
+
+endmethod

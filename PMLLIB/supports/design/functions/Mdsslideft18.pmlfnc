@@ -1,0 +1,228 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File: Mdsslideft18.pmlfnc
+--   Type: Function Definition
+--   Group: Multi Discipline Supports Application
+--     Keyword: MDS
+--   Module: design
+--   Replaces: MSLIPS142
+--
+-- Author: Wayne Dodwell
+-- Created: Wednesday 27 August 1997
+--
+--
+-- Description:
+-- function to slide support frame to top or bottom of beam
+-- frame type configuration 4 only
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         STRING       Text string to determine TOP or BTM
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsSlideFt18(!side is STRING)
+
+  -- Find current units and set the distance unit to metric
+  !currentUnits = !!kGetSetUnits()
+
+  -- Initialise variables
+  !form     = !!mdsSupportEditor
+  !support  = !form.support
+  !struPos  = !support.stru.position
+  !name     = !support.stru.name
+  !frame    = !name & '/MAIN'
+
+  -- Check that the support configuration is of the correct type
+  if (!support.config.neq(4)) then
+    !!alert.message('Not able to slide this frame configuration')
+    !!kRestoreUnits(!currentUnits)
+    return
+  endif
+
+  -- Can we move all components of the support
+  if (!!mdsCheckAccess(!form, 'DACMOD', 'POS').not()) then
+    !!ce = !form.support.datum
+    handle NONE
+      !!kRestoreUnits(!currentUnits)
+    elsehandle ANY
+    endhandle
+    return
+  endif
+
+  -- Check that support structure has been created
+  VAR !supportFrame EXISTS $!frame
+  if (!supportFrame.eq('FALSEA')) then
+    !!alert.message('Support structure has not been created')
+    !!kRestoreUnits(!currentUnits)
+    return
+  endif
+
+  -- Only a vertical pipe with the V1 member not pointing u or d is allowed
+  !!ce = !support.datum
+  if (!support.datum.ldir.isParallel( U ).not()) then
+    !!alert.error('Can only slide if pipe is vertical')
+    !!kRestoreUnits(!currentUnits)
+    return
+  endif
+
+  !vertical1 = $!<name>-V1
+  !gensec = object MDSGENSEC(!vertical1)
+  if (!gensec.drns.isParallel( U ) or !gensec.drne.isParallel( U )) then
+    !!alert.error('Can only slide horizontal supports')
+    !!kRestoreUnits(!currentUnits)
+    return
+  endif
+
+  -- OK Slide
+  if (!side.upcase().eq('TOP')) then
+    !dir = D
+  else
+    !dir = U
+  endif
+
+  if (undefined(!support.connections[1]) or !support.connections[1].badref() or !support.connections[1].unset()) then
+
+    -- Select section to slide to
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(2, 'Identify Structural Element to slide to')
+    if (unset(!picked)) then
+      !!ce = !support.stru
+      !!kRestoreUnits(!currentUnits)
+      return
+    endif
+    !sctn = !!ce
+  else
+    !sctn = !support.connections[1]
+  endif
+
+  -- Get position to check against
+  !gensec = object MDSGENSEC(!vertical1)
+  !checkPos = !gensec.pose.wrt(world)
+
+  !testCe = !!mdsRelToDatum(!support.datum, !sctn, D, 1)
+
+  if (!testCe[1].upcase().eq('BELOW')) then
+    if (!side.upcase().eq('TOP')) then
+      !array = !!kClosestPline(!sctn, !checkPos, D)
+      !inter = !array[2]
+    else
+      !array = !!kFarPline(!sctn, !checkPos, D)
+      !inter = !array[2]
+    endif
+  elseif (!testCe[1].upcase().eq('ABOVE')) then
+    if (!side.upcase().eq('TOP')) then
+      !array = !!kFarPline(!sctn, !checkPos, D)
+      !inter = !array[2]
+    else
+      !array = !!kClosestPline(!sctn, !checkPos, D)
+      !inter = !array[2]
+    endif
+  elseif (!testCe[1].upcase().eq('EQUAL')) then
+    -- Selected section is at same elevation
+    !!alert.error('Identified Structural Element is not suitable for this operation')
+    !!kRestoreUnits(!currentUnits)
+    return
+  else
+    -- Selected section is unsuitable
+    !!alert.error('Identified Structural Element is not suitable for this operation')
+    !!kRestoreUnits(!currentUnits)
+    return
+  endif
+
+  PIN 1 AT $!inter
+  PIN 9 COPY PL OF $!support.datum
+  PIN 9 DIR $!dir
+  PIN 9 PLANE PIN 9 THRO PIN 1
+  PIN 8 COPY PIN 9
+  PIN 8 PLANE PIN 8 CLEAR 0 BEH $!vertical1
+
+  -- Work out direction and distance to move everything
+  VAR !direction CONST DIR PIN 8 TO PIN 9
+
+  if (!direction.eq('')) then
+    !!mdsResetPins(1, 9)
+    !!kRestoreUnits(!currentUnits)
+    return
+  endif
+
+  !dist = !!kStrReal('CONST DIST PIN 9 TO PIN 8')
+
+  if (!dist.eq(0)) then
+    !!mdsResetPins(1, 9)
+    !!kRestoreUnits(!currentUnits)
+    return
+  endif
+
+  -- move framework
+  !!ce = !support.stru
+  MOVE $!direction WRT WORLD DIST $!dist
+
+  -- move ancillaries
+  !supportName = name of SUPPORT of $!<support.stru>
+  do !count from 1
+
+    $!<supportName>.$!count
+    handle ANY
+      break
+    endhandle
+
+    MOVE $!direction WRT WORLD DIST $!dist
+    !!ce.owner.hpos = !!ce.apos
+    !!ce.owner.tpos = !!ce.lpos
+
+  enddo
+
+  -- update distance
+  !!mdsDistance(!!mdsSupportEditor)
+
+  -- redraw aid text
+  !!mdsAidText(!!mdsSupportEditor)
+
+  -- reset all pins
+  !!mdsResetPins(1, 9)
+
+  -- restore units
+  !!kRestoreUnits(!currentUnits)
+
+  !!ce = !support.stru
+
+  --offset bracing members of support object by offset of stru so when run mdsrestorebracing the bracing restores in new position
+
+  !offsetDist = !!ce.position.distance(!struPos)
+  !offsetDirection = !struPos.direction(!!ce.position)
+  handle any
+  elsehandle none
+
+    !bracings = !support.bracings
+
+    do !index index !bracings
+      !bracemem     = !bracings[!index]
+      !pose = !bracemem.sctnpose
+      !poss = !bracemem.sctnposs
+      !poseNew = !pose.offset(!offsetDirection, !offsetDist)
+      !possNew = !poss.offset(!offsetDirection, !offsetDist)
+      !bracemem.sctnpose = !poseNew
+      !bracemem.sctnposs = !possNew
+      !bracings[!index] = !bracemem
+    enddo
+
+    --Restore bracing
+
+    !support.bracings = !bracings
+    !support = !!mdsrestorebracing(!support)
+    !!mdsSupportEditor.support = !support
+
+  endhandle
+
+endfunction

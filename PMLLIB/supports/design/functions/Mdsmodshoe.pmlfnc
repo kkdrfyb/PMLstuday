@@ -1,0 +1,998 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File: Mdsmodshoe.pmlfnc
+--   Type: Function Definition
+--   Group: Multi Discipline Supports Application
+--     Keyword: MDS
+--   Module: design
+--   Replaces:
+--
+-- Author: N.Morris
+-- Created: Wed Oct 29
+--
+--
+-- Description:
+-- function to modify a pipe shoe
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        FORM          Form name
+--     2     R        STRING        Qualifier 'HEIGHT' 'LENGTH' 'THICKNESS' 'STEEL'
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsModShoe(!form is FORM, !type is STRING,!atta is DBREF)
+
+  !currentUnits = !!kGetsetUnits()
+  -- Initialise Variables
+
+  !unusedSupport = !form.support
+  !passedType = !type
+  !suppType = !form.support.type
+  !softType = !form.support.softType
+  !!ce = !atta
+
+  --Get current tab number.
+  --  !contDbrefArr = !!mdsSupportEditor.dimContDbref
+  !currentTab = !!mdsSupportEditor.getTab()
+
+  !heiPropName = 'hei'
+  -- 'hei' was hardcoded in all code, for some types 'hei' is something else
+  if (!atta.stype inset ('ST24B','ST24D','ST41')) then
+    !heiPropName = 'shei'
+  elseif (!atta.stype inset ('GT85','ST59')) then
+    !heiPropName = 'stlh'
+  endif
+
+  --  -- Test for the existence of the height/length gadget and if not set to the
+  --  -- !!mdsEditProp for members
+  --  !unusedTestForHeight = !form.height.val
+  --  handle NONE
+  --    !heightGadget = !form.height
+  --  elsehandle ANY
+  --    !heightGadget = !!mdsEditProp.heightGadget
+  --  endhandle
+  --
+  --  !unusedTestForLength = !form.length.val
+  --  handle NONE
+  --    !lengthgadget = !form.length
+  --  elsehandle ANY
+  --    !lengthgadget = !!mdsEditProp.lengthgadget
+  --  endhandle
+
+  --  Data Required for the Selected Atta
+  !p9Dir = p9 dir wrt /*
+
+
+  if (!atta.stype inset ('GT11','GT12A','GT12B','GT27A','GT27B','ST07','ST08','AN05','AT33A','AT33B','AT33C','AT33D','AT33E','AT33F','AT34A','AT34B','AT34C','AT34D','AT34E','AT34F','AT35','AT59','AT68','AT100A','AT100B','AT101A','AT101B')) then
+    -- Vertical Pipes Only - MDS Supports attached to the Bottom of Trunnion Base Plates etc...
+    !halfp = 0
+  else
+    -- Vertical and Horizontal Pipes - MDS Supports attached to the Pipe Outside Diameter
+    !halfp = !!ce.param[2] / 2
+  endif
+
+
+  !unusedClear = !!mdsOptions.clear.val.real()
+
+
+  -- Let the MDS Ancillary take care of its Dimensions via its DESPAR Values and its Min & Max Limits etc...
+  -- The !unusedClear variable has NOW been OMITTED from the !tol value as it was 'sometimes' returning INCORRECT 'errors'!!
+  --   !tol   = !halfp + !unusedClear
+  !tol = !halfp
+
+  -- If the standard has the height controlled via the insulation then save the insulation thickness to put back after
+  !insuDpNum = !!mdsGetDesp('INSU')
+  var !insuVal insu
+
+  label /tryAgain
+
+  ----------------------------------------------------------------
+  ----------------------------------------------------------------
+  if (!passedType eq 'STEEL') then
+
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(4, 'Identify steelwork to support shoe from')
+    if (unset(!picked)) then
+      !!kRestoreUnits(!currentUnits)
+      return false
+    endif
+    !unusedSteel = !!ce.name
+    !id = !!ce
+    !stypOfAtta = !!mdsGetStyp(!atta)
+    if (!stypOfAtta.eq('GT01') or !stypOfAtta.eq('GT06') or !stypOfAtta.eq('GT07') or !stypOfAtta.eq('GT08') or !stypOfAtta.eq('GT18') or !stypOfAtta.eq('GT19')) then
+      !ppoint = 'P50'
+    elseif (!stypOfAtta.eq('GT02') or !stypOfAtta.eq('GT03')) then
+      !!alert.error('Unable to reset the height of the current guide type')
+      !!kRestoreUnits(!currentUnits)
+      return
+      ---
+    elseif (!stypOfAtta.eq('ST14') and !!ce.type inset ('BOX','RTUB')) then
+
+      !box = !!ce
+      $!atta
+      prev plat
+      handle ANY
+        prompt on
+        !!kRestoreUnits(!currentUnits)
+        return false
+      endhandle
+      !plat = !!ce
+      bran
+      goto href
+      pin 2 copy pl
+      pin 3 copy pl
+      pin 2 plane pin 2 clear 0 infront $!box
+      pin 3 plane pin 3 clear 0 behind $!box
+      !boxWidth = !!kStrReal('const dist pin 2 to pin 3')
+      $!atta
+      despar n6 $!boxWidth
+      !unusedWidth = !!kStrReal('const dist pin 2 to pin 3')
+      var !dir const dir pin 2 to pin 3
+      !!mdsResetPins(2,5)
+      !zDir = !dir.direction()
+      if (!zDir.isParallel(!plat.pdir[10])  ) then
+        !pWid = !plat.prop.pWid
+        !pLen = !plat.prop.pLen
+      else
+        !pWid = !plat.prop.pLen
+        !pLen = !plat.prop.pWid
+      endif
+      -- Orientate stop
+      conn and p30 is $!dir
+      handle ANY
+      endhandle
+      ---
+    elseif (!stypOfAtta inset ('GT85','ST59')) then
+      !ppoint = 'P14'
+    else
+      !ppoint = 'P12'
+    endif
+
+    pin 9 copy $!ppoint of $!atta
+
+    handle ANY
+      prompt on
+      !!kRestoreUnits(!currentUnits)
+      return false
+    endhandle
+
+    if (!stypOfAtta.neq('ST14')) then
+      -- Test if Steel is in the Correct Orientation/Location for the Selected Atta
+      !testCe = !!mdsRelToDatum(!atta, !id, !p9Dir, !tol)
+      if (!testCe[1].lowCase().neq('below')) then
+        !!alert.error('Identified element is unsuitable to support from.')
+        !!kRestoreUnits(!currentUnits)
+        golabel /tryAgain
+      endif
+    endif
+
+    -- Get and Set Beam Width for Anchor Type AN10 when Setting Height to STEEL
+    !xce = !!ce
+    !!ce = !atta
+    !xStyp = !!ce.styp
+
+    if (!xStyp inset ('AN10')) then
+      !!ce = !xce
+      --<wd>17jan2008 -- Defect No. P-4407
+      --        if !!ce.type EQ 'SCTN' then
+      if (!!ce.type EQ 'SCTN' or !!ce.type EQ 'HSTIFF') then
+        --<wd>17jan2008 -- Defect No. P-4407
+        if (!!ce.gtype inset ('BEAM','TEE','DINI','DINT','BOX') or !!ce.gtype inset ('PFI','PFT','TFI','TFT','RTUB')) then
+          -- this bit is not valid for an angle because it does not have a property widt
+          -- and does not seem to be used anywhere anyhow ???
+
+          !mdsSteelWorkUtils = object MDSSTEELWORKUTILS(!!ce)
+          !beamWidth = !mdsSteelWorkUtils.width()
+        else
+          !!ce = !atta
+          pin 8 copy pl
+          pin 9 copy pl
+          pin 8 plane pin 8 clear 0 inf same
+          pin 9 plane pin 9 clear 0 beh same
+          var !beamWidth const dist pin 8 to pin 9
+          !!mdsResetPins(8,9)
+          var !prop coll all data with dkey eq 'WID' for dtre
+          var !num1 eval num for all from !prop
+          despar n$!num1[1] $!beamWidth
+        endif
+      endif
+
+      if (!!ce.type inset ('BOX','RTUB')) then
+        !box = !!ce
+        same
+        pin 2 copy pl
+        pin 3 copy pl
+        pin 2 plane pin 2 clear 0 infront $!box
+        pin 3 plane pin 3 clear 0 behind $!box
+        !beamWidth = !!kStrReal('const dist pin 2 to pin 3')
+        var !ccprop coll all data with dkey eq 'WID' for dtre
+        var !num1 eval num for all from !ccprop
+        despar n$!num1[1] $!beamWidth
+        !!mdsResetPins(2,3)
+      endif
+    endif
+
+    !!ce = !xce
+    -- Reset Pin 9 position, because 'Mdsreltodatum' function moves it./
+    pin 9 copy $!ppoint of $!atta
+
+    !passedType = 'HEIGHT'
+
+    -- Set Stop Shoe Height to Steelwork Section
+    if (!atta.stype inset ('ST01','ST02','ST24B','ST24D','ST41','ST43','ST44')) then
+      -------------------------------------------------------------------------------
+      --Always Copy Position and Direction of PPOINTP9 of $!atta
+      -- MDS ATTAS and most MDS FRAMEWORKS can now be ROTATED thro 360 deg.
+      --
+      --pin 9 at $!atta
+      --pin 9 dir d wrt /*
+
+
+      pin 9 copy p9 of $!atta
+      -------------------------------------------------------------------------------
+
+      --!halfPipe = !atta.param[2] / 2
+      --pin 9 dist $!halfPipe
+
+      !propName = !heiPropName
+
+      !height = !form.dimCont$!<currentTab>.getDimensionValueById(!propName)
+      pin 8 copy pin 9
+      pin 8 plane pin 8 clear 0 inf CE
+      !dist = !!kStrReal('CONST DIST PIN 9 TO PIN 8')
+      !dist = !dist + !height
+
+    else
+
+      pin 8 copy pin 9
+      pin 8 plane pin 8 clear 0 inf CE
+      !dist = !!kStrReal('CONST DIST PIN 9 TO PIN 8')
+
+    endif
+
+    !!mdsResetPins(8,9)
+
+    -- need to know whether there is a slip unit or not
+    !slipDist = 0
+    if(!atta.:MDSLinkRef.set()) then
+      do !linkRef values !atta.:mdsLinkRef
+        if(!linkRef.badref().not() and !linkRef.neq(Nulref)) then
+          if (!linkRef.catref.owner.:Mdstype.eq('SLIP')) then
+            if (!linkRef.styp inset ('SU03', 'SU04')) then
+              !slipDist = !!kStrReal('Const dist p9 of $!linkRef to p12 of $!linkRef')
+            else
+              !slipDist = !!kStrReal('Const dist p9 of $!linkRef to p13 of $!linkRef')
+            endif
+            break
+          elseif (!linkRef.:MDSSuppType inset('SP01')) then
+            !slipDist = !linkRef.desPar[1]
+            break
+          endif
+        endif
+      enddo
+    endif
+    !dist = (!dist - !slipDist)
+
+    ----------------------------------------------------------------
+    ----------------------------------------------------------------
+    -- This Code has been added to accommodate the changes
+    -- in how the 'format object' deals with IMPERIAL units at PDMS11.2
+    -- i.e. The text gadget values are now stored as INCHES instead of
+    -- storing all values in MM as at PDMS11.1 when in IMPERIAL units.
+    --var !units '!!kRestoreUnits(!currentUnits)'
+    if (!!isImperialLength('BORE')) then
+      -- if (!units.upCase().after('BORE ').match('MM').gt(0).not()) then
+      !!ce = !atta
+      !bore = pa bore
+      ------------------------------------------------------------------------------------------------
+      if (!suppType.unset()) then
+        !suppType = !!ce.styp
+      endif
+
+      !realBore = !bore.real().value()
+      !mdsAttaObj  = object MDSREADPARSDATA()
+      !mdsAttaDefs = !mdsAttaObj.mdsDefsData(!atta.stype,!realBore)
+
+      if (!suppType inset ('AN10')) then
+        if (!atta.abor.leq(100)) then
+          !option = 'PWID'
+        else
+          !option = 'FHEI'
+        endif
+      else
+        !option = !heiPropName
+      endif
+
+      !dpNum = !!mdsGetDesp(!option)
+      !min = !mdsAttaObj.userDps[$!dpNum].min
+      !max = !mdsAttaObj.userDps[$!dpNum].max
+
+      if (!dist ge !min) then
+        !dist =  !dist - 0.1/32in
+      elseif (!dist le !max) then
+        !dist = !dist + 0.1/32in
+      endif
+    endif
+
+    --bit to set to steel
+    if (!stypOfAtta.eq('GT15')) then
+      !heightGadget = !!mdsEditProp.prop3
+      !form.dimCont$!<currentTab>.setDimensionValueById('len',!dist)
+    endif
+    ----------------------------------------------------------------
+    ----------------------------------------------------------------
+
+    --Fix for HPD0028026 allowing the addition of MDS Isolation Pads and Slide Units for Trunnion Base Plates
+    -- even if the :mdsLinkref is set but not to a MDS Isolation Pads and Slide Units for Trunnion Base Plates
+    -- When resetting the ST07 to the plate after the mod of the support due to the addition of AT101A !!mdsEditProp fell over
+    if (!stypOfAtta.eq('ST07')) then
+      !heightGadget = !!mdsEditProp.prop3
+    elseif (!stypOfAtta.eq('AN10')) then
+      !heightGadget = !!mdsEditProp.prop2
+    else
+      !form.dimCont$!<currentTab>.setDimensionValueById(!heiPropName, !dist)
+    endif
+  endif
+
+  !!ce = !atta
+  !bore = pa bore
+
+  if (!suppType.unset()) then
+    !suppType = !!ce.styp
+  endif
+
+  !realBore = !bore.real().value()
+  !mdsAttaObj  = object MDSREADPARSDATA()
+  !mdsAttaDefs = !mdsAttaObj.mdsDefsData(!atta.stype,!realBore)
+
+  -- Set Min/Max Boolean variables
+  !minVal = false
+  !maxVal = false
+
+  -------------------------------------------------------------------------------------------------------------------------------
+  -- When Atta is a SHOE - Welded to the Pipe <i.e. NOT Clamped> and has a valid Association with a Cradle/Reinforcing Pad
+  !xce   = !!ce
+
+  if (!atta.stype inset ('AT01', 'AT02', 'AT12', 'AT13','AT14', 'AT15', 'AT18', 'AT19')) then
+    if (!atta.:MDSSref.badref().not()) then
+      -- Get & Save the Pad Thickness DESPAR Number and Current Value of the SHOE when it is Associated with a Cradle/Reinforcing Pad
+      !!ce    = !atta
+      !pdpNum = !!mdsGetDesp('PTHK')
+      !pdpVal = !atta.desp[!pdpNum]
+    endif
+  endif
+
+  !!ce = !xce
+  -------------------------------------------------------------------------------------------------------------------------------
+  -------------------------------------------------------------------------------------------------------------------------------
+  -- When Atta is a SHOE - WELDED or CLAMPED to the Pipe and has a valid Association with a 'AT40*','AT41*' 0r 'AT42'
+  !xce   = !!ce
+
+  if (!atta.stype inset ('AT01','AT02','AT03','AT04','AT06','AT08','AT12','AT13','AT14','AT15','AT16','AT17','AT18','AT19','AT20','AT25','AT72','AT87','AT73')) then
+    if (!atta.:mdsLinkRef.set()) then
+      -- ALL WELDED & CLAMPED SHOES
+      -- Get & Save the SHOE HEI - DESPAR Number and Current Value of the SHOE when it is Associated with a 'AT40*' or 'AT41*'
+      !!ce    = !atta
+      !sdpnum = !!mdsGetDesp(!heiPropName.upCase())
+      !unusedsdpval = !atta.desp[!sdpnum]
+      if (!atta.stype inset ('AT01', 'AT02', 'AT12', 'AT13','AT14', 'AT15', 'AT18', 'AT19')) then
+        -- WELDED SHOES ONLY
+        -- Get & Save the SHOE OLAP - DESPAR Number and Current Value of the SHOE when it is Associated with a 'AT40*','AT41*' or 'AT42'
+        !xdpnum = !!mdsGetDesp('OLAP')
+        !unusedxdpval = !atta.desp[!xdpnum]
+      endif
+    endif
+  endif
+  !!ce = !xce
+  -------------------------------------------------------------------------------------------------------------------------------
+  -------------------------------------------------------------------------------------------------------------------------------
+  if (!passedType.upCase() eq 'HEIGHT') then
+    --    if (!heightGadget.val.unset()) then
+    --      !heightGadget.val = 0
+    --    endif
+
+    if (!suppType inset ('AN10')) then
+      if (!atta.abor.leq(100)) then
+        !option = 'WID'
+      else
+        !option = 'FHEI'
+      endif
+    elseif (!suppType inset ('ST07','GT11','GT15')) then
+      !option = 'OFFS'
+    else
+      !option = !heiPropName.upCase()
+    endif
+    --!dpNum = !!mdsGetDesp('hei')
+    !dpNum = !!mdsGetDesp(!option)
+
+    -- !expr = $!parvar[$!bore].altexpr
+    -- !altDesPar = $!parvar[$!bore].altDesPars
+    --$p *** !min = $!parvar[$!bore].userDps[$!dpNum].min
+
+    ------------------------------------------------------------------------------------------------
+    !min = !mdsAttaObj.userDps[$!dpNum].min
+    handle (2,752)
+    endhandle
+    !max = !mdsAttaObj.userDps[$!dpNum].max
+    handle (2,752)
+    endhandle
+    --!min = $!parvar[$!bore].userDps[$!dpNum].min
+    --!max = $!parvar[$!bore].userDps[$!dpNum].max
+    ------------------------------------------------------------------------------------------------
+
+    if (!suppType inset ('GT26')) then
+      -- Get the overlap and set it
+      !over = !heightGadget.val
+      !pdpNum = !!mdsGetDesp('HEI')
+      !pdpVal = !!ce.desp[!pdpNum]
+      -- Reset the height Gadget as it is wrong
+      !heightGadget.val = !pdpVal
+    endif
+
+    --!dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+    --Get current height and length of ancillary.
+    !currentLength = !form.dimCont$!<currentTab>.getDimensionValueById('len')
+    handle ANY
+      -- Support does not have a length attribute that can be modified
+    endhandle
+    !currentHeight = !form.dimCont$!<currentTab>.getDimensionValueById(!heiPropName)
+
+    if (!currentHeight.nint() lt !min.nint()) then
+      !!kFormatText.text.val = !min
+      !currHei = !!ce.desp[!dpNum]
+      !minVal = true
+      !frameHeight = !currentHeight.string(!!distancefmt)
+      !minHei = !min.string(!!distancefmt)
+      !form.dimCont$!<currentTab>.setDimensionValueById(!heiPropName, !currHei)
+      !!alert.error(|Height entered ($!frameHeight) is less than the minimum allowed ($!minHei)|)
+    endif
+
+    if (!currentHeight.nint() gt !max.nint()) then
+      !!kFormatText.text.val = !max
+      !currHei = !!ce.desp[!dpNum]
+      !maxVal = true
+      !frameHeight = !currentHeight.string(!!distancefmt)
+      !maxHei = !!kFormatText.text.val.string(!!distancefmt)
+      !form.dimCont$!<currentTab>.setDimensionValueById(!heiPropName, !currHei)
+      !!alert.error(|Height entered ($!frameHeight) is greater than the maximum allowed ($!maxHei)|)
+      --      !!alert.error(|Height entered ($!frameHeight) is greater than the maximum allowed. Setting height to maximum of $!!kFormatText.text.val|)
+    endif
+
+    -- Only Set The Despars here if value is within the Min/Max limits
+    if (!minVal.not() and !maxVal.not()) then
+      if (!suppType inset ('GT26')) then
+        !pdpNum = !!mdsGetDesp('HEI')
+        !pdpVal = !!ce.desp[!pdpNum]
+        !overGadget = !!mdsEditProp.prop6
+        handle NONE
+          !overGadget.val = !over
+          -- Reset the height Gadget
+          !heightGadget.val = !pdpVal
+          -- Get the overlap and set it
+          !overNum = !!mdsGetDesp('OVER')
+          !unusedOverVal = !!ce.desp[!overNum]
+          !!mdsSetDespar(!!ce,!overNum,!overGadget.val.real(),false)
+        elsehandle ANY
+        endhandle
+      endif
+
+      !!mdsSetDespar(!!ce,!dpNum,!currentHeight,false)
+    endif
+
+    -- Get and Set Beam Width for Anchor Type AN10 when Setting Height to STEEL
+    if (!suppType inset ('AN10')) then
+      var !ccprop coll all data with dkey eq 'WID' for dtre
+      var !num1 eval num for all from !ccprop
+      if (defined(!beamWidth)) then
+        despar n$!num1[1]  $!beamWidth
+      endif
+      !!mdsEditProp.prop3.val = !beamWidth.real()
+    endif
+
+  elseif (!passedType eq 'LENGTH') then
+
+    !dpNum = !!mdsGetDesp('LEN')
+    ------------------------------------------------------------------------------------------------
+    --!min = $!parvar[$!bore].userDps[$!dpNum].min
+    --!max = $!parvar[$!bore].userDps[$!dpNum].max
+
+    !min = !mdsAttaObj.userDps[$!dpNum].min
+    !max = !mdsAttaObj.userDps[$!dpNum].max
+    ----------------------------------------------------------------
+    if (!lengthgadget.val.unset()) then
+      !lengthgadget.val = 0
+    endif
+
+    if (!lengthgadget.val.real().nint() lt !min.nint()) then
+      !!kFormatText.text.val = !min
+
+      !minVal = TRUE
+      !frameLength = !lengthgadget.val.string(!!distancefmt)
+      !minLen = !!kFormatText.text.val.string(!!distancefmt)
+      !!alert.error(|Length entered ($!frameLength) is less than the minimum allowed. Setting length to minimum of $!minLen|)
+
+      --        !!alert.error(|Length entered ($!lengthgadget.val) is less than the minimum allowed. Setting length to minimum of $!!kFormatText.text.val|)
+      !lengthgadget.val = !min
+      !!mdsSetDespar(!!ce,!dpNum,!min.real(),false)
+    endif
+
+    if (!lengthgadget.val.real().nint() gt !max.nint()) then
+      !!kFormatText.text.val = !max
+
+      !maxVal = true
+      !frameLength = !lengthgadget.val.string(!!distancefmt)
+      !maxLen = !!kFormatText.text.val.string(!!distancefmt)
+      !!alert.error(|Length entered ($!frameLength) is greater than the maximum allowed. Setting length to maximum of $!maxLen|)
+
+      --        !!alert.error(|Length entered ($!lengthgadget.val) is greater than the maximum allowed. Setting length to maximum of $!!kFormatText.text.val|)
+      !lengthgadget.val = !max
+      !!mdsSetDespar(!!ce,!dpNum,!max.real(),false)
+    endif
+
+    -- Only Set The Despars here if value is within the Min/Max limits
+    if (!minVal.not() and !maxVal.not()) then
+      !!mdsSetDespar(!!ce,!dpNum,!lengthgadget.val.real(),false)
+    endif
+    ----------------------------------------------------------------
+
+    --Check if type being modified is AT55A/B/C and modify next
+    if (!!ce.stype inset('AT55A','AT55B','AT55C') and (!!ce.order + 1) lt !!ce.owner.members.size()) then
+      -- check to see if the next atta is a type AT53A/B
+      !nextStype = stype of next
+      if (!nextStype inset('AT53A','AT53B')) then
+        -- modify the length to suit
+        next
+        !dpNum = !!mdsGetDesp('LEN')
+        !!mdsSetDespar(!!ce,!dpNum,!lengthgadget.val.real(),false)
+        prev
+      endif
+    endif
+
+    -- If the type is a BR04 then the angle will need resetting
+    if (!!ce.stype inset('BR04')) then
+      var !angle const angle p0 to p24 to p25
+      !newAngle = 90 - !angle.real()
+      !newAngle.abs()
+      despar n4 $!newAngle
+    endif
+
+  elseif (!passedType eq 'THICKNESS') then
+    !dpNum = !!mdsGetDesp('THK')
+    ------------------------------------------------------------------------------------------------
+    --!min = $!parvar[$!bore].userDps[$!dpNum].min
+    --!max = $!parvar[$!bore].userDps[$!dpNum].max
+    !min = !mdsAttaObj.userDps[$!dpNum].min
+    !max = !mdsAttaObj.userDps[$!dpNum].max
+
+    !currentDespars = despar
+    !beforeThk = !currentDespars[$!dpNum]
+    ----------------------------------------------------------------
+    if (!form.thickness.val.unset()) then
+      !form.thickness.val = 0
+    endif
+
+    if (!form.thickness.val.real().nint() lt !min.nint()) then
+      !!kFormatText.text.val = !min
+
+      !minVal = true
+      !frameThk = !form.thickness.val.string(!!distancefmt)
+      !minThk = !!kFormatText.text.val.string(!!distancefmt)
+      !!alert.error(|Thickness entered ($!frameThk) is less than the minimum allowed. Setting thickness to minimum of $!minThk|)
+      -- !!alert.error(|Thickness entered ($!form.thickness.val) is less than the minimum allowed. Setting thickness to minimum of $!!kFormatText.text.val|)
+      !form.thickness.val = !min
+      !!mdsSetDespar(!!ce,!dpNum,!min.real(),false)
+    endif
+
+    if (!form.thickness.val.real().nint() gt !max.nint()) then
+      !!kFormatText.text.val = !max
+
+      !maxVal = true
+      !frameThk = !form.thickness.val.string(!!distancefmt)
+      !maxThk = !!kFormatText.text.val.string(!!distancefmt)
+      !!alert.error(|Thickness entered ($!frameThk) is greater than the maximum allowed. Setting thickness to maximum of $!maxThk|)
+      -- !!alert.error(|Thickness entered ($!form.thickness.val) is greater than the maximum allowed. Setting thickness to maximum of $!!kFormatText.text.val|)
+      !form.thickness.val = !max
+      !!mdsSetDespar(!!ce,!dpNum,!max.real(),false)
+    endif
+
+
+    -- Only Set The Despars here if value is within the Min/Max limits
+    if (!minVal.not() and !maxVal.not()) then
+      !!mdsSetDespar(!!ce,!dpNum,!form.thickness.val.real(),false)
+    endif
+
+    --Test for AT65 Wrapper Plate etc...
+    -- For MDS Standard 'AT65' - Set the DESPAR Num 8 i.e. Property 'ASSY' :-
+    -- to either: 'A' for Pipe where DESPAR NUM 9 is ALWAYS set to ZERO '0'
+    --        or: 'Bx' for Plate where 'x' is the Plate thickness with same as DESPAR NUM 1
+    if (!!ce.prop.desc inset ('AT65')) then
+      !matTyp = purpose of spec of mtoref
+      if (!matTyp.eq('PIPE')) then
+        desp num 8 A
+        !!ce.desp[9] = 0
+      elseif (!matTyp.eq('PLAT')) then
+        desp num 8 B
+        !!ce.desp[9] = !!ce.desp[1]
+      endif
+    endif
+
+    -- If the pad has an association with a shoe then adjust the shoe.
+    if (!!ce.:MDSSref.badref().not() and !!ce.:mdscp3.eq('SHOE')) then
+      !currentDespars = despar
+      !afterThk = !currentDespars[$!dpNum]
+      !thkchange = !beforeThk - !afterThk
+      !originalMem = !!ce
+      goto :MDSSref
+
+      ------------------------------------------------------------------------------------------------
+      !shoeref = !!ce
+      !dpNum = !!mdsGetDesp(!heiPropName.upCase())
+      if (!dpNum.neq(0)) then
+        !currentValue = prop HEI
+        !newValue = !currentValue.real() + !thkchange
+        !unusedShoeStyp = styp
+        -- mjb   ***SET OBJECT WITH SHOE VALUES***
+        !realBore = !bore.real().value()
+        !mdsAttaObjshoe  = object MDSREADPARSDATA()
+        !mdsAttaDefs = !mdsAttaObjshoe.mdsDefsData(!shoeref.stype,!realBore)
+
+        !min = !mdsAttaObjshoe.userDps[$!dpNum].min
+        !max = !mdsAttaObjshoe.userDps[$!dpNum].max
+
+        --!shoeparvar = '!!mdspar' + !unusedShoeStyp
+        --!min = $!shoeparvar[$!bore].userDps[$!dpNum].min
+        --!max = $!shoeparvar[$!bore].userDps[$!dpNum].max
+        ------------------------------------------------------------------------------------------------
+
+        if (!newValue.nint() lt !min.nint()) then
+          !newValue = !min
+        endif
+        if (!newValue.nint() gt !max.nint()) then
+          !newValue = !max
+        endif
+        !!mdsSetDespar(!!ce,!dpNum,!newValue,false)
+        !dpNum = !!mdsGetDesp('PTHK')
+        if (!dpNum.neq(0)) then
+          !!mdsSetDespar(!!ce,!dpNum,!form.thickness.val.real(),false)
+        endif
+      endif
+      !!ce = !originalMem
+    endif
+
+  elseif (!passedType eq 'ANGLE') then
+    !displayText = 'Clamp Angle'
+    !dpNum = !!mdsGetDesp('ADEG')
+    if (!dpNum.eq(0)) then
+      !dpNum = !!mdsGetDesp('WSIZ')
+      !displayText = 'Weld Size'
+    endif
+
+    if (!suppType INSET('LT16A','LT16B')) then
+      !displayText = 'Clearance'
+    endif
+
+    ------------------------------------------------------------------------------------------------
+    --!min = $!parvar[$!bore].userDps[$!dpNum].min
+    --!max = $!parvar[$!bore].userDps[$!dpNum].max
+
+    !min = !mdsAttaObj.userDps[$!dpNum].min
+    !max = !mdsAttaObj.userDps[$!dpNum].max
+    ------------------------------------------------------------------------------------------------
+    if (!form.angle.val.unset()) then
+      !form.angle.val = 0
+    endif
+
+    if (!form.angle.val.real() lt !min) then
+      !minVal = true
+      !frameThk = !form.angle.val
+      !!alert.error(|$!displayText entered ($!frameThk) is less than the minimum allowed. Setting $!displayText to minimum of $!min|)
+      !form.angle.val = !min.string()
+      !!mdsSetDespar(!!ce,!dpNum,!min.real(),false)
+    endif
+
+    if (!form.angle.val.real() gt !max) then
+      !maxVal = true
+      !frameThk = !form.angle.val
+      !!alert.error(|$!displayText entered ($!frameThk) is greater than the maximum allowed. Setting $!displayText to maximum of $!max|)
+      !form.angle.val = !max.string()
+      !!mdsSetDespar(!!ce,!dpNum,!max.real(),false)
+    endif
+
+    -- Only Set The Despars here if value is within the Min/Max limits
+    if (!minVal.not() and !maxVal.not()) then
+      !!mdsSetDespar(!!ce,!dpNum,!form.angle.val.real(),false)
+    endif
+
+    !!kRestoreUnits(!currentUnits)
+    return
+
+  elseif (!passedType eq 'RODCL') then
+    !dpNum = !!mdsGetDesp('SDIS')
+
+    ------------------------------------------------------------------------------------------------
+    !min = !mdsAttaObj.userDps[$!dpNum].min
+    !max = !mdsAttaObj.userDps[$!dpNum].max
+
+    --!min = $!parvar[$!bore].userDps[$!dpNum].min
+    --!max = $!parvar[$!bore].userDps[$!dpNum].max
+    ----------------------------------------------------------------
+    if (!form.rodcl.val.unset()) then
+      !form.rodcl.val = 0
+    endif
+
+    if (!form.rodcl.val.real().nint() lt !min.nint()) then
+      !!kFormatText.text.val = !min
+
+      !minVal = true
+      !frameRod = !form.rodcl.val.string(!!distancefmt)
+      !minRod = !!kFormatText.text.val.string(!!distancefmt)
+      !!alert.error(|Rod Centre Lines entered ($!frameRod) is less than the minimum allowed. Setting Rod Centre Lines to minimum of $!minRod|)
+
+      --        !!alert.error(|Rod Centre Lines entered ($!form.rodcl.val) is less than the minimum allowed. Setting Rod Centre Lines to minimum of $!!kFormatText.text.val|)
+      !form.rodcl.val = !min
+      !!mdsSetDespar(!!ce,!dpNum,!min.real(),false)
+    endif
+
+    if (!form.rodcl.val.real().nint() gt !max.nint()) then
+      !!kFormatText.text.val = !max
+
+      !maxVal = true
+      !frameRod = !form.rodcl.val.string(!!distancefmt)
+      !maxRod = !!kFormatText.text.val.string(!!distancefmt)
+      !!alert.error(|Rod Centre Lines entered ($!frameRod) is greater than the maximum allowed. Setting Rod Centre Lines to maximum of $!maxRod|)
+
+      --        !!alert.error(|Rod Centre Lines entered ($!form.rodcl.val) is greater than the maximum allowed. Setting Rod Centre Lines to maximum of $!!kFormatText.text.val|)
+      !form.rodcl.val = !max
+      !!mdsSetDespar(!!ce,!dpNum,!max.real(),false)
+    endif
+
+    -- Only Set The Despars here if value is within the Min/Max limits
+    if (!minVal.not() and !maxVal.not()) then
+      !!mdsSetDespar(!!ce,!dpNum,!form.rodcl.val.real(),false)
+    endif
+  endif
+
+  ----------------------------------------------------------------
+  --(mdseditprop.pmlfrm contains similar change)
+
+  --!expr = $!parvar[$!bore].altexpr
+  --!altDesPar = $!parvar[$!bore].altDesPars
+  !expr = !mdsAttaObj.altexpr
+  !altDesPar = !mdsAttaObj.altDesPars
+
+  if (!expr.set()) then
+
+    --if !expr.match(',').eq(0) then
+
+    --var !test ($!expr)
+    --if (!test.boolean()) then
+    -- Set The Alternate Despar Expressions
+    --do !set values !altDesPar
+    --!!mdsSetDespar(!!ce,!set.dpNum,!set.altval.real(),false)
+    --enddo
+    --else
+    -- Set The Despars here to RESET any Despars Previously set by Alternate Expressions
+    --if (!minVal) then
+    --!!mdsSetDespars(!!ce)
+    --!!mdsSetDespar(!!ce,!dpNum,!min.real(),false)
+    --elseif (!maxVal) then
+    --!!mdsSetDespars(!!ce)
+    --!!mdsSetDespar(!!ce,!dpNum,!max.real(),false)
+    --else
+    --!!mdsSetDespars(!!ce)
+    --!!mdsSetDespar(!!ce,!dpNum,!heightGadget.val.real(),false)
+    --endif
+    --endif
+
+    --!dpNum = !!mdsGetDesp('LEN')
+    --if (!lengthgadget.val.unset()) then
+    --!lengthgadget.val = 0
+    --endif
+    --!!mdsSetDespar(!!ce,!dpNum,!lengthgadget.val.real(),false)
+
+    --!dpNum = !!mdsGetDesp('HEI')
+    --if (!heightGadget.val.unset()) then
+    --!heightGadget.val = 0
+    --endif
+    --!!mdsSetDespar(!!ce,!dpNum,!heightGadget.val.real(),false)
+
+    --!deslen = despar[!dpNum]
+    --!desint = !deslen.nint()
+    --desp num $!dpNum $!desint
+
+    --else
+
+    -- !expr = !parvar[$!bore].altexpr
+    --!sexpr = !expr.split(',')
+    !sexpr = !expr
+
+    !exprCounter = 1
+
+    !alreadySet = ARRAY()
+
+    do !testForExpr values !sexpr
+      !saltDesPar = !altDesPar
+
+      if (!testForExpr.set()) then
+        var !test ($!testForExpr)
+        if (!test.boolean()) then
+          --alt expression true so set alt despars
+          --do over all alt despars for each alt expression
+          do !xset values !saltDesPar[!exprCounter]
+            --alt expr TRUE setting alt despars to alt despar values
+            --append des par number set to AlreadySet array
+            !alreadySet.append(!xset.dpNum)
+            --!!mdsSetDespar(!!ce,!saltDesPar[$!exprCounter][1].dpNum,!saltDesPar[$!exprCounter][1].altval.real(),false)
+            !!mdsSetDespar(!!ce,!xset.dpNum,!xset.altval.real(),false)
+            --!!mdsSetDespar(!!ce,!saltDesPar[$!exprCounter].dpNum,!saltDesPar[$!exprCounter].altval.real(),false)
+          enddo
+        else
+          --set despar values from alt despars back to defaults if alt expr not true
+          do !xset values !saltDesPar[!exprCounter]
+            --alt expr not TRUE setting alt despars to defaults if not set previously by an alt despar (so in AlreadySet array)
+            if (!alreadySet.find(!xset.dpNum).unset()) then
+              !aRealValue = !mdsAttaObj.desPars[$!xset.dpNum]
+              !brealvalue = $!aRealValue
+              !!mdsSetDespar(!!ce,!xset.dpNum,!brealvalue,false)
+            endif
+          enddo
+        endif
+      endif
+      !exprCounter = !exprCounter + 1
+    enddo
+
+    if( !currentLength.set() )then
+      !dpNum = !!mdsGetDesp('LEN')
+      !!mdsSetDespar(!!ce,!dpNum,!currentLength,false)
+    endif
+
+    !dpNum = !!mdsGetDesp(!heiPropName.upCase())
+    !!mdsSetDespar(!!ce,!dpNum,!currentHeight,false)
+
+    !deslen = despar[!dpNum]
+    !desint = !deslen.nint()
+    desp num $!dpNum $!desint
+    ---------------------------------------------------------------------------
+    --endif
+
+  endif
+
+  --To display change in temp range as a result of change in height
+  if (!suppType inset ('AT141','AT146','AT147','AT148','AT150')) then
+    !satta = !!ce
+    !heiDpNum  = !satta.prop.hei
+    if (!heiDpNum.real() ge 150) then
+      desp n20 -130
+    else
+      desp n20 -46
+    endif
+    !minDpNum  = !satta.prop.mint
+    !maxDpNum  = !satta.prop.maxt
+    !form.notetemp.val    = 'Min. $!minDpNum  Max. $!maxDpNum'
+  endif
+  --End of display change in temp range
+
+  -------------------------------------------------------------------------------------------------------------------------------------------------
+  -- When a Shoe is associated to a Cradle/Reinforcing Pad
+  if (!atta.stype inset ('AT01', 'AT02', 'AT12', 'AT13','AT14', 'AT15', 'AT18', 'AT19')) then
+    if (!atta.:MDSSref.badref().not()) then
+      -- Restore the Pad Thickness DESPAR Number and Current Value of the SHOE when it is Associated with a Cradle/Reinforcing Pad
+      !!ce  = !atta
+      !atta.desp[!pdpNum] = !pdpVal
+      -- When the SHOE Length has been Modified - The Associated PAD Atta Length is Modified as well within the Permissible Limits
+      if (!passedType.eq('LENGTH')) then
+        !aldpnum = !!mdsGetDesp('LEN')
+        !aldpval = !atta.desp[!aldpnum]
+        !rpad    = !atta.:MDSSref
+        !!ce     = !rpad
+        !rldpnum = !!mdsGetDesp('LEN')
+        !unusedrldpval = !rpad.desp[!rldpnum]
+        !oldPnum = !!mdsGetDesp('OLAP')
+        !oldPval = !rpad.desp[!oldPnum]
+        !rNewLen = (!aldpval + (2 * !oldPval))
+        --!!mdsSetDespar(!rpad,!rldpnum,!rNewLen,false)
+
+        -- Check if New Length of PAD Atta is No Less than the MINIMUM
+        if (!rNewLen.nint().lt(!min.nint())) then
+          !!kFormatText.text.val = !min
+          !frameLength = !!rNewLen.string(!!distancefmt)
+          !minLen = !!kFormatText.text.val.string(!!distancefmt)
+          !!alert.error(|Length entered ($!frameLength) is less than the minimum allowed. Setting length of PAD Atta to minimum of $!minLen|)
+          !!mdsSetDespar(!rpad,!rldpnum,!min.real(),false)
+        endif
+
+        -- Check if New Length of PAD Atta is No More than the MAXIMUM
+        if (!rNewLen.nint().gt(!max.nint())) then
+          !!kFormatText.text.val = !max
+          !frameLength = !rNewLen.string(!!distancefmt)
+          !maxLen = !!kFormatText.text.val.string(!!distancefmt)
+          !!alert.error(|Length entered ($!frameLength) is greater than the maximum allowed. Setting length of PAD Atta to maximum of $!maxLen|)
+          !!mdsSetDespar(!rpad,!rldpnum,!max.real(),false)
+        endif
+
+        -- Set The Despar here if value is within the Permissible Min/Max SHOE LENGTH limits
+        if  ( (!rNewLen.nint().geq(!min.nint())) and (!rNewLen.nint().leq(!max.nint())) ) then
+          !!alert.warning(|SHOE Atta Length has been modified. Setting length of Associated PAD Atta to suit SHOE length|)
+          !!mdsSetDespar(!rpad,!rldpnum,!rNewLen,false)
+        endif
+      endif
+    endif
+    !!ce = !atta
+  endif
+  -------------------------------------------------------------------------------------------------------------------------------------------------
+
+  -- When the shoe has a guide attached to it we may have to update the guide
+  -- design parameters
+  if (!!ce.:MDSLinkRef.set()) then
+    do !linkRef values !!ce.:MDSLinkRef
+      if (!linkRef.badref().not() and !linkRef.neq(Nulref)) then
+        !linkRefArray[1] = !linkRef
+        !!mdsResetGuide(!linkRefArray)
+
+        -- ditto for slip units
+        if(!linkRef.catref.owner.:Mdstype.eq('SLIP')) then
+          -- Create an array of supports that do not require the slip unit code to be run
+          !suppArray = split('AT40 AT40B AT40C AT40D AT40E AT40F AT41A AT41B AT41C AT41D AT41E AT41F AT42 AT100A AT100B AT101A AT101B')
+          if (!suppArray.findfirst(!linkRef.stype).set().not() ) then
+            !slip[1] = !linkRef
+            !!mdsAlignSUnit(!slip)
+          endif
+        elseif(!linkRef.stype inset('SP01')) then
+          !offset = !atta.desPar[1] + !atta.param[2] / 2
+          !!ce = !linkRef
+          despar n 5 $!offset
+          handle any
+          endhandle
+        elseif(!linkRef.stype inset('SP01A')) then
+          !offset = !atta.desPar[1] + !atta.desPar[2]
+          !!ce = !linkRef
+          despar n 5 $!offset
+          handle any
+          endhandle
+        elseif(!linkRef.stype inset('GT20')) then
+          !dp1 = !atta.desPar[1]
+          !!ce = !linkRef
+          despar n 1 $!dp1
+          handle any
+          endhandle
+        endif
+        !!ce = !atta
+      endif
+    enddo
+  endif
+
+
+  -- When the standards height is controlled via the insulation then reset the insulation
+  if (!insuDpNum.neq(0)) then
+    despar n$!insuDpNum $!insuVal
+  endif
+
+  --Only update aid number for frames
+  if (!softType.substring(1,2) inset ('FT','DT','CT')) then
+    -- Update Aid Marker text for the Selected Atta
+    !!ce = !atta
+    !p9Oos = ppos9 wrt /*
+    !attaNum = !atta.name.after('.')
+    !aidNum  = 210 + !attaNum.real()
+    $M/%PMLUI%/DES/CLIB/GAIDTEXT $!aidNum $!attaNum $<$!p9Oos$>
+    unenhance $!atta
+    refresh
+    enhance $!atta col $!!gphColOpt.highlight.code
+  endif
+
+  -- Reset units back
+  !!kRestoreUnits(!currentUnits)
+  return
+
+endfunction

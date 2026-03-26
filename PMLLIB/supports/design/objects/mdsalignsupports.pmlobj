@@ -1,0 +1,872 @@
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            mdsalignsupports.pmlobj
+--   Type:          Object Definition
+--   Group:         Multi Discipline Supports
+--     Keyword:     MDS
+--   Module:
+--   Replaces:
+--
+-- Author:          DoHyoung.Kim (Bright)
+-- Created:         09/12/2013
+--
+--
+-- Description:     realign existing supports (SUPPORT elements) with the pipe so that they are on the centreline of the supported pipes.
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addResult(DBREF,STRING)          -                   add the result to grid control
+--  alignNextSupport()               -                   align next ancillary in the selected ancillaries
+--  alignSupport(DBREF)              STRING              align the given ancillary
+--  alignSupport(DBREF,DBREF,POSITION) -                   set the given COMPREF to the specified ancillary and move it to the given position
+--  alignSupport(DBREF,POSITION)     -                   move the given ancillary to the specified position
+--  alignSupps(ARRAY)                -
+--  centre(DBREF)                    -                   centre the given element in the Design View
+--  identifySupportedElement(DBREF)  -                   Identify new compRef to support
+--  isOnCentreLine(DBREF)            BOOLEAN             check if the given ancillary is already on centreline or not
+--
+------------------------------------------------------------------------
+define object MDSALIGNSUPPORTS
+
+  member  .ancillaries    is ARRAY
+
+  member  .current        is REAL
+
+  member  .result         is STRING
+
+  member  .gridResults    is ARRAY
+
+  member  .undo           is UNDOABLE
+
+  member  .selected       is DBREF
+
+  member  .aidNo          is REAL
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      alignSupports
+-- Description: align all currently selected support to the centreline of the pipe
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .alignSupps(!ancillaries is ARRAY)
+
+  !this.ancillaries = !ancillaries
+  !this.current = 0
+  !this.gridResults.clear()
+  !this.alignNextSupport()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      alignNextSupport
+-- Description: align next support in the selected ancillary list
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .alignNextSupport()
+
+  if (!this.ancillaries.empty().not().and(!this.current.eq(0))) then
+    !this.undo.add()
+  endif
+
+  !this.current = !this.current + 1
+  !from = !this.current
+  !to   = !this.ancillaries.size()
+  !anciDone = object ARRAY()
+
+  do !i from !from to !to
+
+    !this.current = !i
+    !ancillary = !this.ancillaries[!i]
+
+    -- check if ancillary already aligned
+    if (unset(!anciDone.findFirst(!ancillary))) then
+
+      -- align all ancillaries bellow SUPPO
+
+      !anics = !!kCollectAllFor('(ANCI LUANCI TRANCI)', '', !ancillary)
+
+      do !anci values !anics
+
+        !anciRef = !anci
+        !result = !this.alignSupport(!anciRef)
+
+        handle ANY
+          !result = !!error.text
+        endhandle
+
+        if (!result.eq('BREAK')) then
+          return
+        endif
+
+        !this.addResult(!anciRef, !result)
+        !anciDone.append(!anciRef)
+
+      enddo
+    endif
+  enddo
+
+  if (!this.ancillaries.empty().not()) then
+    !this.undo.endUndoable()
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      addResult
+-- Description: add result to the grid control
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       ancillary reference
+--    2   R      STRING      result code
+--                           ALIGNED, OFFLINE, BAD_COMPREF, NO_TUBE, NO_POS or CENTRELINE
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addResult(!ancillary is DBREF, !result is STRING)
+
+  !row = object ARRAY()
+
+  !!mdsSilent = true
+  !suppName = !!mdsGetSuppName(!ancillary)
+  if (!suppName.substring(1,1).eq('/'))then
+    !suppName = !suppName.substring(2)
+  endif
+  !!mdsSilent.delete()
+
+  !row[1] = !ancillary.refNo.string()
+  !row[2] = !suppName
+  !anciName = !ancillary.name
+  if (!anciName.substring(1,1).eq('/'))then
+    !anciName = !anciName.substring(2)
+  endif
+  !row[3] = !anciName
+  !offline = !ancillary.loff
+  !row[4] = !offline.string()
+
+  if (!result.eq('ALIGNED')) then
+    !row[5] = 'Aligned'
+  elseif (!result.eq('OFFLINE')) then
+    !row[5] = 'Skipped - Offline element'
+  elseif (!result.eq('CENTRELINE')) then
+    !row[5] = 'Skipped - Already on Centreline'
+  elseif (!result.eq('BAD_COMPREF')) then
+    !row[5] = 'Failed - Support Component Reference (COMPREF) is unset or has a Bad Reference'
+  elseif (!result.eq('NO_TUBE')) then
+    !row[5] = 'Failed - Implied tube does not exist (length < 1mm)'
+  elseif (!result.eq('NO_POS')) then
+    !row[5] = 'Failed - Support needs to be manually re-aligned to the pipe'
+  else
+    !row[5] = 'Failed - ' & !result
+  endif
+
+  !this.gridResults.append(!row)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      alignSupport
+-- Description: align the given support with pipe
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       ancillary reference
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .alignSupport(!ancillary is DBREF) is STRING
+
+  if (!this.selected.badRef().not()) then
+    UNENHANCE $!<this.selected>
+    AID CLEAR ALL $!<this.aidNo>
+    !this.selected = object DBREF()
+  endif
+
+  !stru = object DBREF(!ancillary.owner.owner.name & '/STRU')
+  handle ANY
+    !stru = object DBREF()
+  endhandle
+
+  !checkTube = true
+  if(!stru.badRef().not() and !stru.:MDSsuppType inset ('FT45','FT46')) then
+    !checkTube = false
+  endif
+
+  !offline = !ancillary.loff
+  if (!offline and !checkTube) then
+    return 'OFFLINE'
+  endif
+
+  --DAC/Lock check on the element to support is required
+  !dacCheck = object MDSDAC(!ancillary, 'DACMOD', 'POS')
+  if (!dacCheck.result.not()) then
+    --If element has failed lock/DAC check then return
+    return !dacCheck.errorText
+  endif
+
+  !compRef = !ancillary.compRef
+
+  if (!compRef.badRef()) then
+
+    !this.centre(!ancillary)
+
+    ENHANCE $!ancillary COL $!!<gphColOpt.highlight>
+    !!drawAidText(!ancillary.namn, !ancillary.ppos[9], !this.aidNo)
+
+    !answer = !!alert.confirm('Support Component Reference (COMPREF) of ' & !ancillary.namn & ' is unset or has a Bad Reference. Do you want to identify an element to support?')
+    UNENHANCE $!ancillary
+    AID CLEAR ALL $!<this.aidNo>
+
+    if (!answer.eq('YES')) then
+      !this.identifySupportedElement(!ancillary)
+      !compRef = !ancillary.compRef
+    endif
+
+    if (!ancillary.compRef.badRef()) then
+      !this.result = 'BAD_COMPREF'
+      return 'BAD_COMPREF'
+    endif
+
+  endif
+
+  !restRef = support of $!ancillary
+  !supportMem = object MDSSUPPORTMEMBERS(!restRef)
+
+  if (!compRef.type inset('FTUB','STRT')) then
+    !tubeLine = object LINE(!compRef.apos, !compRef.lpos)
+  elseif (!compRef.type.eq('CTRAY')) then
+    !tubeLine = object LINE(!compRef.ppos[1], !compRef.ppos[2])
+  elseif (!checkTube) then
+
+    !tubeRef = IL TUB OF $!compRef
+    handle (2, 121)
+
+      !this.centre(!ancillary)
+
+      ENHANCE $!ancillary COL $!!<gphColOpt.highlight>
+      ENHANCE $!compRef COL $!!<gphColOpt.highlight>
+      !!drawAidText(!ancillary.namn, !ancillary.ppos[9], !this.aidNo)
+
+      !answer = !!alert.confirm('Implied tube does not exist (length < 1mm). Do you want to identify an element to support?')
+      UNENHANCE $!ancillary
+      UNENHANCE $!compRef
+      AID CLEAR ALL $!<this.aidNo>
+
+      if (!answer.eq('YES')) then
+        !this.identifySupportedElement(!ancillary)
+        !compRef = !ancillary.compRef
+        !tubeRef = IL TUB OF $!compRef
+        handle (2, 121)
+          !this.result = 'NO_TUBE'
+          return 'NO_TUBE'
+        elsehandle NONE
+          -- Special case for TRANCI as they could be in a component.
+          if (!supportMem.datum.type.eq('TRANCI')) then
+            !trunnionObj = object MDSTRUNNION(!supportMem.ssrefe[1].styp, !supportMem.trunni[1])
+            if (!compRef.type.eq('REDU')) then
+              !tubeLine = object LINE(!trunnionObj.getTrunniConnectionPoint(), !tubeRef.lpos)
+            elseif (!compRef.type.eq('BRAN')) then
+              !tubeLine = object LINE(!tubeRef.apos, !tubeRef.lpos)
+            else
+              !tubeLine = object LINE(!compRef.ppos[0], !tubeRef.lpos)
+            endif
+          else
+            !tubeLine = object LINE(!tubeRef.apos, !tubeRef.lpos)
+          endif
+        endhandle
+      endif
+
+      if (!answer.eq('NO') or !ancillary.compRef.badRef()) then
+        !this.result = 'NO_TUBE'
+        return 'NO_TUBE'
+      endif
+
+    elsehandle NONE
+      -- Special case for TRANCI as they could be in a component.
+      if (!supportMem.datum.type.eq('TRANCI')) then
+        !trunnionObj = object MDSTRUNNION(!supportMem.ssrefe[1].styp, !supportMem.trunni[1])
+        if (!compRef.type.eq('REDU')) then
+          !tubeLine = object LINE(!trunnionObj.getTrunniConnectionPoint(), !tubeRef.lpos)
+        elseif (!compRef.type.eq('BRAN')) then
+          !tubeLine = object LINE(!tubeRef.apos, !tubeRef.lpos)
+        else
+          !tubeLine = object LINE(!compRef.ppos[0], !tubeRef.lpos)
+        endif
+      else
+        !tubeLine = object LINE(!tubeRef.apos, !tubeRef.lpos)
+      endif
+    endhandle
+  endif
+
+  !checkCenterline = true
+
+  -- skip u bolts for ST09A as they cannot point centreline
+  if(!supportMem.anci.set() and !supportMem.anci[1].set() and !supportMem.anci[1].stype inset('ST09A','ST09B')) then
+    if(!ancillary.eq(!supportMem.anci[2]) or !ancillary.eq(!supportMem.anci[3])) then
+      !checkCenterline = false
+    endif
+  elseif(!supportMem.stru.set() and !supportMem.stru[1].set() and !supportMem.stru[1].:MDSsuppType.eq('FT44')) then
+    -- need to check everything as we don't know if any of stru element wasn't offset
+    !checkCenterline = false
+  endif
+
+
+  if(!checkCenterline) then
+    !onCentreline = !this.isOnCentreLine(!ancillary)
+    if (!onCentreline) then
+      return 'CENTRELINE'
+    endif
+  endif
+
+  if (!!mdsGradient(!ancillary).not()) then
+    !direction = !!mdsRemoveGrad(!ancillary)[1]
+  else
+    !direction = !ancillary.ldir
+  endif
+
+  if (!ancillary.type.eq('TRANCI')) then
+    if (!ancillary.compRef.type.eq('BRAN')) then
+      !direction = ph dir of $!<ancillary.compRef> wrt /*
+    else
+      !direction = pl dir of $!<ancillary.compRef> wrt /*
+    endif
+  endif
+
+  !vector = object POINTVECTOR(!ancillary.pos, !direction)
+  !plane = !vector.plane()
+
+  if (!checkTube) then
+    !newPos = !plane.intersection(!tubeLine)
+    handle (2, 873)(2, 875)
+      -- line and plane are parallel
+      !newPos = object POSITION()
+    elsehandle NONE
+      -- check if the given ancillary is not a datum and the datum is on the centreline
+      !restRef = support of $!ancillary
+
+      !suppRefs = !!kCollectAllFor('(ANCI LUANCI TRANCI)', '', !restRef)
+
+      !datum = object DBREF(!restRef.name & '.1')
+      handle ANY
+        -- ignore
+      elsehandle NONE
+
+        -- put the datum ancillary at the first position
+        !index = !suppRefs.findFirst(!datum)
+        !suppRefs.remove(!index)
+        !suppRefs.insert(1, !datum)
+
+        -- skip u bolts for ST09A as they cannot point centreline
+        if(!supportMem.anci.set() and !supportMem.anci[1].set() and !supportMem.anci[1].stype inset('ST09A','ST09B')) then
+          !suppRefs.clear()
+          !suppRefs.insert(1, !datum)
+        endif
+        -- find an ancillary which is already on centreline
+        do !suppRef values !suppRefs
+
+          skip if (!suppRef.eq(!ancillary))
+
+          if (!this.isOnCentreLine(!suppRef)) then
+
+            if (!!mdsGradient(!suppRef).not()) then
+              !direction = !!mdsRemoveGrad(!suppRef)[1]
+            else
+              !direction = !suppRef.ldir
+            endif
+
+            -- get a new position parallel with the ancillary which is already on centreline
+            !vector = object POINTVECTOR(!suppRef.pos, !direction)
+            !otherPlane = !vector.plane()
+            !crossPos = !otherPlane.intersection(!tubeLine)
+            handle (2, 875)
+              -- ignore
+            elsehandle NONE
+              !newPos = !crossPos
+            endhandle
+          endif
+        enddo
+      endhandle
+
+      -- if the new position is not on the leave tube of the COMPREF, ignore it
+      --        NEW_POS  COMPREF
+      --    -------+-------||----------------||-----------
+      --                          IL TUB
+      --           |
+      --          ANCI
+      --
+      if (!tubeLine.onProjected(!newPos).not()) then
+        !newPos = object POSITION()
+
+        -- Special case for TRANCI as they could be in a component.
+      elseif (!supportMem.datum.type.eq('TRANCI')) then
+        -- Need to check whether the new position lies within the component and re-position it at the connection point if it does.
+        if (!compRef.type.eq('REDU')) then
+          !compLine = object LINE(!trunnionObj.getTrunniConnectionPoint(), !compRef.lpos)
+        else
+          !compLine = object LINE(!compRef.ppos[0], !compRef.lpos)
+        endif
+
+        if (!compLine.on(!newPos, TRUE)) then
+          !newPos = !trunnionObj.getTrunniConnectionPoint()
+        endif
+      endif
+    endhandle
+  endif
+
+  if (!stru.badRef().not() and !stru.:MDSSuppType inset ('FT45','FT46') and !ancillary.compRef.badRef().not()) then
+    !tmpCE = !!ce
+    !!ce  = !ancillary.compRef
+    !newPos = p2 pos wrt /*
+    !!ce = !tmpCE
+  endif
+
+  if (!newPos.unset()) then
+    !this.result = 'NO_POS'
+    return 'NO_POS'
+  endif
+  !this.alignSupport(!ancillary, !newPos)
+
+  return 'ALIGNED'
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      alignSupport
+-- Description: move the given ancillary to the given position
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       ancillary
+--    2   R      POSITION    new position
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .alignSupport(!ancillary is DBREF, !position is POSITION)
+
+  !restRef = support of $!ancillary
+  !supportMem = object MDSSUPPORTMEMBERS(!restRef)
+
+  -- get all ANCI elements in the same support
+  !suppRefs = !!kCollectAllFor('(ANCI LUANCI TRANCI)', '', !restRef)
+
+  !checkTube = true
+
+  !stru = object DBREF(!restRef.name & '/STRU')
+  handle (2,109)
+    --there is no stru associated with this support
+    !noStru = TRUE
+  elsehandle NONE
+    !noStru = FALSE
+    if(!stru.badRef().not() and !stru.:MDSsuppType inset ('FT45','FT46')) then
+      !checkTube = false
+    endif
+  endhandle
+
+  -- get datum ancillary
+  !datum = object DBREF(!restRef.name & '.1')
+  handle ANY
+    -- ignore
+  elsehandle NONE
+    if (!noStru.not()) then
+      !struOri = !stru.orientation.wrt(!datum)
+    endif
+
+    if (!checkTube) then
+      !compRef = !ancillary.compRef
+      if (!compRef.type inset('FTUB','STRT')) then
+        !tubeLine = object LINE(!compRef.apos, !compRef.lpos)
+      elseif (!compRef.type.eq('CTRAY')) then
+        !tubeLine = object LINE(!compRef.ppos[1], !compRef.ppos[2])
+      else
+        -- Special case for TRANCI as they could be in a component.
+        if (!datum.type.eq('TRANCI')) then
+          !tubeRef = IL TUB OF $!<datum.compRef>
+          if (!datum.compRef.type.eq('REDU')) then
+            !pv = object POINTVECTOR(!tubeRef.apos, !tubeRef.adir)
+            !pv = !pv.through(!datum.compRef.ppos[0])
+            !tubeLine = object LINE(!pv.position, !tubeRef.lpos)
+          elseif (!datum.compRef.type.eq('BRAN')) then
+            !tubeLine = object LINE(!tubeRef.apos, !tubeRef.lpos)
+          else
+            !tubeLine = object LINE(!datum.compRef.ppos[0], !tubeRef.lpos)
+          endif
+        else
+          !tubeRef = IL TUB OF $!<ancillary.compRef>
+          !tubeLine = object LINE(!tubeRef.apos, !tubeRef.lpos)
+        endif
+      endif
+      -- the datum ancillary has the top priority. Put the datum ancillary at the first position
+      !index = !suppRefs.findFirst(!datum)
+      !suppRefs.remove(!index)
+      !suppRefs.insert(1, !datum)
+
+      -- skip u bolts for ST09A as they cannot point centreline
+      if(!supportMem.anci.set() and !supportMem.anci[1].set() and !supportMem.anci[1].stype inset('ST09A','ST09B')) then
+        !suppRefs.clear()
+        !suppRefs.insert(1, !datum)
+      endif
+      -- find an ancillary which is already on centreline
+      do !suppRef values !suppRefs
+
+        skip if (!suppRef.eq(!ancillary).or(!suppRef.compRef.badRef()))
+
+        if (!this.isOnCentreLine(!suppRef)) then
+
+          -- the ancillary is on centreline, let's make the new position parallel with this ancillary
+          if (!!mdsGradient(!suppRef).not()) then
+            !direction = !!mdsRemoveGrad(!suppRef)[1]
+          else
+            !direction = !suppRef.ldir
+          endif
+
+          !vector = object POINTVECTOR(!suppRef.pos, !direction)
+          !plane = !vector.plane()
+          !crossPos = !plane.intersection(!tubeLine)
+          handle (2, 875)
+            -- ignore
+          elsehandle NONE
+            !position = !crossPos
+            break
+          endhandle
+
+        endif
+      enddo
+    endif
+  endhandle
+
+  if (!noStru.not() and !stru.:MDSsuppType inset ('FT45','FT46') and !ancillary.compRef.badRef().not()) then
+    !tmpCE = !!ce
+    !!ce  = !ancillary.compRef
+    !position = p2 pos wrt /*
+    !!ce = !tmpCE
+  endif
+
+  if (!ancillary.compRef.type.eq('BRAN')) then
+    !newDir = !ancillary.compRef.hdir
+  elseif (!ancillary.compRef.type.eq('CTRAY')) then
+    !newDir = !ancillary.compRef.pdir[2]
+  else
+    !newDir = !ancillary.compRef.ldir
+  endif
+
+  !posVec = !ancillary.pos.direction(!position)
+  !posDist = !ancillary.pos.distance(!position)
+  !ancillary.pos = !position
+
+  -- condition for ST09 and its bolts
+  if(!supportMem.anci.set() and !supportMem.anci[1].set() and !supportMem.anci[1].stype inset('ST09A','ST09B')) then
+    !tmpCE = !!ce
+    do !st09Anci values !supportMem.anci
+      if(!st09Anci.eq(!supportMem.anci[2])) then
+        !!ce = !st09Anci
+        !pos = p4 pos of $!supportMem.anci[1]
+        !b1 = !pos.midpoint(p5 pos of $!supportMem.anci[1])
+        pos p9 at $!b1
+        move p0 thr pa of $!supportMem.anci[1]
+        SUPC
+        pos ph at pa of 1
+        pos pt at pl of 1
+      elseif(!st09Anci.eq(!supportMem.anci[3])) then
+        !!ce = !st09Anci
+        !pos = p6 pos of $!supportMem.anci[1]
+        !b1 = !pos.midpoint(p7 pos of $!supportMem.anci[1])
+        pos p9 at $!b1
+        move p0 thr pa of $!supportMem.anci[1]
+        SUPC
+        pos ph at pa of 1
+        pos pt at pl of 1
+      endif
+    enddo
+    !!ce = !tmpCE
+  endif
+
+  !hanger = !ancillary.owner
+  if (!hanger.type.neq('TRUNNI')) then
+    -- We don't want to change the trunni directions
+    !hanger.hdir = !newDir
+    !hanger.tdir = !newDir.opposite()
+  endif
+  !isBeforeVertical = !ancillary.ldir.dot(U).abs().gt( 0.999 )
+  !isAfterVertical  = !newDir.dot(U).abs().gt( 0.999 )
+
+  !!ce = !ancillary
+
+  if (!ancillary.type.eq('TRANCI')) then
+    !members = !ancillary.owner.members
+    do !member values !members
+      if(!member.neq(!ancillary)) then
+        !tmpPos = !member.pos.offset(!posVec, !posDist)
+        !member.pos = !tmpPos
+      endif
+    enddo
+  else
+    if (!isBeforeVertical.and(!isAfterVertical).or(!isBeforeVertical.not().and(!isAfterVertical.not()))) then
+      -- both of the original and new directions are vertical or horizontal
+      -- use the original p9 direction
+      !p9dir = !ancillary.pdir[9]
+      ORI AND P9 is $!<p9dir>
+    else
+      if (!isAfterVertical) then
+        ORIENTATION AND P9 is E
+      else
+        ORIENTATION AND P9 is D
+      endif
+    endif
+  endif
+
+  !hanger.hpos = !ancillary.apos
+  if (!hanger.type.eq('TRUNNI')) then
+    do !mem values !hanger.members
+      if (!mem.type.neq('TRANCI')) then
+        !hanger.tpos = !mem.lpos
+      endif
+    enddo
+  else
+    !hanger.tpos = !ancillary.lpos
+  endif
+
+  --if we are positioning the datum atta we need to at this point move
+  --and orientate the support steelwork to suit the new location and branch orientation
+  --the stru orientation has been collected wrt the original atta orientation so we just need to apply it again
+  if (!ancillary.eq(!datum)) then
+    if (!noStru.not()) then
+      !newPos = !ancillary.ppos[9]
+
+      if(!stru.:MDSsuppType inset ('FT57', 'FT58', 'FT59', 'FT60')) then
+        !newPos = !ancillary.ppos[1]
+      endif
+
+      -- find if there is a compensation plate
+      !gtyp = !!mdsCompplateDflts.gtyp
+      !fixings = !!kCollectAllFor('FIXING', |GTYP EQ '$!gtyp' AND CREF EQ $!ancillary|, !stru)
+      if (!fixings.empty().not()) then
+        !compPlate = object MDSCOMPPLATE(!fixings.first())
+        !p9dir = !ancillary.pdir[9]
+        !newPos = !newPos.offset(!p9dir, !compPlate.thickness())
+      endif
+
+      if (!stru.:MDSsuppType.eq('FT44')) then
+        !newPos = !ancillary.compRef.pos
+        !plDir = pl dir of $!ancillary.compRef
+        !offset = !ancillary.:MDSCp2.after(';').real()
+        !newPos = !newPos.offset(!plDir, !offset)
+      endif
+
+      if (!stru.:MDSsuppType inset ('FT45','FT46')) then
+        !newPos = !stru.pos.offset(!posVec, !posDist)
+      endif
+
+      !stru.pos = !newPos
+      !stru.orientation = !struOri
+      --reconnect any connections
+      !supportMem = object MDSSUPPORTMEMBERS(!stru)
+      do !conn values !supportMem.connections
+        !conn.reconnect()
+      enddo
+
+    endif
+  endif
+
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      alignSupport
+-- Description: set the given COMPREF to the ancillary and move it to the given position
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       ancillary
+--    2   R      DBREF       new supported component reference
+--    3   R      POSITION    new position
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .alignSupport(!ancillary is DBREF, !sourceCompRef is DBREF, !position is POSITION)
+
+  --if we have attas in the line and idcomp is an atta then we must find the prev component or branch that can be referenced
+  --since an atta cannot contain a compref
+  if (!sourceCompRef.type.eq('ATTA')) then
+    -- cannot reference an ATTA so we must get the first component or branch that exists before the ATTA
+    !compRef = !!mdsGetATTAcompref(!sourceCompRef)
+  else
+    !compRef = !sourceCompRef
+  endif
+
+  !ancillary.compRef = !compRef
+  !this.alignSupport(!ancillary, !position)
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      isOnCentreLine
+-- Description: check if the given ancillary is already on the centreline or not
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       ancillary
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     true if the given ancillary is on centreline
+------------------------------------------------------------------------
+define method .isOnCentreLine(!ancillary is DBREF) is BOOLEAN
+
+  !compRef = !ancillary.compRef
+  if (!compRef.badRef()) then
+    return false
+  endif
+
+  if (!compRef.type inset('FTUB','STRT')) then
+    !tubeLine = object LINE(!compRef.apos, !compRef.lpos)
+  elseif (!compRef.type.eq('CTRAY')) then
+    !tubeLine = object LINE(!compRef.ppos[1], !compRef.ppos[2])
+  else
+    !tubeRef = IL TUB OF $!compRef
+    handle (2, 121)
+      -- no implied tube
+      !stru = object DBREF(!ancillary.owner.owner.name & '/STRU')
+      handle ANY
+        !stru = object DBREF()
+      endhandle
+
+      if(!stru.badRef().not() and !stru.:MDSsuppType inset ('FT45','FT46')) then
+        !tmpCE = !!ce
+        !!ce  = !ancillary.compRef
+        !position = p2 pos wrt /*
+        !!ce = !tmpCE
+        if (!ancillary.position.distance(!position).eq(0)) then
+          return true
+        else
+          return false
+        endif
+
+      else
+        return false
+      endif
+    elsehandle NONE
+      !tubeLine = object LINE(!tubeRef.apos, !tubeRef.lpos)
+    endhandle
+  endif
+
+  if (!ancillary.type.eq('TRANCI')) then
+    if (!tubeLine.on(!ancillary.pos, true).not()) then
+      return false
+    endif
+  else
+    !vector = object POINTVECTOR(!ancillary.pos, !ancillary.ldir)
+    !plane = !vector.plane()
+
+    !crossPos = !plane.intersection(!tubeLine)
+    handle (2, 875)
+      -- parallel
+      return false
+    endhandle
+
+    if (!ancillary.pos.distance(!crossPos).geq(1mm)) then
+      return false
+    endif
+
+    if (!tubeLine.onProjected(!ancillary.pos).not()) then
+      return false
+    endif
+  endif
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      centre
+-- Description: centre the given element in the  3D view
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]         [Description]
+--    1   R      DBREF
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .centre(!element is DBREF)
+  !volume = object VOLUME(!element)
+  handle ANY
+    -- ignore
+  elsehandle NONE
+    !midPos = !volume.from.midpoint(!volume.to).wrt( WORLD )
+    !xyz = object ARRAY()
+    !xyz[1] = !!comConvertUnknownValue(!midPos.east,  'MM')
+    !xyz[2] = !!comConvertUnknownValue(!midPos.north, 'MM')
+    !xyz[3] = !!comConvertUnknownValue(!midPos.up,    'MM')
+
+    !!gph3DDesign1.view.through = !xyz
+  endhandle
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      identifySupportedElement
+-- Description: Identify new compRef to support
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]         [Description]
+--    1   R      DBREF
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .identifySupportedElement(!ancillary is DBREF)
+
+  !suppMem = object MDSSUPPORTMEMBERS(!ancillary)
+
+  if (!suppMem.stru.empty().not()) then
+    !softType = !suppMem.stru.first().:MDSSuppType
+  elseif (!suppMem.trunni.empty().not()) then
+    !softType = !suppMem.ssrefe.first().:MDSSuppType
+  else
+    !softType = !ancillary.styp
+  endif
+  !elementToSupportObj = object MDSELEMENTTOSUPPORT()
+  !elementToSupportObj.useCE = FALSE
+  !elementsToSupport = !elementToSupportObj.find(!softType)
+
+  if (!elementsToSupport.empty().not()) then
+    !ancillary.compRef = !elementsToSupport.first()
+  endif
+
+endmethod

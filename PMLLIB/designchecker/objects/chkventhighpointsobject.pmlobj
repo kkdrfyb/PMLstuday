@@ -1,0 +1,419 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkVentHighPointsObject.pmlobj
+--    Type:          Object Definition
+--    Group:         PIPE
+--      Keyword:     DC
+--    Module:        PIPE
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:     object for checking vent height points in line
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkHighPoint(DBREF,BOOLEAN,ARRAY,REAL) -                   check high point
+--  checkVentAssemblyExistOnArea(ARRAY,ARRAY,REAL,REAL,BOOLEAN) -                   check vent assembly exist on area
+--  chkVentHighPointsObject(DBREF,ARRAY,CHKGETRULE) -                   constructor
+--  evaluateVentAssemblyList(STRING) ARRAY               evaluateVentAssemblyList
+--  inputErrorMessage(DBREF,DBREF,BOOLEAN) -                   input error message
+--  inputErrorMessage(STRING,STRING) -                   inputErrorMessage
+--  scanPipeNetwork(DBREF)           -                   scan pipe network
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKVENTHIGHPOINTSOBJECT
+    member .checkResult   is CHKRETURN
+    member .getRuleObject is CHKGETRULE
+    member .aidNumber     is REAL
+
+    member .branchList is ARRAY
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkVentHighPointsObject
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     ARRAY       check parameter
+--    3    R     CHKGETRULE  rule object to store result
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkVentHighPointsObject(!element is DBREF, !checkParam is ARRAY, !getRuleObject is CHKGETRULE)
+  -- initialise check result
+  !this.checkResult.passed = true
+  !this.checkResult.messages.clear()
+
+  !this.aidNumber = !!comGetAidNumber('VentHighPoint')
+  !this.getRuleObject = !getRuleObject
+
+  -- check whether element is connected with given equipment
+  do !param values !checkParam
+    !minBoreSize     = !param[1]
+    !maxBoreSize     = !param[2]
+    !fluidCode       = !param[3]
+    !pipeName        = !param[4]
+    !checkHeightPoint = !param[5]
+    !ventAssemblyKey = !param[6].upcase().trim()
+    !toleranceValue  = !param[7]
+
+    -- check conditions
+    !ventAssemblyList = !this.evaluateVentAssemblyList(!ventAssemblyKey)
+    skip if (!ventAssemblyList.unset())
+
+    !isValidBoreRange = !this.getRuleObject.elementHasProperBoreRange(!element, !minBoreSize, !maxBoreSize)
+    if (!isValidBoreRange.not()) then
+      if (!this.getRuleObject.result.messages.set()) then
+        !tipMessage = trim(substring(!!error.text, 8), 'LTRM')
+        !this.inputErrorMessage(!this.getRuleObject.result.messages.last(),!tipMessage)
+      endif
+      skip
+    endif
+
+    !isValidFluidRef = !this.getRuleObject.elementHasProperFluid(!element, !fluidCode)
+    if (!isValidFluidRef.not()) then
+      if (!this.getRuleObject.result.messages.set()) then
+        !this.inputErrorMessage('Invalid Fluid Reference On Rule : ' & !fluidCode ,'Check Fluid Reference on Rule')
+      endif
+      skip
+    endif
+
+    !isValidPipeName  = !this.getRuleObject.elementHasProperPipeName(!element, !pipeName)
+    skip if (!isValidFluidRef.not() and !isValidPipeName.not())
+
+    -- check point option
+    !checkHighestPoint = not(object BOOLEAN(!checkHeightPoint))
+    handle (2,775)
+      skip
+    endhandle
+
+    -- check tolerance
+    !tolerance = !toleranceValue.real()
+    handle (2,441)
+    -- failed to convert
+      !this.inputErrorMessage('Invalid Tolerance : ' & !toleranceValue, 'Input Tolerance as Numeric')
+      skip
+    endhandle
+
+    !this.checkHighPoint(!element, !checkHighestPoint, !ventAssemblyList,!tolerance)
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateVentAssemblyList
+-- Description: evaluate vent assembly list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      vent assembly key
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      return to vent assembly list
+--
+------------------------------------------------------------------------
+define method .evaluateVentAssemblyList(!ventAssemblyKey is STRING) is ARRAY
+  !ventAssemblyList = object ARRAY()
+  if (!this.getRuleObject.isValidInputVariables(!ventAssemblyKey).not()) then
+    return !ventAssemblyList
+  endif
+
+  if (!ventAssemblyKey.occurs(',') gt 0) then
+    !ventAssemblyGroup = !ventAssemblyKey.split(',')
+    do !entry values !ventAssemblyGroup
+      skip if (!entry.empty())
+
+      !table = object ARRAY()
+
+      if (!entry.occurs('+') gt 0) then
+        !table = !entry.trim().split('+')
+        skip if (!table.unset())
+
+        !ventAssemblyList.append(!table)
+      else
+        !table[1] = !entry
+        !ventAssemblyList.append(!table)
+      endif
+    enddo
+  else
+    if (!ventAssemblyKey.occurs('+') gt 0) then
+      !table = !ventAssemblyKey.trim().split('+')
+      !ventAssemblyList.append(!table)
+    else
+      !table[1] = !ventAssemblyKey
+      !ventAssemblyList.append(!table)
+    endif
+  endif
+
+  return !ventAssemblyList
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      scanPipeNetwork
+-- Description: scan pipe network
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       branch reference
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .scanPipeNetwork(!branchRef is DBREF)
+  !validTypes[1] = 'BRAN'
+
+  !list = !branchRef.members
+  !list.appendArray(!branchRef.connections)
+
+  do !element values !list
+    !connections = !element.connections
+    !connections.append(!element)
+
+    do !connItem values !connections
+      !connBranch = !!dtbOwnerOfTypes(!connItem, !validTypes)
+      skip if (!connBranch.unset())
+
+      skip if( !this.branchList.findFirst(!connBranch).set())
+      !this.branchList.append(!connBranch)
+      !this.scanPipeNetwork(!connBranch)
+    enddo
+  enddo
+
+  return
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkHighPoint
+-- Description: checkh high point
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     BOOLEAN     flag for vent highest point
+--    3    R     ARRAY       vent assembly list
+--    4    R     REAL        tolerance
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkHighPoint(!element is DBREF, !ventHighestPoint is BOOLEAN, !ventAssemblyList is ARRAY, !tolerance is REAL)
+  !this.branchList.clear()
+
+  !heightList = object ARRAY()
+  !maxHeightData = object ARRAY()
+
+  -- get connected branches
+  !this.scanPipeNetwork(!element)
+
+  do !branchRef values !this.branchList
+    !members = !branchRef.members
+
+    !maxHeight = -999999
+    !maxFromSequence = 0
+    !maxToSequence   = 0
+
+    do !i index !members
+      !entry = !members[!i]
+
+      if (!i eq 1) then
+        !previousRef = !entry
+        !previousDir = !entry.lDir
+        skip
+      endif
+
+      -- find straight line
+      if (!i eq !members.size()) then
+        skip if (!previousRef.aDir.isParallel(!entry.lDir))
+      else
+        skip if (!previousDir.isParallel(!entry.lDir))
+      endif
+
+      !from    = !previousRef.pos
+      !to      = !entry.pos
+      !pathDir = !from.direction(!to)
+
+      !fromIndex = !previousRef.sequ
+      !toIndex   = !entry.sequ
+
+      !previousRef = !entry
+      !previousDir = !entry.lDir
+
+      !isVerticalDir = !pathDir.up.asin().abs() gt 45
+      skip if (!isVerticalDir)
+
+      !validDir = !entry.lDir.up.asin() lt 0
+      skip if (!validDir.not())
+
+      !isValidVentDir = 90deg + !entry.lDir.up.asin() le !tolerance
+      skip if (!isValidVentDir.not())
+
+      skip if (!members[!fromIndex].hardType inset ('FLAN', 'COUP'))
+
+      if (!ventHighestPoint.not() and !fromIndex ne 0) then
+        -- check vent point at all high area
+        !this.checkVentAssemblyExistOnArea(!members, !ventAssemblyList,!fromIndex,!toIndex, !ventHighestPoint)
+      endif
+
+      if (!from.up gt !maxHeight or !to.up gt !maxHeight) then
+        !maxFromSequence = !fromIndex
+        !maxToSequence   = !toIndex
+        !maxHeight = max(!from.up, !to.up)
+      endif
+    enddo
+
+    if (!ventHighestPoint.not()) then
+      skip
+    endif
+
+    if (!maxFromSequence ne 0) then
+      -- check vent at highest point
+      !heightList.append(!maxHeight)
+
+      !table = object ARRAY()
+      !table.append(!members)
+      !table.append(!ventAssemblyList)
+      !table.append(!maxFromSequence)
+      !table.append(!maxToSequence)
+      !table.append(!ventHighestPoint)
+
+      !maxHeightData.append(!table)
+
+      --!this.checkVentAssemblyExistOnArea(!members, !ventAssemblyList,!maxFromSequence,!maxToSequence, !ventHighestPoint)
+    endif
+  enddo
+
+  if (!ventHighestPoint.not()) then
+    return
+  endif
+
+  !sortedIndices = !heightList.sortedIndices().invert()
+  !maxData = !maxHeightData[!sortedIndices[1]]
+
+  !this.checkVentAssemblyExistOnArea(!maxData[1], !maxData[2],!maxData[3],!maxData[4], !maxData[5])
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkVentAssemblyExistOnArea
+-- Description: check vent assembly exist on area
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       members
+--    2    R     ARRAY       vent assembly list
+--    3    R     REAL        from index
+--    4    R     REAL        to index
+--    5    R     BOOLEAN     flag for vent highest point
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkVentAssemblyExistOnArea(!members is ARRAY, !ventAssemblyList is ARRAY, !fromIndex is REAL, !toIndex is REAL, !ventHighestPoint is BOOLEAN)
+  -- check vent assembly exist
+  do !ventAssembly values !ventAssemblyList
+    !isValidCondition = !!chkPipeElementsInArea(!members, !ventAssembly, !fromIndex, !toIndex)
+    skip if (!isValidCondition.not())
+
+    !isValidCondition= true
+    break
+  enddo
+
+  if (!isValidCondition) then
+    return
+  endif
+
+  !this.inputErrorMessage(!members[!fromIndex], !members[!toIndex], !ventHighestPoint)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      error message
+--    2    R     STRING      tip message
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!errorMessage is STRING, !tipMessage is STRING)
+  !this.checkResult.passed = false
+
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('')
+  endif
+
+  !this.checkResult.messages.append(!errorMessage)
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('-.Tip : ' & !tipMessage)
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       from element
+--    2    R     DBREF       to element
+--    3    R     BOOLEAN     flag for vent highest point
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!fromElement is DBREF, !toElement is DBREF, !ventHighestPoint is BOOLEAN)
+  !fromEntryName = !fromElement.flnm
+  !toEntryName   = !toElement.flnm
+
+  -- draw error tip on 3d view
+  !midPoint = !fromElement.pos.wrt( /* ).midPoint(!toElement.pos.wrt( /* ))
+  AID TEXT NUMBER $!<this.aidNumber> '[VENT]' at $!<midPoint>
+
+  !aidDiameter = max(!fromElement.aOd, !toElement.aOd) + 10mm
+  AID SPHERE NUMBER $!<this.aidNumber> $!<midPoint> DIAM $!<aidDiameter>
+
+  if (!ventHighestPoint) then
+    !ruleVentPoint = 'the highest point'
+  else
+    !ruleVentPoint = 'the high point'
+  endif
+
+  !this.checkResult.passed = false
+  !this.checkResult.messages.append('')
+  !this.checkResult.messages.append('This line should be vented at ' & !ruleVentPoint)
+  !this.checkResult.messages.append('-. Tip : Need to consider venting on below area')
+  !this.checkResult.messages.append('-. From element : ' & !fromEntryName )
+  !this.checkResult.messages.append('-. To element : ' & !toEntryName )
+endmethod
+-- End of method

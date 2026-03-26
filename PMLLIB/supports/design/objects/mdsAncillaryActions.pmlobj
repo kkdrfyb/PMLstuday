@@ -1,0 +1,1794 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:      mdsAncillaryActions.pmlobj
+-- Type:      Function Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    Model
+-- Replaces:
+--
+-- Author:    Carl Purseglove
+-- Created:   Mon April 28 2014
+--
+--
+-- Description:
+-- Function to Perform any special actions for standalone ancillary types
+
+define object MDSANCILLARYACTIONS
+
+  --Softtype of the component being created
+  member .softType  is STRING
+
+  --The ancillary that we are creating
+  member .selectedAncillary is DBREF
+
+  --Any secondary components being used for support, e.g. Shoes or guides
+  member .secondaryComponent is DBREF
+
+endobject
+
+define method .mdsAncillaryActions(!softType is STRING, !selectedAncillary is DBREF, !secondaryComponent is DBREF) is BOOLEAN
+
+  --setup the member values
+  !this.softType = !softType
+  !this.selectedAncillary = !selectedAncillary
+  !this.secondaryComponent = !secondaryComponent
+
+  --run the appropriate actions method based upon current ancillary type
+  !type = !!mdsSoftTypeList(!softType)
+
+  -- hide mdsAncill form while selecting section
+  if (defined(!!mdsAncill) and !!mdsAncill.shown()) then
+    !!mdsAncill.hide()
+  endif
+
+  !valid = !this.actions$!<type>()
+  return !valid
+
+endmethod
+
+define method .actionsRT01() is BOOLEAN
+  --nothing required here as this is a rest
+  return true
+endmethod
+
+define method .actionsRT02() is BOOLEAN
+  --nothing required here as this is a rest
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  actionsAN01()                    BOOLEAN
+--  actionsAN500()                   BOOLEAN
+--  actionsAN640()                   BOOLEAN
+--  actionsAT01()                    BOOLEAN
+--  actionsAT144()                   BOOLEAN
+--  actionsAT23()                    BOOLEAN
+--  actionsAT29()                    BOOLEAN
+--  actionsAT40()                    BOOLEAN
+--  actionsAT500()                   BOOLEAN
+--  actionsAT59()                    BOOLEAN
+--  actionsAT60()                    BOOLEAN
+--  actionsAT62()                    BOOLEAN
+--  actionsCA01()                    BOOLEAN
+--  actionsGT01()                    BOOLEAN
+--  actionsGT02()                    BOOLEAN
+--  actionsGT03()                    BOOLEAN
+--  actionsGT12()                    BOOLEAN
+--  actionsGT16()                    BOOLEAN
+--  actionsGT26()                    BOOLEAN
+--  actionsGT39()                    BOOLEAN
+--  actionsHVAC()                    BOOLEAN
+--  actionsLT04()                    BOOLEAN
+--  actionsLT05()                    BOOLEAN
+--  actionsRT01()                    BOOLEAN
+--  actionsRT02()                    BOOLEAN
+--  actionsST01()                    BOOLEAN
+--  actionsST02()                    BOOLEAN
+--  actionsST03()                    BOOLEAN
+--  actionsST04()                    BOOLEAN
+--  actionsST05()                    BOOLEAN
+--  actionsST08()                    BOOLEAN
+--  actionsST24()                    BOOLEAN
+--  actionsST43()                    BOOLEAN
+--  actionsSU01()                    BOOLEAN
+--  actionsSU02()                    BOOLEAN
+--  mdsAncillaryActions(STRING,DBREF,DBREF) BOOLEAN
+--
+define method .actionsHVAC() is BOOLEAN
+  --nothing required here as this is a rest
+  return true
+endmethod
+define method .actionsCA01() is BOOLEAN
+  --nothing required here as this is a rest
+  return true
+endmethod
+---
+define method .actionsAN01() is BOOLEAN
+
+  !primaryComponent = !this.selectedAncillary
+  !secondaryComponent = !this.secondaryComponent
+  !softType = !this.softType
+
+  --------------------------------------------------------------------------------
+  -- Special for AN04 is the requirement of setting the BLEN dkey to the width
+  -- of the beam it is sitting on
+  if (!softType.eq('AN04')) then
+
+    -- Get SHOE property values
+    !shoewid = prop SWID of $!secondaryComponent
+    handle ANY
+      !shoewid = prop FWID of $!secondaryComponent
+    elsehandle none
+      if (!shoewid.eq('0')) then
+        !shoewid = prop FWID of $!secondaryComponent
+        handle any
+          !shoewid = '0'
+        endhandle
+      endif
+    endhandle
+    !shoehei = prop HEI of $!secondaryComponent
+
+    -- Identify beam to bolt guide to
+    !primaryComponent.desp[1] = !shoehei.real()
+    !boltDia = !primaryComponent.desp[4]
+
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(2, 'Identify Structural Element to bolt guide to')
+
+    if (unset(!picked)) then
+      -- User has cancelled insert dummy values
+      var !prop coll all data with dkey eq 'SBFT' for dtre of $!primaryComponent
+      var !ccprop coll all data with dkey eq 'BLEN' for dtre of $!primaryComponent
+      var !num1 eval num for all from !ccprop
+      var !num2 eval num for all from !prop
+      !primaryComponent.desp[!num1[1].real()] = 100mm
+      !primaryComponent.desp[!num2[1].real()] = 100mm
+      !primaryComponent.desp[2] = ($!shoewid - ($!boltDia * 1.5))
+    endif
+
+    -- TBHL to TBHR for the cross centres
+    -- Also the flange thickness is needed
+    !steelworkUtils = object MDSSTEELWORKUTILS(!picked)
+
+    !cc = !steelworkUtils.gaugeLineA()
+    handle any
+      -- 01.03.02 A.b. Find beam width
+      !cc = !steelworkUtils.width()
+      handle any
+        var !cc 100
+        !!alert.message('Unable to find bolt cross centres from identified section')
+      endhandle
+      --Used 1.5 bolt diam from beam edge.
+      !cc = STRING(Real(!cc) - $!boltDia * 3)
+    endhandle
+
+    !flanThk = !steelworkUtils.flangeThickness()
+
+    var !prop coll all data with dkey eq 'SBFT' for dtre of $!primaryComponent
+    var !ccprop coll all data with dkey eq 'BLEN' for dtre of $!primaryComponent
+    var !num1 eval num for all from !ccprop
+    var !num2 eval num for all from !prop
+    !primaryComponent.desp[!num1[1].real()] = !cc.real()
+    handle any
+    endhandle
+    !primaryComponent.desp[!num2[1].real()] = !flanThk.real()
+
+    -- Determine the DATA DEFAULT Bolt c/crs on the Anchor 'AN04' just created
+    -- Identified by the Dataset Dkey = BWID
+    !stypes = !primaryComponent.stype
+    !dpnum  = !!mdsgetrefdesp('BWID',!primaryComponent)
+    !bwid   = !primaryComponent.desp[!dpnum]
+
+    -- Set the Bolt c/crs on the Identified Pipe Shoe
+    -- Identified by the Dataset Dkey = BWID
+    !real  = !secondaryComponent.abor.real()
+    !dpnum = !!mdsgetrefdesp('BWID', !secondaryComponent)
+
+    -- Determine the Bolt c/c for the Identified Pipe Shoe
+    -- Determine the MDS ATTA DATA object for the IDENTIFIED Pipe Shoe
+    !mdsshoeobj = object MDSREADPARSDATA()
+    !mdsshoedef = !mdsshoeobj.mdsdefsdata(!secondaryComponent.stype, !real)
+    if (!mdsshoedef.not()) then
+      -- ERROR -- UNABLE to Determine the Bolt c/c DATA value for the IDENTIFIED Pipe Shoe,
+      -- but WARN USER and CONTINUE!!!
+      !!alert.error(|Unable to Determine the Bolt c/c DATA DEFAULT value for the IDENTIFIED Pipe Shoe.
+      The Bolt c/c value for the identified Pipe Shoe has been set to the DEFAULT value set at the ANCHOR.
+      i.e. bolt c/c = $!<bwid> |)
+    else
+      -- Valid Bolt c/c DATA value found for the IDENTIFIED Pipe Shoe
+      !shoecc = !mdsshoeobj.despars[!dpnum]
+      !bwid   = $!shoecc
+    endif
+
+    -- Set the Bolt c/c for the Identified Pipe Shoe
+    !secondaryComponent.desp[!dpnum] = !bwid
+
+    -- Now Set the Bolt c/crs on this Anchor 'AN04' just created
+    -- Identified by the Dataset Dkey = BWID
+    !stypes = !primaryComponent.styp
+    !dpnum  = !!mdsgetrefdesp('BWID', !primaryComponent)
+    -- Set the Bolt c/c for the Anchor 'AN04' just created to be the SAME as the Identified PIPE SHOE
+    !primaryComponent.desp[!dpnum] = !bwid
+
+    --set the position of the bolts at the same position of the shoe
+    !primaryComponent.position = !secondaryComponent.position
+
+  elseif (!softType.eq('AN06')) then
+    --revisit, need to check update when we can select AN06 in the ancillary selection form
+    -- Identify beam to bolt guide to
+
+    -- get insu
+    !tmpCe = !!ce
+
+    !!ce = !secondaryComponent
+    var !insu insu
+    !!ce = !tmpCe
+
+    -- We also need to set the insulation thickness from the pipe
+    var !ithkprop coll all data with dkey eq 'ITHK' for dtre of $!primaryComponent
+    var !num1 eval num for all from !ithkprop
+    !primaryComponent.desp[!num1[1].real()] = !insu.real()
+
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(2, 'Identify Structural Element to use as stop')
+
+    if (unset(!picked)) then
+      -- returning true to continue creation and create by default dimensions
+      return true
+    endif
+
+    -- TBHL to TBHR for the cross centres
+    -- Also the flange thickness is needed
+    !steelworkUtils = object MDSSTEELWORKUTILS(!picked)
+
+    !flanThk = !steelworkUtils.flangeThickness()
+
+    var !ccprop coll all data with dkey eq 'SSMW' for dtre of $!primaryComponent
+    var !num1 eval num for all from !ccprop
+    !primaryComponent.desp[!num1[1].real()] = !flanThk.real()
+
+  elseif (!softType.eq('AN10') or !softType.eq('AN11')) then
+
+
+    -- Identify beam to use as stop
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(3, 'Identify Structural Element or box to use as stop')
+
+    if (unset(!picked)) then
+      -- returning true to continue creation and create by default dimensions
+      return true
+    endif
+
+    if (!!ce.type EQ 'HSTIFF' or !!ce.type EQ 'GENSEC') then
+
+      !steelworkUtils = object MDSSTEELWORKUTILS(!picked)
+
+      !beamWidth = !steelworkUtils.width()
+
+      var !ccprop coll all data with dkey eq 'WID' for dtre of $!primaryComponent
+      var !num1 eval num for all from !ccprop
+      !primaryComponent.desp[!num1[1].real()] = !beamWidth.real()
+    elseif (!!ce.type EQ 'BOX') then
+      !box = !!ce
+      pin 2 copy pl of $!primaryComponent
+      pin 3 copy pl of $!primaryComponent
+      pin 2 plane pin 2 clear 0 infront $!box
+      pin 3 plane pin 3 clear 0 behind $!box
+      !boxWidth = !!kStrReal('const dist pin 2 to pin 3')
+      var !ccprop coll all data with dkey eq 'WID' for dtre of $!primaryComponent
+      var !num1 eval num for all from !ccprop
+      !primaryComponent.desp[!num1[1].real()] = !boxWidth.real()
+      !!mdsresetpins(2,3)
+    endif
+
+  endif
+
+  return true
+
+endmethod
+
+define method .actionsGT01() is BOOLEAN
+
+  !result = ARRAY()
+  !currentUnits = !!kGetSetUnits()
+
+  if (!this.softType.eq('GT08')) then
+    !sfthk = prop fthk of $!<this.secondaryComponent>
+  elseif (!this.softType.eq('ST06')) then
+    !shei = prop hei of $!<this.secondaryComponent>
+  elseif (!this.softType inset('GT44','GT46','GT47','GT48','GT49','GT60A','GT60B','GT63','GT64','GT70','GT71')) then
+    --Added test to see if the shoe is an AT25 as it has specific named properties that are used
+    if (!this.secondaryComponent.styp.eq('AT25')) then
+      !shei = prop hei of $!<this.secondaryComponent>
+      !sfthk = prop bpth of $!<this.secondaryComponent>
+      !swid = prop bwid of $!<this.secondaryComponent>
+    elseif (!this.secondaryComponent.styp inset('AT02','AT08')) then
+      !shei = prop hei of $!<this.secondaryComponent>
+      !sfthk = prop xthk of $!<this.secondaryComponent>
+      !swid = prop bwid of $!<this.secondaryComponent>
+    else
+      !shei = prop hei of $!<this.secondaryComponent>
+      !sfthk = prop fthk of $!<this.secondaryComponent>
+      !swid = prop fwid of $!<this.secondaryComponent>
+    endif
+  endif
+
+  --revisit To be set when developing preliminary support
+  !fromAtta = false
+
+  -- Special for GT08 is the requirement of setting the BCCL dkey to the cross
+  -- centre of the beam it is sitting on
+  -- Special for ST06 is the requirement of setting the SBFW dkey to the width
+  -- of the beam it is sitting on
+  if (!this.softType.eq('GT08')) then
+
+    !identified = true
+    !!mdsIdPick = object MDSIDPICK()
+    -- Identify beam to bolt guide to
+    !picked = !!mdsIdPick.pick(2, 'Identify Structural Element to bolt guide to')
+
+    if (unset(!picked)) then
+      !identified = false
+      if (!fromAtta) then
+        !!mdsRestorePre(!!mdsGT01, true)
+        return false
+      endif
+    endif
+
+    if (!identified) then
+      -- TBHL to TBHR for the cross centres
+      -- Also the flange thickness is needed
+
+      !steelworkUtils = object MDSSTEELWORKUTILS(!picked)
+
+      !cc = !steelworkUtils.gaugeLineA()
+      !flanThk = !steelworkUtils.flangeThickness()
+
+      same
+      var !prop coll all data with dkey eq 'SBFT' for dtre
+      var !ccprop coll all data with dkey eq 'BCCL' for dtre
+      var !bpprop coll all data with dkey eq 'BPLT' for dtre
+
+      var !num1 eval num for all from !ccprop
+      var !num2 eval num for all from !prop
+      var !num3 eval num for all from !bpprop
+      if (defined(!cc) and !cc.empty().not()) then
+        !result.append(!!mdsSetDesPar(!this.selectedAncillary, !num1[1].real(), !cc.real(), true))
+      endif
+      if (defined(!flanThk) and !flanThk.empty().not()) then
+        !result.append(!!mdsSetDesPar(!this.selectedAncillary, !num2[1].real(), !flanThk.real(), true))
+      endif
+      !result.append(!!mdsSetDesPar(!this.selectedAncillary, !num3[1].real(), !sfthk.real(), true))
+    endif
+  elseif (!this.softType inset('ST06','GT47','GT48')) then
+
+    -- Identify beam to sit on
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(3, 'Identify Structural Element or Box to use as stop')
+
+    if (unset(!picked)) then
+      var !hprop coll all data with dkey eq 'HEI' for dtre
+      var !num2 eval num for all from !hprop
+      !result.append(!!mdsSetDesPar(!this.selectedAncillary, !num2[1].real(), !shei.real(), true))
+      !!kRestoreUnits(!currentUnits)
+    else
+      if (!!ce.type EQ 'HSTIFF' or !!ce.type EQ 'GENSEC' ) then
+
+        !steelworkUtils = object MDSSTEELWORKUTILS(!picked)
+        !width = !steelworkUtils.width()
+
+        same
+        var !prop coll all data with dkey eq 'SBFW' for dtre
+        var !hprop coll all data with dkey eq 'HEI' for dtre
+        var !num1 eval num for all from !prop
+        var !num2 eval num for all from !hprop
+        if (!width.real().gt(0)) then
+          !result.append(!!mdsSetDesPar(!this.selectedAncillary, !num1[1].real(), !width.real(), true))
+        endif
+        !result.append(!!mdsSetDesPar(!this.selectedAncillary, !num2[1].real(), !shei.real(), true))
+      endif
+    endif
+
+    if (!!ce.type EQ 'BOX') then
+      !box = !!ce
+      same
+      pin 2 copy pl
+      pin 3 copy pl
+      pin 2 plane pin 2 clear 0 infront $!box
+      pin 3 plane pin 3 clear 0 behind $!box
+      !width = !!kStrReal('const dist pin 2 to pin 3')
+      var !prop coll all data with dkey eq 'SBFW' for dtre
+      var !hprop coll all data with dkey eq 'HEI' for dtre
+      var !num1 eval num for all from !prop
+      var !num2 eval num for all from !hprop
+      !result.append(!!mdsSetDesPar(!this.selectedAncillary, !num1[1].real(), !width.real(), true))
+      !result.append(!!mdsSetDesPar(!this.selectedAncillary, !num2[1].real(), !shei.real(), true))
+      !!mdsresetpins(2,3)
+    endif
+
+    if(!this.softType inset ('GT47','GT48')) then
+
+      !dpnumb = !!mdsGetDesp('FWID')
+      !dpnuma = !!mdsGetDesp('HEI')
+      !dpnumc = !!mdsGetDesp('HEIH')
+
+      !result.append(!!mdsSetDesPar(!this.selectedAncillary, !dpnuma, !shei.real(), true))
+      !result.append(!!mdsSetDesPar(!this.selectedAncillary, !dpnumb, !swid.real(), true))
+      !result.append(!!mdsSetDesPar(!this.selectedAncillary, !dpnumc, !sfthk.real(), true))
+
+    endif
+
+  elseif (!this.softType.eq('GT14')) then
+    -- The width of the clamp is controlled by the insulation so therefore
+    -- we need to set the width with ( ATTRIB PARA[2 ] + 2 * ATTRIB DESP[25 ] + 2 * ATTRIB DESP[15 ] )
+    if (!fromAtta) then
+      !current = !!ce
+      --revisit, this is not defined anywhere. we need to decide whether or not prelim functionality is required here.
+      --$!picked
+    else
+      !!ce = !!ce.:mdsLinkRef.first()
+    endif
+    -- outside diameter + 'unused' + clip thickness
+    !despar1 = ( ATTRIB para[2 ] + 2 * ATTRIB DESP[25 ] + 2 * ATTRIB DESP[15 ] )
+    !height = (prop hei)
+    handle (2,207)
+      !!alert.message('Height of shoe cannot be found in design parameters.')
+      !height = 0
+    endhandle
+    if (!fromAtta) then
+      $!current
+    else
+      !!ce = !!ce.:mdsLinkRef.first()
+    endif
+    !result.append(!!mdsSetDesPar(!this.selectedAncillary, 1, !despar1.real(), true))
+    if (!height.real().gt(0)) then
+      !result.append(!!mdsSetDesPar(!this.selectedAncillary, 2, !height.real(), true))
+    endif
+
+  elseif (!this.softType inset ('GT46','GT49','GT60A','GT60B','GT63','GT64','GT70','GT71')) then
+
+    !dpnuma = !!mdsGetDesp('HEI')
+    !dpnumb = !!mdsGetDesp('FWID')
+    !dpnumc = !!mdsGetDesp('CLRA')
+
+    !result.append(!!mdsSetDesPar(!this.selectedAncillary, !dpnuma, !shei.real(), true))
+    !result.append(!!mdsSetDesPar(!this.selectedAncillary, !dpnumb, !swid.real(), true))
+
+    if (!this.softType inset ('GT63','GT64','GT70','GT71')) then
+      !result.append(!!mdsSetDesPar(!this.selectedAncillary, !dpnumc, !sfthk.real(), true))
+    endif
+
+  elseif (!this.softType inset ('GT44')) then
+    -- Guide height and width is set by mdsResetGuide.
+    !dpnum = !!mdsGetDesp('FTHK')
+    !result.append(!!mdsSetDesPar(!this.selectedAncillary, !dpnum, !sfthk.real(), true))
+  endif
+
+  !!kRestoreUnits(!currentUnits)
+
+  -- check if any action result was false
+  do !res values !result
+    if(!res.eq(false)) then
+      return false
+    endif
+  enddo
+
+  return true
+endmethod
+
+define method .actionsGT02() is BOOLEAN
+  --put in for GT54 required for FT57 - will need filling out for GT02
+  return true
+endmethod
+
+define method .actionsGT03() is BOOLEAN
+  return true
+endmethod
+
+define method .actionsGT12() is BOOLEAN
+
+  !result = ARRAY()
+
+  !atta = !this.secondaryComponent
+  !p3dir = p3 dir of $!<this.secondaryComponent> wrt /*
+
+  -- If the baseplate uses a non standards size we need to read the PWID and PLEN and then
+  -- set the PWID PLEN of the guide.
+  if (!this.softType inset ('GT11','GT55','GT65','GT66','GT67','GT68','GT69','GT84','ST07','ST33','ST38','ST45','ST46','ST47','ST48','ST49','ST50')) then
+    !pwid = (prop PWID of $!atta)
+    handle NONE
+      var !whichData coll all data with dkey eq 'PLEN' for dtre of $!<this.selectedAncillary>
+      !despNum = !whichData[1].dbref().num
+      handle NONE
+        !result.append(!!mdsSetDesPar(!this.selectedAncillary, !despNum.real(), !pwid.real(), true))
+      elsehandle ANY
+        return false
+      endhandle
+    elsehandle ANY
+      return false
+    endhandle
+    !plen = (prop PLEN of $!atta)
+    handle NONE
+      var !whichData coll all data with dkey eq 'PWID' for dtre of $!<this.selectedAncillary>
+      !despNum = !whichData[1].dbref().num
+      handle NONE
+        !result.append(!!mdsSetDesPar(!this.selectedAncillary, !despNum.real(), !plen.real(), true))
+      elsehandle ANY
+        return false
+      endhandle
+    elsehandle ANY
+      return false
+    endhandle
+
+    if (!this.softType inset ('GT66','GT67')) then
+      !pthk = (prop PTHK of $!atta)
+      handle NONE
+        var !whichData coll all data with dkey eq 'HEI' for dtre of $!<this.selectedAncillary>
+        !despNum = !whichData[1].dbref().num
+        handle NONE
+          !result.append(!!mdsSetDesPar(!this.selectedAncillary, !despNum.real(), !pthk.real(), true))
+        elsehandle ANY
+          return false
+        endhandle
+      elsehandle ANY
+        return false
+      endhandle
+    endif
+  else
+    !pwid = (prop PWID of $!atta)
+    handle NONE
+      var !whichData coll all data with dkey eq 'BPWD' for dtre of $!<this.selectedAncillary>
+      !despNum = !whichData[1].dbref().num
+      handle NONE
+        !result.append(!!mdsSetDesPar(!this.selectedAncillary, !despNum.real(), !pwid.real(), true))
+      elsehandle ANY
+        return false
+      endhandle
+    elsehandle ANY
+      return false
+    endhandle
+  endif
+
+  !oldCe = !!ce
+  !!ce = !this.selectedAncillary
+  ori and p11 is $!p3dir
+  !!ce = !oldCe
+
+  if (!this.softType.eq('GT12A') or !this.softType.eq('GT12B')) then
+    !pthk = (prop pthk of $!atta)
+    handle NONE
+      !bpth = (prop bpth of $!<this.selectedAncillary>)
+      !hei = (prop hei of $!<this.selectedAncillary>)
+      !thkDIFF = !hei.real() - !bpth.real()
+      !thk = !pthk.real() + !thkDIFF.real()
+      !!mdsSetDesPar(!this.selectedAncillary, 8, !thk.real(), true)
+      -- Copy clearance (3) to clearance default (19)
+      !clr = (prop clR of $!<this.selectedAncillary>)
+      !result.append(!!mdsSetDesPar(!this.selectedAncillary, 19, !clr.real(), true))
+    elsehandle ANY
+      return false
+    endhandle
+  elseif (!this.softType inset ('ST47','ST48')) then
+    !pthk = (prop pthk of $!atta)
+    handle NONE
+      !result.append(!!mdsSetDesPar(!this.selectedAncillary, 8, !pthk.real(), true))
+    elsehandle ANY
+      return false
+    endhandle
+  endif
+
+  -- check if any action result was false
+  do !res values !result
+    if(!res.eq(false)) then
+      return false
+    endif
+  enddo
+
+  return true
+
+endmethod
+
+define method .actionsGT16() is BOOLEAN
+  return true
+endmethod
+
+
+define method .actionsGT26() is BOOLEAN
+  return true
+endmethod
+
+
+define method .actionsGT39() is BOOLEAN
+
+  -- Calculate the ANGLE and set the ANGLE for DESPAR number 12
+  !angle  = atan (!!ce.despar[1] / !!ce.despar[2])
+  !!ce.despar[12] = !angle
+
+  -- Calculate and set the Horizontal and Vertical OFFSETS/DIFFERENCES for DESPAR numbers 7 & 13 respectively
+  !vertp = sin (!angle) * (!!ce.lod / 2 + !!ce.despar[9] + !!ce.despar[4])
+  !vertg = (!!ce.lod / 2 + !!ce.despar[9]) - (!!ce.despar[2] / 2 )
+
+  -- Determine if P18 and P19 (at the centre of the GUIDE FACE ) is ABOVE or BELOW the Guides' Tangential Point ON the PIPE OD
+  -- Calculate the Vertical Difference and Determine if the Horizontal difference is '-' or '+'
+  if (!vertg.gt(!vertp)) then
+    !vdiff = +(!vertg - !vertp)
+    !hsign = '-'
+  else
+    !vdiff = -(!vertp - !vertg)
+    !hsign = '+'
+  endif
+
+  --Calculate the Horizontal difference
+  !hdiff = !vdiff * tan (!angle)
+
+  -- Set DESPARS 7 & 13
+  !!ce.despar[7]  = !hdiff
+  !!ce.despar[13] = !vdiff
+
+  -- If atta eq wear plate reset num 9 to plate thickness
+  if (!this.secondaryComponent.type.eq('ANCI')) then
+    !wpThk = (prop THK of $!this.secondaryComponent)
+    handle ANY
+      !wpThk = 0
+    endhandle
+  else
+    !wpThk = 0
+  endif
+
+  desp n 9 $!wpThk
+
+  return true
+endmethod
+
+
+define method .actionsAN500() is BOOLEAN
+
+  -- This will set !std[1] to the std text and !std[2] to the std number.
+  !std = !!mdsGetStdNum(!this.softType)
+
+  -- User defined anchor for shoes AN500 to AN569
+  -- User defined guides for shoes AN500 to AN569
+  if (!std[1].eq('GT')) then
+    !displaytext = 'Guide'
+  elseif (!std[1].eq('ST')) then
+    !displaytext = 'Stop'
+  else
+    !displaytext = 'Anchor'
+  endif
+
+  if (!std[2].real().geq(500) and !std[2].real().lt(570)) then
+    !type = 'SHOE'
+  else
+    !type = 'PIPE'
+  endif
+
+  if (!type.eq('SHOE')) then
+    -- Get properties from shoe and set at anchor
+    !shei = prop hei of $!<this.secondaryComponent>
+    !swid = prop fwid of $!<this.secondaryComponent>
+    -- Set Anchor dims to the shoe that it is supporting
+    !ce = !!ce
+    !!ce = !this.secondaryComponent
+    !guideArray[1] = !this.selectedAncillary
+    !!mdsResetGuide(!guideArray)
+    !!ce = !ce
+  endif
+
+
+  !!ce = !this.selectedAncillary
+  -- we dont want to pos AN for non anci type of secondaryComponent
+  if(!this.secondaryComponent.type inset ('ANCI')) then
+    POS AT $!<this.secondaryComponent>
+    ori and p3 is p3 of $!<this.secondaryComponent>
+    handle ANY
+      ori
+    endhandle
+  endif
+
+  -- User Defined Anchor for shoe
+  if ((!std[1].eq('AN') and !type.eq('SHOE')) or (!std[1].eq('ST') and !type.eq('SHOE'))) then
+
+    -- Identify beam to sit on, this can be either a gensec or box
+    !lcdisplaytext = !displaytext.lowcase()
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(3, 'Identify Structural Element or Box to use as $!lcdisplaytext')
+
+    if (unset(!picked)) then
+      var !hprop coll all data with dkey eq 'HEI' for dtre
+      var !num2 eval num for all from !hprop
+      !this.selectedAncillary.desp[!num2[1].real()] = !shei.real()
+
+      var !wprop coll all data with dkey eq 'WID' for dtre
+      if(!wprop.set().eq(TRUE)) then
+        var !num3 eval num for all from !wprop
+        !this.selectedAncillary.desp[!num3[1].real()] = !swid.real()
+      endif
+
+      -- returning true to continue creation and create by default dimensions
+      return true
+    endif
+
+    if (!!ce.type EQ 'HSTIFF' or !!ce.type EQ 'GENSEC') then
+
+      !steelworkUtils = object MDSSTEELWORKUTILS(!picked)
+      !width = !steelworkUtils.width()
+
+      same
+      var !prop coll all data with dkey eq 'SBFW' for dtre of $!<this.selectedAncillary>
+      var !hprop coll all data with dkey eq 'HEI' for dtre of $!<this.selectedAncillary>
+      var !wprop coll all data with dkey eq 'WID' for dtre of $!<this.selectedAncillary>
+      var !num1 eval num for all from !prop
+      var !num2 eval num for all from !hprop
+      var !num3 eval num for all from !wprop
+
+      !this.selectedAncillary.desp[!num1[1].real()] = !width.real()
+      !this.selectedAncillary.desp[!num2[1].real()] = !shei.real()
+      !this.selectedAncillary.desp[!num3[1].real()] = !swid.real()
+
+    elseif (!!ce.type EQ 'BOX') then
+      !box = !!ce
+      same
+      pin 2 copy pl
+      pin 3 copy pl
+      pin 2 plane pin 2 clear 0 infront $!box
+      pin 3 plane pin 3 clear 0 behind $!box
+      !width = !!kStrReal('const dist pin 2 to pin 3')
+      var !prop coll all data with dkey eq 'SBFW' for dtre of $!<this.selectedAncillary>
+      var !hprop coll all data with dkey eq 'HEI' for dtre of $!<this.selectedAncillary>
+      var !num1 eval num for all from !prop
+      var !num2 eval num for all from !hprop
+      !this.selectedAncillary.desp[!num1[1].real()] = !width.real()
+      !this.selectedAncillary.desp[!num2[1].real()] = !shei.real()
+      !!mdsresetpins(2,3)
+    endif
+  endif
+
+  return true
+
+endmethod
+
+define method .actionsAN640() is BOOLEAN
+
+  !!ce = !this.secondaryComponent
+  !p3dir = p3 dir wrt /*
+
+  !!ce = !this.selectedAncillary
+
+  -- Use the PWID, PLEN and PTHK values from the baseplate
+  !pwid = prop PWID of $!<this.secondaryComponent>
+  handle NONE
+    var !whichData coll all data with dkey eq 'PLEN' for dtre of ce
+    !despNum = !whichData[1].dbref().num
+    handle NONE
+      desp N$!despNum  $!pwid
+    elsehandle ANY
+    endhandle
+  elsehandle ANY
+  endhandle
+  !plen = prop PLEN of $!<this.secondaryComponent>
+  handle NONE
+    var !whichData coll all data with dkey eq 'PWID' for dtre of ce
+    !despNum = !whichData[1].dbref().num
+    handle NONE
+      desp N$!despNum  $!plen
+    elsehandle ANY
+    endhandle
+  elsehandle ANY
+  endhandle
+  !pthk = prop PTHK of $!<this.secondaryComponent>
+  handle NONE
+    var !whichData coll all data with dkey eq 'PTHK' for dtre of ce
+    !despNum = !whichData[1].dbref().num
+    handle NONE
+      desp N$!despNum  $!pthk
+    elsehandle ANY
+    endhandle
+  elsehandle ANY
+  endhandle
+
+  --Set the ori to match the baseplate
+  ori and p11 is $!p3dir
+  return true
+
+endmethod
+
+define method .actionsAT01() is BOOLEAN
+
+  !primaryComponent = !this.selectedAncillary
+  !secondaryComponent = !this.secondaryComponent
+  !softType = !this.softType
+  -- this might be needed but not at the moment
+  --!!mdsSupportEditor.support.datum = !this.selectedAncillary
+
+
+  if (!softType.match('AT25').gt(0) or !softType.eq('AT26') or !softType.eq('GT13')) then
+
+    -- Need to set the insu thickness for AT25/26 and GT13
+    var !insu insu
+    var !dinsu coll all data with dkey eq 'INSU' for dtre of $!primaryComponent
+    var !num1 eval num for all from !dinsu
+    !primaryComponent.desp[!num1[1].real()] = !insu.real()
+
+  elseif (!softType.eq('AT21') or !softType.eq('AT22')) then
+    -- Special for AT21/AT22 is the requirement of setting the BLEN dkey to the width
+    -- of the beam it is sitting on
+    -- Identify beam to bolt strap to
+
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(2, 'Identify Structural Element to bolt guide to')
+    if (unset(!picked)) then
+      -- returning true will continue creation and create by default dimensions
+      return true
+    endif
+
+    !steelworkUtils = object MDSSTEELWORKUTILS(!picked)
+    !flanThk = !steelworkUtils.flangeThickness()
+
+    var !prop coll all data with dkey eq 'SSTH' for dtre of $!primaryComponent
+    var !num1 eval num for all from !prop
+    !primaryComponent.desp[!num1[1].real()] = !flanThk.real()
+
+  elseif (!softType inset('LT01B','LT01C')) then
+    -- Lugs must be above clamp therefore p5 must always be U
+    !testori = p5 dir of $!primaryComponent wrt /*
+    if ('$!testori' neq |U WRT /*|) then
+      !!ce = !primaryComponent
+      flip ori
+    endif
+
+  elseif (!softType.match('LT03').gt(0)) then
+
+    !!ce = !primaryComponent
+    -- P1 of this atta always has to be up if not flip ori it and set the :MDSPad uda for the type
+    -- we also need to ensure that P3 is orientated as is was before the flip operation.
+    if (!!ce.pdir[1].wrt( /* ).string().eq('D WRT /*') or !!ce.pdir[1].wrt( /* ).string().eq('-Z WRT /*')) then
+      !p3dir = !!ce.pdir[3].wrt( /* )
+      flip ori and p3 is $!p3dir
+    endif
+    !type = !!ce.styp.subString(5,5)
+    :MdsPad '$!type'
+
+  elseif (!softType.match('LT06').gt(0)) then
+    -- P1 of this atta always has to be up if not flip ori it and set the :MDSPad uda for the type
+    !!ce = !primaryComponent
+    if (!!ce.pdir[1].wrt(/* ).string().eq('U WRT /*') or !!ce.pdir[1].wrt(/* ).string().eq('Z WRT /*')) then
+      flip ori
+    endif
+    !type = !!ce.styp.subString(5,5)
+    :MdsPad '$!type'
+
+  elseif (!softType inset('LT10')) then
+
+    $!primaryComponent
+    !anci = ANCI 1 of SUPC 1 of SUPPO
+    --Get Pos of Clamp
+    !p41dir = p41 dir of $!anci wrt /*
+    if ('$!p41dir' eq |U WRT /*|) then
+      !poslug = P41 pos of $!anci wrt /*
+    else
+      !poslug = P40 pos of $!anci wrt /*
+    endif
+
+    --Ppoint 1 must always point up
+    if (!!ce.pdir[1].string().match('U WRT').neq(1) and !!ce.pdir[1].string().match('Z WRT').neq(1)) then
+      flip ori
+    endif
+
+    !!ce.position = !poslug
+
+    --Reposition LUG head and tail to match the position of the luanci
+    LUG
+    pos ph at pa of $!primaryComponent
+    pos pt at pa of $!primaryComponent
+
+  elseif (!softType inset('LT11','LT12')) then
+
+    !length = Prop Clen of $!secondaryComponent
+    !primaryComponent.desp[3] = !length.real()
+    !primaryComponent.position = !secondaryComponent.position.wrt( /* )
+
+  elseif (!softType inset('LT13A','LT13B')) then
+
+    POS AT PREV
+    handle any
+      pos at ph
+    endhandle
+    ori
+    !testori = p5 dir wrt /*
+    if ('$!testori' neq |D WRT /*|) then
+      flip ori
+    endif
+
+  elseif (!softType inset('LT14A','LT14B')) then
+
+    -- P1 of this atta always has to be DOWN if not flip ori it
+    if (!!ce.pdir[1].wrt(/* ).string().eq('U WRT /*') or !!ce.pdir[1].wrt(/* ).string().eq('Z WRT /*')) then
+      flip ori
+    endif
+
+  elseif (!softType inset('LT16A','LT16B')) then
+
+    !length = Prop Clen of $!secondaryComponent
+    handle ANY
+      !length = Prop len of $!secondaryComponent
+    endhandle
+
+    if (defined(!length)) then
+      !!mdsSetDesPar(!!ce, 4,!length.real(),true)
+    endif
+
+  elseif (!softType inset('AT61','AT116','AT117','AT118','AT119')) then
+
+    -- P1 of this atta always has to be DOWN if not flip ori it and set the :MDSPad uda for the type
+    if (!primaryComponent.pdir[1].wrt(/* ).string().eq('U WRT /*') or !primaryComponent.pdir[1].wrt(/* ).string().eq('Z WRT /*')) then
+      !!ce = !primaryComponent
+      flip ori
+    endif
+
+  elseif (!softType inset('AT120','AT121','AT122','AT123','AT124','AT125')) then
+
+    -- P1 of this atta always has to be UP if not flip ori it and set the :MDSPad uda for the type
+    if (!primaryComponent.pdir[1].wrt(/* ).string().eq('D WRT /*') or !primaryComponent.pdir[1].wrt(/* ).string().eq('-Z WRT /*')) then
+      !!ce = !primaryComponent
+      flip ori
+    endif
+    !type = !primaryComponent.styp.subString(5,5)
+    !primaryComponent.:MdsPad = '$!type'
+    -- Set the MTOREF attribute of the DATUM Ancillary to the LSTU value
+    !primaryComponent.mtoref[1] = !primaryComponent.compref.lstu
+
+  elseif(!softType inset('AT99')) then
+    !od = pl od of $!primaryComponent
+    !primaryComponent.desp[16] = !od
+  elseif (!softType inset('AT98','AT141')) then
+    if (!primaryComponent.compref.type.eq('BRAN')) then
+      !primaryComponent.mtoref[1] = !primaryComponent.compref.hstu
+    else
+      !primaryComponent.mtoref[1] = !primaryComponent.compref.lstu
+    endif
+  elseif (!softType inset('AT27')) then
+
+    --revisit, need to evaluate when these types are looked at (put in a hard fail to ensure it is evaluated)
+    -- Ppoint 10 must always point up
+    if (!primaryComponent.pdir[10].string().match('U WRT').neq(1) and !primaryComponent.pdir[10].string().match('Z WRT').neq(1)) then
+      !ce = !!ce
+      !!ce = !primaryComponent
+      flip ori
+      !!ce = !ce
+    endif
+
+  elseif (!softType.eq('AT185')) then
+
+    --Need to reposition the SUPC at the VALV and reconnect
+    !bore = !secondaryComponent.lbore
+    handle any
+      !bore = !secondaryComponent.hbore
+    endhandle
+    !direction = !secondaryComponent.ldir.wrt(/* )
+    handle any
+      !direction = !secondaryComponent.hdir.wrt(/* )
+    endhandle
+    !position = !secondaryComponent.lpos.wrt(/* )
+    handle any
+      !position = !secondaryComponent.hpos.wrt(/* )
+    endhandle
+    !primaryComponent.owner.hbor = !bore
+    !primaryComponent.owner.tbor = !bore
+    !primaryComponent.owner.hdir = !direction
+    !primaryComponent.owner.tdir = !direction.opposite()
+    !primaryComponent.owner.hpos = !position
+    !primaryComponent.owner.tpos = !position
+    fconn
+    !primaryComponent.loffline = true
+    --finally check that the valve length is longer than the support length
+    !length = !secondaryComponent.apos.distance(!secondaryComponent.lpos)
+    if (!primaryComponent.rpro.dimm.lt(!length)) then
+      !!alert.warning('Valve picked is longer than support length')
+    endif
+
+  elseif (!softType inset('AT53A','AT53B')) then
+
+    -- Get the length from the identified elements if the property exists
+    !secondaryComponent.styp
+    if (!secondaryComponent.styp.eq('AC45')) then
+      var !mem coll all dtse mem with (PURP eq 'DESP' and DKEY eq 'BRWB') for dtref of $!secondaryComponent
+      var !numbers eval num for all from !mem
+      !length = !secondaryComponent.desp[!numbers[1].real()]
+    elseif (!secondaryComponent.styp.eq('AC29')) then
+      var !mem coll all dtse mem with (PURP eq 'DESP' and DKEY eq 'BROD') for dtref of $!secondaryComponent
+      var !numbers eval num for all from !mem
+      !length = !secondaryComponent.desp[!numbers[1].real()]
+      !length = !length / 2
+      var !mem coll all dtse mem with (PURP eq 'DESP' and DKEY eq 'ODED') for dtref of $!secondaryComponent
+      var !numbers eval num for all from !mem
+      !lengthP = !secondaryComponent.desp[!numbers[1].real()]
+      !length = !length + !lengthP
+      var !mem coll all dtse mem with (PURP eq 'DESP' and DKEY eq 'CWID') for dtref of $!secondaryComponent
+      var !numbers eval num for all from !mem
+      !lengthP = !secondaryComponent.desp[!numbers[1].real()]
+      !length = !length + !lengthP
+      !length = !length * 2
+    elseif (!secondaryComponent.styp.eq('AC44')) then
+      var !mem coll all dtse mem with (PURP eq 'DESP' and DKEY eq 'BRWH') for dtref of $!secondaryComponent
+      var !numbers eval num for all from !mem
+      !length = !secondaryComponent.desp[!numbers[1].real()]
+    elseif (!secondaryComponent.styp.eq('AC53')) then
+      var !mem coll all dtse mem with (PURP eq 'DESP' and DKEY eq 'CLEN') for dtref of $!secondaryComponent
+      var !numbers eval num for all from !mem
+      !length = !secondaryComponent.desp[!numbers[1].real()]
+    else
+      var !mem coll all dtse mem with (PURP eq 'DESP' and DKEY eq 'LEN') for dtref of $!secondaryComponent
+      var !numbers eval num for all from !mem
+      !length = !secondaryComponent.desp[!numbers[1].real()]
+    endif
+    !primaryComponent.desp[5] = !length
+  endif
+
+  -- Standards ST19, ST21, ST22 and ST23 require the automatic generation of LUGS
+  --revisit, is this required? if so need to re-work
+  --!!ce = !satta
+  --!!mdsCreateLugs()
+
+  return true
+
+endmethod
+
+define method .actionsAT23() is BOOLEAN
+
+  !mdsattaobj  = object MDSREADPARSDATA()
+  !check = object MDSCHECKSTD(!mdsattaobj)
+  !form   = !!mdsSupportEditor
+  !ce = !!ce
+  !!ce = !this.selectedAncillary
+
+  if (!this.secondaryComponent.type.eq('ANCI') or !this.selectedAncillary.compref.inth.unset().or(!this.selectedAncillary.compref.inth.eq(0)).not()) then
+
+    !!ce.:mdscp3 = 'SHOE'
+
+    -- Navigate to the Shoe/Datum ANCI to Check and Adjust the Height of the Identified Shoe
+    !!ce = !this.secondaryComponent
+
+    !shoewarning = STRING()
+    -- Cradle Pad ANCI Length and Shoe ANCI Height are always MODIFIED in the <!checkshoeheight(w,x,y,z) method> below
+    !check.shoeheight(!form, !this.secondaryComponent, !this.selectedAncillary, !shoewarning)
+    -- Set the Cross Reference Attribute :mdssref at Both Attas
+    !this.secondaryComponent.:mdssref   = !this.selectedAncillary
+    !this.selectedAncillary.:mdssref = !this.secondaryComponent
+    !this.selectedAncillary.position = !this.secondaryComponent.position
+
+    --ensure that the supc element is correctly positioned and orientated
+    !this.selectedAncillary.owner.tPosition = !this.selectedAncillary.position
+    !this.selectedAncillary.owner.hPosition = !this.selectedAncillary.position
+    if (!this.selectedAncillary.compref.type.eq('BRAN')) then
+      !direction = !this.selectedAncillary.compref.hdir.wrt(/* )
+    else
+      !direction = !this.selectedAncillary.compref.ldir.wrt(/* )
+    endif
+    !this.selectedAncillary.owner.hdirection = !direction
+    !this.selectedAncillary.owner.tdirection = !direction.opposite()
+
+  else
+    !olapnum = !!mdsGetDesp('OLAP')
+    if (!olapnum.neq(0)) then
+      !this.selectedAncillary.desp[!olapnum] = 0
+    endif
+    !this.selectedAncillary.:MDSCp3 = 'PIPE'
+  endif
+
+  -- for type AT65 the Default MATERIAL is PIPE and not PLATE i.e.
+  -- the Pipe Wrapper/Cradle default material for the MTOREF attribute is the same LSTU as the Parent Pipe
+  if (!this.selectedAncillary.compref.type.eq('BRAN')) then
+    !mtorefspec = spec of hstu of compref
+  else
+    !mtorefspec = spec of lstu of compref
+  endif
+  !!mdsrpadmat.specs.select('rtext',!mtorefspec.name)
+  -- RPAD Material Form unpopulated so initialise the form
+  handle ANY
+    !!mdsSupportEditor.support.datum = !this.selectedAncillary
+    !!mdsrpadmat.init(!!mdsSupportEditor)
+    !!mdsrpadmat.specs.select('rtext',!mtorefspec.name)
+  endhandle
+
+  if (!this.selectedAncillary.prop.desc inset ('AT65')) then
+    !!ce = !this.selectedAncillary
+    -- The Standard Default Angle is 90 degrees
+    -- i.e Horizontal Pipes = 90 deg. WEST from the UP (Top) direction
+    -- and   Vertical Pipes = 90 deg. WEST from the NORTH direction
+    !!ce.desp[7] = 90
+    -- For AT65 the default MATERIAL is the PARENT Pipe Material and is designated by the letter 'A'
+    desp num 8 A
+    -- For PARENT Pipe material there is NO THICKNESS required in the MDS property CODE
+    !!ce.desp[9] = 0
+  endif
+
+  !!ce = !ce
+  return true
+
+endmethod
+
+define method .actionsAT29() is BOOLEAN
+
+  -- This type of reinforcing plate requires design parameters 2 and 3 to be set
+  -- 2 will be the branch OD
+  -- 3 will be the leg length of the elbo
+  !save = !!ce
+  suppo
+  !suppName = !!ce.name
+  $!suppName/SREF.1
+  if (!!ce.styp.eq('TT06') or !!ce.styp.eq('TT07')) then
+    $!suppName/MAKEUP
+    var !dp2 pl od
+  else
+    trunni
+    var !dp2 pt od
+  endif
+  !!ce = !this.selectedAncillary
+
+  !trunniRef = !!ce.owner
+  !trunnionDir = !trunniRef.hdir.wrt( /* )
+
+  if (!this.softType.subString(!this.softType.length()).eq('B')) then
+    var !dp3 const dist p0 of compref to p1 of compref
+  else
+    !dp3 = 0mm
+  endif
+
+  despar n2 $!dp2
+  despar n3 $!dp3
+  if (!!ce.compref.type.eq('BRAN')) then
+    var !connectedDir dir hdir of compref wrt /*
+  else
+    --we need to ensure that the correct direction is chosen to connect our ancillary to
+    --assume p2 at first but if the component leave is coincident with the trunnion direction then
+    --we will need p1 instead
+    !cdir = !!ce.compref.pdir[2].wrt( /* )
+    if (!cdir.dot(!trunnionDir).abs().gt(0.5)) then
+      var !connectedDir dir p1 of compref wrt /*
+    else
+      var !connectedDir dir p2 of compref wrt /*
+    endif
+  endif
+
+  conn and p3 is $!connectedDir wrt /*
+  handle ANY
+    fconn and p3 is $!connectedDir wrt /*
+  endhandle
+  !!ce = !save
+  return true
+
+endmethod
+
+define method .actionsAT40() is BOOLEAN
+
+  --get the current !insType
+  if (!this.secondaryComponent.type.eq('ANCI')) then
+    !insuType = 'SHOE'
+  elseif (!this.secondaryComponent.type.eq('PLAT')) then
+    !insuType = 'TRUNNION'
+  else
+    !insuType = 'PIPE'
+  endif
+
+  if (!insuType.eq('SHOE')) then
+
+    !mdsattaobj  = object MDSREADPARSDATA()
+    !check = object MDSCHECKSTD(!mdsattaobj)
+
+    -- Navigate to the Shoe/Datum Atta to Check and Adjust the Height of the Identified Shoe
+    !shoewarning = STRING()
+
+    -- Pad Atta Length and Shoe Atta Height are always MODIFIED in the <!check.shoeheight(w,x,y,z) method> below
+    -- Issue a Warning if SHOE Height and/or the PAD Length is NOT within the MDS Standards Permissible Height/Length Range
+    if (!check.shoeheight(!!mdsSupportEditor,!this.secondaryComponent, !this.selectedAncillary,!shoewarning).not()) then
+      !!alert.warning(!shoewarning)
+    endif
+
+    -- Orientate Isolation Pad to the P9 Orientation of The Associated Shoe
+    !shoep9dir = !this.secondaryComponent.pdir[9].wrt(/* )
+    !current = !!ce
+    !!ce = !this.selectedAncillary
+    ori and p9 is $!shoep9dir
+    !this.selectedAncillary.position = !this.secondaryComponent.position.wrt( /* )
+    !!ce = !current
+
+  elseif (!insuType.eq('PIPE')) then
+
+    --When !insuType.eq('PIPE') reset XHEI DESPAR num 5 to be ZERO(for AT40*, AT41* and AT42)
+    --XHEI controls the height of the pad relative to the attached shoe so must be 0 when on a pipe only
+    !this.selectedAncillary.desp[5] = 0
+
+  elseif (!insuType.eq('TRUNNION')) then
+    !suppo = !this.selectedAncillary.owner.owner
+    !ssrefe = $!suppo.name/SREF.1
+    -- Adjust trunnion length within the min/max trunnion length limits to accommodate the isolation pad
+    !trunLenWarn = STRING()
+    if (!!mdsAdjTrunLen(!this.secondaryComponent, !this.selectedAncillary, !ssrefe, !!mdsSupportEditor, 'CREATE', !trunLenWarn).not()) then
+      !!alert.warning(!trunLenWarn)
+    endif
+
+  endif
+
+  return true
+
+endmethod
+
+define method .actionsAT59() is BOOLEAN
+
+  !suppo = !this.selectedAncillary.owner.owner
+  !ssrefe = $!suppo.name/SREF.1
+
+  -- Get the Existing Length of the Associated Trunnion Branch
+  !!ce = !this.selectedAncillary.owner
+  1
+  !tranci = !!ce
+  same
+  pin 9 copy ph
+  pin 8 copy pt
+  --revisit MJB DO THIS from :mdssupptype of SSREFE
+  !trunType = !ssrefe.:mdssupptype
+
+  -- For trunnions with Bearing plates - Move Pin 8 UP the Branch by its thickness
+  if (!trunType inset ('TT05','TT07','TT09','TT11','TT13','TT19','TT28')) then
+    last mem
+    -- Bearing Plate Thickness
+    !bearLn = !!kStrReal ('cons dist pa to pl')
+    pin 8 dist $!bearLn
+    !!ce = !this.selectedAncillary.owner
+  endif
+
+  pin 9 dir d
+  if (!tranci.compref.type.neq('REDU')) then
+    pin 9 plane pin 9 thro p0 of $!tranci.compref
+  endif
+
+  !xTrLen = !!kStrReal('cons dist pin 9 to plane pin 8')
+  !!mdsresetpins(8,9)
+  !!mdsSupportEditor.dimCont1.setDimensionValueById('hei', !xTrLen)
+
+  -- Connect Cold Isolation Block to the Identified Trunnion Base Plate
+  !!ce = !this.selectedAncillary
+  conn
+  handle ANY
+    fconn
+  endhandle
+
+  -- Adjust Trunnion Length within the MIN/MAX Trunnion Length Limits to Accommodate the Cold Isolation Block
+  !trunLenWarn = STRING()
+  if (!!mdsAdjTrunLen(!this.secondaryComponent,!this.selectedAncillary,!ssrefe,!!mdsSupportEditor,'CREATE',!trunLenWarn).not()) then
+    !!alert.warning(!trunLenWarn)
+  endif
+
+  !insuType = 'TRUNNION'
+  !this.selectedAncillary.:MDSCP3 = !insuType
+
+  ----------------------------------------------------------------------------------------------------
+  $(
+  -- Navigate Back to New Cold Isolation Block Atta
+  !!ce = !this.selectedAncillary
+  -- Name support
+  name /$!name
+  :MDSSuppType |$!!mdsAT59.support.type|
+  !!ce.:MDSCP3 = !insuType
+
+  -- Set Insulation spec - NOT NORMALLY associated with TRUNNION type supports!
+  !!mdsSetIspe()
+
+  -- Select the LSTU for the AT59 'PLAT'
+  --    !sAtta = !!ce
+  !!mdsSelLstu(!!ce)
+  -- Ensure DAC Control is ON
+  !!mdsDacControl(TRUE)
+
+  -- Always add PLAT to support.atta object member
+  !!mdsAT59.support.atta.clear()
+  !!mdsAT59.support.atta.append(!!ce)
+  !!mdsAT59.support.datum  = !!ce
+  !!mdsAT59.support.padir  = pa dir wrt world
+  !!mdsAT59.support.pldir  = pl dir wrt world
+  !!mdsAT59.support.p9dir  = p9 dir wrt world
+
+  -- If an 'AT59' has successfully been appended to a TRUNNION - The CANCEL button is De-Activated,
+  -- This is because the Trunnion Length has been MODIFIED and the Trunnion Forms DO NOT ALLOW the users to CANCEL
+  !!mdsAT59.cancel.active = FALSE
+
+  -- Add marker text
+  !!mdsAidText(!!mdsAT59)
+
+  -- Enhance elements using colour set for highlight
+  !colourList = ARRAY()
+  !colourList.appendarray(!!mdsAT59.support.atta)
+
+  -- Colour Support
+  call !!kEnhanceList(!colourList)
+
+  -- When finished grey out datum gadget and reset height,length and setsteel
+  !!mdsAT59.datum.active = FALSE
+  !!mdsSetGadgets(!!mdsAT59,!!ce,!!mdsAT59.support.type)
+
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+
+  -- set focus to the distance text gadget
+  !!mdsAT59.dist.setFocus()
+
+  -- Turn DAC controls OFF
+  !!mdsDacControl(FALSE)
+
+  -- Navigate to Original component
+  !!ce = !ceComp
+  $)
+  return true
+
+endmethod
+
+define method .actionsAT60() is BOOLEAN
+
+  !currentUnits = !!kGetSetUnits()
+
+  !flan = !this.secondaryComponent
+  !offset =  !!mdsGetAT60FlangeOffset(!flan)
+
+  -- find the leave configuration of the flange
+  !leave = !flan.leave
+
+  -- find the arrive and leave of the flange
+  -- ori the att the same
+  -- position the anci relative to the flange
+  !this.selectedAncillary.position = !this.selectedAncillary.compref.position
+
+  --ensure that the supc element is correctly positioned and orientated
+  !this.selectedAncillary.owner.tPosition = !this.selectedAncillary.compref.position
+  !this.selectedAncillary.owner.hPosition = !this.selectedAncillary.compref.position
+  if (!this.selectedAncillary.compref.type.eq('BRAN')) then
+    !direction = !this.selectedAncillary.compref.hdir.wrt(/* )
+  else
+    !direction = !this.selectedAncillary.compref.ldir.wrt(/* )
+  endif
+  !this.selectedAncillary.owner.hdirection = !direction
+  !this.selectedAncillary.owner.tdirection = !direction.opposite()
+
+  if (!leave eq 1) then
+    !this.selectedAncillary.arrive = 2
+    !this.selectedAncillary.leave = 1
+  endif
+
+  --Set offline flag to true in order to pass health check - otherwise it will say it is off the centreline
+  --this is because the support is positioned before the pleave of the flange
+  !this.selectedAncillary.loffline= TRUE
+
+
+  !currentCE = !!ce
+  !!ce = !this.selectedAncillary
+  ori
+  !!ce = !currentCE
+
+  -- set the offset
+  !this.selectedAncillary.desp[8] = !offset
+
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+
+
+  return true
+
+endmethod
+
+define method .actionsAT62() is BOOLEAN
+
+  !!ce = !this.selectedAncillary
+  POS AT PREV
+  handle any
+    pos at ph
+  endhandle
+  ori
+
+  --ensure that the supc element is correctly positioned and orientated
+  !this.selectedAncillary.owner.tPosition = !this.selectedAncillary.position
+  !this.selectedAncillary.owner.hPosition = !this.selectedAncillary.position
+  if (!this.selectedAncillary.compref.type.eq('BRAN')) then
+    !direction = !this.selectedAncillary.compref.hdir.wrt(/* )
+  else
+    !direction = !this.selectedAncillary.compref.ldir.wrt(/* )
+  endif
+  !this.selectedAncillary.owner.hdirection = !direction
+  !this.selectedAncillary.owner.tdirection = !direction.opposite()
+
+  return true
+
+endmethod
+
+
+define method .actionsAT144() is BOOLEAN
+
+  -- If type is a AT141 then we need to add the tube material to the iso
+  if (!this.softType inset('AT141')) then
+    if (!this.selectedAncillary.compref.type.eq('BRAN')) then
+      !this.selectedAncillary.mtoref[1] = !this.selectedAncillary.compref.hstu
+    else
+      !this.selectedAncillary.mtoref[1] = !this.selectedAncillary.compref.lstu
+    endif
+  endif
+
+  return true
+endmethod
+
+define method .actionsAT500() is BOOLEAN
+
+  return true
+
+endmethod
+
+define method .actionsLT04() is BOOLEAN
+
+  if (!this.selectedAncillary.compref.type eq 'BRAN') then
+    !plTest = !this.selectedAncillary.compref.hdir.wrt( /* )
+  else
+    !plTest = !this.selectedAncillary.compref.ldir.wrt( /* )
+  endif
+  if (!plTest.eq(U WRT /* )) then
+    flip ori
+  else
+    ori
+  endif
+
+  --Set Insulation Spec
+  !!mdsSetIspe()
+
+  return true
+endmethod
+
+define method .actionsLT05() is BOOLEAN
+
+  !currentElement = !!ce
+
+  --revisit, not sure this is required anymore
+  --at this point CE was a reducer at pdms12
+  $(
+  despar $!phBore  $!radius 0mm
+  -- If the ontype is tube set dp2 to 0
+  if !onType.eq('TUBE') then
+    despar n2 0mm
+  endif
+  $)
+
+  --connect the luanci with the correct orientation
+  !!ce = !this.selectedAncillary
+  if (!!ce.compref.type.eq('BRAN')) then
+    fconn and p5 is hdir of compref
+    handle ANY
+      fconn and p5 is tdir of compref
+    endhandle
+  else
+    fconn and p5 is pa of compref
+    handle ANY
+      fconn and p5 is pl of compref
+    endhandle
+  endif
+
+  --revisit, not sure this is required anymore
+  --despar 9 not set anymore
+  --despar n9 0mm
+
+  !!ce = !currentElement
+
+  return true
+endmethod
+
+define method .actionsSU02() is BOOLEAN
+  return true
+endmethod
+
+
+define method .actionsSU01() is BOOLEAN
+  return true
+endmethod
+
+define method .actionsST01() is BOOLEAN
+
+  -- find if selectedAncillary is associated with steelwork
+  !barIndex = 0
+  do !index indices !!mdsSupportEditor.support.bars
+    do !anci values !!mdsSupportEditor.support.bars[!index]
+      if (!anci.eq(!this.selectedAncillary)) then
+        !barIndex = !index
+        break
+        -- if anci is not !this.selectedAncillary find if anci mds link ref is associated with !this.selectedAncillary
+        -- such case is framework witch shoe for st 12,11,20,32 etc.
+      else
+        do !linkRef values !anci.:MDSLinkRef
+          if(!linkRef.eq(!this.selectedAncillary)) then
+            !barIndex = !index
+            break
+          endif
+        enddo
+      endif
+    enddo
+  enddo
+
+  if (!barIndex.neq(0)) then
+    !bar = $!!mdsSupportEditor.support.stru.name-BAR-$!index
+    !result = !!mdsAlignStop(!this.selectedAncillary, !bar)
+  else
+    !result = !!mdsAlignStop(!this.selectedAncillary, object DBREF())
+  endif
+
+  if(!this.selectedAncillary.stype inset ('ST12','ST11A','ST11B','ST20','ST32')) then
+    !!mdsAlignStopToAncill(!this.selectedAncillary, !this.secondaryComponent)
+  endif
+
+  return !result
+endmethod
+
+define method .actionsST02() is BOOLEAN
+
+  return !!mdsAlignStop(!this.selectedAncillary, object DBREF())
+
+endmethod
+
+define method .actionsST03() is BOOLEAN
+
+  return !!mdsAlignStop(!this.selectedAncillary, object DBREF())
+
+endmethod
+
+define method .actionsST04() is BOOLEAN
+
+  return !!mdsAlignStop(!this.selectedAncillary, object DBREF())
+
+endmethod
+
+
+define method .actionsST05() is BOOLEAN
+
+  return !!mdsAlignStop(!this.selectedAncillary, object DBREF())
+
+endmethod
+
+
+define method .actionsST08() is BOOLEAN
+
+  if (!this.selectedAncillary.stype inset ('ST08')) then
+    !!ce = !this.selectedAncillary
+    if (!!mdsSupportEditor.support.trunnion.basePlate.badref().not()) then
+      !!ce = !!mdsSupportEditor.support.trunnion.basePlate
+      !basePlateLength = (prop PLEN)
+      !basePlateWidth = (prop PWID)
+      !!ce = !this.selectedAncillary
+      despar n3 $!basePlateWidth
+      despar n4 $!basePlateLength
+    endif
+    if (!!mdsSupportEditor.support.trunnion.bearingPlate.badref().not()) then
+      !!ce = !!mdsSupportEditor.support.trunnion.bearingPlate
+      !bearingPlateLength = (prop PLEN)
+      !bearingPlateWidth = (prop PWID)
+      !!ce = !this.selectedAncillary
+      despar n1 $!bearingPlateLength
+      despar n2 $!bearingPlateWidth
+    endif
+
+  elseif (!this.softType inset('ST14','ST15','ST16')) then
+
+    !currentUnits = !!kGetSetUnits()
+    !ce = !!ce
+    !!ce = !!mdsSupportEditor.support.trunnion.basePlate
+    !plat = !!ce
+
+    !elementToSupport = !!mdsSupportEditor.support.trunnion.elementToSupport
+    !pipdir = !!mdsSupportEditor.support.trunnion.elementLdir
+    --!pipdir = p2 dir of href of owner
+    !pipdir.up = 0  $* Remove the fall
+
+    !!ce = !ce
+    if (!this.softType.eq('ST14')) then
+      !!mdsIdPick = object MDSIDPICK()
+      !picked = !!mdsIdPick.pick(3, 'Identify Structural Element or Box to use as stop')
+      if (unset(!picked)) then
+        !!kRestoreUnits(!currentUnits)
+        return false
+      endif
+    else
+      !!mdsIdPick = object MDSIDPICK()
+      -- Identify beam to size stop
+      !picked = !!mdsIdPick.pick(2, 'Identify Structural Element for stop')
+      if (unset(!picked)) then
+        !!kRestoreUnits(!currentUnits)
+        return false
+      endif
+    endif
+
+    !unusedelement = !!ce
+    -- Check that the section is in correct plane for Support Type
+    -- For ST14 type - pipe must be perpendicular to beam. ST15 - pipe must be parallel
+    --<wd>17jan2008 -- Defect No. P-4407
+    if (!!ce.type EQ 'GENSEC' or !!ce.type EQ 'HSTIFF') then
+      --<wd>17jan2008 -- Defect No. P-4407
+      !beam = !!ce
+      !zdir = Zdir wrt /*
+      if (!this.softType.eq('ST14')) then
+
+        if (!pipdir.isParallel(!zdir) eq False) then
+          --This is ok for ST14
+        else
+          !!alert.error('Unable to create STOP ST14 as pipe and beam are Parallel')
+          !!ce = !this.selectedAncillary
+          return False
+        endif
+
+      elseif (!this.softType.eq('ST15')) then
+
+        if (!pipdir.isParallel(!zdir)) then
+          --This is ok for ST15
+        else
+          !!alert.error('Unable to create STOP ST15 as pipe and beam must be Parallel')
+          !!ce = !this.selectedAncillary
+          return False
+        endif
+      endif
+
+      -- Get the plate width because if section width is wider than plate width move stop up
+      -- Check for rotation of atta
+
+      if (!zdir.isParallel(!plat.pdir[10])  ) then
+        !pwid = !plat.prop.pwid
+        !plen = !plat.prop.plen
+      else
+        !pwid = !plat.prop.plen
+        !plen = !plat.prop.pwid
+      endif
+
+      -- Get width of beam from property WIDT
+
+      --revisit - check how to handle type list for different spec
+      if (!beam.gtype inset ('BEAM','TEE','DINI','DINT','BOX') or !beam.gtype inset ('PFI','PFT','TFI','TFT','RTUB')) then
+        !mdsSteelWorkUtils = object MDSSTEELWORKUTILS(!beam)
+        !width  = !mdsSteelWorkUtils.width()
+        !!ce = !this.selectedAncillary
+        despar n6 $!width
+      else
+        !!ce = !this.selectedAncillary
+        pin 8 copy pl
+        pin 9 copy pl
+        pin 8 plane pin 8 clear 0 inf same
+        pin 9 plane pin 9 clear 0 beh same
+        var !width  const dist pin 8 to pin 9
+      endif
+
+
+
+      --same
+      -- Orientate stop in same dir as beam
+      conn and p10 is zdir of same
+      handle ANY
+      endhandle
+      -- Check the width of the Beam compared to the plate. !pwid is Plate width
+      -- If width of beam is wider than plate move stopper up by setting despar1 to 0
+      -- and change despar n6
+    else
+      -- The id element is a box
+      !box = !!ce
+      $!elementToSupport
+      pin 2 copy pl
+      pin 3 copy pl
+      !lbDir = !!mdsSupportEditor.support.trunnion.elementLdir
+      pin 2 dir $!lbDir
+      pin 3 dir $!lbDir
+      pin 2 plane pin 2 clear 0 infront $!box
+      pin 3 plane pin 3 clear 0 behind $!box
+      !boxWidth = !!kStrReal('const dist pin 2 to pin 3')
+      $!this.selectedAncillary
+      despar n6 $!boxWidth
+      !width = !!kStrReal('const dist pin 2 to pin 3')
+      var !dir const dir pin 2 to pin 3
+      !!mdsresetpins(2,5)
+      !zdir = !dir.direction()
+      if (!zdir.isParallel(!plat.pdir[10])  ) then
+        !pwid = !plat.prop.pwid
+        !plen = !plat.prop.plen
+      else
+        !pwid = !plat.prop.plen
+        !plen = !plat.prop.pwid
+      endif
+      -- Orientate stop
+      conn and p30 is $!dir
+      handle ANY
+      endhandle
+    endif
+
+    if (!this.softType inset('ST14','ST15')) then
+      if (!plen.real() gt !width.real()) then
+        despar n6 $!width
+      else
+        despar n6 $!plen
+        !desp5 = Desp[5]
+        despar n5 -$!desp5
+      endif
+    elseif (!this.softType.eq('ST16')) then
+      if (!pwid.real() gt !width.real() and !plen.real() gt !width.real()) then
+        --$p 1ST
+        despar n6 $!width
+        despar n7 $!pwid
+      elseif (!pwid.real() le !width.real() and !plen.real() gt !width.real()  ) then
+        --$p 2rd
+        despar n6 $!width
+        despar n7 $!pwid
+      elseif (!pwid.real() gt !width.real() and !plen.real() lt !width.real()) then
+        --$p 3rd
+        despar n1 0mm
+        despar n6 $!plen
+        despar n7 $!pwid
+      elseif (!pwid.real() le !width.real()  ) then
+        --$p 4th
+        despar n1 0mm
+        despar n6 $!plen
+        despar n7 $!pwid
+      endif
+    endif
+
+  endif
+  return true
+
+endmethod
+
+define method .actionsST24() is BOOLEAN
+
+  return !!mdsAlignStop(!this.selectedAncillary, object DBREF())
+
+endmethod
+
+define method .actionsST43() is BOOLEAN
+
+  !barIndex = 0
+
+  -- find if selectedAncillary is associated with steelwork
+  do !index indices !!mdsSupportEditor.support.bars
+    do !anci values !!mdsSupportEditor.support.bars[!index]
+      if (!anci.eq(!this.selectedAncillary)) then
+        !barIndex = !index
+        break
+        -- if anci is not !this.selectedAncillary find if anci mds link ref is associated with !this.selectedAncillary
+        -- such case is framework witch shoe for st 12,11,20,32 etc.
+      else
+        do !linkRef values !anci.:MDSLinkRef
+          if(!linkRef.eq(!this.selectedAncillary)) then
+            !barIndex = !index
+            break
+          endif
+        enddo
+      endif
+    enddo
+  enddo
+
+  !tmpCe = !!ce
+  !!ce = !this.selectedAncillary
+  if(!this.selectedAncillary.stype inset ('GT86A','GT86B','GT87A','GT87B','GT87C','GT87D')) then
+    ROTATE ABOUT PL BY 90
+  elseif (!this.selectedAncillary.stype inset ('GT85')) then
+    ROTATE ABOUT PL BY 180
+  endif
+  !!ce = !tmpCe
+
+  if (!barIndex.neq(0)) then
+    !bar = $!!mdsSupportEditor.support.stru.name-BAR-$!index
+    !result = !!mdsAlignStop(!this.selectedAncillary, !bar)
+  elseif (!this.selectedAncillary.stype inset ('ST43','ST44')) then
+    !result = !!mdsAlignStop(!this.selectedAncillary, object DBREF())
+  endif
+
+  if(!this.selectedAncillary.stype inset ('ST43','ST44')) then
+    !!mdsAlignStopToAncill(!this.selectedAncillary, !this.secondaryComponent)
+  endif
+
+  return !result
+
+endmethod

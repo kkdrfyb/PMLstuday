@@ -1,0 +1,598 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdssetsteel.pmlfrm
+--   Type:  Form Definition
+--   Group:  Multi Discipline Supports Application
+--     Keyword:  MDS
+--   Module:  Design
+--   Replaces:
+--
+-- Author:    N.morris
+-- Created:  Thurs Dec 07
+--
+--
+-- Description:
+-- Form Definition for Steelwork Setting
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  apply()                          -                   Change template to selected
+--  bindToGridControl(ARRAY)         -                   Bind data to grid control
+--  cancel()                         -                   Revert to the origin template and hide form
+--  colourGrid()                     -                   Colours the grid green or red to show which templates are available
+--  init(STRING,FORM,STRING,STRING)  -                   Initialise support template
+--  mdsSetSteel()                    -                   Constructor
+--  selectTemplate(ARRAY)            -                   Change to the selected template
+--
+import 'GridControl'
+handle(1000,0)
+endhandle
+
+-- Define Form
+setup form  !!mdsSetSteel
+  !this.formTitle = 'Set Steelwork Template'
+  !this.quitCall  = '!this.cancel()'
+
+  using namespace 'Aveva.Core.Presentation'
+
+  combo .size |Current Template| anchor left + top width 40
+  container .containerTemplateList PMLNETCONTROL |TEMPLATELIST| anchor left + top at x0 ymax+.25 width 60 height 20
+
+  button .dismiss |Cancel| at xmax form-size ymax+.25 width 8 call |!this.cancel()|
+  path left
+  button .apply |OK| width 8 call |!this.apply()|
+
+  member .templateListGrid is NETGRIDCONTROL
+  member .gridTitleList is ARRAY
+  member .steelWorkTemplateListRef is DBREF
+  member .softType is STRING
+  member .frameSoftType is STRING
+  member .originIndex is REAL
+
+  -- End form definition
+exit
+
+--------------------------------------------------
+-- Method to initialize the template selection form
+--------------------------------------------------
+------------------------------------------------------------------------
+--
+-- Method:      mdsSetSteel
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsSetSteel()
+
+  using namespace 'Aveva.Core.Presentation'
+
+  !this.size.active = false
+
+  !this.gridTitleList = object ARRAY()
+  !this.gridTitleList.append(|Name|)
+  !this.gridTitleList.append(|Description|)
+  !this.gridTitleList.append(|Min Bore|)
+  !this.gridTitleList.append(|Max Bore|)
+
+  !this.templateListGrid = object NETGRIDCONTROL()
+  !this.containerTemplateList.control = !this.templateListGrid.handle()
+  !this.templateListGrid.outlookGroupStyle(false)
+  !this.templateListGrid.editableGrid(false)
+  !this.templateListGrid.fixedRows(false)
+  !this.templateListGrid.fixedHeaders(false)
+  !this.templateListGrid.headerSort(false)
+  !this.templateListGrid.singleRowSelection(true)
+
+  !this.templateListGrid.addEventHandler(|AfterSelectChange|, !this, |selectTemplate|)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      bindToGridControl
+--
+-- Description: Bind data to grid control
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       Template information
+--
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .bindToGridControl(!bindList is ARRAY)
+  using namespace 'Aveva.Core.Presentation'
+  !this.templateListGrid.bindToDataSource(object NETDATASOURCE(|TEMPLATELIST|, !this.gridTitleList, !bindList))
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      init
+--
+-- Description: Initialise support template
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Flag to display form
+--    2   R      FORM        MDS support editor form
+--    3   R      STRING      Suffix of cross bar - Unused
+--    4   R      STRING      Suffix of vertical bar - Unused
+--
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .init(!mode is STRING, !form is FORM, !dummyCross is STRING, !dummyVert is STRING)
+
+  -- if it cannot find a suitable template name, it will come from !!mdsOptions
+  !templatesName = !!mdsOptions.templates.val
+
+  !this.steelWorkTemplateListRef = object DBREF(!templatesName)
+  handle ANY
+    !!alert.error(|Steelwork templates not set to valid template APPLDW in MDS Application Defaults|)
+    return
+  endhandle
+
+  !collection = object COLLECTION()
+  !collection.scope(!this.steelWorkTemplateListRef)
+  !collection.type(|ZONE|)
+
+  -- Access correct template zone
+  !this.softType = !form.support.softType
+  !this.frameSoftType = !!mdsSoftTypeList(!this.softType)
+
+  !filter = !this.softType
+
+  -- This may fail because the templates have a -HORI and -VERT extension, if this fails use the -HORI template
+  if (!this.softType inset ('FT03', 'FT04')) then
+    if (!form.support.config eq 2) then
+      !filter = !this.softType & 'V'
+
+    else
+      !filter = !this.softType & 'H'
+
+    endif
+
+  elseif (!this.softType inset ('FT14', 'FT15', 'FT18', 'FT19')) then
+    !compRef = !form.support.datum.compRef
+    if (!compRef.type.eq('BRAN')) then
+      !tubeDir = !compRef.hdir.wrt(world)
+    else
+      !tubeDir = !compRef.ldir.wrt(world)
+    endif
+    !needToReDefineAncillaryDir = FALSE
+
+    -- set ancillary orientation
+    !isVerticalPipe = !tubeDir.dot(D).abs() gt 0.999
+
+    if (!isVerticalPipe) then
+      !needToReDefineAncillaryDir = not (!form.support.datum.stype inset('AT33A','AT33B','AT33C','AT33D','AT33E','AT33F','AT34A','AT34B','AT34C','AT34D','AT34E','AT34F','AT35','AT59','AT68'))
+    endif
+
+    if (!needToReDefineAncillaryDir) then
+      !filter = !this.softType & 'V'
+
+    else
+      !filter = !this.softType & 'H'
+
+    endif
+
+  elseif (!this.softType.eq('FT25')) then
+    -- If softType is FT25 it has A and B extension which is controlled from the main form
+    if (!form.selectA.val.eq(1)) then
+      !filter = !this.softType & 'A'
+
+    else
+      !filter = !this.softType & 'B'
+
+    endif
+  endif
+
+  !collection.filter(object EXPRESSION(|match(name, '$!<filter>') gt 0|))
+
+  !templateZoneList = !collection.results()
+
+  if (!templateZoneList.unset()) then
+    if (!this.softType inset('FT03', 'FT04','FT18','FT19') and !form.support.config.eq(2)) then
+      !newSoftType = !this.softType & 'V'
+
+    else
+      !newSoftType = !this.softType & 'H'
+
+    endif
+
+    !collection.filter(object EXPRESSION(|match(name, '$!<this.softType>') gt 0|))
+    !templateZoneList = !collection.results()
+
+    if (!templateZoneList.unset()) then
+      !!alert.error(|There is no template for support|)
+      return
+
+    endif
+  endif
+
+  -- Clear List
+  !this.size.clear()
+  !this.bindToGridControl(object ARRAY())
+
+  !descriptionList = object ARRAY()
+  !comboIndexList = object ARRAY()
+  !bindList = object ARRAY()
+
+  !collection.scope(!templateZoneList)
+  !collection.type(|STRU|)
+  !templateList = !collection.results()
+
+  if (!this.softType inset (|FT24|)) then
+    !specList = object ARRAY()
+    !ft24TemplateList = object ARRAY()
+
+    !gensecLength = !form.selectA.selection(|dText|)
+
+    if (!gensecLength.trim().empty()) then
+      !collection.type(|GENSEC|)
+      !gensecLength = !collection.results().first().length.string(!!distanceFmt)
+
+    endif
+
+    do !i indices !templateList
+      !collection.scope(!templateList[!i])
+      !collection.type(|GENSEC|)
+      !gensecRef = !collection.results().first()
+      handle any
+        skip
+
+      endhandle
+
+      skip if (!specList.findFirst(!gensecRef.spRef).set())
+      skip if (!gensecRef.length.string(!!distanceFmt).neq(!gensecLength))
+
+      !ft24TemplateList.append(!templateList[!i])
+
+    enddo
+
+    !templateList = !ft24TemplateList
+
+  endif
+
+  !skipDescription = object STRING()
+
+  if (!this.softType.eq(|FT15|).and(!form.selectA.val.neq(4))) then
+    !skipDescription = |BOLT|
+
+  endif
+
+  do !i indices !templateList
+    !appendList = object ARRAY()
+
+    !appendList.append(!templateList[!i].flnn)
+    if (!templateList[!i].desc.empty()) then
+      !description = 'No description'
+    else
+      !description = !templateList[!i].desc
+    endif
+
+    if (!skipDescription.set()) then
+      skip if (!description.upCase().match(!skipDescription).gt(0))
+    endif
+
+    !appendList.append(!description)
+
+    --Check if :MDSRange has been set on the template
+    if (!templateList[!i].:MDSRange.neq('unset')) then
+
+      !range = !templateList[!i].:MDSRange
+      !ranges = !range.split(|\|)
+
+      -- Get the Bores from the :MDSRange
+      !bores = ARRAY()
+      do !a values !ranges
+        !bores.append(!a.split(',')[4].real())
+      enddo
+
+      -- Sort !bores array so that the LARGEST size is the LAST index in the array
+      -- Get the Maximum Pipe Bore Size allowed on the Selected MDS template from the LAST iteration of the array !bores
+      !bores.sort()
+      !appendList.append(!templateList[!i].:MDSMinBore)
+      !appendList.append(!bores.last())
+    else
+      !appendList.append(!templateList[!i].:MDSMinBore)
+      !appendList.append(!templateList[!i].:MDSMaxBore)
+    endif
+
+    !bindList.append(!appendList)
+
+    !index = !templateList[!i].name.after(!templateList[!i].owner.name & |/|)
+
+    !descriptionList.append(!templateList[!i].desc)
+    !comboIndexList.append(!index)
+
+  enddo
+
+  !supportRef = !form.support.stru
+
+  !templateIndex = 1
+
+  do !i indices !bindList
+    if (!bindList[!i].getIndexed(2).eq(!supportRef.desc)) then
+      !templateIndex = !i
+      break
+    endif
+  enddo
+
+  !templateIndexList = object ARRAY()
+  !templateIndexList.append(!templateIndex)
+
+  !this.bindToGridControl(!bindList)
+  !this.size.dText = !descriptionList
+  !this.size.rText = !comboIndexList
+  !this.size.val = !templateIndex
+  !this.templateListGrid.setSelectedRowTags(!templateIndexList)
+  -- Hide the name column TFS-150105
+  !this.templateListGrid.setColumnVisibility(1, false)
+
+  ---------------------------------------------------------
+  if (!this.steelWorkTemplateListRef.desc.eq('Zimmer Templates')) then
+    if (!this.softType.eq('FT23')) then
+      !this.size.val = !!mdsFT23.cap.selection('rText').real()
+      handle any
+      endhandle
+
+    elseif (!this.softType.eq('FT48A')) then
+      !this.size.val = !!mdsFT48.cap.selection('Rtext').real()
+      handle any
+      endhandle
+
+    endif
+  endif
+
+  if (!this.softType inset('CT06', 'CT07', 'CT08', 'CT09', 'CT10', 'CT11') or !this.steelWorkTemplateListRef.desc.eq('Zimmer Templates')) then
+    --<DW>Jan 2009 dun1081 - if statement reverted back to selection from CT06 to CT11 - HPD0038695.
+    if (!form.support.datum.set()) then
+      !bore = !form.support.datum.aBor
+
+      !collection.scope(!this.steelWorkTemplateListRef)
+      !collection.type(|STRU|)
+      !collection.filter(object EXPRESSION(|matchWild(name, '*$!<this.softType>*')|))
+      !structureList = !collection.results()
+
+      do !i indices !structureList
+        !minBore = !structureList[!i].:mdsMinBore
+        !maxBore = !structureList[!i].:mdsMaxBore
+
+        if (!bore.real().lt(!minBore)) then
+          !structureList[!i].delete()
+
+        endif
+
+        if (!bore.real().gt(!maxBore)) then
+          !structureList[!i].delete()
+
+        endif
+      enddo
+
+      if (!structureList.size().eq(0)) then
+        !!alert.error('Unable to find any supports suitable for selected type')
+        return
+
+      endif
+
+      !structureList.compress()
+
+      !descriptionList = object ARRAY()
+      !comboIndexList = object ARRAY()
+
+      do !i indices !structureList
+        !descriptionList.append(!structureList[!i].desc)
+        !comboIndexList.append(!i.string())
+
+      enddo
+
+      !this.size.dText = !descriptionList
+      !this.size.rText = !comboIndexList
+
+    endif
+
+  endif
+
+
+  !this.colourGrid()
+  --set the column widths
+  !this.templateListGrid.setColumnWidth(2, 200)
+  !this.templateListGrid.setColumnWidth(3, 75)
+  if (!mode.eq('SHOW')) then
+    !this.originIndex = !this.size.val
+    show !!mdsSetSteel
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      selectTemplate
+--
+-- Description: Change to the selected template
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       Selected template row
+--
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .selectTemplate(!rowIndexList is ARRAY)
+  !rowIndex = !rowIndexList[0].first().real()
+  handle any
+    return
+  endhandle
+
+  if (!rowIndex.set() and !rowIndex.neq(!this.size.val)) then
+    !prevSelection = !this.size.val
+    !this.size.val = !rowIndex
+
+    -- if mirrored mirror it original state (mirror = false) and then restore mirror
+    !mirrored = !!mdsSupportEditor.support.mirror
+    if(!!mdsSupportEditor.support.mirror) then
+      !!mdsMirror$!this.frameSoftType()
+    endif
+
+    !creation = !!mdsCreateft(!this.frameSoftType, |DIMENSION|)
+
+    -- restore mirror state
+    if(!mirrored) then
+      !!mdsMirror$!this.frameSoftType()
+    endif
+
+    if (!creation.not()) then
+      !this.templateListGrid.selectRow(!prevSelection)
+      !this.size.val = !prevSelection
+    else
+      !frameAncills = object MDSFRAMEANCILLS()
+      !frameAncills.form = !!mdsSupportEditor
+      --Call guide after in mdsframe ancills object if the atta is FT21 or FT22 as we need to reset the strap distance
+      !ce = !!ce
+      do !anci values !!mdsSupportEditor.support.atta
+        if ( !anci.styp inset('AT21', 'AT22') or !anci.styp.substring(1,2) inset ('ST') ) then
+          !!ce = !anci
+          !frameAncills.after('', !anci)
+          if (!anci.:mdsLinkRef.set() and !anci.:mdsLinkRef.first().set()) then
+            !!ce = !anci.:mdsLinkRef.first()
+            !guideArray[1] = !anci
+            !!mdsResetGuide(!guideArray)
+            !!ce = !anci
+          endif
+        endif
+      enddo
+      !!ce = !ce
+    endif
+
+    --Update the 3d preview window if it is currently visible
+    if (!!mdsSupportEditor.ftabtwodView.visible) then
+      !!mds2DView(!!mdsSupportEditor,!!mdsSupportEditor.twoD1,!!mdsSupportEditor.twoD2,1)
+    endif
+
+    -- Modify stop position
+    !!mdsAlignStopPos(!!mdsSupportEditor)
+
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      apply
+--
+-- Description: Change template to selected
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .apply()
+  !this.hide()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      cancel
+--
+-- Description: Revert to the origin template and hide form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .cancel()
+  if (!this.size.val.neq(!this.originIndex)) then
+    !this.size.val = !this.originIndex
+
+    !mirrored = !!mdsSupportEditor.support.mirror
+    if(!!mdsSupportEditor.support.mirror) then
+      !!mdsMirror$!this.frameSoftType()
+    endif
+
+    !!mdsCreateft(!this.frameSoftType, |DIMENSION|)
+
+    -- restore mirror state
+    if(!mirrored) then
+      !!mdsMirror$!this.frameSoftType()
+    endif
+
+    !frameAncills = object MDSFRAMEANCILLS()
+    !frameAncills.form = !!mdsSupportEditor
+    --Call guide after in mdsframe ancills object if the atta is FT21 or FT22 as we need to reset the strap distance
+    !ce = !!ce
+    do !anci values !!mdsSupportEditor.support.atta
+      if (!anci.styp inset('AT21', 'AT22') or !anci.styp.substring(1,2) inset ('ST')) then
+        !!ce = !anci
+        !frameAncills.after('', !anci)
+      endif
+    enddo
+    !!ce = !ce
+  endif
+
+  -- Modify stop position
+  !!mdsAlignStopPos(!!mdsSupportEditor)
+
+  !this.hide()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      colourGrid
+--
+-- Description: Colours the grid green or red to show which templates are available
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .colourGrid()
+  !error  = STRING()
+  do !currentRow from 1 to !this.size.count
+
+    !selection = !currentRow.string()
+
+    if (!this.softType inset(|FT24|)) then
+      !selection = |A| & !selection
+
+    endif
+
+    if (!!mdscheckbores(!!mdsSupportEditor, !selection, !error, !!kGetSetUnits())) then
+
+      !this.templateListGrid.setCellColor(!currentRow.real(), 3, 'TOMATO')
+      !this.templateListGrid.setCellColor(!currentRow.real(), 4, 'TOMATO')
+    else
+      !this.templateListGrid.setCellColor(!currentRow.real(), 3, 'LIGHTGREEN')
+      !this.templateListGrid.setCellColor(!currentRow.real(), 4, 'LIGHTGREEN')
+    endif
+  enddo
+
+endmethod

@@ -1,0 +1,572 @@
+----------------------------------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           mdscreateftfifty.pmlobj
+--  Type:           Object Definition
+--  Group:
+--  Keyword:
+--  Module:
+--  Replaces:
+--  Author:         Tony Martin
+--  Created:        Mon Aug 04
+--  Last Modify:    YoungMan. C
+--
+--  Description:    Object to create FT50 support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createByDimension()              BOOLEAN             Create by dimension
+--  createFt50(STRING)               BOOLEAN             Create FT50 framework support
+--  edgentry()                       -
+--  mdscreateftfifty()               -                   Constructor
+--  returnFromEdg(ARRAY)             -                   Get the surface to extend GENSEC.
+--  setGensecDir()                   -                   Set the GENSEC direction to global variable.
+--
+----------------------------------------------------------------------------------------------------
+define object MDSCREATEFTFIFTY
+
+  member .softType            is STRING
+  member .support             is MDSSUPPORT
+  member .selection           is STRING
+  member .datum               is DBREF
+  member .stru                is DBREF
+  member .name                is STRING
+  member .pick                is DBREF
+  member .currentUnits        is COMUNITS
+  member .p9Dir               is DIRECTION
+  member .p10Dir              is DIRECTION
+  member .p11Dir              is DIRECTION
+  member .idType              is STRING
+  member .sbfi                is DBREF
+  member .plane               is PLANE
+  member .gensecDir           is DIRECTION
+
+endobject
+
+----------------------------------------------------------------------------------------------------
+--
+-- Method:      mdscreateftfifty
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+----------------------------------------------------------------------------------------------------
+define method .mdscreateftfifty()
+
+  --constructor
+  !this.softType = STRING()
+  !this.pick = object DBREF()
+  !this.support = object MDSSUPPORT()
+  !this.selection = STRING()
+  !this.datum = object DBREF()
+  !this.stru = object DBREF()
+  !this.name = object STRING()
+  !this.idType = STRING()
+  !this.currentUnits = object COMUNITS()
+
+endmethod
+----------------------------------------------------------------------------------------------------
+--
+-- Method:      returnFromEdg
+--
+-- Description: Run edg function to get surface.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+----------------------------------------------------------------------------------------------------
+define method .edgentry()
+
+  prompt  'ZOOM IN and Identify a SURFACE to Support from...'
+
+  -- Define event packet
+  !packet = object EDGPACKET()
+  !packet.description = 'FT50'
+
+  -- Remember the element when the packet was first place in the event system
+  !packet.initialisation = '!this.input[1] = !!ce'
+
+  -- Move to the element picked
+  !packet.action = '!!mdsCreateFt50.returnFromEdg(!this.return)'
+
+  -- Set the close sequence, so that the user returns to the original
+  -- element
+  !packet.close = ''
+  !packet.remove = true              $* set packet so that it deletes itself when it finished
+  !pickPacket = object EDGPICKPACKET()
+  !pickPacket.stdgraphic('Identify a Surface to Support from...')
+  !packet.pickPacket = !pickPacket
+
+  -- Add event packet to the system
+  !!edgCntrl.add(!packet)
+
+endmethod
+
+----------------------------------------------------------------------------------------------------
+--
+-- Method:      returnFromEdg
+--
+-- Description: Get the surface to extend GENSEC.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       EDG picking data.
+--
+-- Return:
+--   [Data Type] [Description]
+--
+----------------------------------------------------------------------------------------------------
+define method .returnFromEdg(!input is ARRAY)
+
+  -- this method is called when the EDG returns from a valid pick
+  -- first of all check to see if the item picked was a flange
+  !this.plane = !input[1].positionData().plane
+
+  if (!this.plane.unset()) then
+    !!alert.error('Identify a Surface - Not an Edge, Pline or PPoint')
+    prompt dismiss
+    return
+  endif
+
+  !this.pick = !input[1].item
+
+  prompt dismiss
+
+  -- if it gets here then its found a Surface
+  -- call the create function with the plate data
+  !this.createFt50('CURSOR')
+
+endmethod
+----------------------------------------------------------------------------------------------------
+--
+-- Method:      createFt50
+--
+-- Description: Create FT50 framework support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Creation method.
+--
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     Success result.
+--
+----------------------------------------------------------------------------------------------------
+define method .createFt50(!method is STRING) is BOOLEAN
+
+  -- Save current db position
+  !ce = !!ce
+
+  -- Find current units and set the distance unit to metric
+  !this.currentUnits = !!kGetSetUnits()
+
+  -- Initialise variables
+  call !!mdsResetPins(1,10)
+  !form = !!mdsSupportEditor
+
+  !this.support   = !!mdsSupportEditor.support
+  !this.selection = !!mdsSetSteel.size.selection('Rtext')
+  !this.datum     = !this.support.datum
+  !this.stru      = !this.support.stru
+  !this.name      = !this.stru.name
+  !this.p9Dir     = !this.support.p9Dir
+  !this.p10Dir    = !this.support.p10Dir
+  !this.p11Dir    = !this.support.p11Dir
+  !this.softType  = !this.support.softType
+  !unlocked  = ARRAY()
+  !resetLock = false
+
+  !connectionGensecs = ARRAY()
+  !connect = ARRAY()
+
+  -------------------------------------------------------------------------------------------------------
+  --Find an appropriate template which is valid for the dimensions of the support and bore of the pipe
+  !continue = !!mdsSelectTemplate(!this.selection, !this.currentUnits)
+
+  if (!continue[3] eq FALSE) then
+    --If a template could not be found, display the error message and return
+    !!alert.error(!continue[2])
+    !!mdsSupportEditor.restoreDims()
+    return false
+  endif
+
+  --Set the same template if it is valid, or set the new template if a new valid template was found.
+  !this.selection = !continue[1]
+  -------------------------------------------------------------------------------------------------------
+
+  var !fixingColl coll all FIXING with gtyp eq 'APAD' for $!this.stru
+
+  if (!fixingColl.size().neq(0)) then
+    !padsExist = true
+  else
+    !padsExist = false
+  endif
+
+
+  -- Does the support have attached/Associated supports
+  if (!!mdsGetConnectedSupp(!this.stru)) then
+    !!kRestoreUnits(!this.currentUnits)
+    !!mdsSupportEditor.restoreDims()
+    return FALSE
+  endif
+
+
+  !bore = !!mdsSupportEditor.support.atta[1].abore
+  -- Store section name and matref for each member
+  -- for resetting later
+  -- check to see if the selected type is correct for the bore
+
+
+  -- check to see if the selected type is correct for the bore
+  !supSeq = !!mdsGetTempNumber(/MDS/FRAMES/$!this.softType , !bore)
+
+  if (!supSeq neq !!mdsSetSteel.size.val) then
+    if (!supSeq neq (0)) then
+      !!mdsSetSteel.size.val = !supSeq
+    else
+      !!alert.error('Standard not available at this bore ($!bore)')
+      return false
+    endif
+  endif
+
+  -- UPDATE the local !this.support object variable with the latest section data for pads
+  !!mdsSupportSCTNS(!form)
+  !this.support.mdsSCTNS = !form.support.mdsSCTNS
+
+  !storeMat = ARRAY()
+  !storeMat = !!mdsStoreMat(!this.name)
+
+  -----------------------------------------------------------
+  -- Build by CURSOR
+  if (!method.eq('CURSOR')) then
+    --    --Identify element to create support
+    --     if !this.pickCursor().not() then
+    --       return false
+    --     endif
+    !dim1 = !this.datum.position.wrt(/* ).distance(!this.plane.near(!this.datum.position.wrt(/* )))
+    !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension1',!dim1)
+
+    -- Build by DIMENSIONS
+  elseif (!method.eq('DIMENSION')) then
+    if (!this.createByDimension().not()) then
+      !!mdsSupportEditor.restoreDims()
+      return false
+    endif
+  endif
+  -----------------------------------------------------------
+
+  -- get the plane and sort out support direction and distance
+  if (!this.gensecDir.set()) then
+    !this.p9Dir = !this.gensecDir
+  else
+    !this.p9Dir = !this.plane.direction().opposite()
+  endif
+
+  !this.support.p9Dir = !this.p9Dir
+
+  -- Orientate the DATUM and SREF Attas
+  !!ce = $!this.datum
+  ORI AND P9 IS $!this.support.p9Dir
+  !cutDia = ((!!ce.desp[9] + !!ce.desp[10]) * 2)
+
+
+  -- Navigate to Stru
+  !!ce = !this.stru
+
+  --add function call to remove pnod and pjoi rules that are causing errors when delete stru mem is run
+  !!mdsRemoveAutoPadRules(!this.stru)
+
+
+  -- Pins now in position create Framework
+  DELETE STRU MEM
+  handle (41,66) (2,113) (2,113)
+  endhandle
+
+  !templatesName = !!mdsOptions.templates.val
+  !mdsTemp = $!templatesName/$!this.softType/$!this.selection
+
+  :MDSCheck $!mdsTemp.:MDSCheck
+  :MDSFraMirror $!mdsTemp.:MDSFraMirror
+
+  -- Temporarily Position Structure at Datum Atta
+  AT $!this.datum
+  NEW FRMW $!this.name/MAIN
+  !frmwSupport = !!ce
+
+  -- Copy required template/s
+  !!ce = $!mdsTemp
+  !frmw = !!kCollectAllFor('FRMW', '', !!ce)
+  !subs = !!kCollectAllFor('SUBS', '', !!ce)
+  !frameFormat = before(!frmw[1].name, '-FRMW')
+
+  --------------------------------------------------------------------------------------
+  -- Navigate back to support and create template elements
+  !!ce = !frmwSupport
+  COPY $!frmw[1] RENAME $!frameFormat $!this.name
+
+  -- Set stru description for template recognition
+  !desc = desc of /MDS/$!this.softType/$!this.selection
+  !mdsBars = :MDSBars of /MDS/$!this.softType/$!this.selection
+
+  -- Position and Orientate Structure
+  !!ce = !this.stru
+  DESC '$!desc'
+  :MDSBars $!mdsBars
+
+  -- Navigate back to support and create template elements
+  do !i indices !subs
+    NEW SUBS $!this.name/SUBS$!i COPY ATTRIB OF $!subs[$!i]
+    COPY MEM OF $!subs[$!i] RENAME $!frameFormat $!this.name
+  enddo
+
+  -- save spref of joint and unset temporarily to stop desp warning messages
+  --  SJOI 1 of SNOD 1 of $!<this.name>-BAR-1
+  FIXING 1 of PLDATU 1 of JLDATU 1 of $!<this.name>-BAR-1
+  var !saveSpref SPREF
+  SPREF unset
+
+  -- Navigate to STRUCTURE
+  STRU
+
+  -------------------------------------------------
+  -- Get the ORTHGONAL DIRECTIONS of the DATUM ATTA
+  !directions = !!mdsRemoveGrad(!this.datum)
+  !this.support.datumorthdirs = !directions
+
+  -- Orientate the Structure
+  ORI -x IS $!directions[3] AND Z IS $!directions[1]
+  -------------------------------------------------
+
+  -- Move the STRU to the Offset Position relative to the setting in the UDA
+  -- :MdsNudgeDist of the DATUM ATTA only.
+  !nudgeDist = !this.datum.:MDSNudgeDist
+  if (!nudgeDist.neq(0)) then
+    if (!nudgeDist.string().match('-').eq(1)) then
+      !nudgeDist = !nudgeDist.abs()
+    else
+      !nudgeDist = -!nudgeDist
+    endif
+    move $!this.support.pldir dist $!nudgeDist
+  endif
+
+  -- now set the POSS and POSE for bar 1
+  $!<this.name>-BAR-1
+  :MdsAttaRef $!<this.datum>
+
+  --Extend GENSEC.
+  !gensec = object MDSGENSEC(!!ce)
+  !connectionGensecs.append(!gensec.gensec)
+  if (!method.eq('CURSOR')) then
+    !connect.append(!this.pick)
+    !gensec.gensec.:MDSDimNum[1] = 1
+  else
+    !connect.append(object DBREF())
+  endif
+
+  !gensecLine = object LINE(!!ce.poss.wrt(world), !!ce.pose.wrt(world))
+  !intPos = !gensecLine.intersection(!this.plane)
+  !gensec.extend('END', !intPos)
+
+
+  --Remember GENSEC direction.
+  if (!this.pick.set()) then
+    !this.gensecDir = !gensecLine.direction()
+  endif
+
+
+  -- Reset distance gadget to new position
+  !!ce = !this.datum
+  call !!mdsDistance(!!mdsSupportEditor)
+
+  -- Set dimensions into srefs despars
+  !!ce = !this.datum
+
+  -- Store dimensions in design parameters
+  !dim1 = !form.dimCont1.getDimensionValueById('dimension1')
+  !ssrefe = !this.datum.members[1]
+  !!ce = !ssrefe
+  DESPAR $!dim1
+
+
+  !!ce = !this.support.stru
+  -- set desp to cut back end of section joining clip with -ve cyl
+  FIXING 1 of PLDATU 1 of JLDATU 1 of $!<this.name>-BAR-1
+  SPREF $!saveSpref
+  DESP $!cutDia
+
+  -- Position the SNOD at the DATUM ATTA to get the Correct Cut-Out Shape for the SJOI
+  JLDATU 1 of $!<this.name>-BAR-1
+  ZDIST THRO $!this.datum
+
+  -- Reset materials of sections
+  !!mdsResetMat(!storeMat)
+
+  -- Reset datum tag
+  !!ce = !this.datum
+  var !pos POS WRT WORLD
+  $M/%PMLUI%/DES/CLIB/GAIDTEXT 210 Datum $<$!pos$>
+
+  -- Navigate to Structure
+  !!ce = !this.stru
+
+  -- Enhance elements using colour set for highlight
+  !colourList = ARRAY()
+  !colourList.append(!!ce)
+  !colourList.appendArray(!this.support.atta)
+
+  -- Colour Support
+  call !!kEnhanceList(!colourList)
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !this.support
+
+  -- Reset all pins associated with this support
+  !!mdsResetPins(1,10)
+
+
+  -- Lock any items that have been locked
+
+  if (!resetLock) then
+    do !lock values !unlocked
+      !!ce = !lock
+      LOCK ALL
+    enddo
+  endif
+
+  -- We need to add the associated branches to the ADP drawlist so they draw on the ADP drawing
+  -- plus the equipment
+
+  !!ce = !this.stru
+
+  -- reset :mdsancref attributes if set
+  !this.support.plateConns.restoreConns()
+
+
+  --------------------------------------------------------------------------------------
+  -- Remove Wait.. Prompt from Screen
+
+  -- Add pads if automatic pads option is on
+  if (!!mdsOptions.autoPads.selection().eq('ON')) then
+    !whichVerticals = 'ALL'
+
+    if (!method.eq('CURSOR') or !method.eq('CLEARANCE')) then
+      if (!this.pick.hardType.eq('PANE') or !this.pick.hardType.eq('HPLATE')) then
+        !!mdsAddPad(!this.support,!whichVerticals)
+      endif
+    elseif (!method.eq('DIMENSION') and !padsExist) then
+      !!mdsAddPad(!this.support,!whichVerticals)
+    endif
+  endif
+
+  ----------------------***** Connections *****--------------------------
+  -- Create the connections
+  do !i indices !connectionGensecs
+    !this.support = !!mdsCreateFrameworkConnection(!this.support, !connectionGensecs[!i], !connect[!i])
+  enddo
+  --------------------*******************--------------------------
+
+  !form.support = !this.support
+
+
+  -- Reset Units
+  !!kRestoreUnits(!this.currentUnits)
+  --------------------------------------------------------------------------------------
+
+  !!ce = !ce
+  handle any
+  endhandle
+
+
+  return true
+
+endmethod
+
+----------------------------------------------------------------------------------------------------
+--
+-- Method:      createByDimension
+--
+-- Description: Create by dimension
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     Success result.
+--
+----------------------------------------------------------------------------------------------------
+define method .createByDimension() is BOOLEAN
+
+  !this.setGensecDir()
+  handle any
+
+  endhandle
+
+  !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+
+  if (!this.pick.set() and !dim1.eq(0))then
+    !!alert.error('Dimension 1 has to be set.')
+    !!kRestoreUnits(!this.currentUnits)
+    return false
+  endif
+
+  -- The rest of the code simply resets the section length
+  !pv = object POINTVECTOR()
+  !pv.position = !this.support.datum.position.wrt(/* )
+
+  if (!this.gensecDir.set()) then
+    !pv.direction = !this.gensecDir
+  else
+    !pv.direction = !this.support.datum.pdir[9].wrt(/* )
+  endif
+
+
+  !newVector = !pv.offset(!dim1)
+  !this.plane = !newVector.plane()
+
+  return true
+
+endmethod
+
+----------------------------------------------------------------------------------------------------
+--
+-- Method:      setGensecDir
+--
+-- Description: Set the GENSEC direction to global variable.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     Success result.
+--
+----------------------------------------------------------------------------------------------------
+define method .setGensecDir()
+
+  !struName = !!mdsSupportEditor.support.stru.name
+  !gensecRef = $!<struName>-BAR-1
+
+  !gensecLine = object LINE(!gensecRef.poss.wrt(world), !gensecRef.pose.wrt(world))
+  !!mdsCreateFt50.gensecDir = !gensecLine.direction()
+
+endmethod

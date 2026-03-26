@@ -1,0 +1,228 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdsslideft40.pmlfnc
+--   Type:    Function Definition
+--   Group:   Multi Discipline Supports Application
+--     Keyword:   MDS
+--   Module:    design
+--   Replaces:          MSLIPS135
+--
+-- Author:    Wayne Dodwell
+-- Created:   Monday 21 July 1997
+--
+--
+-- Description:
+-- function to slide supports (ATTAS only)) on the framework
+-- to a backmark or the centreline of the cross BAR member
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         STRING       Textural string to determine which pline to
+--                                  choose. 'FRONT', 'BACK', or 'MID'
+--                                  'FRONT' - backmark infront of datum
+--                                  'BACK'  - backmark behind datum
+--                                  'MID'   - Neutral axis pline
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsSlideFt40(!slide is STRING)
+
+  -- Find current units and set the distance unit to metric
+  !currentUnits = !!kGetSetUnits()
+
+  !form = !!mdsSupportEditor
+
+  -- Initialise variables
+  !support  = !form.support
+  !datum    = !support.datum
+  !datumPos = !support.datum.pos
+  !struPos  = !support.stru.position
+  !name     = !support.stru.name
+  !frame    = !name & '/MAIN'
+  VAR !supportFrame EXISTS $!frame
+  !pList = ARRAY()
+  !pDist = ARRAY()
+
+  -- Check that support structure has been created
+  if (!supportFrame eq 'FALSEA')then
+    !!alert.message('Support structure has not been created')
+    !!kRestoreUnits(!currentUnits)
+    return
+  endif
+
+  !bar1 = object DBREF(!name & '-BAR-1')
+  if ((!bar1.gtype inset ('BEAM','PFI')) eq FALSE) then
+    !!alert.message('Slide can only be done on a beam and pfi gtypes.')
+    !form.selectA.select('rtext', 'MID')
+    !form.support.offset = 'MID'
+    return
+  endif
+
+  -- Can we move all components of the support
+  if (!!mdsCheckAccess(!form, 'DACMOD', 'POS').not()) then
+    !!ce = !form.support.datum
+    handle NONE
+      !!kRestoreUnits(!currentUnits)
+    elsehandle ANY
+    endhandle
+    return
+  endif
+
+  -- Set the '.slide' gadget to the correct value for callbacks
+  !form.selectA.select('rtext', !slide)
+  handle ANY
+    -- maybe the form has not been initialized yet
+  endhandle
+
+  -- Get plane direction to move
+  !pLDir = PL DIR OF $!datum WRT WORLD
+
+  -- Plane direction is nearest value to 1
+  !up    = !pLDir.up.abs()
+  !east  = !pLDir.east.abs()
+  !north = !pLDir.north.abs()
+  !max   = max(!up, !east, !north)
+
+  if (!max.eq(!up)) then
+    !planeDir = U WRT WORLD
+  elseif (!max.eq(!east)) then
+    !planeDir = E WRT WORLD
+  else
+    !planeDir = N WRT WORLD
+  endif
+
+  -- Navigate to cross bar
+  !!ce = $!<name>-BAR-1
+  !start = PLSTART NA WRT WORLD
+  !end = PLEND NA WRT WORLD
+
+  VAR !line CONS LINE JOIN $!start to $!end
+  VAR !position CONS POS NEAR $!datumPos ON $!line
+
+  if (!slide.neq('MID')) then
+    -- Get backMarks associated with the cross bar.
+    !backMarks = !!kCollectallfor('PLIN', 'PURP EQ |B|', !!ce.pstre)
+    !block = object BLOCK('!backMarks[!evalIndex].pkey')
+    !pKeys = !backMarks.evaluate(!block)
+
+    -- Loop through plines and construct an intersection point
+    do !i indices !backMarks
+      !start = PLSTART $!pKeys[$!i] WRT WORLD
+      !end = PLEND $!pKeys[$!i] WRT WORLD
+      VAR !line CONS LINE JOIN $!start to $!end
+      VAR !inter CONS POS NEAR $!datumPos ON $!line
+      !dist = !!kStrReal('CONSt DIST $!datumPos TO $!inter')
+      !pList.append(!inter)
+      !pDist.append(!dist)
+    enddo
+
+    -- Loop through intersection points to determine which are infront
+    -- and which are behind the datum atta
+
+    PIN 2 AT $!position WRT WORLD
+    PIN 2 DIR $!planeDir
+
+    !infront = ARRAY()
+    !behind  = ARRAY()
+    do !i indices !pList
+      PIN 3 AT $!pList[$!i] WRT WORLD
+      PIN 4 COPY PIN 2
+      PIN 4 PLANE PIN 4 THRO PIN 3
+      VAR !interDir CONS DIR PIN 2 TO PIN 4
+
+      -- Set object definition
+      !direction = object KEQUALDIR()
+      !direction.directionA = !interDir.direction()
+      !direction.directionB = !planeDir
+      !direction.tolerance  = 0.05
+
+      -- Check directions
+      if (!!kDirEqualDir(!direction)) then
+        -- Pline is infront of ancillary
+        !infront.append(!pList[!i])
+      else
+        !behind.append(!pList[!i])
+      endif
+    enddo
+
+    if (!slide.eq('FRONT')) then
+      -- Use any of the intersection points held in array infront
+      !position = !infront.first()
+    else
+      -- Use any of the intersection points held in array behind
+      !position = !behind.first()
+      handle ANY
+        !!alert.error('Cannot find pline reset to Front')
+        !position = !infront.first()
+      endhandle
+    endif
+  endif
+
+  -- Position marker pin
+  PIN 2 AT $!position WRT WORLD
+
+  -- Move Datum
+  !!ce = !datum
+  PLANE $!planeDir THRO PIN 2
+
+  !supportName = NAME OF SUPPO
+  do !count from 1
+    $!<supportName>.$!count
+    handle ANY
+      break
+    endhandle
+
+    THRO PIN 2
+
+    !!ce.owner.hpos = !!ce.apos
+    !!ce.owner.tpos = !!ce.lpos
+  enddo
+
+  !!mdsAidText(!form)
+
+  -- Reset all pins associated with this function
+  !!mdsResetPins(1, 4)
+
+  -- Store Current offset in form
+  !form.support.offset = !slide
+
+  !!ce = !support.stru
+
+  --offset bracing members of support object by offset of stru so when run mdsrestorebracing the bracing restores in new position
+
+  !offsetDist = !!ce.position.distance(!struPos)
+  !offsetDirection = !struPos.direction(!!ce.position)
+  handle any
+  elsehandle none
+
+    !bracings = !support.bracings
+
+    do !index index !bracings
+      !bracemem     = !bracings[!index]
+      !pose = !bracemem.sctnpose
+      !poss = !bracemem.sctnposs
+      !poseNew = !pose.offset(!offsetDirection, !offsetDist)
+      !possNew = !poss.offset(!offsetDirection, !offsetDist)
+      !bracemem.sctnpose = !poseNew
+      !bracemem.sctnposs = !possNew
+      !bracings[!index] = !bracemem
+    enddo
+
+    !!mdsSupportEditor.support.bracings = !bracings
+
+  endhandle
+
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+
+endfunction

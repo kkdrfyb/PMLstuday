@@ -1,0 +1,868 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            chkresultsview.pmlfrm
+--   Type:          Form Definition
+--   Group:         Checking routines
+--     Keyword:     CHK
+--   Module:        common
+--   Replaces:
+--
+-- Author:          S.Bentley
+-- Created:         Fri Jun 12 10:54:50 BST 1998
+--
+--
+-- Description:
+--   Report form for common checking utility.
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addToView(ARRAY)                 -                   focus the current view on the hole
+--  chkResultsView()                 -                   Initialisation
+--  close()                          -                   Unenhance and aid clear all on closing the form
+--  getInstanceFromID(STRING)        DBREF               get instance from row ID
+--  getSelectedElements(ARRAY)       ARRAY               get DBREF array from selected rows
+--  initialise()                     -                   Initialisation
+--  labelSelection(ARRAY)            -                   label selected items
+--  navigate()                       -                   Popup menu callback - Navigate to selected element
+--  navigate(GADGET,STRING)          -                   navigate to the checked element
+--  popupActive(BOOLEAN)             -                   Set active state of popup menu
+--  popupCallback(ARRAY)             -                   Pop-up callback
+--  refreshResults()                 -                   Set pass and fail elements
+--  report(FILE)                     -                   Save results from a check
+--  selectEvent(ARRAY)               -                   Callback when result row is selected
+--  setClass(STRING)                 -                   Set check class
+--  setDefinitions(ARRAY)            -                   Set check definitions
+--  setGroup(STRING)                 -                   Set check group
+--  setPassFail(ARRAY)               -                   Set pass and fail elements
+--  zoomTo(ARRAY)                    -                   focus the current view on the given list
+--
+------------------------------------------------------------------------
+--
+import 'GridControl'
+handle any
+endhandle
+
+-- Define form
+layout form !!chkResultsView dialog dock right
+
+  using namespace 'Aveva.Core.Presentation'
+  member .resultGrid is NETGRIDCONTROL
+
+--  frame .resultCount panel
+--    -- Count for All
+--    VALIGN CENTRE
+--    PATH RIGHT
+--    rtoggle .togAll      ''   at x0 y0
+--    para .allCount    at xmax+0.1 width 10 lines 1
+--    -- Count for Passed
+--    rtoggle .togPassed   ''   at x14
+--    para .passedCount at xmax+0.1 width 10 lines 1
+--    -- Count for failed
+--    rtoggle .togFailed   ''   at x30
+--    para .failedCount at xmax+0.1 width 10 lines 1
+--    -- radio buttons to filter display
+--  exit
+
+  -- show/hide labels for displayed items
+  toggle .labelToggle  tagwid 9 'Labels' at xmin ymax
+
+  -- List of template instances
+  frame .resultFrame panel anchor all at xmin ymax+0.15 height 20 width 50
+    container .resultContainer nobox PMLNETControl 'NET' dock fill
+  exit
+
+  frame .frameMessage 'Messages' anchor left + right + bottom  at xmin.resultFrame ymax width.resultFrame
+    list .detailMessages  anchor left + right + bottom at xmin ymin width.resultFrame length 6
+  exit
+
+  -- Members
+
+  -- Element lists
+  member .totalChecked   is REAL
+  member .nPassed        is REAL
+  member .nFailed        is REAL
+  member .failedDetails  is ARRAY
+  member .itemsPassed is ARRAY
+  member .itemsFailed is ARRAY
+
+  -- Array of check results
+  member .checkResults   is ARRAY
+
+  -- Used Class, Group and definitions
+  member .class          is STRING
+  member .group          is STRING
+  member .definitions    is ARRAY
+
+  -- Design based modules edg/enhance available
+  member .designModule   is BOOLEAN
+  member .aidLabels      is REAL
+
+exit
+-- End of form definition for !!chkResultsView
+------------------------------------------------------------------------
+--
+-- Method:      chkResultsView
+--
+-- Description:
+--   Initialisation
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkResultsView()
+
+  !this.formTitle     = |Checker Results|
+  !this.iconTitle     = |ChkResults|
+  !this.callback      = |!this.initialise()|
+
+  -- Get module information
+  !module             = !!module()
+  !this.designModule  = !module.appkey.upcase().eq('DES')
+  if( !this.designModule ) then
+    !this.aidLabels   = !!aidNumbers.add('checkResultsLabels')
+    !this.labelToggle.visible  = true
+    !this.labelToggle.val      = false
+    !this.labelToggle.callback = |!this.labelSelection(!this.resultGrid.getSelectedRows())|
+  else
+    !this.labelToggle.visible  = false
+  endif
+
+  -- Initialise Variables
+  using namespace  'Aveva.Core.Presentation'
+  -- create instance of .Net control
+  !this.resultGrid = object NETGRIDCONTROL()
+  -- add .Net control to PML container
+  !this.resultContainer.control = !this.resultGrid.handle()
+
+  -- Events handled
+  !this.resultGrid.addEventHandler('onPopup', !this, 'popupCallback')
+  !this.resultGrid.addEventHandler('afterSelectChange', !this, 'selectEvent')
+
+  -- Control configuration
+  !this.resultGrid.columnExcelFilter(true)
+  !this.resultGrid.outlookGroupStyle(true)
+  !this.resultGrid.fixedHeaders(false)
+  !this.resultGrid.headerSort(true)
+  !this.resultGrid.fixedRows(false)
+  !this.resultGrid.columnSummaries(false)
+  !this.resultGrid.singleRowSelection(false)
+  !this.resultGrid.editableGrid(false)
+  !this.resultGrid.setLabelVisibility(true)
+
+  -- Define pop-up for result table list
+  !menu = !this.newMenu('checkerResultTableMenu')
+  -- Only draw aids in DES module
+  !menu.add('callback', 'Navigate To',  '!this.navigate()','navigate')
+  if( !this.designModule ) then
+    !menu.add('separator')
+    !menu.add('callback', 'Zoom To', '!this.zoomTo(!this.resultGrid.getSelectedRows())', 'zoomToResult')
+    !menu.add('callback', 'Add To 3D View', '!this.addToView(!this.resultGrid.getSelectedRows())', 'addResultsToView')
+  endif
+  !menu.add('separator')
+  !menu.add( 'callback', 'Export to Excel...', '!!exportToExcel(!this.resultGrid, ||, |Save As|)' )
+  !menu.add( 'callback', 'Print Preview...', '!this.resultGrid.printpreview()' )
+  !this.resultContainer.popup = !menu
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      initialise
+--
+-- Description:
+--   Initialisation
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .initialise()
+
+  -- EmptyChecker display forms
+  !this.failedDetails.clear()
+
+  -- Passed/Failed
+--  !this.passedCount.val  = 'Passed'
+--  !this.failedCount.val  = 'Failed'
+
+  -- add a cancel callback
+  !this.cancelCall = '!this.close()'
+  !this.quitCall   = '!this.close()'
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      setPassFail
+--
+-- Description:   Set pass and fail elements
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .setPassFail(!results is ARRAY)
+
+  !this.checkResults = !results
+  !this.refreshResults()
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      refreshResults
+--
+-- Description:   Set pass and fail elements
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .refreshResults()
+
+  !columnHeadings    = ARRAY()
+  !columnHeadings[1] = 'DBREF'
+  !columnHeadings[2] = 'Item'
+  !columnHeadings[3] = 'Test'
+  !columnHeadings[4] = 'Result'
+  !columnHeadings[5] = 'Reason'
+  !this.detailMessages.clear()
+  !results = !this.checkResults
+
+  !table          = ARRAY()
+  !passedElements = ARRAY()
+  !failedElements = ARRAY()
+  do !index indices !results
+    !element = !results[!index].element
+    if(!results[!index].passed) then
+      !passedElements.append(!element)
+    else
+      !failedElements.append(!element)
+    endif
+    !row = ARRAY()
+    !row[1] = !results[!index].element.string()
+    !row[2] = !results[!index].element.fullname
+    !row[3] = !results[!index].check.description
+    if(!results[!index].passed) then
+      !row[4] = 'Passed'
+      !row[5] = '--'
+    else
+      !row[4]     = 'Failed'
+      !failReport = ''
+      do !messageLine values !results[!index].messages
+        skip if(!messageLine.trim().empty())
+        !failReport = !messageLine.trim()
+        break
+      enddo
+      if( !failReport.empty() ) then
+        !failReport = 'No message describing check failure'
+      endif
+      !row[5] = !failReport
+    endif
+    !table.append(!row)
+  enddo
+
+  -- Passed/Failed
+--  !this.passedCount.val = 'Passed (' & !this.nPassed & ')'
+--  !this.failedCount.val = 'Failed (' & !this.nFailed & ')'
+  !this.nPassed        = !passedElements.size()
+  !this.nFailed        = !failedElements.size()
+  !this.totalChecked   = !this.nPassed + !this.nFailed
+  !passedElements.unique()
+  !this.itemsPassed = !passedElements
+  !failedElements.unique()
+  !this.itemsFailed = !failedElements
+--  !this.allCount.val    = 'All (' & !this.totalChecked & ')'
+
+  -- populate the displayed table
+  using namespace 'Aveva.Core.Presentation'
+  !this.resultGrid.clearGrid()
+  !nds = object NETDATASOURCE('checkerResults', !columnHeadings, !table, '')
+  !this.resultGrid.bindToDataSource(!nds)
+  !this.resultGrid.setColumnVisibility(1,false)
+  !this.resultGrid.autoFitColumns()
+
+endmethod
+-- End of method definition for .setPassFail()
+
+------------------------------------------------------------------------
+--
+-- Method:      setClass
+--
+-- Description:   Set check class
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .setClass(!class is STRING)
+
+  !this.class = !class
+
+endmethod
+-- End of method definition for .setPassColour()
+
+------------------------------------------------------------------------
+--
+-- Method:      setGroup
+--
+-- Description:   Set check group
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .setGroup(!group is STRING)
+
+  !this.group  = !group
+
+endmethod
+-- End of method definition for .setFailColour()
+
+------------------------------------------------------------------------
+--
+-- Method:      setDefinitions
+--
+-- Description:   Set check definitions
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .setDefinitions(!definitions is ARRAY)
+
+  !this.definitions  = !definitions
+
+endmethod
+-- End of method definition for .setFailColour()
+
+------------------------------------------------------------------------
+--
+-- Method:      navigate
+--
+-- Description:
+--   navigate to the checked element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      GADGET        gadget
+--    2   R      STRING
+-- Return:
+--   [Data Type] [Description]
+--
+---------------------------------------------------------------------------------
+
+define method .navigate(!dummyGadget is GADGET, !dummySelect is STRING)
+
+  !selectedElements = !this.resultGrid.getSelectedRowTags()
+
+  if( !selectedElements.size() neq 1 ) then
+    return
+  endif
+
+  !ref = !this.getInstanceFromID(!selectedElements[1])
+  handle any
+    return
+  endhandle
+
+  !!ce = !ref
+
+endmethod
+-- End of method definition for .navigate(GADGET, STRING)
+
+------------------------------------------------------------------------
+--
+-- Method:      getInstanceFromID
+--
+-- Description: get instance from row ID
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .getInstanceFromID(!rowID is STRING) is DBREF
+
+  !tableIndex = !rowID.real()
+
+  -- Get pointer into full list
+  !element = !this.checkResults[!tableIndex].element
+
+  return !element
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      popupCallback
+--
+-- Description: Pop-up callback
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .popupCallback(!passedArray is ARRAY)
+
+  -- Initialise Variables
+  if(not defined(!passedArray[2]) ) then
+    !this.selectEvent(object ARRAY())
+  else
+    !this.selectEvent(!passedArray[2])
+  endif
+  !this.resultContainer.showPopup(!passedArray[0], !passedArray[1])
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      selectEvent
+--
+-- Description: Callback when result row is selected
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .selectEvent(!selectArray is ARRAY)
+
+  !this.detailMessages.clear()
+  -- control single versus multi select options
+  if( !selectArray.size() ne 1 ) then
+    -- zero or multi-select
+    !this.popupActive(false)
+  else
+    -- single select
+    !this.popupActive(true)
+
+    !selectedElements = !this.resultGrid.getSelectedRowTags()
+    if( !selectedElements.size() eq 1 ) then
+      !message = ARRAY()
+      !result  = !this.checkResults[!selectedElements[1].real()]
+      handle any
+        !message[1] = 'No further details available'
+      elsehandle none
+        if( !result.passed ) then
+          !message[1] = 'Test passed'
+        else
+          !message = !result.messages
+          if( !message.empty() ) then
+            !message[1] = 'No further details available'
+          else
+            if( !message[1].trim().empty() ) then
+              !message.removeFirst()
+            endif
+          endif
+        endif
+      endhandle
+      !this.detailMessages.dText = !message
+    endif
+  endif
+
+  !this.labelSelection(!this.resultGrid.getSelectedRows())
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      popupActive
+--
+-- Description: Set active state of popup menu
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .popupActive(!active is BOOLEAN)
+
+  -- control single versus multi select options
+  !this.resultContainer.popup.setfieldProperty('navigate','ACTIVE',!active)
+
+endmethod
+-- End of method
+
+-------------------------------------------------------------------
+--
+-- Method:      navigate
+--
+-- Description: Popup menu callback - Navigate to selected element
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .navigate()
+
+  !selectedElements = !this.resultGrid.getSelectedRowTags()
+  if( !selectedElements.size() neq 1 ) then
+    return
+  endif
+
+  !ref = !this.checkResults[!selectedElements[1].real()].element
+  handle any
+    return
+  endhandle
+  !!ce = !ref
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      .zoomTo()
+--
+-- Description: focus the current view on the given list
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+------------------------------------------------------------------------
+define method .zoomTo(!rows is ARRAY)
+
+  -- Get array of selected items
+  !elements = !this.getSelectedElements(!rows)
+
+  if( !elements.empty() ) then
+    return
+  endif
+
+  !volume     = object VOLUME(!elements)
+  !centre     = !volume.from.midPoint(!volume.to)
+
+  -- Set through array using MM values
+  !through[1] = !centre.east.dbUnits().value()
+  !through[2] = !centre.north.dbUnits().value()
+  !through[3] = !centre.up.dbUnits().value()
+  -- expand by 100mm
+  !viewRadius = !volume.from.distance(!volume.to) + 100mm
+
+  -- find the current selected view
+  !fmsys             = object FMSYS()
+  !form              = !fmsys.currentDocument()
+  !form.view.through = !through
+  !form.view.radius  = !viewRadius.dbUnits().value()
+
+  if (!form.view.clipping) then
+    -- If view is clipped then the object may be outside of current clip limits
+    !!gphViews.clipboxElement(!form.view,!volume)
+    -- Set the limits
+    !!gphViews.limits(!form.view,!volume)
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .labelSelection()
+--
+-- Description: label selected items
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+------------------------------------------------------------------------
+define method .labelSelection(!rows is ARRAY)
+
+  if( !this.designModule.not() ) then
+    return
+  endif
+
+  !!aidNumbers.hide(!this.aidLabels)
+
+  if( !this.labelToggle.val.not() ) then
+    return
+  endif
+
+  -- Get array of selected items
+  !elements = !this.getSelectedElements(!rows)
+
+  if( !elements.empty() ) then
+    return
+  endif
+
+  !aidNumber = !this.aidLabels
+  do !item values !elements
+    !position = !item.position
+    handle any
+      !position = !item.hPos
+      handle any
+        skip
+      endhandle
+    endhandle
+    !text     = !item.fullname
+    AID TEXT NUMBER $!<aidNumber> |$!text| AT $!<position>
+  enddo
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .addToView()
+--
+-- Description: focus the current view on the hole
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+------------------------------------------------------------------------
+define method .addToView(!rows is ARRAY)
+
+  -- Get array of selected items
+  !elements = !this.getSelectedElements(!rows)
+
+  if( !elements.empty() ) then
+    return
+  endif
+
+  if ( !!gphViews.views.set() ) then
+    --  Add items in !itemList to 3D view
+    do !drawList values !!gphDrawLists.drawLists
+      !drawList.addMembers(!elements)
+    enddo
+  endif
+
+  do !result values !this.checkResults
+    !element = !result.element
+    if(!result.passed) then
+      !!chkStoreView.passedHighlight.addItem(!element)
+    else
+      !!chkStoreView.failedHighlight.addItem(!element)
+    endif
+  enddo
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .getSelectedElements()
+--
+-- Description: get DBREF array from selected rows
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+------------------------------------------------------------------------
+define method .getSelectedElements(!rows is ARRAY) is ARRAY
+
+  -- Get array of selected items
+  !elements = ARRAY()
+  do !row values !rows
+    skip if(badref(!row[1].dbref()))
+    handle any
+      skip
+    endhandle
+    !elements.append(!row[1].dbref())
+  enddo
+
+  return !elements
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      report
+--
+-- Description: Save results from a check
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .report(!file is FILE)
+
+  -- Time and User information
+  !dateTime = object DATETIME()
+  !session  = CURRENT SESSION
+
+  !report = ARRAY()
+
+  -- File header
+  !report.append('Check Report File')
+  !report.append('')
+  !report.append('  Created By : ' & !session.name)
+  !report.append('        Date : ' & !dateTime)
+  !report.append('')
+
+  -- Check Performed
+  !report.append('Checks Performed')
+  !report.append('  Class : ' & !this.class )
+  !report.append('  Group : ' & !this.group )
+
+  -- Loop through checker performed (at check time)
+  do !i indices !this.definitions
+    !report.append('          [' & !i & '] ' & !this.definitions[!i] )
+  enddo
+
+  !report.append('')
+
+  -- Summary
+  !report.append('')
+  !report.append('Summary of Checks')
+  !report.append('')
+  !report.append('   Elements passed one or more tests : ' & !this.itemsPassed.size())
+  !report.append('   Elements failed one or more tests : ' & !this.itemsFailed.size())
+  !report.append('    Total number of checks performed : ' & !this.totalChecked)
+  !report.append('')
+
+  -- Passed Element
+  !report.append('Elements that have passed checks:')
+  !report.append('')
+
+  !checkPassed  = ARRAY()
+  !reportFailed = ARRAY()
+
+  do !index indices !this.checkResults
+    !result   = !this.checkResults[!index]
+    !fragment = ARRAY()
+    !fragment.append('Element: ' & !result.element.flnn)
+
+    if( !result.passed ) then
+      !passedIndex = 0
+      do !pIndex indices !checkPassed
+        if( !checkPassed[!pIndex][1] eq !result.check.name ) then
+          !passedIndex = !pIndex
+          break
+        endif
+      enddo
+      if( !passedIndex eq 0 ) then
+        !checkPassed.append(ARRAY())
+        !passedIndex = !checkPassed.size()
+        !checkPassed[!passedIndex][1] = !result.check.name
+        !checkPassed[!passedIndex][2] = !result.check.description
+        !checkPassed[!passedIndex][3] = ARRAY()
+      endif
+      !checkPassed[!passedIndex][3].append(!result.element)
+
+    else
+      -- failed message
+      !fragment.append('Check:   ' & !result.check.description & ' [' & !result.check.name & '] FAILED')
+      !message = !result.messages
+      -- remove first line if blank
+      if( !message.empty().not() ) then
+        if( !message[1].trim().empty() ) then
+          !message.removeFirst()
+        endif
+      endif
+      !reportFailed.appendArray(!fragment)
+      !reportFailed.appendArray(!message)
+      !reportFailed.append('')
+
+    endif
+
+  enddo
+
+  -- produce passed test report
+  do !passedIndex indices !checkPassed
+    !report.append('Check:   ' & !checkPassed[!passedIndex][2] & ' [' & !checkPassed[!passedIndex][1] & '] PASSED')
+    do !element values !checkPassed[!passedIndex][3]
+      !report.append(!element.namtyp)
+    enddo
+    !report.append('')
+  enddo
+
+  !report.append('')
+  !report.append('Elements that have failed checks: ')
+  !report.append('')
+  !report.appendArray(!reportFailed)
+
+  -- Footer
+  !report.append('')
+  !report.append('End of Check Report File')
+
+  !file.writeFile('OVERWRITE',!report)
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      close
+--
+-- Description:
+--   Unenhance and aid clear all on closing the form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+---------------------------------------------------------------------------------
+
+define method .close()
+
+  -- Unhighlight all listed elements
+  !!chkStoreView.unenhanceAllElements()
+  !!aidNumbers.hide(!this.aidLabels)
+
+endmethod
+-- End of method definition for .close()

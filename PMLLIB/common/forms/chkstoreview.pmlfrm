@@ -1,0 +1,1728 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            chkstoreview.pmlfrm
+--   Type:          Form Definition
+--   Group:         Checking routines
+--     Keyword:     CHK
+--   Module:        common
+--   Replaces:
+--
+-- Author:          N.Holmes
+-- Created:         Tue Jun 9 17:16:47 BST 1998
+--
+-- Description:
+--    Checker form for chkstore object
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addCurrentList()                 -                   Add current list/collection elements to the List and Display
+--  addDbRef(DBREF)                  -                   Add Current element to the List and Display
+--  addDbRefMem(DBREF)               -                   Add Current element member to the List and Display
+--  addFailed()                      -                   Add Failed elements to the List and Display
+--  addPicked(DBREF)                 -                   Add Picked element to the List and Display
+--  apply()                          -                   Apply the check
+--  check()                          -                   Select a check
+--  chkFunction(DBREF,CHKDEFINITION) CHKRETURN
+--  chkStoreView()                   -                   Constructor
+--  chosenColour(STRING)             -                   Set the highlight colour
+--  class()                          -                   Select a class
+--  close()                          -                   Close the form down
+--  colours(STRING)                  -                   Highlight colours
+--  display()                        -                   Maintain the display of the elements list
+--  group()                          -                   Select a group
+--  initialise()                     -                   Initialise form
+--  loadChecks()                     -                   Load Checks via the original Checker form
+--  loadFailed()                     -                   Load failed element and setup form to the defined test
+--  loadFailures(ARRAY,STRING,STRING,ARRAY) -                   Wrapper for Failed Items, Class, Group, and Definitions used.
+--  pick(MENU,STRING)                -                   Setup Pick mode to Add/Remove items
+--  pullDowns()                      -                   Maintain the pull-downs
+--  refreshHighlight()               -                   refresh all elements
+--  removeAll()                      -                   Remove all elements
+--  removeCurrentList()              -                   Add current list/collection elements to the List and Display
+--  removeDbRef(DBREF)               -                   Remove Current Element List
+--  removeDbRefMem(DBREF)            -                   Remove Current Element members List
+--  removeMembers(ARRAY)             -                   Remove list or elements
+--  removePicked(DBREF)              -                   Remove Picked element from the List and unhighlight
+--  removeSelected()                 -                   Remove selected items List
+--  save()                           -                   Save results from a check
+--  saveFailed()                     -                   Save failed element and the check information so that they can be
+--  selectItem(GADGET,STRING)        -                   Selected entry from checkItems
+--  setupForm()                      -                   Setup form
+--  showProgress(REAL)               -                   Update progress bar
+--  showVersionForm()                -
+--  tidy()                           -
+--  unenhanceAllElements()           -                   Unenhance all elements
+--  unenhanceSelection()             -
+--  update()                         -                   Maintain the List menu
+--
+------------------------------------------------------------------------
+
+layout form !!chkStoreView dialog resize
+import 'PMLFILEBROWSER'
+handle any
+endhandle
+
+  -- Body of form definition
+
+  -- Bar menu
+  bar
+  exit
+
+  -- Items to check
+  list .checkItems 'Check Items' at xmin y0.5 anchor t+l+r   callback '!this.selectItem(' multiple width 41 lines 7
+
+  -- List of check classes (usually applications)
+  option .classes  'Discipline' at xmin ymax+0.3 anchor t+l+r   callback '!this.class()' tagwidth 8 width 33
+
+  -- List of check groups in the class
+  path down
+  halign right
+  vdist 0.25
+  option .groups   'Groups'      anchor t+l+r                callback '!this.group()' tagwidth 8 width.classes
+
+  -- List of check
+  list .check      'Checks'   at xmin.classes ymax+0.25   anchor t+l+r+b    callback '!this.check()' multiple width.checkItems lines 7
+
+  para .activeCheck  anchor l+r+b at xmin.check ymax+0.25 text ''      width 40
+
+  -- Action check
+  button .apply    'Check...'   anchor b+r  at xmax form-10-size ymax+0.2  width 8 callback '!this.apply()'
+
+  -- Dismiss
+  button .dismiss  'Cancel'    anchor b+r at xmax form-size ymin       width 8 callback '!this.close()' ok
+
+  -- Form members
+
+  -- Selected Items
+  member .selectionList  is ARRAY
+
+  -- Element list
+  member .elements       is ARRAY
+
+  -- Array of check results
+  member .checkResults   is ARRAY
+
+  -- Design based modules edg/enhance available
+  member .designModule   is BOOLEAN
+
+  -- Highlight Colours
+  member .elementColour    is REAL
+  member .passedColour     is REAL
+  member .failedColour     is REAL
+  member .passedColToggle  is BOOLEAN
+  member .failedColToggle  is BOOLEAN
+  member .failedHighlight  is COMENHANCE
+  member .passedHighlight  is COMENHANCE
+  member .elementHighlight is COMENHANCE
+
+exit
+-- End of form definition for !!chkStoreView
+
+------------------------------------------------------------------------
+--
+-- Method:      chkStoreView
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .chkStoreView()
+
+  !this.formTitle     = 'Checker'
+  !this.iconTitle     = 'Checker'
+  !this.callback      = '!this.initialise()'
+  !this.quitCall      = '!this.tidy()'
+
+  -- Get module information
+  !module            = !!module()
+  !this.designModule = !module.appkey.upcase().eq('DES')
+
+  -- Define Bar menu
+  !bar = !this.bar
+  !bar.add('Control',   'fileMenu')
+  !bar.add('Add',       'addMenu')
+  !bar.add('Remove',    'removeMenu')
+  !bar.add('Highlight', 'highlightMenu')
+
+  -- File menu
+  !menu = !this.newMenu('fileMenu')
+    !menu.add('menu',     'Save',               'saveMenu')
+    !menu.add('menu',     'Load',               'loadMenu')
+    !menu.add('separator')
+    !menu.add('callback', 'Reload Checks',      '!this.loadChecks()')
+    !menu.add('separator')
+    !menu.add('callback', 'Version',            '!this.showVersionForm()')
+
+  -- Save menu
+  !menu = !this.newMenu('saveMenu')
+    !menu.add('callback', 'Results...', '!this.save()')
+    !menu.add('callback', 'Failed Reference...', '!this.saveFailed()')
+
+  -- Load menu
+  !menu = !this.newMenu('loadMenu')
+    !menu.add('callback', 'Failed Reference...', 'call !!fileBrowser(''%AVEVA_DESIGN_USER%'', ''*.pmldat'', ''Load Failed Checks & Elements'', true, ''!!chkStoreView.loadFailed()'')')
+
+   -- Add menu
+  !menu = !this.newMenu('addMenu')
+    !menu.add('callback', 'Current Element',              '!this.addDbRef(!!ce)')
+    !menu.add('callback', 'Current Element Members',      '!this.addDbRefMem(!!ce)')
+    !menu.add('separator')
+    !menu.add('toggle',   'Graphical Pick',            '!this.pick(')
+    !menu.add('callback', 'Current Collection',    '!this.addCurrentList()')
+    !menu.add('callback', 'Failed List',     '!this.addFailed()')
+--    !menu.add('menu',     'List',       'addListMenu')
+
+  -- Remove menu
+  !menu = !this.newMenu('removeMenu')
+    !menu.add('callback', 'All',        '!this.removeAll()')
+    !menu.add('callback', 'Selected',   '!this.removeSelected()')
+    !menu.add('separator')
+    !menu.add('callback', 'Current Element',         '!this.removeDbRef(!!ce)')
+    !menu.add('callback', 'Current Element Members', '!this.removeDbRefMem(!!ce)')
+    !menu.add('separator')
+    !menu.add('toggle', 'Graphical Pick',   '!this.pick(')
+    !menu.add('callback', 'Current Collection',    '!this.removeCurrentList()')
+--    !menu.add('menu',     'List',  'removeListMenu')
+
+  -- Add Lists
+--  !menu = !this.newMenu('addListMenu')
+
+  -- Remove Lists
+--  !menu = !this.newMenu('removeListMenu')
+
+  -- Update the Add Lists menu and Remove Lists menu
+  !this.update()
+
+  -- Highlight menu
+  !menu = !this.newMenu('highlightMenu')
+    !menu.add('callback', 'Elements...',     '!this.colours(|Elements|)')
+    !menu.add('toggle',   'Passed',          '!this.colours(|PassedToggle|)')
+    !menu.add('toggle',   'Failed',          '!this.colours(|FailedToggle|)')
+    !menu.add('menu',     'Colours',         'colourMenu')
+    !menu.add('menu',     'Clear',           'unhighlightMenu')
+
+  -- Colour menu
+  !menu = !this.newMenu('colourMenu')
+    !menu.add('callback', 'Passed...',       '!this.colours(|Passed|)')
+    !menu.add('callback', 'Failed...',       '!this.colours(|Failed|)')
+
+  -- Unhighlight menu
+  !menu = !this.newMenu('unhighlightMenu')
+    !menu.add('callback', 'Selection', '!this.unenhanceSelection()')
+    !menu.add('callback', 'All',       '!this.unenhanceAllElements()')
+
+  -- Define global object, if it doesn't exist
+--  if(undefined(!!chkStore)) then
+--    call !!comDefineGlobal(object CHKSTORE())
+--  endif
+
+  -- Highlight Colours defaults
+  !elementColour = object COLOUR('Turquoise')
+  !passedColour  = object COLOUR('Green')
+  !failedColour  = object COLOUR('BrightRed')
+  !this.elementColour = !elementColour.code
+  !this.passedColour  = !passedColour.code
+  !this.failedColour  = !failedColour.code
+  !this.passedColToggle = false
+  !this.failedColToggle = false
+  !this.failedHighlight.setColour(!this.failedColour)
+  !this.passedHighlight.setColour(!this.passedColour)
+  !this.elementHighlight.setColour(!this.elementColour)
+
+  -- Load the Checker form
+--  pml load form !!checker
+
+  -- Load Classes,Groups and checks
+  !this.loadChecks()
+
+  -- Load the chkResultsView form
+  pml load form !!chkResultsView
+
+endmethod
+-- End of method definition for .chkStoreView()
+
+------------------------------------------------------------------------
+--
+-- Method:      initialise
+--
+-- Description:  Initialise form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .initialise()
+
+  -- Setup form
+  !this.setupForm()
+  -- clear highlight
+  !this.failedHighlight.clear()
+  !this.passedHighlight.clear()
+  !this.elementHighlight.clear()
+
+  -- Maintain pull-downs
+  !this.pullDowns()
+
+endmethod
+-- End of method definition for .initialise()
+
+------------------------------------------------------------------------
+--
+-- Method:      setupForm
+--
+-- Description:  Setup form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .setupForm()
+
+  -- If there are no selection, then grey all relevant buttons out
+  if(!this.check.selection().empty().not() and !this.elements.size() gt 0) then
+    !this.apply.active        = true
+  else
+    !this.apply.active        = false
+  endif
+
+  -- If both passed & failed lists are empty grey-out saveMenu
+    !this.fileMenu.setActive('Save', true)
+    !this.saveMenu.setActive('Failed Reference...', false)
+    !this.addMenu.setActive('Failed List', false)
+  if(defined(!!chkResultsView)) then
+    !hasResults = !!chkResultsView.checkResults.empty().not()
+    !this.fileMenu.setActive('Save', !hasResults)
+    !this.addMenu.setActive('Failed List', !hasResults)
+    !this.saveMenu.setActive('Failed Reference...', !hasResults)
+  endif
+
+  -- update lists
+  !this.update()
+
+endmethod
+-- End of method definition for .setupForm()
+------------------------------------------------------------------------
+--
+-- Method:      addDbRef
+--
+-- Description: Add Current element to the List and Display
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      Dbref       Element to be added into list
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .addDbRef(!item is DBREF)
+
+  -- Add item to list
+  !this.elements.append(!item)
+  !this.elementHighlight.addItem(!item)
+
+  -- Re Display
+  !this.display()
+
+endmethod
+-- End of method definition for .addDbRef(DBREF)
+------------------------------------------------------------------------
+--
+-- Method:      addDbRefMem
+--
+-- Description: Add Current element member to the List and Display
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element to be added into list
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .addDbRefMem(!item is DBREF)
+
+  -- Add item to list
+  !this.elements.appendArray(!item.members)
+  !this.elementHighlight.addItems(!item.members)
+
+  -- Re Display
+  !this.display()
+
+endmethod
+-- End of method definition for .addDbRefMem(DBREF)
+
+------------------------------------------------------------------------
+--
+-- Method:      addFailed
+--
+-- Description: Add Failed elements to the List and Display
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .addFailed()
+
+  -- Add item to list
+  !failedList = !!chkResultsView.itemsFailed
+  handle any
+    !failedList = ARRAY()
+  endhandle
+  !this.elements.appendArray(!failedList)
+  !this.elementHighlight.addItems(!failedList)
+
+  -- Re Display
+  !this.display()
+
+endmethod
+-- End of method definition for .addFailed()
+
+------------------------------------------------------------------------
+--
+-- Method:      addCurrentList
+--
+-- Description: Add current list/collection elements to the List and Display
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .addCurrentList()
+
+  -- Add item to list
+  !listInterface = object LISTINTERFACE()
+  !this.elements.appendArray(!listInterface.getCurrentListAsReferences())
+  !this.elementHighlight.addItems(!listInterface.getCurrentListAsReferences())
+
+  -- Re Display
+  !this.display()
+
+endmethod
+-- End of method definition for .addCurrentList()
+------------------------------------------------------------------------
+--
+-- Method:      pick
+--
+-- Description: Setup Pick mode to Add/Remove items
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .pick(!menu is MENU, !selected is STRING)
+
+  -- Initialise Variables
+  !option  = !menu.pickedField
+
+if(!option.upcase() eq 'GRAPHICAL PICK') then
+
+  if(!selected eq 'SELECT') then
+
+    -- Define edg Packet for picking elements
+    !packet             = object EDGPACKET()
+
+    if (!menu.name().upcase() eq 'ADDMENU') then
+      !packet.elementPick('Pick element to Add')
+      !packet.remove      = false
+      !packet.description = 'Data Checker Packet'
+      !packet.action      = '!!chkStoreView.addPicked(!this.return[1].item)'
+      !this.removeMenu.select('Graphical Pick',false)
+      !packet.close       = '!!chkStoreView.addMenu.select(''Graphical Pick'',false)'
+    else
+      !packet.elementPick('Pick element to Remove')
+      !packet.remove      = false
+      !packet.description = 'Data Checker Packet'
+      !packet.action      = '!!chkStoreView.removePicked(!this.return[1].item)'
+      !this.addMenu.select('Graphical Pick',false)
+      !packet.close       = '!!chkStoreView.removeMenu.select(''Graphical Pick'',false)'
+    endif
+
+    !!edgCntrl.add(!packet)
+
+  else
+    !!edgCntrl.remove('Data Checker Packet')
+  endif
+
+endif
+
+endmethod
+-- End of method definition for .pick(MENU, STRING)
+------------------------------------------------------------------------
+--
+-- Method:      addPicked
+--
+-- Description: Add Picked element to the List and Display
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element to be added into list
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .addPicked(!picked is DBREF)
+
+  -- Add item to list
+  !this.elements.append(!picked)
+  !this.elementHighlight.addItem(!picked)
+
+  -- Re Display
+  !this.display()
+
+endmethod
+-- End of method definition for .addPicked(DBREF)
+------------------------------------------------------------------------
+--
+-- Method:      removePicked
+--
+-- Description: Remove Picked element from the List and unhighlight
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element to be removed into list
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .removePicked(!picked is DBREF)
+
+   -- If passed item exists in list, the remove it
+  !index = !this.elements.findFirst(!picked)
+  if(!index.set()) then
+    !this.failedHighlight.removeItem(!picked)
+    !this.passedHighlight.removeItem(!picked)
+    !this.elementHighlight.removeItem(!picked)
+    !this.elements[!index].delete()
+  endif
+
+  -- Re Display
+  !this.display()
+
+endmethod
+-- End of method definition for .removePicked(DBREF)
+
+------------------------------------------------------------------------
+--
+-- Method:      removeCurrentList
+--
+-- Description: Add current list/collection elements to the List and Display
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .removeCurrentList()
+
+  -- Remove from list
+  !listInterface = object LISTINTERFACE()
+  !this.removeMembers(!listInterface.getCurrentListAsReferences())
+
+endmethod
+-- End of method definition for .addCurrentList()
+
+------------------------------------------------------------------------
+--
+-- Method:      removeDbRef
+--
+-- Description: Remove Current Element List
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element to be removed into list
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .removeDbRef(!item is DBREF)
+
+   -- If passed item exists in list, the remove it
+  !index = !this.elements.findFirst(!item)
+  if(!index.set()) then
+    !this.elements[!index].delete()
+  endif
+
+  -- Refresh Display
+  !this.display()
+
+endmethod
+-- End of method definition for .removeDbRef(DBREF)
+
+------------------------------------------------------------------------
+--
+-- Method:      removeDbRefMem
+--
+-- Description: Remove Current Element members List
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element which members are to be removed into list
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .removeDbRefMem(!item is DBREF)
+
+  -- Get members of Item
+  !this.removeMembers(!item.members)
+
+endmethod
+-- End of method definition for .removeDbRefMem(DBREF)
+
+------------------------------------------------------------------------
+--
+-- Method:      removeMembers
+--
+-- Description: Remove list or elements
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       Elements to be removed into list
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .removeMembers(!members is ARRAY)
+
+  -- Difference
+  !this.failedHighlight.removeItems(!members)
+  !this.passedHighlight.removeItems(!members)
+  !this.elementHighlight.removeItems(!members)
+  !newList       = !this.elements.difference(!members)
+  !this.elements = !newList
+
+  -- Display
+  !this.display()
+
+endmethod
+-- End of method definition for .removeMembers(ARRAY)
+
+------------------------------------------------------------------------
+--
+-- Method:      removeSelected
+--
+-- Description: Remove selected items List
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .removeSelected()
+
+  -- Check there are some selections
+  if(!this.checkItems.selection().unset()) then
+    !!messageFile.warning(149,006)
+    return
+  endif
+
+  -- Remove entries List
+  do !i values !this.checkItems.val
+    !this.elements[!i].delete()
+    !selection = !this.checkItems.rText[!i].dbRef()
+    handle any
+      skip
+    endhandle
+    !this.failedHighlight.removeItem(!selection)
+    !this.passedHighlight.removeItem(!selection)
+    !this.elementHighlight.removeItem(!selection)
+  enddo
+
+  -- Display
+  !this.display()
+
+endmethod
+-- End of method definition for .removeSelected()
+
+------------------------------------------------------------------------
+--
+-- Method:      removeAll
+--
+-- Description: Remove all elements
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .removeAll()
+
+  -- Remove all entries List
+  !this.unenhanceAllElements()
+  !this.elements.clear()
+
+  -- Display
+  !this.display()
+
+endmethod
+-- End of method definition for .removeAll()
+
+------------------------------------------------------------------------
+--
+-- Method:      selectItem
+--
+-- Description: Selected entry from checkItems
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      GADGET      Gadget (Menu)
+--    2   R      STRING      Selected/Unselected
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .selectItem(!listGadget is GADGET, !select is STRING)
+
+  -- If select, then move to item
+  if(!select.upcase() eq 'SELECT') then
+    !picked  = !listGadget.pickedField
+    !!ce = !this.checkItems.rText[!picked].dbRef()
+    handle any
+      !!alert.error(!!error.text)
+    endhandle
+  endif
+
+endmethod
+-- End of method definition for .selectItem(GADGET, STRING)
+------------------------------------------------------------------------
+--
+-- Method:      display
+--
+-- Description: Maintain the display of the elements list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .display()
+
+  -- Re-build list
+  if(!this.elements.set()) then
+
+    -- Remove Duplications
+    !this.elements.unique()
+
+    do !i indices !this.elements
+      !listString[!i]   = !this.elements[!i].string()
+      !listName[!i]     = !listString[!i].dbRef().fullName
+    enddo
+
+    !this.checkItems.dText = !listName
+    !this.checkItems.rText = !listString
+
+  else
+    !this.checkItems.dText = ARRAY()
+  endif
+
+  -- Maintain Pull-Downs for current list
+  !this.pullDowns()
+  !this.setupForm()
+
+endmethod
+-- End of method definition for .display()
+
+------------------------------------------------------------------------
+--
+-- Method:      pullDowns
+--
+-- Description: Maintain the pull-downs
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .pullDowns()
+
+  !bar  = !this.bar
+  !menu = !this.removeMenu
+
+  -- If there are no members, then grey-out remove options
+  if(!this.checkItems.dText.size() eq 0 ) then
+    !bar.setActive('Remove', false)
+    !bar.setActive('Highlight', false)
+
+    -- Also switch off any remove picking edg
+    if (!this.designModule) then
+      !!edgCntrl.remove('Output report packet')
+    endif
+
+  else
+    !bar.setActive('Remove', true)
+    !bar.setActive('Highlight', true)
+    !menu.setActive('All',        true)
+    !menu.setActive('Selected',   true)
+    !menu.setActive('Current Element',         true)
+    !menu.setActive('Current Element Members', true)
+    !menu.setActive('Graphical Pick',       true)
+
+  endif
+
+  if (!this.designModule.not()) then
+    !bar.setActive('Highlight', false)
+    --!this.highlight.active = false
+    !menu = !this.addMenu
+    !menu.setActive('Graphical Pick', false)
+    !menu = !this.removeMenu
+    !menu.setActive('Graphical Pick', false)
+  endif
+
+  -- Maintain colour pull-downs
+  if (!this.passedColToggle) then
+    !this.colourMenu.setActive('Passed...', true)
+  else
+    !this.colourMenu.setActive('Passed...', false)
+  endif
+  if (!this.failedColToggle) then
+    !this.colourMenu.setActive('Failed...', true)
+  else
+    !this.colourMenu.setActive('Failed...', false)
+  endif
+
+endmethod
+-- End of method definition for .pullDowns()
+------------------------------------------------------------------------
+--
+-- Method:      colours
+--
+-- Description: Highlight colours
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Element,Passed or Failed
+-- Return:
+--   [Data Type] [Description]
+--
+---------------------------------------------------------------------------------
+
+define method .colours(!mode is STRING)
+
+  if (!mode eq 'PassedToggle') then
+    if (!this.passedColToggle) then
+      !this.passedColToggle = false
+      !this.colourMenu.setActive('Passed...', false)
+      !this.passedHighlight.clearHighlight()
+    else
+      !this.passedColToggle = true
+      !this.colourMenu.setActive('Passed...', true)
+      !this.passedHighlight.refresh()
+    endif
+    if( !this.passedColToggle ) then
+      !this.passedHighlight.refresh()
+    else
+      !this.passedHighlight.clearHighlight()
+    endif
+    if( !this.failedColToggle ) then
+      !this.failedHighlight.refresh()
+    else
+      !this.failedHighlight.clearHighlight()
+    endif
+  elseif (!mode eq 'FailedToggle') then
+    if (!this.failedColToggle) then
+      !this.failedColToggle = false
+      !this.colourMenu.setActive('Failed...', false)
+      !this.failedHighlight.clearHighlight()
+    else
+      !this.failedColToggle = true
+      !this.colourMenu.setActive('Failed...', true)
+      !this.failedHighlight.refresh()
+    endif
+    if( !this.passedColToggle ) then
+      !this.passedHighlight.refresh()
+    else
+      !this.passedHighlight.clearHighlight()
+    endif
+    if( !this.failedColToggle ) then
+      !this.failedHighlight.refresh()
+    else
+      !this.failedHighlight.clearHighlight()
+    endif
+  endif
+
+  if     (!mode eq 'Elements') then
+    !command   = '!!chkStoreView.chosenColour(|Elements|)'
+    !title     = 'Elements Colour'
+    !refColour = !this.elementColour
+    call !!colourSelectLoad(!command, !title, !refColour)
+
+  elseif (!mode eq 'Passed' and !this.passedColToggle) then
+    !command   = '!!chkStoreView.chosenColour(|Passed|)'
+    !title     = 'Passed Colour'
+    !refColour = !this.passedColour
+    call !!colourSelectLoad(!command, !title, !refColour)
+
+  elseif (!mode eq 'Failed' and !this.failedColToggle) then
+    !command   = '!!chkStoreView.chosenColour(|Failed|)'
+    !title     = 'Failed Colour'
+    !refColour = !this.failedColour
+    call !!colourSelectLoad(!command, !title, !refColour)
+
+  endif
+
+endmethod
+-- End of method definition for .colours(STRING)
+------------------------------------------------------------------------
+--
+-- Method:      chosenColour
+--
+-- Description: Set the highlight colour
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Element,Passed or Failed
+-- Return:
+--   [Data Type] [Description]
+--
+---------------------------------------------------------------------------------
+
+define method .chosenColour(!mode is STRING)
+
+  if(!mode eq 'Elements') then
+    !this.elementColour = !!colourSelect.currentColour.background
+    !this.elementHighlight.setColour(!this.elementColour)
+  elseif (!mode eq 'Passed') then
+    !this.passedColour = !!colourSelect.currentColour.background
+    !this.passedHighlight.setColour(!this.passedColour)
+  elseif (!mode eq 'Failed') then
+    !this.failedColour = !!colourSelect.currentColour.background
+    !this.failedHighlight.setColour(!this.failedColour)
+  endif
+
+endmethod
+-- End of method definition for .chosenColour(STRING)
+------------------------------------------------------------------------
+--
+-- Method:      apply
+--
+-- Description: Apply the check
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .apply()
+
+  -- Initialise Variables
+  !checks     = ARRAY()
+
+  -- Clear Passed & Failed Lists
+  !this.checkResults.clear()
+  !this.unenhanceAllElements()
+
+  -- Get all selected checks
+  !selected = !this.check.selection('RTEXT')
+
+  -- If there are no checks selected, then don't do anything
+  if(!selected.unset()) then
+    !!messageFile.warning(142, 001)
+    return
+  endif
+
+  -- Initialise Collection List
+  !refCollection = ARRAY()
+
+  -- Collect all items in the check list
+  do !indexStr values !selected
+
+    -- Set index string to a numeric
+    !i = !indexStr.real()
+
+    -- Get the selected class and selected group
+    !class = !this.classes.val
+    if (!class eq 0) then
+      !class = 1
+    endif
+    !group = !this.groups.val
+    if (!group eq 0) then
+      !group = 1
+    endif
+
+    -- Get types !types is ARRAY
+    !typesa = !!chkStore.classes[!class].groups[!group].types
+    !types = ''
+    -- convert array to be a string
+    do !j indices !typesa
+      !types = !types & ' ' & !typesa[!j] & ' '
+    enddo
+    !types = !types.trim()
+
+    -- Get any selection rules
+    !rule = !!chkStore.classes[!class].groups[!group].rule.trim()
+    handle (2,754)
+      -- 181545: unset rule?
+      !rule = ''
+    endhandle
+    if(!rule.empty()) then
+      !rule = 'true'
+    endif
+
+    -- Collect all items
+    --    !collection = !collection.union(!!collectAllFor(!types, !rule, !!checker.ce))
+    !coll = ARRAY()
+    do !k indices !this.checkItems.rText
+      -- First condition allows for collection without a specific type and specific rule
+      if (!types.empty()) then
+        if(!rule eq 'true') then
+          !coll.append(!this.checkItems.rText[!k])
+          handle any
+            !!alert.error(!!error.text)
+            skip
+          endhandle
+        -- Second condition allows for collection without a specific type
+        else
+          var !coll APPEND COLLECT ALL WITH ( $!rule ) FOR $!this.checkItems.rText[$!k]
+          handle any
+            !!alert.error(!!error.text)
+            skip
+          endhandle
+        endif
+      else
+        -- Element types set
+        var !coll APPEND COLLECT ALL ( $!types ) WITH ( $!rule ) FOR $!this.checkItems.rText[$!k]
+        handle any
+          !!alert.error(!!error.text)
+          skip
+        endhandle
+      endif
+      -- Accumulate collection
+      !refCollection.appendArray(!coll)
+    enddo
+
+    -- Load check into array
+    !checks.append(!!chkStore.classes[!class].groups[!group].checks[!i])
+
+  enddo
+
+  -- Remove duplicates
+  !refCollection.unique()
+  !collection = ARRAY()
+  !fullName   = ARRAY()
+  do !index indices !refCollection
+    !checkElement = !refCollection[!index].dbRef()
+    !collection.append(!checkElement)
+    !fullName.append(!checkElement.flnn)
+  enddo
+
+  -- Extract Information from Checks array
+  do !indexChecks indices !checks
+    !functions[!indexChecks] = !checks[!indexChecks].function
+    !titles[!indexChecks]    = !checks[!indexChecks].description
+    !fTypes[!indexChecks]    = !types
+  enddo
+
+  -- initialise progress bar to increment after each check
+  !progressMax       = !collection.size() * !functions.size()
+  if( !progressMax eq 0 ) then
+    !progressIncrement = 0
+  else
+    !progressIncrement = 100 / !progressMax
+  endif
+  !progress          = 0
+  !this.showProgress(0)
+
+  -- Loop through all element and their checks
+  do !i indices !collection
+
+    -- Processing Prompt
+    !rootPrompt = 'Checking :' & !fullName[!i]
+    !this.activeCheck.val = !rootPrompt
+    !this.activeCheck.refresh()
+
+    -- Initialise Data for each item checked
+--    !checkFailed = ARRAY()
+--    !failures    = ARRAY()
+
+    -- Loop through the functions
+    do !fi from 1 to !functions.size()
+
+      -- update the progress bar
+      !progress = !progress + !progressIncrement
+      !this.showProgress(!progress)
+
+      -- Ignore if Element type is not in permissible function type
+      skip if(!fTypes[!fi].match(!collection[!i].type) eq 0 and !fTypes[!fi].trim() neq '')
+
+      -- Run the test
+
+      -- Update the progress monitor
+      !percentComplete = !progress.nint()
+      !prompt = '[' + !percentComplete.string() + '%] ' + !titles[!fi] + ': ' + !fullName[!i]
+      !this.activeCheck.val = !prompt
+      !this.activeCheck.refresh()
+
+      -- Action check function
+      !result = !this.chkFunction(!collection[!i], !checks[!fi])
+      !this.checkResults.append(!result)
+
+    enddo
+
+--    break if( !testStopped )
+
+ --     -- Skip is check passed
+ --     skip if(!checkReturn.passed)
+ --
+ --     -- check failure
+ --     -- Loop through all message string
+ --     do !j indices !checkReturn.messages
+ --
+ --       !checkFailed.append(!checkReturn.messages[!j])
+ --       -- Element failure refers to
+ --       !failures.append(!collection[!i].string())
+ --     enddo
+
+  enddo
+
+  -- clear the progress indicator
+  !this.showProgress(0)
+  -- Clear Prompt
+  !this.activeCheck.val = ''
+
+  show !!chkResultsView
+
+  -- transfer the Failed and Passed lists to the results form
+  !!chkResultsView.setPassFail(!this.checkResults)
+
+  -- Record the Class, group and Definitions used
+  !!chkResultsView.setClass(!!chkStoreView.classes.dText[!class])
+  !!chkResultsView.setGroup(!!chkStoreView.groups.dText[!group])
+  !!chkResultsView.setDefinitions(!titles)
+
+  -- Highlight passed/failed elements if highlight toggle on
+ --   !this.failedHighlight.addItem(!collection[!i])
+  !this.passedHighlight.addItems(!!chkResultsView.itemsPassed)
+  !this.failedHighlight.addItems(!!chkResultsView.itemsFailed)
+  if( !this.passedColToggle ) then
+    !this.passedHighlight.refresh()
+  else
+    !this.passedHighlight.clearHighlight()
+  endif
+  if( !this.failedColToggle ) then
+    !this.failedHighlight.refresh()
+  else
+    !this.failedHighlight.clearHighlight()
+  endif
+
+  -- Update the form set-up gadgets
+  !this.setupForm()
+
+endmethod
+-- End of method definition for .apply()
+------------------------------------------------------------------------
+--
+-- Method:      chkFunction
+--
+-- Description: Executes the passed check functions on the given item
+--              and returns any errors via the PROCERROR object.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]     [Description]
+--    1   R      DBREF          Item to be checked
+--    2   R      CHKDEFINITION  Check object
+-- Return:
+--   [Data Type] [Description]
+--   CHKRETURN   Return object from check functions
+--
+------------------------------------------------------------------------
+
+define method .chkFunction(!item is DBREF, !check is CHKDEFINITION) is CHKRETURN
+
+  -- Initialise Variables
+  !return         = object CHKRETURN()
+  !return.passed  = false
+  !function       = !check.function
+
+  -- Check Item
+  !return  = $!<function>(!item, !check)
+  handle any
+    -- !return.messages[1] = !!messageFile.messageString(142, 002, !check.function)
+    -- Above line modified to give a more specific error
+    !return.messages[1] = !!error.text & ' (' & !check.function & ')'
+    !return.passed  = false
+    !return.element = !item
+    !return.check   = !check
+    return !return
+  endhandle
+
+  -- Check if the function passed
+  !return.element = !item
+  !return.check   = !check
+  return !return
+
+endmethod
+-- End of method definition for .chkFunction(DBREF, CHKDEFINITION) CHKRETURN
+
+------------------------------------------------------------------------
+--
+-- Method:      class
+--
+-- Description: Select a class
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .class()
+
+  -- populate the groups gadget
+  !!chkStore.classes[!this.classes.selection().real()].listGroups(!this.groups)
+  !this.group()
+
+endmethod
+-- End of method definition for .class()
+
+------------------------------------------------------------------------
+--
+-- Method:      group
+--
+-- Description: Select a group
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .group()
+
+  -- populate the Checks gadget
+  !!chkStore.classes[!this.classes.selection().real()].groups[!this.groups.selection().real()].listChecks(!this.check)
+
+endmethod
+-- End of method definition for .group()
+
+------------------------------------------------------------------------
+--
+-- Method:      check
+--
+-- Description: Select a check
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .check()
+
+  -- Setup form
+  !this.setupForm()
+
+endmethod
+-- End of method definition for .check()
+
+------------------------------------------------------------------------
+--
+-- Method:      save
+--
+-- Description: Save results from a check
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .save()
+
+  using Namespace 'Aveva.Core.Presentation'
+  !browser = object PMLFILEBROWSER('save')
+
+  !browser.show(|%AVEVA_DESIGN_USER%|, '*.txt', 'Save Check Results', false, 'Text File (*.txt)|*.txt', 1)
+  -- Initialise Variables
+  !file     = !!file(!browser.file())
+
+  if(!file.unset()) then
+    return
+  endif
+
+  !!chkResultsView.report(!file)
+
+endmethod
+-- End of method definition for .save()
+
+------------------------------------------------------------------------
+--
+-- Method:      loadFailures
+--
+-- Description: Wrapper for Failed Items, Class, Group, and Definitions used.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       Array of recorded failures
+--    2    R     STRING      Class used
+--    3    R     STRING      Group used
+--    4    R     ARRAY       Array of Check definitions used
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .loadFailures(!failures is ARRAY, !class is STRING, !group is STRING, !definitions is ARRAY)
+
+  -- Clear the Check Items List
+  !this.removeAll()
+
+  -- Populate Check Items List
+  do !i indices !failures
+    !this.addDbRef(!failures[!i].dbRef())
+  enddo
+
+  -- Populate Classes Option
+  !this.classes.select('DTEXT', !class)
+  !this.class()
+
+  -- Populate Groups Option
+  !this.groups.select('DTEXT', !group)
+
+  -- load list with current group list (--AK--)
+     !!chkStore.classes[!this.classes.selection().real()].groups[!this.groups.selection().real()].listChecks(!this.check)
+  -- Populate Checks List
+  do !i indices !definitions
+    !this.check.select('DTEXT', !definitions[!i])
+  enddo
+
+  -- Maintain gadgets List
+  !this.pullDowns()
+  !this.setupForm()
+
+endmethod
+-- End of method definition for .loadFailures(ARRAY, STRING, STRING, ARRAY)
+
+------------------------------------------------------------------------
+--
+-- Method:      saveFailed
+--
+-- Description: Save failed element and the check information so that they can be
+--   reloaded, then re-tested
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .saveFailed()
+
+  using Namespace 'Aveva.Core.Presentation'
+  !browser = object PMLFILEBROWSER('save')
+
+  !browser.show(|%AVEVA_DESIGN_USER%|, '*.pmldat', 'Save Elements Failing Checks', false, 'PMLDAT Files (*.pmldat)|*.pmldat', 1)
+
+  -- Initialise Variables
+  !file     = !!file(!browser.file())
+
+  if(!file.unset()) then
+    return  	
+  endif
+
+  -- Time and User information
+  !dateTime = object DATETIME()
+  !session  = CURRENT SESSION
+
+  -- Open the file
+  !file.open('WRITE')
+
+  -- File header
+  !file.writeRecord('--  Checker Failure Record')
+  !file.writeRecord('')
+  !file.writeRecord('--  Created By : ' & !session.name)
+  !file.writeRecord('--        Date : ' & !dateTime)
+  !file.writeRecord('')
+  !file.writeRecord('')
+
+  --
+  !file.writeRecord('-- Populate the Checker form gadgets.')
+  !file.writeRecord('')
+  !file.writeRecord('-- Build an Array of all the Failed items.')
+  !file.writeRecord('!failures = ARRAY()')
+  do !i indices !!chkResultsView.itemsFailed
+    !file.writeRecord('!failures.append(|' & !!chkResultsView.itemsFailed[!i] & '|)')
+  enddo
+
+  -- Record the Class
+  !file.writeRecord('')
+  !file.writeRecord('-- Classes Option')
+  !file.writeRecord('!class = |' & !!chkResultsView.class & '|')
+
+  -- Record the Group
+  !file.writeRecord('')
+  !file.writeRecord('-- Groups Option')
+  !file.writeRecord('!group = |' & !!chkResultsView.group & '|')
+
+  -- Record the Checks performed at check time
+  !file.writeRecord('')
+  !file.writeRecord('-- Checks List')
+  !file.writeRecord('!checks = ARRAY()')
+  do !i indices !!chkResultsView.definitions
+    !file.writeRecord('!checks.append(|' & !!chkResultsView.definitions[!i] & '|)')
+  enddo
+
+  -- Call the Loading Method
+  !file.writeRecord('')
+  !file.writeRecord('-- Load the Failed items, Class, Group and Checks ')
+  !file.writeRecord('!!chkStoreView.loadFailures(!failures, !class, !group, !checks)')
+  -- Footer
+  !file.writeRecord('')
+  !file.writeRecord('-- End of Checker Failure Record')
+
+  -- Close the file
+  !file.close()
+
+endmethod
+-- End of method definition for .saveFailed()
+
+------------------------------------------------------------------------
+--
+-- Method:      loadFailed
+--
+-- Description: Load failed element and setup form to the defined test
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .loadFailed()
+
+  -- Initialise Variables
+  !file     = !!fileBrowser.file
+
+  if (!file.name().unset()) then
+    !!messageFile.warning(146,028)
+    return
+  endif
+
+  -- Read the first line of the file
+  !file.open('READ')
+  !line = !file.readRecord()
+  !file.close()
+
+  -- Check to see if its a Checker Failure record
+  if (!line eq '--  Checker Failure Record') then
+    !macro = !file.fullName()
+    $M "$!macro"
+  else
+    !!alert.error('Not a suitable file.')
+  endif
+
+endmethod
+-- End of method definition for .loadFailed()
+------------------------------------------------------------------------
+--
+-- Method:      loadChecks
+--
+-- Description: Load Checks via the original Checker form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .loadChecks()
+
+  if (defined(!!chkStore)) then
+    !!chkStore.delete()
+  endif
+
+  -- reload checks
+  !!comDefineGlobal(object CHKSTORE())
+--  !!chkStore.checkerLoad()
+
+  -- populate the classes gadget
+  !!chkStore.listClasses(!this.classes)
+  if (!!chkStore.classes.size() gt 0) then
+    !this.class()
+  endif
+
+  -- Maintain the list gadgets
+  !this.update()
+
+  -- Check that the class/group/check descriptions are set
+  do !i indices !!chkStore.classes
+    if (!!chkStore.classes[!i].description.trim().length() eq 0) then
+      !!alert.error('Class title is unset.')
+    endif
+    do !j indices !!chkStore.classes[!i].groups
+      if (!!chkStore.classes[!i].groups[!j].description.trim().length() eq 0) then
+        !!alert.error('Group title is unset.')
+      endif
+      do !k indices !!chkStore.classes[!i].groups[!j].checks
+      if (!!chkStore.classes[!i].groups[!j].checks[!k].description.trim().length() eq 0) then
+        !!alert.error('Check title is unset.')
+      endif
+      enddo
+    enddo
+  enddo
+
+endmethod
+-- End of method definition for .loadChecks()
+------------------------------------------------------------------------
+--
+-- Method:      update
+--
+-- Description: Maintain the List menu
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .update()
+
+  -- deactivate current list menu items if no list
+  !listInterface  = object LISTINTERFACE()
+  !hasCurrentList = !listInterface.hasCurrentList()
+  !this.addMenu.setActive('Current Collection', !hasCurrentList)
+  !this.removeMenu.setActive('Current Collection', !hasCurrentList)
+
+endmethod
+-- End of method definition for .update()
+------------------------------------------------------------------------
+--
+-- Method:      close
+--
+-- Description: Close the form down
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .close()
+
+  -- Cease the event driven graphics
+  if (!this.designModule) then
+    !!edgCntrl.remove('Data Checker Packet')
+  endif
+
+  -- Remove all and hide the form
+  !this.removeAll()
+  !this.hide()
+
+endmethod
+-- End of method definition for .close()
+
+------------------------------------------------------------------------
+--
+-- Method:      tidy
+--
+-- Description:  Tidy the form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .tidy()
+
+  -- Remove all and hide the form
+  !this.removeAll()
+  !this.hide()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      unenhanceSelection
+--
+-- Description:  Unenhance selected elements
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .unenhanceSelection()
+
+  do !i values !this.checkItems.val
+    !selection = !this.checkItems.rText[!i].dbRef()
+    handle any
+      skip
+    endhandle
+    !this.failedHighlight.removeItem(!selection)
+    !this.passedHighlight.removeItem(!selection)
+  enddo
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      unenhanceAllElements
+--
+-- Description:  Unenhance all elements
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .unenhanceAllElements()
+
+  -- Unhighlight listed elements
+  -- clear highlight
+  !this.failedHighlight.clear()
+  !this.passedHighlight.clear()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      refreshHighlight
+--
+-- Description:  refresh all elements
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .refreshHighlight()
+
+  -- refresh highlight
+  !this.failedHighlight.refresh()
+  !this.passedHighlight.refresh()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      showVersionForm
+--
+-- Description:  Show check version form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .showVersionForm()
+
+  show !!chkVersion
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      showProgress
+--
+-- Description: Update progress bar
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .showProgress(!percent is REAL)
+
+  if (!percent lt 0) then
+    !!fmsys.setProgress(0)
+  else
+    !!fmsys.setProgress(!percent)
+  endif
+
+endmethod
+-- End of method definition

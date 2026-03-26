@@ -1,0 +1,383 @@
+--    Type:          Function Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+-------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdsSelectAncillary.pmlfnc
+--  Author:          Neale Morris
+--  Created:         02 July 2013
+--
+--  Description:  <List the available ancillaries for a selected element>
+--
+-------------------------------------------------------------------
+define function !!mdsSelectAncillary(!sType is STRING, !idList is ARRAY, !stdType is STRING)
+
+  !id = !idList[1]
+
+  -- Temporary local variable because you cant change a local variable that's a parameter
+  !softType = !sType
+
+  -- check whether orientation of a source element is valid
+  !allowOnlyHorizontalOrientation = !softType inset ('CT01','CT02','CT04','FT05','FT06','FT54B','FT54C','FT55B','FT55C')
+  !allowOnlyVerticalOrientation   = !softType inset ('FT54A','FT54D','FT55A','FT55D','FT70')
+  if (!allowOnlyHorizontalOrientation) then
+    !saveCe = !!ce
+    if (!!mdsgradient(!id)) then
+      if (!softType.substring(1,2).eq('CT')) then
+        !!alert.error ('Identified rack must be horizontal or within the maximum slope for horizontal pipes as defined in the application defaults ($!!mdsoptions.slope.val)')
+      else
+        !!alert.error ('Identified pipe must be horizontal or within the maximum slope for horizontal pipes as defined in the application defaults ($!!mdsoptions.slope.val)')
+      endif
+      !!ce = !saveCe
+      return
+    endif
+  elseif (!allowOnlyVerticalOrientation) then
+    !upDir= U WRT /*
+    if (!id.type eq 'BRAN') then
+      !tubeDir = !id.hdir.wrt( /* )
+    else
+      !tubeDir = !id.ldir.wrt( /* )
+    endif
+    if (!tubeDir.eq(!upDir) or !tubeDir.eq(!upDir.opposite())) then
+      --Pipe is vertical
+    else
+      !!alert.error('Identified pipe must be vertical')
+      return
+    endif
+  endif
+
+  if (!softType eq 'CT03') then
+    -- Only racks that are on their side may be supported with this framework
+    !currcomp = !!ce
+
+    !padir = pa dir wrt world
+    handle any
+      !padir = p1 dir wrt world
+    endhandle
+    !p30dir = p30 dir wrt world
+
+    if ((match(!padir.string(),'U') gt 0) or (match(!padir.string(),'D') gt 0) or (match(!p30dir.string(),'U') gt 0) or (match(!p30dir.string(),'D') gt 0) or (match(!padir.string(),'Z') gt 0) or (match(!padir.string(),'-Z') gt 0) or (match(!p30dir.string(),'Z') gt 0) or (match(!p30dir.string(),'-Z') gt 0)  ) then
+      !!alert.message ('The rack identified is not supportable with this type of framework')
+      !!ce = !currcomp
+      return
+    endif
+  endif
+
+  -- Find current units and set the distance unit to metric
+  !currentUnits = !!kGetSetUnits()
+  if (undefined(!!mdsAncill)) then
+    pml load form !!mdsAncill
+  endif
+
+  !support = !!mdsSupportEditor.support
+
+  -- Force into forwards mode
+  -- Do we always want to force forwards mode?
+  --revisit
+  FORWARDS
+
+  -- Hard coded while developing workflow
+  --revisit need to add all types that do not need a softType check i.e. standalone supports
+  if (!stdType inset('AT')) then
+    !support.softType = 'AT'
+    !softType = !support.softType
+    !tubeType = !!mdsoptions.pipes
+  else
+    !support.softType = !softType
+    !tubeType = !!mdsoptions.pipes
+  endif
+
+  -- Select tube
+  --revisit dont need to test for ftub as we now use SUPPORT see Neale
+  if (!softType eq 'FT09' or !softType.eq('FT36') or !softType.eq('FT64') or !softType.eq('FT65')) then
+    if (!tubeType eq 'FTUB')then
+      !pipeType = 'lined section'
+    else
+      !pipeType = 'tube'
+    endif
+    !idtype = 'pipe'
+    !purp = 'PIPE'
+  elseif (!softType inset ('CT05', 'RACK')) then
+    !pipeType = 'tray section'
+    !idtype = 'cable rack'
+    !purp = 'TRAY'
+  elseif (!softType inset ('DT01', 'HVAC')) then
+    !pipeType = 'HVAC section'
+    !idtype = 'HVAC'
+    !purp = 'HVAC'
+  elseif (!softType.substring(1,2).eq('TT')) then
+    !pipeType = ''
+    !idtype = ''
+    !purp = ''
+  else
+    !pipeType = 'tube'
+    !idtype = 'pipe'
+    !purp = 'PIPE'
+  endif
+
+  if (!softType eq 'FT08' or !softType eq 'FT37') then
+    if (!tubeType eq 'FTUB')then
+      !pipeType = 'lined section'
+    else
+      !pipeType = 'tube'
+    endif
+    !idtype = 'pipe'
+    !purp = 'PIPE'
+  elseif (!softType eq 'CT04') then
+    !pipeType = 'tray section'
+    !idtype = 'cable rack'
+    !purp = 'TRAY'
+  endif
+
+  if (!softType.substring(1,2).eq('TT')) then
+    -- Do nothing as the mdsSupportEditor form will identify the element
+    !idcomp = =0/0
+    !idbran = =0/0
+  elseif (!id.unset().not()) then
+    --a valid selection has been passed
+    -- In case we id a different element when second pick set the first id
+    if (!id.type.eq('BRAN')) then
+      !idbran = !id
+    else
+      !idbran = !id.owner
+    endif
+    !idcomp = !id
+  else
+    --we need to select where the support will be created
+    if (!!mdsIdTube('$!tubeType', 'Identify $!pipeType of datum $!idtype','$!purp').not())then
+      !!kRestoreUnits(!currentUnits)
+      return
+    endif
+
+    -- In case we id a different element when second pick set the first id
+    if (!!ce.type.eq('BRAN')) then
+      !idbran = !!ce
+    else
+      !idbran = !!ce.owner
+    endif
+    !idcomp = !!ce
+  endif
+
+  !support.idcomp = !idcomp
+  !support.idbran = !idbran
+
+  --removed because we need to investigate the prelim mechanism in the re-designed architecture
+  --revisit
+  $(
+  !checker = object MDSFRAMEWORKCHECKER(!softType, !form)
+  $)
+  --revisit need to add all types that dont need a framework check i.e. standalone supports
+  if (!stdType inset('AN', 'AT','BT','CA','RT','TT','PR','SPECIAL','GT','SU','ST','LT','FH','VH','ADD') or !softType inset ('SPECIAL')) then
+    !ok = TRUE
+  else
+    !checker = object MDSFRAMEWORKCHECKER(!softType)
+    !ok = !checker.check()
+  endif
+
+  if (!ok eq FALSE) then
+    return
+  endif
+
+  -- check insulation
+  if (!stdType inset ('FT33','FT34')) then
+    var !insu insu for $!<id>
+    if (!insu.real().gt(0)) then
+      !!alert.message ('The pipe identified is insulated and is not allowable on this support type')
+      !!kRestoreUnits(!currentUnits)
+      return
+    endif
+  endif
+
+  if (!stdType.eq('FT61')) then
+    --try to create a TEE/OLET on the pipe, then call mdsiancill with tee as input
+    --if no write access create if a suitable TEE/OLET is already selected
+    --once created we need to not use 200mm offset - must be created on component
+    --will compref TEE
+    --name tee as before with /LUG1
+
+    !!ce = !idcomp
+
+    !onValidTee = FALSE
+    if ((!idcomp.type.eq('TEE') and !idcomp.sType.eq('ST')) or (!idcomp.type.eq('OLET') and !idcomp.sType.eq('LUP'))) then
+      !onValidTee = TRUE
+      !allSupportsOnBran = !idcomp.owner.supall
+      --check if TEE/OLET is an existing FT61
+      if !allSupportsOnBran.size().gt(0) then
+        do !anci values !allSupportsOnBran
+          --check compref is back to idcomp
+          if !anci.compref.eq(!idcomp) then
+            !struNam = !anci.name.before('.1') & '/STRU'
+            !stru = !struNam.dbref()
+            if !stru.:mdsSuppType.match('FT61').gt(0) then
+              !onValidTee = FALSE
+            endif
+          endif
+        enddo
+      endif
+    endif
+
+    if !onValidTee then
+      if (!!alert.confirm('Use existing TEE/OLET for support?').eq('NO')) then
+        !onValidTee = FALSE
+      endif
+    endif
+
+    if (!idcomp.owner.type.eq('TRUNNI')) then
+      !!alert.error('This support standard cannot be created on a trunnion')
+      return
+    elseif (!onValidTee) then
+      --we have identified a suitable TEE so use this TEE, don't create one
+
+    else
+
+      !oletname = '/TEMP' & '/LUG1'
+
+      !ref = !!ce
+
+      !lock  = STRING()
+      !write = STRING()
+      if (!!kcheckwrite(!!ce, !lock, !write)) then
+
+        new olet $!oletname choose with styp 'LUP'
+        handle ANY
+          delete olet
+          !!ce = !ref
+          new tee $!oletname choose with styp 'ST'
+          handle ANY
+            delete tee
+            !!ce = !ref
+            !!alert.error('No suitable tee or olet found in piping specification')
+            return
+          endhandle
+        endhandle
+      else
+        !!alert.error('This support standard requires write access to the pipe to create a tee or olet, or a suitable tee or olet to be selected when it is created')
+        return
+      endif
+
+      if (!id.type eq 'BRAN') then
+        !tubeDir = !id.hdir.wrt( /* )
+      else
+        !tubeDir = !id.ldir.wrt( /* )
+      endif
+
+      if ((!tubeDir.up.eq(1)) or (!tubeDir.up.eq(-1))) then
+        ori
+      else
+        ori and p3 is d
+      endif
+
+      sel lstu
+      pos p0 dist 0 from pl of prev
+      handle ANY
+        pos p0 dist 0 from hpos of bran
+      endhandle
+    endif
+
+    !!mdsAncill.action.clear()
+    !!mdsAncill.action[1] = |Call !!mdsCreateAncillary('$!softType')|
+    --assign the initialisation support object to mdsAncill
+    !!mdsSupportEditor.support = !support
+    !!mdsAncill.selectedElement = !id
+    !!mdsIAncill('$!stdType',!!ce)
+
+    -- Change callback on apply button then show ancillary form
+  elseif (!stdType.substring(1,2) inset('AN','AT','BT','CA','FT','GT','RT','SU','ST','LT','FH','VH') or !softType inset ('PIPE','HVAC','RACK','ADD','SPECIAL')) then
+
+    !!mdsAncill.action.clear()
+    !!mdsAncill.action[1] = |Call !!mdsCreateAncillary('$!softType')|
+    !isAdditionalAnci = !softType.eq('ADD')
+    if (!isAdditionalAnci.not() or !!mdsSupportEditor.support.atta.size().eq(0)) then
+      --assign the initialisation support object to mdsAncill
+      !!mdsSupportEditor.support = !support
+    elseif (!isAdditionalAnci) then
+      -- if in framework, call add guide
+      !!mdsAncill.action[2] = |Call !!mdsCrAddGuide(!!mdsSupportEditor)|
+    endif
+    !!mdsAncill.selectedElement = !id
+
+    if (!id.type.eq('ANCI') and !id.spref.name.match('/MDP/PR').gt(0)) then
+      !!mdsAncill.preliminarySupp = !id
+      !!mdsAncill.suppelement = !id
+    endif
+
+    --restore units to check user criteria
+    !!kRestoreUnits(!currentUnits)
+    if (!stdType eq 'SPECIAL') then
+      !!mdsIAncill('$!stdType',!id)
+    else
+      !!mdsIAncill('$!softType',!id)
+    endif
+    !currentUnits = !!kGetSetUnits()
+
+    if (!softType eq 'HVAC') then
+      !!mdsSetHvac(!!mdsSupportEditor.support.datum)
+      handle (2,754)(2,202)
+        return
+      endhandle
+    endif
+
+    if (!softType inset ('HVAC','RACK') and !!mdsSupportEditor.support.datum.badRef().not()) then
+      !supportName = name of SUPPO of $!!mdsSupportEditor.support.datum
+      !!mdsSupportEditor.support.datum.sText = |$!supportName|
+      !!mdsSupportEditor.support.stru.:mdsStdSupp = |$!softType|
+      REPRESENTATION LEVEL PIPE 7
+    endif
+
+    !!mdsAncill.action.append(|call !!mdsAlignStopPos(!!mdsSupportEditor)|)
+  endif
+
+  --revisit need to this section when considering DT supports
+  $(
+  if (!softType eq 'DT01') then
+    -- No ancillaries on HVAC so go into the CrDat straight away
+    -- after creating atta set setting the attributes
+    -- Height and width will be despar 1 and 2
+    Call !!mdsResetPins(8,9)
+    bran
+    same
+    !readHVAC = !!ce
+    new atta sel spref with styp 'HVAC-REST' spec /MDS
+    handle (42,64) (42,66)
+      spref /MDS/.HVAC-REST.1
+    endhandle
+    SPKBRK FALSE
+    !writeHVAC = !!ce
+
+    -- set stex for atta
+    !sAtta = !!ce
+    Call !!mdsTransport(!sAtta,!support.stru.name)
+
+    despar 100mm 100mm
+
+    if (!support.softType inset ('DT01','DT02','DT03','DT04')) then
+      if(!this.fromAtta.not()) then
+        fconn
+      endif
+      ori and p3 is d wrt /*
+    else
+      fconn and p30 is p30 of prev
+    endif
+
+
+    !!mdsSetHvac(!readHVAC,!writeHVAC)
+
+    !!mdsSelLstu(!!ce)
+    -- Always add atta to datum cross bar
+    !!mdsFt09.support.bars[1][1] = !!ce.name.dbref()
+    !!mdsFt09.support.atta.append(!!ce)
+    !!ce = !writeHVAC
+    Call !!mdsCrDatFt09()
+    if (!this.fromAtta) then
+      !!mdsSetDatumAtta(!!ft09)
+    endif
+  endif
+  $)
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+
+
+endfunction

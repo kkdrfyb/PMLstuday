@@ -1,0 +1,282 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslovvalueid.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslovvalueid(DBREF,STRING)       -
+--  find()                           ARRAY
+--  findAll(ARRAY)                   ARRAY
+--  findProfiles()                   ARRAY
+--  findProfilesPurposes()           ARRAY
+--  findPurposes()                   ARRAY
+--  isValidType(DBREF)               BOOLEAN
+--  save(ARRAY,ARRAY,BOOLEAN,STRING) -
+--  save(ARRAY,BOOLEAN,STRING)       -
+--  save(DBREF,DBREF,REAL,ARRAY)     -
+--
+define object ASLOVVALUEID
+
+member .mDDAT is DBREF
+member .mType is STRING
+member .mDefaultPurpose is STRING
+
+endobject
+--------------------------------------------------
+define method .aslovvalueid(!aDDAT is DBREF, !aType is STRING)
+-- Constructor
+-- The DDAT element that stores ID VVALUES
+!this.mDDAT = !aDDAT
+-- The type of element that this reference can point to
+!this.mType = !aType
+
+endmethod
+------------------------------------------------------------------------
+define method .find( ) is ARRAY
+-- Find reference
+!vPurposes = object ARRAY()
+!rIDs = !this.findAll( !vPurposes )
+
+return !rIDs
+
+endmethod
+------------------------------------------------------------------------
+define method .findAll(!rPurposes is ARRAY) is ARRAY
+-- Find reference and purposes
+!rIDs = object ARRAY()
+!rPurposes = object ARRAY()
+do !vVValue values !this.mDDAT.members
+    skip if (!vVValue.type ne 'VVALUE' )
+    !vID = object DBREF()
+-- Try to access reference
+    if (!vVValue.validvalue.set() ) then
+        !vID = !vVValue.validvalue.after('ID').part(1).trim().dbref()
+        handle (2,813) (2,107)
+        -- Cannot convert string to DBREF
+        --    Undefined reference
+        elsehandle (2,109)
+        --    Undefined name
+        elsehandle NONE
+            if (!this.isValidType(!vID) ) then
+                !rIDs.append(!vID)
+                !rPurposes.append( !vVValue.purpose )
+            else
+                !vID = object DBREF()
+            endif
+        endhandle
+    endif
+    -- Try to access name
+    if (!vID.badref() and !vVValue.description.set() ) then
+        !vID = !vVValue.description.trim().dbref()
+        handle (2,813)
+        -- Cannot convert string to DBREF
+        elsehandle (2,107)
+        --    Undefined reference
+        elsehandle (2,109)
+        --    Undefined name
+        elsehandle NONE
+            if (!this.isValidType(!vID) ) then
+                !rIDs.append(!vID)
+                !rPurposes.append( !vVValue.purpose )
+            else
+                !vID = object DBREF()
+            endif
+        endhandle
+    endif
+
+enddo
+
+return !rIDs
+
+endmethod
+------------------------------------------------------------------------
+define method .findProfiles() is ARRAY
+-- Find references that are profiles
+!rProfiles = object ARRAY()
+!rPurposes = object ARRAY()
+!vIDs = !this.findAll(!rPurposes)
+do !vDbref values !vIDs
+    if (not !vDbref.catref.badref() and !vDbref.catref.type eq 'SPRF' ) then
+        !rProfiles.append(!vDbref)
+    endif
+enddo
+
+return !rProfiles
+
+endmethod
+------------------------------------------------------------------------
+define method .findPurposes() is ARRAY
+-- Find purposes associated with elements
+!rPurposes = object ARRAY()
+!vIDs = !this.findAll(!rPurposes)
+
+return !rPurposes
+
+endmethod
+------------------------------------------------------------------------
+define method .findProfilesPurposes() is ARRAY
+-- Find purposes for references that are profiles
+!vPurposes = object ARRAY()
+!rPurposes = object ARRAY()
+!vIDs = !this.findAll(!vPurposes)
+do !vIndex indices !vIDs
+    !vDbref = !vIDs[!vIndex]
+    if (not !vDbref.catref.badref() and !vDbref.catref.type eq 'SPRF' ) then
+        !rPurposes.append(!vPurposes[!vIndex] )
+    endif
+enddo
+
+return !rPurposes
+
+endmethod
+------------------------------------------------------------------------
+define method .save(!aIDs is ARRAY, !aAutoName is BOOLEAN, !aDefaultPurpose is STRING )
+-- Save values
+!this.save( !aIDs, object ARRAY(), !aAutoName, !aDefaultPurpose )
+
+endmethod
+------------------------------------------------------------------------
+define method .save(!aIDs is ARRAY, !aJustifications is ARRAY, !aAutoName is BOOLEAN, !aDefaultPurpose is STRING)
+-- Save values and purposes
+-- The purpose of element unless a justification is supplied
+!this.mDefaultPurpose = !aDefaultPurpose
+!vToBeDeleted = object ARRAY()
+!vToBeCreated = !aIDs
+do !vVValue values !this.mDDAT.members
+-- Find matching VValues
+    skip if (!vVValue.type ne 'VVALUE' )
+    !vDbref = object DBREF()
+    !vDbref = !vVValue.validvalue.after('ID').part(1).trim().dbref()
+    handle (2,813) (2,107) (2,109)
+--    Cannot convert string to DBREF
+--    Undefined reference
+--  Undefined name
+        !vDbref = !vVValue.description.trim().dbref()
+        handle (2,813) (2,107) (2,109)
+--    Cannot convert string to DBREF
+--    Undefined reference
+--  Undefined name
+            !vToBeDeleted.append(!vVValue)
+        elsehandle NONE
+        endhandle
+    elsehandle NONE
+    endhandle
+    if (!vDbref.badref() ) then
+        !vToBeDeleted.append(!vVValue)
+    else
+        !vIndex = !vToBeCreated.findfirst( !vDbref)
+        if (!vIndex.set() ) then
+            !vToBeCreated[!vIndex] = object DBREF()
+-- Update attributes
+            !this.save( !vVValue, !vDbref, !vIndex, !aJustifications )
+        else
+            !vToBeDeleted.append(!vVValue)
+        endif
+    endif
+enddo
+!vReference = !!ce
+!!ce = !this.mDDAT
+do !vIndex indices !vToBeCreated
+-- Create new values
+    if (not !vToBeCreated[!vIndex].badref() ) then
+        NEW VVALUE
+        !this.save( !!ce, !vToBeCreated[!vIndex], !vIndex, !aJustifications )
+        if (!aAutoName and !this.mDDAT.isnamed and !vToBeCreated[!vIndex].isnamed ) then
+            !!ce.name = !this.mDDAT.name & !vToBeCreated[!vIndex].name
+            handle (41,303)
+    -- Too many values specified for attribute NAME - it has been truncated
+            elsehandle (41,12)
+    -- Name  already used.
+            endhandle
+        endif
+    endif
+enddo
+
+do !vVValue values !vToBeDeleted
+-- Delete elements not required
+    skip if (!vVValue.badref() )
+    !!ce = !vVValue
+    delete VVALUE
+enddo
+
+if (not !vReference.badref() ) then
+    !!ce = !vReference
+endif
+
+return
+
+endmethod
+------------------------------------------------------------------------
+define method .save(!aVValue is DBREF, !aDbref is DBREF, !aIndex is REAL, !aJustifications is ARRAY)
+-- Save reference
+-- Private method
+!aVValue.validvalue = ' ( ' & !aDbref.string() & ' )'
+!aVValue.description = !aDbref.flnm
+if (!aJustifications.set() and !aJustifications.size() ge !aIndex ) then
+   !aVValue.purpose = !aJustifications[!aIndex]
+else
+    !aVValue.purpose  = !this.mDefaultPurpose
+endif
+
+endmethod
+------------------------------------------------------------------------
+define method .isValidType(!aDbref is DBREF) is BOOLEAN
+-- Save reference
+-- Private method
+if (!aDbref.badref() ) then
+    return false
+endif
+
+if(!aDbref.type eq 'SPCO' ) then
+-- Sprefs
+    if (!this.mType.unset() ) then
+        return true
+    endif
+    if (not !aDbref.catref.badref() and !aDbref.catref.gtype ne !this.mType ) then
+        return false
+    elseif (not !aDbref.tmpref.badref() and !aDbref.tmpref.purpose ne !this.mType ) then
+        return false
+    endif
+elseif (!aDbref.type eq 'GPART' ) then
+-- Parts
+    if (!this.mType.unset() ) then
+        return true
+    endif
+    if (!aDbref.purpose ne !this.mType ) then
+        return false
+    endif
+else
+-- Other SLH elements
+    if (!this.mType.unset() ) then
+        return true
+    endif
+    if (!aDbref.type eq !this.mType) then
+        return true
+    endif
+    if ( !aDbref.attributes().findfirst('Purpose').set() and !aDbref.purpose eq !this.mType) then
+        return true
+    endif
+    if ( !aDbref.attributes().findfirst('Gtype').set() and !aDbref.gtype eq !this.mType) then
+        return true
+    endif
+    return false
+endif
+
+return true
+
+endmethod

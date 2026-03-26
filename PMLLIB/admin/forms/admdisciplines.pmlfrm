@@ -1,0 +1,549 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            admdisciplines.pmlfrm
+--    Type:          Form Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Fri Oct  4 11:52:40 2013
+--
+--  Description:     Define discipline elements
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  admDisciplines()                 -                   Constructor Method
+--  createDiscipline()               -                   Create Discipline Method
+--  display(STRING)                  -                   display the
+--  projectSetDBRange()              -                   Project set DB Range
+--  setGadgetState()                 -                   Set Gadgets Active State
+--  systemSetDBRange()               -                   System set DB Range
+--  validateDBRange()                -                   Validate DB Range
+--  validateDisciplineCode()         -                   Discipline Code Must Be Unique, Validation Method
+--  validateDisciplineName()         -                   Validate Discipline Name
+--
+------------------------------------------------------------------------
+
+layout form !!admDisciplines resize size 40 6
+
+  text .disciplineName  'Name:' at xmin ymin anchor t+l+r tagwid 16 width 33 is STRING
+  text .disciplineDname 'Display Name:' at xmin ymax+.25 anchor t+l+r tagwid 16 width 33 is STRING
+  text .disciplineCode  'Code (Required):' at xmin ymax+.25 anchor t+l+r tagwid 16 width 33 is STRING
+  text .disciplineDesc  'Description:' at xmin ymax+.25 anchor t+l+r tagwid 16 width 33 is STRING
+  text .dbRange         'DB Range Start' at xmin ymax+.25 anchor t+l+r tagwid 16 width 13  INTEGER min 1 max 255000
+  button .system 'System' at xmax+1 ymin anchor t+r width 8
+  button .project 'Project' at xmax+1 ymin anchor t+r width 8
+
+  button .ok     'OK' at xmax form-20-size ymax+.25 anchor b+r width 8 ok
+  button .apply  'Apply' at xmax+1 ymin anchor b+r width 8
+  button .cancel 'Cancel' at xmax+1 ymin anchor b+r width 8 cancel
+
+  member .mode is STRING
+  member .discipline is DBREF
+
+exit
+------------------------------------------------------------------------
+--
+-- Method:      .admDisciplines()
+--
+-- Description: Constructor Method
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .admDisciplines()
+
+  -- Callbacks
+  !this.disciplineName.callback  = '!this.validateDisciplineName()'
+  !this.disciplineDname.callback = '!this.setGadgetState()'
+  !this.disciplineCode.callback  = '!this.validateDisciplineCode()'
+  !this.disciplineDesc.callback  = '!this.setGadgetState()'
+  !this.dbRange.callback = '!this.validateDBRange()'
+  !this.system.callback  = '!this.systemSetDBRange()'
+  !this.project.callback  = '!this.projectSetDBRange()'
+  !this.ok.callback = '!this.createDiscipline()'
+  !this.apply.callback = '!this.createDiscipline()'
+
+  -- Tooltips
+  !this.system.setTooltip('System Generated DB Number')
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .display(!mode is STRING)
+--
+-- Description: display the
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .display(!mode is STRING)
+
+  -- Set Gadgets State
+  !this.ok.active = false
+  !this.apply.active = false
+  !this.disciplineCode.active = true
+  !this.system.active         = true
+  !this.dbRange.active        = true
+
+  --Project Gadget Check
+  !this.project.active = (!!ce.nxtdbu.real() gt 0)
+
+  if (!mode eq 'CREATE') then
+
+    -- Set Form Title
+    !this.formTitle = 'Create Discipline'
+
+    -- Clear Gadgets
+    !this.disciplineName.clear()
+    !this.disciplineDname.clear()
+    !this.disciplineCode.clear()
+    !this.disciplineDesc.clear()
+    !this.dbRange.clear()
+
+    -- Show Form
+    show !!admDisciplines Free
+
+    -- Set Mode
+    !this.mode = 'CREATE'
+
+  elseif (!mode eq 'MODIFY') then
+
+    -- Set Form Title
+    !this.formTitle = 'Modify Discipline: ' & !!adminElem.adminListCtrl.getSelectedRows()[1][1]
+
+    -- Get Discipline And Set Discipline
+    !this.discipline = !!adminElem.discipline
+
+    -- Set Gadget Values
+    if( !this.discipline.isNamed ) then
+      !this.disciplineName.val = !this.discipline.namn
+    else
+      !this.disciplineName.clear()
+    endif
+    !this.disciplineDname.val = !this.discipline.dName
+    !this.disciplineCode.val = !this.discipline.prcode
+    !this.disciplineDesc.val = !this.discipline.description
+    !this.dbRange.val = !this.discipline.prdbsn.string()
+
+    -- Get Project Definition
+    !cor       = object ADMENGINEERINGDATABASES()
+    !usedDisciplines            = !cor.getAllRecordsForDiscipline(!this.discipline)
+    -- Code and DB Range gadgets should be inactive if discipline has been populated
+    !this.disciplineCode.active     = !usedDisciplines.empty()
+    !this.system.active             = !usedDisciplines.empty()
+    !this.dbRange.active            = !usedDisciplines.empty()
+    if( !this.project.active ) then
+      !this.project.active          = !usedDisciplines.empty()
+    endif
+
+    -- Show Form
+    show !!admDisciplines Free
+
+    -- Set Mode
+    !this.mode = 'MODIFY'
+
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .createDiscipline()
+--
+-- Description: Create Discipline Method
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createDiscipline()
+
+  if (!this.mode eq 'CREATE') then
+    -- Navigate To Discipline World
+    !disciplineWorld = !!dbrAdminGetWorld('DISCIPLINE')
+    !!ce = !disciplineWorld
+    -- Create New Discipline
+    NEW DISCIPLINE
+    !this.discipline = !!ce
+  endif
+  !!ce = !this.discipline
+
+  if( !this.disciplineName.val.unset() ) then
+    UNNAME
+  elseif (!this.disciplineName.val.trim().empty()) then
+    UNNAME
+  else
+    !this.validateDisciplineName()
+    !!ce.name = !this.disciplineName.val
+    handle any
+      !!alert.error(!!error.text)
+    endhandle
+  endif
+
+  -- Set Discipline Attributes
+  if( !this.disciplineDname.val.set() ) then
+    !this.discipline.attribute('DNAME') = !this.disciplineDname.val
+  endif
+  if( !this.disciplineCode.val.set() ) then
+    !this.discipline.attribute('PRCODE') = !this.disciplineCode.val
+  endif
+  if( !this.disciplineDesc.val.set() ) then
+    !this.discipline.attribute('DESCRIPTION') = !this.disciplineDesc.val
+  endif
+  handle any
+    !this.discipline.attribute('DESCRIPTION') = 'Unset'
+  endhandle
+  if( !this.dbRange.val.set()) then
+    !this.discipline.attribute('PRDBSN') = !this.dbRange.val.real()
+    handle any
+    endhandle
+  endif
+
+  -- only enable OK if code is set
+  !this.setGadgetState()
+
+  if (!this.mode eq 'CREATE') then
+    -- Clear Form Gadgets
+    !this.disciplineName.clear()
+    !this.disciplineDname.clear()
+    !this.disciplineCode.clear()
+    !this.disciplineDesc.clear()
+    !this.dbRange.clear()
+    !this.ok.active = false
+    !this.apply.active = false
+    !this.discipline = object DBREF()
+  endif
+
+  -- Add To Admin Elements Grid
+  !!adminElem.update('DISCIP')
+
+ endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .validateDisciplineName()
+--
+-- Description: Validate Discipline Name
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .validateDisciplineName()
+
+  -- check for unset name
+  if( !this.disciplineName.val.trim().empty() ) then
+    -- Set Gadget Active State
+    !this.setGadgetState()
+    return
+  endif
+  if( !this.mode eq 'CREATE' ) then
+    !name = !!checkName(!this.disciplineName.val,'NEW')
+    if( !name.unset() ) then
+      !this.disciplineName.clear()
+      -- Set Gadget Active State
+      !this.setGadgetState()
+      return
+    endif
+  else
+    -- modify
+    !newName = !this.disciplineName.val.trim()
+    if( !newName.subString(1,1) neq '/' ) then
+      !newName = '/' + !newName
+    endif
+    -- check for new name same as old name
+    !findName = object DBREF(!newName)
+    handle any
+    elsehandle none
+      if( !findName eq !this.discipline ) then
+        !this.disciplineName.val = !newName
+        -- Set Gadget Active State
+        !this.setGadgetState()
+        return
+      endif
+    endhandle
+    -- check for name already used
+    !name = !!checkName(!this.disciplineName.val,'NEW')
+    if( !name.unset() ) then
+      if( !this.discipline.isNamed ) then
+        !name = !this.discipline.name
+      else
+        !this.disciplineName.clear()
+        -- Set Gadget Active State
+        !this.setGadgetState()
+        return
+      endif
+    endif
+  endif
+  !this.disciplineName.val = !name
+  -- Set Gadget Active State
+  !this.setGadgetState()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .validateDisciplineCode()
+--
+-- Description: Discipline Code Must Be Unique, Validation Method
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .validateDisciplineCode()
+
+  -- Collect All Disciplines
+  !collection = object COLLECTION()
+  !collection.addType('DISCIP')
+  !results = !collection.results()
+
+  -- Collect All Discipline Codes
+  !codes = ARRAY()
+  do !code values !results
+    !codes.append(!code.prcode.upCase())
+  enddo
+
+  if (!this.disciplineCode.val.isLettersAndDigits().not()) then
+    !!alert.error('Attribute "Code" is restricted to basic Ascii characters')
+    if (!this.discipline.set()) then
+      !this.disciplineCode.val = !this.discipline.prcode
+    else
+      !this.disciplineCode.clear()
+    endif
+    return
+  endif
+
+  -- Check If Discipline Code Already Exists
+  !codeExists = !codes.find(!this.disciplineCode.val.upCase())
+  if (!codeExists.set()) then
+    !!alert.error('Discipline code already exists, code must be unique.')
+    if (!this.mode eq 'CREATE') then
+      !this.disciplineCode.clear()
+    else
+      !this.disciplineCode.val = !this.discipline.prcode
+    endif
+    return
+  endif
+
+  -- Set Gadget Active State
+  !this.setGadgetState()
+
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .validateDBRange()
+--
+-- Description: Validate DB Range
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .validateDBRange()
+
+  !value    = !this.dbRange.val
+
+  if (!value.unset() or !value eq '') then
+    return
+  endif
+
+  -- Check that the passed value can be numeric
+  !dbNumber = !value.real()
+  handle any
+    -- validate non-numeric value
+    !!admChkDbDbno(!this.dbRange.val, !this.dbRange)
+    -- Set Gadget State
+    !this.setGadgetState()
+    return
+  endhandle
+
+    -- Validate DB number
+    if (!dbNumber ge 7000 and !dbNumber le 8000 or !dbNumber ge 250000 and !dbNumber lt 255000) then
+      !!alert.warning('Database number is in the range reserved for AVEVA product data (7000 to 8000 and 250000 to 255000)')
+
+    elseif( !dbNumber gt 8000 and !dbNumber lt 10000 ) then
+      -- Reserved - Database numbers cannot lie between 8000 and 10000
+      !!alert.error('Database Number is in a range reserved by the system')
+      !this.apply.active = false
+
+    elseif( !dbNumber ge 10000 ) then
+      !param          = ARRAY()
+      !param[1]       = !dbNumber
+      !nextNumber     = !!ce.attribute('NXTDBU', !param )
+      if( !nextNumber[1].real() eq -1 ) then
+          !!alert.error('Database Number ' + !dbNumber.string() + ' for ' + !this.disciplineName.val + ' must lie within a Project DB Range or be below 7000')
+          !this.apply.active = false
+      else
+        -- Set Gadget State
+        !answer = !!alert.confirm('Database Number ' + !dbNumber.string() + ' for ' + !this.disciplineName.val + ' lies within a Project DB Range. Do you wish to continue?')
+        if( !answer.boolean() ) then
+          !this.setGadgetState()
+        else
+          !this.apply.active = false
+        endif
+      endif
+    else
+      -- Set Gadget State
+      !this.setGadgetState()
+    endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .systemSetDBRange()
+--
+-- Description: System set DB Range
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .systemSetDBRange()
+
+  -- Get team world element
+  !teamWorld = !!dbrAdminGetWorld('TEAM')
+  !systemNumber = !teamWorld.nxtdbn
+
+  !disciplines = !!collectAllFor('DISCIP' , '',!!dbrAdminGetWorld('DISCIPLINE'))
+  !disciplineDBRange = ARRAY()
+  do !x values !disciplines
+    !disciplineDBRange.append(!x.prdbsn)
+  enddo
+
+  !databases      = !!collectAllFor('DB', '',!teamWorld)
+  !dbNo = ARRAY()
+  do !x values !databases
+    !tempNumber = !x.numbDb
+    skip if(!tempNumber ge 7000)
+    !dbNo.append(!tempNumber)
+  enddo
+
+  do from 1 to 1000
+
+    if (!disciplineDBRange.findFirst(!systemNumber).unset() ) then
+
+        break if (!dbNo.findFirst(!systemNumber).unset() )
+
+    endif
+
+    break if( !this.discipline.attribute('PRDBSN') eq !systemNumber)
+    handle any
+      -- Expected in CREATE mode
+    endhandle
+
+    !systemNumber = !systemNumber.real() + 1
+
+  enddo
+
+  !dbNumber = !systemNumber.string()
+
+  !this.dbRange.val = !dbNumber
+
+  -- Set Gadget State
+  !this.setGadgetState()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .setGadgetState()
+--
+-- Description: Set Gadgets Active State
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setGadgetState()
+
+  !this.ok.active    = !this.disciplineCode.val.set()
+  !this.apply.active = !this.ok.active
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .projectSetDBRange()
+--
+-- Description: Project set DB Range
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .projectSetDBRange()
+
+  -- Get team world element
+  !teamWorld = !!dbrAdminGetWorld('TEAM')
+  !projectNumber = !teamWorld.nxtdbu
+
+  !disciplines = !!collectAllFor('DISCIP' , '',!!dbrAdminGetWorld('DISCIPLINE'))
+  !disciplineDBRange = ARRAY()
+  do !x values !disciplines
+    !disciplineDBRange.append(!x.prdbsn)
+  enddo
+
+  !databases      = !!collectAllFor('DB', '',!teamWorld)
+  !dbNo = ARRAY()
+  do !x values !databases
+    !tempNumber =!x.numbDb
+    skip if(!tempNumber lt 10000 or !tempNumber ge 250000)
+    !dbNo.append(!tempNumber)
+  enddo
+
+  do from 1 to 1000
+
+    if (!disciplineDBRange.findFirst(!projectNumber).unset() ) then
+
+        break if (!dbNo.findFirst(!projectNumber).unset() )
+    endif
+
+    break if( !this.discipline.attribute('PRDBSN') eq !projectNumber)
+    handle any
+      -- Expected in CREATE mode
+    endhandle
+
+    !projectNumber = !projectNumber.real() + 1
+
+  enddo
+
+  !dbNumber = !projectNumber.string()
+
+  !this.dbRange.val = !dbNumber
+
+  -- Set Gadget State
+  !this.setGadgetState()
+endmethod

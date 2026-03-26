@@ -1,0 +1,415 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: boccomplinmem.pmlfnc
+--   Type:          Function Definition
+--   Group:         Integration Services
+--   Keyword: Bocad
+--   Module:        design
+--   Replaces:
+--
+-- Author:          D.Wilson,,,
+-- Created:         Fri Mar 06 14:07:39 1998
+--
+--
+-- Description:
+--   Compares and possibly merges a Linear member/Section entity.
+--
+-- Return:
+--   [Data Type]   [Description]
+--    BOCERROROBJ Error object
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!bocCompLinMem( !type is STRING, !in is STRING, $
+   !owner is STRING, !source is STRING, !target is STRING, $
+   !mergeFile is FILE, !logFile is FILE, $
+   !messageMode is STRING, !linMemAttr is ARRAY ) is BOCERROROBJ
+
+  -- Initialise Error object
+  !error          = object BOCERROROBJ( )
+  !error.severity = !!bocSevOK
+  !error.status   = !!bocErrOK
+  !error.query    = !!bocQueNone
+
+  -- Set initial status
+  !start = ( ref )
+  !!boclmirrorcompat( !source, !target )
+
+  !posMemberTypes = |SNOD FITT CMFI SPLO|
+  !negMemberTypes = |NBOX NCYL NCON NDIS NPYR NRTO NCTO NSNO NSLC|
+  !posMemList = ARRAY( )
+  !negMemList = ARRAY( )
+
+   -- Set local variables to collect results of comparison
+  !result = ARRAY( )
+  !result.append( | $!type $!target $!in $!owner| )
+   !diffArray = ARRAY( )
+  !lMgrade = '  N'
+  !lMatr   = '  N'
+  !lJusl   = '  N'
+  !lPose   = '  N'
+  !lPoss   = '  N'
+  !lBang   = '  N'
+  !lSpre   = '  N'
+   !logType = |LINMEM|
+
+  -- Go to source entity
+  $!source
+
+   -- If the GENSEC has CURVE points, discount it.
+   var !curveList coll all CURVE for ce
+   var !pointList coll all POINSP for ce
+   if( !curveList.size( ).gt( 0 ) or !pointList.size( ).gt( 2 ) )then
+      -- Zig-zag
+      $!start
+      return !error
+   endif
+
+  -- Straight member - SCTN or GENSEC
+  !!bocConvPlines( !source )
+  !sJusl   = ( jusl )
+--  !sPoss   = ( pplin NA start $!!bocWRT )
+  !sPoss   = ( poss $!!bocWRT )
+  handle( 2,224 )
+    -- No NA pline - SPRE unset
+    !sPoss = ( poss $!!bocWRT )
+  endhandle
+--  !sPose   = ( pplin NA end $!!bocWRT )
+  !sPose   = ( pose $!!bocWRT )
+  handle( 2,224 )
+    -- No NA pline - SPRE unset
+    !sPose = ( pose $!!bocWRT )
+  endhandle
+  var !testDir PPLIN NA Z DIR $!!bocWRT
+  handle (2,220)
+    -- any assumption is as valid as any other!
+    !testDir = 'U'
+  endhandle
+  !sYdir = object DIRECTION( !testDir + | | + !!bocWRT )
+  !sSpre   = ( flnn of $!!bocProfMapRef )
+  handle (2,102)
+    !sSpre = |Unset|
+  endhandle
+  !sCatr   = ( catr )
+  if( !sCatr.badRef( ) )then
+    !sSpre = |$!sCatr|
+  endif
+  !sfSpre  = ( spre )
+  !sMatr   = ( Matref )
+  !sMgrade = ( :FABMGRADE )
+  !sIDate  = ( :FABIDATE )
+  !sITime  = ( :FABITIME )
+  !sMDate  = ( :FABMDATE )
+  !sMTime  = ( :FABMTIME )
+
+  !gtypeAttr  = |:FABTYPE|
+  !sGtype  = ( $!gtypeAttr )
+  handle any
+    !gtypeAttr  = |Gtype|
+    !sGtype  = ( $!gtypeAttr )
+  elsehandle NONE
+    if( !sGtype.length( ).eq( 0 ) )then
+      -- :FABTYPE is unset, so get from GTYPE anyway
+      !sGtype  = ( GTYPE )
+    endif
+  endhandle
+
+  -- get shape code
+   !sShpCod = |0|
+   if( !!bocABSIVsnRea.geq( 1.0 ) )then
+      !sShpCod = :FABSHPCOD
+   endif
+
+  -- Go to target entity
+  $!target
+  !tJusl = ( jusl )
+  !targetType = type
+--  !tPoss = ( pplin NA start $!!bocWRT )
+  !tPoss = ( poss $!!bocWRT )
+  handle( 2,224 )
+    -- No NA pline - SPRE unset
+    !tPoss = ( poss $!!bocWRT )
+  endhandle
+--  !tPose = ( pplin NA end $!!bocWRT )
+  !tPose = ( pose $!!bocWRT )
+  handle( 2,224 )
+    -- No NA pline - SPRE unset
+    !tPose = ( pose $!!bocWRT )
+  endhandle
+
+  var !testDir PPLIN NA Z DIR $!!bocWRT
+  !tYdir = object DIRECTION( !testDir + | | + !!bocWRT )
+  !tSpre = ( flnn of $!!bocProfMapRef )
+  handle (2,102)
+      !tSpre = |Unset|
+  endhandle
+  !tCatr   = ( catr )
+  if( !tCatr.badRef( ) )then
+    !tSpre = |$!tCatr|
+  endif
+  !tMatr = ( Matref )
+  !tMgrade = ( :FABMGRADE )
+
+  -- Compare attributes
+  !mergeFile.writeRecord( |$!target| )
+
+  if( !linMemAttr[ !!bocLinAttrSpre ] )then
+    if( !sSpre neq !tSpre )then
+      -- Only a real difference if the CATR are also different
+      if( !sCatr.neq( !tCatr ) )then
+         !mergeFile.writeRecord( |spre $!sfSpre| )
+         !result.append( |     Profile '$!sSpre' changed from '$!tSpre' | )
+         !lSpre = '  Y'
+         !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+            !!bocLinAttrSpre, |Profile '$!sSpre' changed from '$!tSpre'|, |spre $!sfSpre|, !!bocColChanged ) )
+      endif
+    endif
+  endif
+
+  if( !linMemAttr[ !!bocLinAttrJusl ] )then
+    if( !sJusl neq !tJusl )then
+      if( not !!boccheckcpequiv( !sJusl, !tJusl, !sShpCod ) )then
+        !mergeFile.writeRecord( |jusl $!sJusl| )
+        !result.append( |     Just '$!sJusl' changed from '$!tJusl'| )
+        !lJusl = '  Y'
+        !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+           !!bocLinAttrJusl, |Just '$!sJusl' changed from '$!tJusl'|, |jusl $!sJusl|, !!bocColChanged ) )
+      endif
+    endif
+  endif
+
+  if( !linMemAttr[ !!bocLinAttrBang ] )then
+    !vecDot = !sYdir.dot( !tYdir )
+    !dotDiff = abs( 1.0 - !vecDot )
+    if( !dotDiff.gt( 0.0001 ) )then
+      if( !vecDot.lt( 0.0 ) )then
+        !vecDot = max( !vecDot, -1.0 )
+      else
+        !vecDot = min( !vecDot, 1.0 )
+      endif
+      !rotation = acos( !vecDot )
+      !mergeFile.writeRecord( |!qpalzm = ( DRNS )| )
+      !mergeFile.writeRecord( |!mzlapq = ( DRNE )| )
+      !mergeFile.writeRecord( |ROTATE ABOUT PPLIN $!sJusl AND PPLIN NA is $!sYdir| )
+      !mergeFile.writeRecord( |DRNS $$!qpalzm| )
+      !mergeFile.writeRecord( |DRNE $$!mzlapq| )
+      !result.append( |     Rotation changed by | + !rotation.string( |D3| ) )
+      !lBang = '  Y'
+      !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+        !!bocLinAttrBang, |Rotation changed by | + !rotation.string( |D3| ), |ROTATE ABOUT PPLIN $!sJusl AND PPLIN NA is $!sYdir|, !!bocColChanged ) )
+    endif
+  endif
+
+   if( !targetType.eq( |SCTN| ) )then
+      if( !linMemAttr[ !!bocLinAttrPoss ] )then
+         var !sDist cons dist $!sPoss to $!tPoss
+         !rDist = !sDist.real( )
+         if( !rDist gt !!bocDistTol )then
+            -- We need to relocate all members (except PLOO) after merging
+            !posOrigMemPos = ARRAY( )
+            var !posMemList collect all ( $!posMemberTypes ) for CE
+            var !posOrigMemPos append eval ( der pos $!!bocWRT )for all ( $!posMemberTypes ) for CE
+            !negOrigMemPos = ARRAY( )
+            !negOrigMemOri = ARRAY( )
+            var !negMemList collect all ( $!negMemberTypes ) for CE
+            var !negOrigMemPos append eval ( pos $!!bocWRT ) for all ( $!negMemberTypes ) for CE
+            var !negOrigMemOri append eval ( ori $!!bocWRT ) for all ( $!negMemberTypes ) for CE
+            -- Copy attributes across and quit
+            !mergeFile.writeRecord( |poss $!sPoss| )
+            !result.append( |     Start '$!sPoss' changed from '$!tPoss'| )
+            !mergeFile.writeRecord( |!qpalzm = ( DRNS )| )
+            !mergeFile.writeRecord( |!mzlapq = ( DRNE )| )
+            !mergeFile.writeRecord( |ROTATE ABOUT PPLIN $!sJusl AND PPLIN NA is $!sYdir| )
+            !mergeFile.writeRecord( |DRNS $$!qpalzm| )
+            !mergeFile.writeRecord( |DRNE $$!mzlapq| )
+            !lPoss = '  Y'
+            !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+               !!bocLinAttrPoss, |Start '$!sPoss' changed from '$!tPoss'|, |jusl $!sJusl^poss $!sPoss^pose $!sPose|, !!bocColChanged ) )
+         endif
+      endif
+
+      if( !linMemAttr[ !!bocLinAttrPose ] )then
+         var !sDist cons dist $!sPose to $!tPose
+         !rDist = !sDist.real( )
+         if( !rDist gt !!bocDistTol )then
+            !mergeFile.writeRecord( |pose $!sPose| )
+            !result.append( |     End '$!sPose' changed from '$!tPose'| )
+            !mergeFile.writeRecord( |!qpalzm = ( DRNS )| )
+            !mergeFile.writeRecord( |!mzlapq = ( DRNE )| )
+            !mergeFile.writeRecord( |ROTATE ABOUT PPLIN $!sJusl AND PPLIN NA is $!sYdir| )
+            !mergeFile.writeRecord( |DRNS $$!qpalzm| )
+            !mergeFile.writeRecord( |DRNE $$!mzlapq| )
+            !lPose = '  Y'
+            !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+               !!bocLinAttrPose, |End '$!sPose' changed from '$!tPose'|, |jusl $!sJusl^poss $!sPoss^pose $!sPose|, !!bocColChanged ) )
+         endif
+      endif
+   endif
+
+  if( !linMemAttr[ !!bocLinAttrMatr ] )then
+    if( not !!bocIgnoreMatl )then
+        if( !sMatr neq !tMatr )then
+              !lMatr = '  Y'
+              !sMatrN = |nulref|
+              !tMatrN = |nulref|
+              !sMatrN = !sMatr.attribute( |NAME| )
+              handle ANY
+              endhandle
+              !tMatrN = !tMatr.attribute( |NAME| )
+              handle ANY
+              endhandle
+              !mergeFile.writeRecord( |matr $!sMatr| )
+              !result.append( |     Matr '$!sMatrN' changed from '$!tMatrN'| )
+            !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+              !!bocLinAttrMatr, |Matr '$!sMatrN' changed from '$!tMatrN'|, |matr $!sMatr|, !!bocColChanged ) )
+        endif
+    endif
+
+    if( !sMgrade.upcase( ) neq !tMgrade.upcase( ) )then
+         !lMgrade = '  Y'
+      !mergeFile.writeRecord( |:FABMGRADE '$!sMgrade'| )
+      !result.append( |     Mgrade '$!sMgrade' changed from '$!tMgrade'| )
+      !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+         !!bocLinAttrMatr, |Mgrade '$!sMgrade' changed from '$!tMgrade'|, |:FABMGRADE '$!sMgrade'|, !!bocColChanged ) )
+
+
+    endif
+  endif
+
+   if( !!bocABSIVsnRea.geq( 1.0 ) )then
+      !results = !!boccompv1( !type, !in, !owner, !source, !target, $
+                              !mergeFile, !logFile, !messageMode, !linMemAttr )
+      !result.appendArray( !results[ 1 ] )
+      !diffArray.appendArray( !results[ 2 ] )
+   endif
+
+  !diffCount = !diffArray.size( )
+
+
+  -- If we have noticed a difference highlight it in the Design
+--  label /FinishedComp
+  $!target
+   if( !diffCount.gt( 0 ) )then
+      -- Item changed - use SITE incremented revision numbers
+      !revNo = ( :FABREVNO of $!!bocConfigSite )
+      !revNo = ( !revNo + 1 )
+      !mergeFile.writeRecord( |:FABREVNO ( $!revNo )| )
+      !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+         -1, ||, |:FABREVNO ( $!revNo )|, !!bocColChanged, false ) )
+      -- Update Transfer number, though Site has not been incremented yet
+      !traNo = ( :FABTRANO of $!!bocConfigSite )
+      !mergeFile.writeRecord( |:FABTRANO ( $!traNo )| )
+      !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+         -1, ||, |:FABTRANO ( $!traNo )|, !!bocColChanged, false ) )
+      -- Build text version
+      !trrvNo = !!bocVersionList.substring( !traNo, 1 ) + |.| + |$!revNo|
+      !mergeFile.writeRecord( |:FABTRRVNO  '$!trrvNo'| )
+      !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+         -1, ||, |:FABTRRVNO  '$!trrvNo'|, !!bocColChanged, false ) )
+
+      -- Bring across Import date and time
+      !mergeFile.writeRecord( |:FABIDATE  '$!sIDate'| )
+      !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+         -1, ||, |:FABIDATE  '$!sIDate'|, !!bocColChanged, false ) )
+      !mergeFile.writeRecord( |:FABITIME  '$!sITime'| )
+      !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+         -1, ||, |:FABITIME  '$!sITime'|, !!bocColChanged, false ) )
+
+      -- Bring across Modification date and time
+      !mergeFile.writeRecord( |:FABMDATE  '$!sMDate'| )
+      !mergeFile.writeRecord( |:FABMTIME  '$!sMTime'| )
+      !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+         -1, ||, |:FABMDATE  '$!sMDate'|, !!bocColChanged, false ) )
+      !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+         -1, ||, |:FABMTIME  '$!sMTime'|, !!bocColChanged, false ) )
+
+      -- Try GTYPE
+      !tempGtype = ( $!gtypeAttr )
+      if( !gtypeAttr.eq( |Gtype| ) )then
+         -- Word attribute
+         !mergeFile.writeRecord( |$!gtypeAttr $!sGtype| )
+         $!gtypeAttr $!sGtype
+         handle any
+           -- Probably unset value
+           !mergeFile.writeRecord( |$!gtypeAttr SCTN| )
+         endhandle
+         $!gtypeAttr $!tempGtype
+         handle any
+           -- Probably unset value
+           $!gtypeAttr unset
+         endhandle
+      else
+         -- Text attribute
+         !mergeFile.writeRecord( |$!gtypeAttr '$!sGtype'| )
+         $!gtypeAttr '$!sGtype'
+         handle any
+           -- Probably unset value
+           !mergeFile.writeRecord( |$!gtypeAttr 'SCTN'| )
+         endhandle
+         $!gtypeAttr '$!tempGtype'
+         handle any
+           -- Probably unset value
+           $!gtypeAttr unset
+         endhandle
+      endif
+
+      -- Set status
+      !mergeFile.writeRecord( |:FABSTATUS 'CHANGED'| )
+      !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !target.dbref( ), $
+          -1, ||, |:FABSTATUS 'CHANGED'|, !!bocColChanged, false ) )
+
+      -- update difference counter
+      !sigDiffs = 0
+      do !i indices !diffArray
+         if( !diffArray[ !i ].typeCode.gt( 0 ) )then
+            !sigDiffs = !sigDiffs + 1
+         endif
+      enddo
+      !!bocOpCount = !!bocOpCount + !sigDiffs
+      !!bocDiffReport.appendElement( !diffArray )
+
+      -- Relocate all members
+      do !i index !posMemList
+        !mergeFile.writeRecord( |$!posMemList[ $!i ]| )
+        !mergeFile.writeRecord( |zdis thro $!posOrigMemPos[ $!i ] $!!bocWRT| )
+      enddo
+      do !i index !negMemList
+        !mergeFile.writeRecord( |$!negMemList[ $!i ]| )
+        !mergeFile.writeRecord( |at $!negOrigMemPos[ $!i ] $!!bocWRT| )
+        !yDir = !negOrigMemOri[ !i ].before( |and| )
+        !zDir = !negOrigMemOri[ !i ].after( |and| )
+        !mergeFile.writeRecord( |ori $!yDir $!!bocWRT and $!zDir $!!bocWRT| )
+      enddo
+
+      -- There's something different
+      if( not !!boctty ) then
+        enhance $!target colour $!!bocColChanged
+        !mergeFile.writeRecord( |enhance $!target colour $!!bocColChanged| )
+      endif
+      !!bocChangedObj.append( $!target )
+      -- Add changes to log file - format depends on mode(Brief or Verbose)
+      if( !messageMode eq |FULL| )then
+        do !line values !result
+          !logFile.writeRecord( |$!line| )
+        enddo
+      else
+         !briefLogMessage = |$!logType $!target   C $!lJusl $!lSpre $!lMgrade $!lBang $!lPoss $!lPose|
+         if( !!bocABSIVsnRea.geq( 1.0 ) )then
+            !briefLogMessage = !briefLogMessage + !results[ 3 ]
+         endif
+         !logFile.writeRecord( !briefLogMessage )
+      endif
+  endif
+
+  -- Finished
+--  label /Finished
+  -- Return to start
+  $!start
+  return !error
+
+endfunction
+
+------------------------------------------------------------------------

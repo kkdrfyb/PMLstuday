@@ -1,0 +1,305 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            asludefaults.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  areDefaultsAvailable()           BOOLEAN
+--  asludefaults(FORM,GADGET,GADGET,GADGET,GADGET,STRING) -
+--  asludefaults(FORM,GADGET,GADGET,GADGET,STRING) -
+--  assembly()                       -
+--  create()                         -
+--  defaults(BOOLEAN)                -
+--  getCurrentAssemblies()           ARRAY
+--  getCurrentDefaults()             DBREF
+--  getCurrentStandard()             DBREF
+--  load(DBREF)                      -
+--  loadDefaults()                   -
+--
+define object ASLUDEFAULTS
+
+member .mForm is FORM
+member .mDefaults is GADGET
+member .mStandard is GADGET
+member .mAssembly is GADGET
+member .mView is GADGET
+member .mType is STRING
+member .mDrawlist is DRAWLIST
+member .mDefaultList is ASLODEFAULTS
+member .mIncludeAssemblyOwners is BOOLEAN
+member .mFirstShown is BOOLEAN
+
+endobject
+--------------------------------------------------
+define method .asludefaults(!aForm is FORM, !aDefaults is GADGET, !aAssembly is GADGET, !aView is GADGET, !aType is STRING)
+-- Constructor with no gadget for standard (no longer used)
+!this.mForm = !aForm
+!this.mDefaults = !aDefaults
+!this.mAssembly = !aAssembly
+!this.mView = !aView
+!this.mType = !aType
+!this.mIncludeAssemblyOwners = false
+!this.mDefaultList = object ASLODEFAULTS(!this.mType)
+!this.mFirstShown = true
+
+endmethod
+--------------------------------------------------
+define method .asludefaults(!aForm is FORM, !aDefaults is GADGET, !aStandard is GADGET, !aAssembly is GADGET, !aView is GADGET, !aType is STRING)
+-- Constructor with gadget for standard
+!this.mForm = !aForm
+!this.mDefaults = !aDefaults
+!this.mStandard = !aStandard
+!this.mAssembly = !aAssembly
+!this.mView = !aView
+!this.mType = !aType
+!this.mIncludeAssemblyOwners = false
+!this.mDefaultList = object ASLODEFAULTS(!this.mType)
+!this.mFirstShown = true
+
+endmethod
+---------------------------------------------
+define method .create( )
+-- create new element so load defaults and assembly
+
+!this.loadDefaults()
+if (not !this.mFirstShown ) then
+    !this.defaults(true)
+endif
+
+endmethod
+---------------------------------------------
+define method .load(!aElement is DBREF )
+-- Load current defaults and assembly
+
+!this.loadDefaults()
+if (not !aElement.aslstandard.badref() ) then
+-- if defaults set, select from list
+    !vIndex = !this.mDefaults.rtext.findfirst(!aElement.aslstandard.string() )
+    if (!vIndex.set() ) then
+        !this.mDefaults.val = !vIndex
+        !this.defaults(false)
+    endif
+endif
+
+if (not !aElement.asstmpreference.badref() ) then
+-- if assembly set, select from list
+    !vIndex = !this.mAssembly.rtext.findfirst(!aElement.asstmpreference.string() )
+    if (!vIndex.set() ) then
+        !this.mAssembly.val = !vIndex
+        !this.assembly()
+    endif
+endif
+
+endmethod
+---------------------------------------------
+define method .loadDefaults( )
+-- Load all SLH defaults into gadgets as they may have changed.
+
+!this.mDefaultList.loadDefaults()
+
+!vDtext = !this.mDefaultList.getDefaultDescriptions()
+!vRtext = !this.mDefaultList.getDefaultReferences()
+if (!this.mFirstShown and !vDtext.size() gt 1 ) then
+    !vDtext.insert(1, 'Select...' )
+    !vRtext.insert(1, '=0/0' )
+endif
+
+!this.mDefaults.dtext = !vDtext
+!this.mDefaults.rtext = !vRtext
+
+return
+
+endmethod
+---------------------------------------------
+define method .defaults(!aSelectAssembly is BOOLEAN )
+-- Call this when a default is selected
+-- if an admin user, reload assemblies
+!vAssemblies = !this.mDefaultList.loadAssemblies()
+
+!vDbref = object DBREF()
+if (!this.mDefaults.rtext.size() gt 0) then
+-- Find selected default
+    !vDbref = !this.getCurrentDefaults()
+endif
+
+if (not !vDbref.badref() ) then
+-- Reload defects without select
+    if (!this.mFirstShown) then
+        !this.mFirstShown = false
+        !this.loadDefaults()
+        !vIndex = !this.mDefaults.rtext.findfirst(!vDbref.string() )
+        !this.mDefaults.val = !vIndex
+    endif
+-- Calculate standard
+    !vStandard = !this.getCurrentStandard()
+-- Load standards gadget
+    if (!vStandard.badref() ) then
+        if (!this.mStandard.set() ) then
+            !this.mStandard.val = ''
+        else
+            !this.mDefaults.settooltip('Select defaults')
+        endif
+    else
+        if (!this.mStandard.set() ) then
+            if (!vStandard.desc.empty() ) then
+                !this.mStandard.val = !vStandard.namn
+            else
+                !this.mStandard.val = !vStandard.description
+            endif
+        else
+            if (!vStandard.desc.empty() ) then
+                !this.mDefaults.settooltip(!vStandard.namn)
+            else
+                !this.mDefaults.settooltip(!vStandard.description)
+            endif
+        endif
+    endif
+
+    -- Load allowable assemblies
+    !vDDSE = object ASLODDSEFILTER(!vDbref, !this.mType )
+
+    -- Find assemblies
+    !vRows = object ARRAY()
+    !vRtext = object ARRAY()
+    do !vAssembly values !vAssemblies
+        skip if (not !vDDSE.isIncluded(!vAssembly) )
+        !vRow = object ARRAY()
+        if (!vAssembly.desc.unset() or !vAssembly.desc.length() le 1 ) then
+            !vRow[1] = !vAssembly.flnn
+        else
+            !vRow[1] = !vAssembly.desc
+        endif
+        if (!this.mIncludeAssemblyOwners) then
+            if (!vAssembly.owner.desc.unset() or !vAssembly.owner.desc.length() le 1 ) then
+                !vRow[2] = !vAssembly.owner.flnn
+            else
+                !vRow[2] = !vAssembly.owner.desc
+            endif
+        endif
+        !vRows.append(!vRow)
+        !vRtext.append( !vAssembly.string() )
+    enddo
+-- Load assembly gadgets
+    !this.mAssembly.setrows( !vRows )
+    !this.mAssembly.rtext = !vRtext
+    if (!this.mIncludeAssemblyOwners) then
+        !vHeader[1] = 'Assembly'
+        !vHeader[2] = 'Owner'
+    else
+        !vHeader[1] = 'Select Assembly'
+    endif
+    !this.mAssembly.setheadings(!vHeader)
+endif
+-- Call form defaults method for post processing
+!this.mForm.defaults()
+
+if (!this.mAssembly.rtext.size()  gt 0 ) then
+    !this.mAssembly.val = 1
+endif
+if (!aSelectAssembly) then
+    !this.assembly()
+endif
+
+
+endmethod
+---------------------------------------------
+define method .assembly( )
+-- Select assembly
+
+  -- Set the 3D local view properties
+  !!gph3DThumbnail(!this.mView)
+
+!this.mView.defcall = '!this.getpick()'
+!this.mDrawlist = object DRAWLIST()
+!this.mDrawlist.attachview(!this.mView)
+!this.mDrawlist.removeAll()
+!vString = !this.mAssembly.selection()
+!vAssembly = !vString.dbref()
+handle (2,813)
+-- Cannot convert string to DBREF
+    !vAssembly = object DBREF()
+elsehandle NONE
+    if (not !vAssembly.badref() ) then
+        !this.mDrawlist.add(!vAssembly)
+        !vVolume = !vAssembly.wvol
+        if (!vVolume.set() and !vVolume.size() ge 6) then        	
+          !objView = object GPHVIEWS()
+          !objView.limits(!this.mView, !vAssembly)
+        endif
+        !vViewDir[1] = 0.86
+        !vViewDir[2] = 0.32
+        !vViewDir[3] = -0.4
+        !this.mView.direction = !vViewDir
+    endif
+endhandle
+!vDefaults = !this.getCurrentDefaults()
+-- Call form assembly method
+!this.mForm.assembly(!vDefaults, !vAssembly)
+
+endmethod
+---------------------------------------------
+define method .getCurrentDefaults( ) is DBREF
+-- return current defaults
+if (!this.mDefaults.dtext.size() gt 0 ) then
+    !vString = !this.mDefaults.selection()
+    !rDefaults = !vString.dbref()
+    handle (2,813)
+    -- Cannot convert string to DBREF
+        !rDefaults = object DBREF()
+    endhandle
+else
+    !rDefaults = object DBREF()
+endif
+
+return !rDefaults
+
+endmethod
+---------------------------------------------
+define method .getCurrentStandard( ) is DBREF
+-- return current standard
+!vDefaults = !this.getCurrentDefaults()
+if (!vDefaults.unset()) then
+  !rStandard = object DBREF()
+else
+  !vObjectStandard =  object ASLODDSESTANDARD(!vDefaults, !this.mType )
+  !rStandard = !vObjectStandard.mStandard
+endif
+
+return !rStandard
+
+endmethod
+---------------------------------------------
+define method .getCurrentAssemblies( ) is ARRAY
+-- return current standard
+!rAssemblies = object ARRAY()
+!vDefaults = !this.getCurrentDefaults()
+if (not !vDefaults.badref()) then
+  !rAssemblies = !this.mDefaultList.getAssemblies(!vDefaults)
+endif
+
+return !rAssemblies
+
+endmethod
+----------------------------------------------------------
+define method .areDefaultsAvailable() is BOOLEAN
+-- are there any suitable defaults
+  !result = !this.mDefaultList.areDefaultsAvailable()
+  return !result
+
+endmethod
+--------------------------------------------------

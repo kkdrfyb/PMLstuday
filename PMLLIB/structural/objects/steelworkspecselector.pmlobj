@@ -1,0 +1,668 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:         steelworkspecselector.pmlobj
+-- Type:         Command Definition
+-- Group:        General Application
+-- Keyword:      STRU
+-- Module:       Structural
+-- Author:       Simon Bailey
+-- Created:      Weds Mar 05 09:00:00 2014
+--
+-- Description:  Object to locate available structural specifications,
+--               types and profiles
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  findCatref(STRING,DBREF,ARRAY)   DBREF               Find a catalogue reference from its description
+--  findGTypes(DBREF,ARRAY,ARRAY)    -                   Find all the types for the current spec
+--  findProfile(DBREF,ARRAY,DBREF)   REAL                Find profile
+--  findProfile(STRING)              DBREF               Lookup a name and return the profile SPRF or TABITE
+--  findProfileDisplayText(DBREF)    STRING              Find the text to display for a profile
+--  findProfiles(DBREF,ARRAY,ARRAY)  -                   Find profiles
+--  findSpec(DBREF)                  DBREF               Find the spec or tabGro for a profile/tabIte
+--  findSpecs(ARRAY,ARRAY)           -                   Construct a list of the current specs and their descriptions
+--  findType(DBREF)                  DBREF               Find the owning type for a profile/tabIte
+--  findType(STRING,ARRAY)           DBREF               Find the owning type for a profile/tabIte using its name
+--  getProfileReference(DBREF)       DBREF               Returns the profile as a SPCO
+--  loadSpecs(ARRAY,ARRAY)           -                   Construct a list of the current specs and their descriptions
+--  steelworkSpecSelector()          -                   Constructor
+--  usePreferredSpecs()              BOOLEAN             Finds whether preferred specs are being used
+--  usePreferredSpecs(BOOLEAN)       -                   Set selection to use preferred specs
+--
+
+define object STEELWORKSPECSELECTOR
+
+  member .worldType is STRING
+  member .specType is STRING
+  member .purposeFilter is EXPRESSION
+  member .secondaryType is STRING
+  member .profileType is STRING
+  member .usePreferred is BOOLEAN
+  -- Object for Profile or Panel
+  member .forPanel is BOOLEAN
+
+endobject
+------------------------------------------------------------------------
+--
+-- Method:      steelworkSpecSelector
+--
+-- Description: Constructor
+--
+------------------------------------------------------------------------
+define method .steelworkSpecSelector()
+
+  !this.forPanel = false
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getProfileReference
+--
+-- Description: Returns the profile as a SPCO
+--
+-- Return
+--   [Data Type] [Description]
+--    DBREF       Spco reference
+--
+------------------------------------------------------------------------
+define method .getProfileReference(!profile is DBREF) is DBREF
+
+  if (!this.usePreferred) then
+    return !profile.prtref
+  else
+    return !profile
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      usePreferredSpecs
+--
+-- Description: Finds whether preferred specs are being used
+--
+-- Return
+--   [Data Type] [Description]
+--    BOOLEAN     True if preferred specs are being used
+--
+------------------------------------------------------------------------
+define method .usePreferredSpecs() is BOOLEAN
+
+  return !this.usePreferred
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      usePreferredSpecs
+--
+-- Description: Set selection to use preferred specs
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      BOOLEAN     True to use preferred specs
+--
+------------------------------------------------------------------------
+define method .usePreferredSpecs(!usePreferred is BOOLEAN)
+
+  if (!this.forPanel) then
+    !this.worldType = 'SPWL'
+    !this.specType = 'SPEC'
+    !this.purposeFilter = object EXPRESSION('PURP eq |STL|')
+    !this.secondaryType = 'SELE'
+    !this.profileType   = 'SPCO'
+    !this.usePreferred  = false
+    return
+  endif
+  if (!usePreferred) then
+    !this.worldType = 'PSPWL'
+    !this.specType = 'TABGRO'
+    !this.purposeFilter = object EXPRESSION('PURP eq |STPP|')
+    !this.secondaryType = 'CTABLE'
+    !this.profileType   = 'TABITE'
+    !this.usePreferred  = true
+  else
+    !this.worldType = 'SPWL'
+    !this.specType = 'SPEC'
+    !this.purposeFilter = object EXPRESSION('PURP eq |STL|')
+    !this.secondaryType = 'SELE'
+    !this.profileType   = 'SPCO'
+    !this.usePreferred  = false
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      loadSpecs
+--
+-- Description: Construct a list of the current specs and their descriptions
+--              Searches first for preferred specs, then standard specs
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   RW     ARRAY       Spec references
+--    2   RW     ARRAY       Spec descriptions
+--
+------------------------------------------------------------------------
+
+define method .loadSpecs(!specs is ARRAY, !specTexts is ARRAY)
+
+  if (!this.forPanel) then
+    -- No preferred specs found so use standard specs
+    !this.usePreferredSpecs(false)
+    !this.findSpecs(!specs, !specTexts)
+    return
+  endif
+  -- Look for preferred specs only if the PSPWL type is recognised
+  !this.usePreferredSpecs(true)
+  !elementType = object ELEMENTTYPE(!this.worldType)
+  if (!elementType.name() ne 'UNKNOWN') then
+    !this.findSpecs(!specs, !specTexts)
+    if (!specs.size() gt 0 ) then
+      return
+    endif
+  endif
+
+  -- No preferred specs found so use standard specs
+  !this.usePreferredSpecs(false)
+  !this.findSpecs(!specs, !specTexts)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      findSpecs
+--
+-- Description: Construct a list of the current specs and their descriptions
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   RW     ARRAY       Spec references
+--    2   RW     ARRAY       Spec descriptions
+--
+------------------------------------------------------------------------
+
+define method .findSpecs(!specs is ARRAY, !specTexts is ARRAY)
+
+  if (!this.forPanel) then
+    !collection = object COLLECTION()
+    !collection.type(!this.worldType)
+    !collection.filter(!this.purposeFilter)
+    !specWorlds = !collection.results()
+
+    !collection.type(!this.specType)
+    -- For Panels PURP is 'PLT'
+    !panelPurposeFilter = object EXPRESSION('PURP eq |PLT|')
+    !collection.filter(!panelPurposeFilter)
+    !collection.scope(!specWorlds)
+    !specs.appendArray(!collection.results())
+    do !spec values !specs
+      !specTexts.append(!spec.desc)
+    enddo
+
+    !indices = !specTexts.sortedIndices()
+    !specTexts.reIndex(!indices)
+    !specs.reIndex(!indices)
+    return
+  endif
+
+  !collection = object COLLECTION()
+  !collection.type(!this.worldType)
+  !collection.filter(!this.purposeFilter)
+  !specWorlds = !collection.results()
+
+  !collection.type(!this.specType)
+  !collection.scope(!specWorlds)
+  !specs.appendArray(!collection.results())
+  do !spec values !specs
+    !specTexts.append(!spec.desc)
+  enddo
+
+  !indices = !specTexts.sortedIndices()
+  !specTexts.reIndex(!indices)
+  !specs.reIndex(!indices)
+
+endmethod
+-- End method .findSpecs
+
+------------------------------------------------------------------------
+--
+-- Method:      findGTypes
+--
+-- Description: Find all the types for the current spec
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R     ARRAY       Specification to search
+--    2   RW    ARRAY       List of types
+--    3   RW    ARRAY       List of type descriptions
+--
+------------------------------------------------------------------------
+
+define method .findGTypes(!spec is DBREF, !types is ARRAY, !typeTexts is ARRAY)
+
+  if (!this.forPanel) then
+    -- No GTYPE so just return the SPEC
+    !types[1]     = !spec
+    !typeTexts[1] = !spec.desc
+    return
+  endif
+  !collection = object COLLECTION()
+  !collection.scope(!spec)
+  !collection.type(!this.secondaryType)
+
+  !types = !collection.results()
+  !typeTexts.clear()
+  do !type values !types
+    !typeTexts.append(!type.desc)
+  enddo
+
+endmethod
+-- End of method findGTypes()
+
+------------------------------------------------------------------------
+--
+-- Method:      findProfiles
+--
+-- Description: Find all the profiles for the given gType
+--
+------------------------------------------------------------------------
+
+define method .findProfiles(!type is DBREF, !profiles is ARRAY, !profileTexts is ARRAY)
+
+  if (!this.forPanel) then
+    if (!type.badref()) then
+      !profiles.clear()
+      !profileTexts.clear()
+    else
+      !collection = object COLLECTION()
+      !collection.scope(!type)
+      !collection.type(!this.profileType)
+      !profileTexts.clear()
+      !profiles = !collection.results()
+      do !profile values !profiles
+         !profileTexts.append(!this.findProfileDisplayText(!profile))
+      enddo
+    endif
+    return
+  endif
+
+  if (!type.badref()) then
+    !profiles.clear()
+    !profileTexts.clear()
+  else
+    !collection = object COLLECTION()
+    !collection.scope(!type)
+    !collection.type(!this.profileType)
+    !profileTexts.clear()
+    if (!this.usePreferred) then
+      !profiles.clear()
+      !items = !collection.results()
+      do !item values !items
+        !profiles.append(!item)
+        !profileTexts.append(!this.findProfileDisplayText(!item.prtref))
+      enddo
+    else
+      !profiles = !collection.results()
+      do !profile values !profiles
+        !profileTexts.append(!this.findProfileDisplayText(!profile))
+      enddo
+    endif
+  endif
+endmethod
+-- End method findProfiles
+
+------------------------------------------------------------------------
+--
+-- Method:      findProfile
+--
+-- Description: Lookup a name and return the profile SPRF or TABITE
+--    1   R     STRING      Name
+--
+------------------------------------------------------------------------
+
+define method .findProfile(!item is STRING) is DBREF
+
+  -- Find the dbref
+  !name = |/| + !item
+  !element = !name.dbref()
+  handle any
+    !element = !item.dbref()
+    handle any
+      return object DBREF()
+    endhandle
+  endhandle
+
+  if (!element.badref()) then
+    return !element
+  endif
+
+  if (!this.usePreferred) then
+    !collection = object COLLECTION()
+    !collection.type(!this.profileType)
+    !initialCE = !!ce
+    !!ce = !element
+    !scope = backRef
+
+    !collection.scope(!scope)
+    !!ce = !initialCE
+    !collection.initialise()
+    !result = !collection.next(1)
+
+    if (!result.size() eq 1 ) then
+       return !result[1].owner
+     else
+       return object DBREF()
+     endif
+  endif
+
+  return !element
+
+endmethod
+-- End method findProfile
+
+------------------------------------------------------------------------
+--
+-- Method:      findProfile
+--
+-- Description: Lookup a catref or spco in list
+--    1   R     DBREF       Reference
+--    2   R     ARRAY       List of profiles
+--    3   RW    DBREF       Profile
+--
+-- Return
+--   [Data Type] [Description]
+--    REAL        Index to profile within list of unset if not found
+--
+------------------------------------------------------------------------
+
+define method .findProfile(!element is DBREF, !profileList is ARRAY, !firstProfile is DBREF) is REAL
+
+  !collection = object COLLECTION()
+  !collection.type('SPCO')
+
+  if (!element.type eq 'SPRF') then
+    -- Keep only spec components
+    !scope = !element.geodep
+  else
+    !scope = !element
+  endif
+  !collection.scope(!scope)
+  !scope.delete()
+
+  if (!this.usePreferred) then
+    if (!element.type eq 'TABITE') then
+      !index = !profileList.findFirst(!element)
+      !firstProfile = !element
+      return !index
+    else
+      -- Find all profiles that use the SPRF
+      !profiles = !collection.results()
+
+      !initialCE = !!ce
+      !collection.type(!this.profileType)
+
+      -- Find all the profile backRefs - those TabItems that use the SPRF
+      !backRefs = ARRAY()
+
+      do !profile values !profiles
+
+        -- Collect the back references
+        !!ce = !profile
+        !scope = backRef
+        !collection.scope(!scope)
+        !refs = !collection.results()
+        if (!refs.size() gt 0) then
+          !backRefs.appendArray(!refs)
+        endif
+      enddo
+      !!ce = !initialCE
+
+      -- Check for a profile in the current list
+      do !ref values !backRefs
+        !index = !profileList.findFirst(!ref)
+        if (!index.set()) then
+          !!ce = !initialCE
+          return !index
+        endif
+      enddo
+
+      -- Find the specification from the profile list and check if any of the backRefs are
+      -- used by that specification
+      if (!profileList.size() gt 0) then
+        !exp = object EXPRESSION(!this.specType)
+        !specification = !exp.evaluate(!profileList.first())
+        do !ref values !backRefs
+          if (!exp.evaluate(!ref) eq !specification) then
+            !firstProfile = !ref
+            return REAL()
+          endif
+        enddo
+      endif
+
+      -- catref not found so find the first use
+      do !ref values !backRefs
+        if (not !ref.badref()) then
+          !firstProfile = !ref
+          !!ce = !initialCE
+          return REAL()
+        endif
+      enddo
+
+    endif
+  else
+    !filter = '(PURP OF SPEC EQ |STL|) AND '
+    !filter = !filter + '(PURP OF ' + !this.worldType + ' EQ |STL|)'
+    !collection.filter(object EXPRESSION(!filter))
+    !profiles = !collection.results()
+    -- Check for a profile in the current list
+    do !profile values !profiles
+      !index = !profileList.findFirst(!profile)
+      if (!index.set()) then
+        return !index
+      endif
+    enddo
+    if (!profiles.size() gt 0) then
+      !firstProfile = !profiles.first()
+    endif
+  endif
+
+  return REAL()
+
+endmethod
+-- End method findProfile
+
+------------------------------------------------------------------------
+--
+-- Method:      findCatref
+--
+-- Description: Find a catalogue reference from its description
+--    1   R     STRING      Description
+--    2   R     DBREF       Current specification
+--    3   R     ARRAY       Specifications to search
+--
+-- Return
+--   [Data Type] [Description]
+--    DBREF       Reference
+
+------------------------------------------------------------------------
+
+define method .findCatref(!desc is STRING, !spec is DBREF, !specs is ARRAY) is DBREF
+
+  -- Setup collection
+  !item = object DBREF()
+  !collection = object COLLECTION()
+  !collection.scope(!spec)
+  !collection.type(!this.profileType)
+  !expression = object EXPRESSION('DESC OF CATREF EQ |' + !desc + '|')
+  !collection.filter(!expression)
+
+  -- Search current standard spec
+  !collection.initialise()
+  !results = !collection.next(1)
+
+  if (!results.unset()) then
+    -- Search all other specs
+    !scope = !specs
+    !index = !scope.findFirst(!spec)
+    if (!index.set()) then
+      !scope.remove(!index)
+    endif
+
+    !collection.scope(!scope)
+    !collection.initialise()
+    !results = !collection.next(1)
+  endif
+
+  if (!results.set()) then
+    !item = !results[1]
+  endif
+
+  return !item
+
+  endmethod
+-- End of method findCatref
+ ------------------------------------------------------------------------
+--
+-- Method:      findProfileDisplayText
+--
+-- Description: Find the text to display for a profile
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Profile
+-- Return:
+--   [Data Type] [Description]
+--   STRING      Name of the catref
+--
+------------------------------------------------------------------------
+
+define method .findProfileDisplayText(!profile is DBREF) is STRING
+
+  if (!this.forPanel) then
+    if (!profile.badref()) then
+      return '=0/0'
+    else
+      !spcoAnswer = !profile.attribute('answer')
+      if (!spcoAnswer.unit().isNull()) then
+        !unit = object UNIT('mm')
+        !answer = !spcoAnswer.cast(!unit)
+      else
+        !answer = !spcoAnswer
+      endif
+      !result = !answer.string(!!distanceFmt)
+      -- !result = !profile.namn
+      return !result
+    endif
+  endif
+
+  if (!profile.badref() or !profile.catref.badref()) then
+    return 'Unknown profile'
+  else
+    !catref = !profile.catref
+    !result = !catref.desc.trim()
+    if (!result.length() le 0) then
+      if (!catref.isnamed) then
+         !result = !catref.namn
+      else
+        !result= !profile.namn
+      endif
+    endif
+    return !result
+  endif
+endmethod
+-- End of method findProfileDisplayText
+
+------------------------------------------------------------------------
+--
+-- Method:      findSpec
+--
+-- Description: Find the spec or tabGro for a profile/tabIte
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Profile
+-- Return:
+--   [Data Type] [Description]
+--   DBREF        Reference for the spec / tabGro
+--
+------------------------------------------------------------------------
+define method .findSpec(!item is DBREF) is DBREF
+
+  !expression = object EXPRESSION(!this.specType)
+  if (!item.badref()) then
+    return object DBREF()
+  else
+    return !expression.evaluate(!item)
+  endif
+
+endmethod
+-- End of method findSpec
+
+------------------------------------------------------------------------
+--
+-- Method:      findType
+--
+-- Description: Find the owning type for a profile/tabIte
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Profile
+-- Return:
+--   [Data Type] [Description]
+--   DBREF        DbRef for the owner
+--
+------------------------------------------------------------------------
+define method .findType(!item is DBREF) is DBREF
+
+  !expression = object EXPRESSION(!this.secondaryType)
+  !result = !expression.evaluate(!item)
+  handle any
+    !result = object DBREF()
+  endhandle
+  return !result
+
+endmethod
+-- End of method findType
+
+------------------------------------------------------------------------
+--
+-- Method:      findType
+--
+-- Description: Find the type dbref from its description
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Name
+--    2   R      DBREF       Array of specifications to search
+-- Return:
+--   [Data Type] [Description]
+--   DBREF        DbRef for the owner
+--
+------------------------------------------------------------------------
+define method .findType(!item is STRING, !scope is ARRAY ) is DBREF
+
+  -- Type isn't in current spec so search all SPECs for description
+  !collection = object COLLECTION()
+  !collection.scope(!scope)
+  !collection.type(!this.secondaryType)
+  !collection.filter(object EXPRESSION('DESC EQ |' + !item + '|'))
+  !collection.initialise()
+
+  !result = !collection.next(1)
+  if (!result.size() ne 1) then
+    return object DBREF()
+  endif
+
+  return !result[1]
+
+endmethod
+-- End of method findType

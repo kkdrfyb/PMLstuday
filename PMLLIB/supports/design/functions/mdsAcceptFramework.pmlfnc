@@ -1,0 +1,200 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:  mdsAcceptFramework.pmlfnc
+--   Type:  Function Definition
+--   Group:  Supports Application
+--     Keyword:  MDS
+--   Module:  model
+--
+-- Author:  R.martin
+-- Created:  01/11/2013
+--
+-- Description:
+-- generic accept function for FT support types to check that created support is acceptable
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+define function !!mdsAcceptFramework(!form is FORM)
+
+  -- Loop through each dimension control and if one is invalid then
+  -- report error to user and don't apply changes.
+  do !tab from 1 to !form.dimControls
+    if (not !form.dimCont$!tab$n.isValid()) then
+      !!alert.error('The Support Editor contains invalid dimensions. Please review your changes.')
+      return
+    endif
+  enddo
+
+  -- Find current units and set the distance unit to metric
+  !currentUnits = !!kGetSetUnits()
+
+  -- Initialise variables
+  !support = !form.support
+  if (!support.softType.eq('FT22')) then
+    -- FT22 does not have a datum, use the STRU
+    !supportMem = object MDSSUPPORTMEMBERS(!support.stru)
+  else
+    !supportMem = object MDSSUPPORTMEMBERS(!support.datum)
+  endif
+
+  -- Store specific data to frame type 03 in uda :MDSCp1
+  if (!support.softType ne 'SPECIAL') then
+    if (!support.rotateCur) then
+      !rCur = 'T'
+    else
+      !rCur = 'F'
+    endif
+    if (!support.handedCur) then
+      !hCur = 'T'
+    else
+      !hCur = 'F'
+    endif
+    if (!support.mirror) then
+      !mirror = 'T'
+    else
+      !mirror = 'F'
+    endif
+
+
+    if (!support.softType ne 'FT22') then
+      if (!support.datum.badref()) then
+        !!alert.error('No Datum ancillary')
+        return
+      endif
+      !!ce = !support.datum
+
+      if (!support.config.set()) then
+        if (!support.softType inset ('FT13','FT39','FT68')) then
+          !!ce.:MDSCp1 = '$!rCur;$!hCur;$!mirror;$!support.config'
+        elseif (!support.softType inset ('FT33','FT34A','FT34B','FT34C')) then
+          !!ce.:MDSCp1 = '$!rCur;$!hCur;$!mirror;$!support.config;$!support.rotated'
+        else
+          !!ce.:MDSCp1 = '$!support.config;$!rCur;$!hCur;$!support.rotated;$!mirror'
+        endif
+      else
+        if (!support.softType inset ('FT17', 'FT40')) then
+          !!ce.:MDSCp1 = '$!rCur;$!hCur;$!support.rotated;$!mirror;$!support.offset'
+        else
+          !!ce.:MDSCp1 = '$!rCur;$!hCur;$!support.rotated;$!mirror'
+        endif
+      endif
+    endif
+
+    -- health check
+    if (not(!support.softType inset ('FT30','FT22'))) then
+
+      if (!support.stru.badref()) then
+        !!alert.error('Framework support does not have any STRU members.')
+        return
+      endif
+
+      if (!!mdsperformhealthcheck(!support.stru).not()) then
+        !!kRestoreUnits(!currentUnits)
+        return
+      endif
+    endif
+
+  endif
+
+  -- clear field weld tag
+  !support.hideFieldWeld()
+
+  -- Clear graphical tags
+  !!mdsClearTags()
+
+  --navigate to the SUPPORT to finish
+  !!ce = !support.stru
+  handle (2,822)
+    -- in standalone ancillary case, it does not have structure as a member
+  endhandle
+  SUPPORT
+
+  !!mdsResetPins(1, 9)
+
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+
+  -- Check if the move tab is visible, if so then close the move tab
+  if (defined(!form.positioningObject)) then
+    if (!form.positioningObject.positioningActive eq TRUE) then
+      !form.closePositioning()
+    endif
+  endif
+
+  --Delete variable to store preliminary support information.
+  if (defined (!!mdsPrevPrelimAncil)) then
+    !!mdsPrevPrelimAncil.delete()
+  endif
+
+  --Delete global variable for FT45.
+  if (defined(!!mdsCreateFt45)) then
+    !!mdsCreateFt45.delete()
+  endif
+
+  --Delete global variable for FT46.
+  if (defined(!!mdsCreateFt46)) then
+    !!mdsCreateFt46.delete()
+  endif
+
+  if (defined(!!mdsCreateFt50)) then
+    !!mdsCreateFt50.delete()
+  endif
+
+
+  if (defined (!!mdsNewAncilArr)) then
+    !!mdsNewAncilArr.delete()
+  endif
+
+  -- delete variable for adding packer
+  if (defined (!!createFtTwentyFive)) then
+    !!createFtTwentyFive.delete()
+  endif
+
+  -- Delete global variable for FT44.
+  if (defined(!!mdsCreateFt44)) then
+    !!mdsCreateFt44.delete()
+  endif
+
+  if (defined (!!netDimControlIndex)) then
+    !!netDimControlIndex.delete()
+  endif
+
+  !!mdsCustomerCode(!supportMem.supp[1])
+  handle any
+  endhandle
+
+  unenhance all
+
+  !form.clearDistanceAid()
+
+  --Hide Form clean it down
+  !form.hide()
+
+  --restore the representation level back to the starting value before creation/modification
+  !levelsString = 'PIPE,CABLE,STRU,NOZZ'
+  !levelsArray = !levelsString.split(',')
+  !!supportsRepLevelObject.restoreRepLevels(!levelsArray, FALSE)
+
+  --add and remove the support and any reference supports so that we can see the result of the level change
+  !currElem = !!ce
+  do !suppo values !supportMem.supp
+    !!ce = !suppo
+    rem ce add ce
+  enddo
+  !!ce = !currElem
+
+  !form.support = object MDSSUPPORT()
+
+
+endfunction

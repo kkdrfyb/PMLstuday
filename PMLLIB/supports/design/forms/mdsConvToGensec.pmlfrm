@@ -1,0 +1,788 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:  mdsConvToGensec.pmlfrm
+--   Type:  Form Definition
+--   Group:  Multi Discipline Supports Application
+--     Keyword:  MDS
+--   Module:  Design
+--   Replaces:
+--
+-- Author:  Richard Martin
+-- Created: 03/10/13
+--
+--
+-- Description:
+-- Form Definition for conversion tool from SCTN based templates to GENSEC based templates
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkValidity()                  ARRAY               check the validity of the conversion process to ensure we can't try a conversion that is not required
+--  highlightColumnDifferences(ARRAY) -                   <geometry conversion differences need to be highlighted so mark up any column value differences>
+--  initialise(FILE)                 -                   <initialise the form from a supplied template data file object>
+--  mdsConvToGensec()                -                   constructor, initialise the grids
+--  populateEndatuErrorLists()       ARRAY               populate the endatu error grids with errors
+--  populateErrorDetails(ARRAY)      -                   <populate the error details grid for the current error>
+--  populateErrorLists()             -                   after a conversion has finished populate the error list grids
+--  populateGeomErrorDetails(ARRAY)  ARRAY               populate error details for the current selected geometry error
+--  populateGeomErrorLists()         ARRAY               populate the geometry error grids with errors
+--  populatePnodToEndatuErrorDetails(ARRAY) ARRAY               populate error details for the current selected endatu error
+--  populateRuleErrorDetails(ARRAY)  ARRAY               populate error details for the current selected rule error
+--  populateRuleErrorLists()         ARRAY               populate the rule error grids with errors
+--  tidy()                           -                   tidy up any aid graphics and paragraph formatting
+--
+
+import 'GridControl'
+handle any
+endhandle
+
+-- Define Form
+setup form  !!mdsConvToGensec dialog resizable
+
+  !this.formtitle    = |Template Conversion Details|
+
+  path down
+
+  --Body of Form
+  using namespace 'Aveva.core.presentation'
+
+  frame .allErrors |Possible errors detected| at x0 ymax anchor all width 200 height 12.5
+    -- PML Container to host .net control
+    container .allErrorsFrame nobox PMLNETCONTROL |errorList| dock fill
+  exit
+
+  frame .allErrorsDetail |Error Details| at x0 ymax+1 anchor bottom+left+right width 200 height 6
+    -- PML Container to host .net control
+    container .allErrorsDetailsFrame nobox PMLNETCONTROL |errorList| dock fill
+  exit
+
+  --Members
+  --member to hold the conversion object
+  member .convertObject is MDSCONVERTTOGENSEC
+
+  -- .net grid controls
+  member .allErrorGrid is NETGRIDCONTROL
+  member .allErrorDetailsGrid is NETGRIDCONTROL
+
+  --aid graphics number
+  member .aidNumber1 is REAL
+  member .aidNumber2 is REAL
+
+exit
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsConvToGensec
+--
+-- Description: constructor, initialise the grids
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsConvToGensec()
+
+  using namespace 'Aveva.core.presentation'
+
+  -- Add instances of .net control
+  !this.allErrorGrid = object NETGRIDCONTROL()
+  !this.allErrorDetailsGrid = object NETGRIDCONTROL()
+
+  -- Add .net controls to PML containers
+  !this.allErrorsFrame.control = !this.allErrorGrid.handle()
+  !this.allErrorsDetailsFrame.control = !this.allErrorDetailsGrid.handle()
+
+  -- Set allErrorGrid grid parameters
+  !this.allErrorGrid.gridHeight(1000.0)
+  !this.allErrorGrid.extendLastColumn(false)
+  !this.allErrorGrid.columnExcelFilter(false)
+  !this.allErrorGrid.hideGroupByBox(true)
+
+  --add the selection event handler for the grid
+  !this.allErrorGrid.addeventhandler('AfterSelectChange', !this, 'populateErrorDetails')
+
+  -- Set allErrorDetailsGrid grid parameters
+  !this.allErrorDetailsGrid.gridHeight(100.0)
+  !this.allErrorDetailsGrid.extendLastColumn(false)
+  !this.allErrorDetailsGrid.columnExcelFilter(false)
+  !this.allErrorDetailsGrid.hideGroupByBox(true)
+
+  !this.aidNumber1 = !!aidNumbers.add('Supports GENSEC conversion1')
+  !this.aidNumber2 = !!aidNumbers.add('Supports GENSEC conversion2')
+
+  !this.cancelcall     = '!this.closeForm()'
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      populateErrorLists
+--
+-- Description: after a conversion has finished populate the error list grids
+--              with any errors that have been detected
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .populateErrorLists()
+
+  using namespace 'Aveva.core.presentation'
+
+  --clear the grids to ensure that no previous data is displayed
+  !this.allErrorGrid.cleargrid()
+  !this.allErrorDetailsGrid.cleargrid()
+
+  !allErrorList = object ARRAY()
+  !allErrorList.appendArray(!this.populateRuleErrorLists())
+  !allErrorList.appendArray(!this.populateGeomErrorLists())
+  !allErrorList.appendArray(!this.populateEndatuErrorLists())
+
+  -- Set headings
+  !title = 'Conversion Error List'
+  !headings    = ARRAY()
+  !headings[1] = 'Item'
+  !headings[2] = 'Type'
+  !headings[3] = 'Error Type'
+  !headings[4] = 'Description'
+
+  !nds = object NETDATASOURCE(!title, !headings, !allErrorList)
+  !this.allErrorGrid.bindToDataSource(!nds)
+
+  !this.allErrorGrid.setcolumnwidth(1, 300)
+  !this.allErrorGrid.setcolumnwidth(2, 75)
+  !this.allErrorGrid.setcolumnwidth(3, 150)
+  !this.allErrorGrid.setcolumnwidth(4, 1000)
+
+  if (!this.allErrorGrid.getrows().size().gt(0)) then
+    !this.allErrorGrid.selectRow(1)
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      populateGeomErrorDetails
+--
+-- Description: populate error details for the current selected geometry error
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .populateGeomErrorDetails(!selectedRow is ARRAY) is ARRAY
+
+  !returnArray = object ARRAY()
+
+  !title = 'Geometry Error Details'
+  !headings = object ARRAY()
+  !headings.append('Compared Items')
+  !headings.append('Item Type')
+  !headings.append('Position')
+  !headings.append('Volume Xlength')
+  !headings.append('Volume Ylength')
+  !headings.append('Volume Zlength')
+
+  !name = !selectedRow[1][1]
+  !index = -1
+  do !i from 1 to !this.convertObject.geometryErrors.size()
+    if (!this.convertObject.geometryErrors[!i][3].name.eq(!name)) then
+      !index = !i
+      break
+    endif
+  enddo
+
+  if (!index.eq(-1)) then
+    return object ARRAY()
+  endif
+
+  !record = !this.convertObject.geometryErrors[!index]
+
+  --get the old SCTN ref and the new GENSEC ref
+  !sctnRef = !record[1]
+  !gensecRef = !record[3]
+  !!comElementZoom3DView(!sctnRef, !this.aidNumber1)
+
+  --add the SCTN volume and GENSEC volume to an array
+  !volumeBoxes = object ARRAY()
+  !volumeBoxesTemp = object ARRAY()
+  !volumeBoxesTemp.append(!sctnRef)
+  !volumeBoxesTemp.append(!record[2].box())
+  !volumeBoxes.append(!volumeBoxesTemp)
+  !volumeBoxesTemp = object ARRAY()
+  !volumeBoxesTemp.append(!gensecRef)
+  !volumeBoxesTemp.append(!record[4].box())
+  !volumeBoxes.append(!volumeBoxesTemp)
+
+  --reset the view to show the two items being compared and the volume boxes around them
+  rem all add $!sctnRef
+  add $!gensecRef
+  !errorDetails = object ARRAY()
+  do !i from 1 to !volumeBoxes.size()
+    !gphbox = object GPHBOX(!volumeBoxes[!i][2])
+    !gphbox.draw(!this.aidNumber$!i)
+
+    !tempErrorDetails = object ARRAY()
+    !tempErrorDetails.append(!volumeBoxes[!i][1].flnm)
+    !tempErrorDetails.append(!volumeBoxes[!i][1].type)
+    !tempErrorDetails.append(!volumeBoxes[!i][2].position.string())
+    !tempErrorDetails.append(!volumeBoxes[!i][2].xlength.string())
+    !tempErrorDetails.append(!volumeBoxes[!i][2].ylength.string())
+    !tempErrorDetails.append(!volumeBoxes[!i][2].zlength.string())
+    !errorDetails.append(!tempErrorDetails)
+  enddo
+
+  !returnArray.append(!title)
+  !returnArray.append(!headings)
+  !returnArray.append(!errorDetails)
+  return !returnArray
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      populatePnodToEndatuErrorDetails
+--
+-- Description: populate error details for the current selected endatu error
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .populatePnodToEndatuErrorDetails(!selectedRow is ARRAY) is ARRAY
+
+  !returnArray = object ARRAY()
+
+  !title = 'Endatu Joint Error Details'
+  !headings = object ARRAY()
+  !headings.append('Converted item')
+  !headings.append('Original Item')
+  !headings.append('Error description')
+
+  !name = !selectedRow[1][1]
+
+  !index = -1
+  do !i from 1 to !this.convertObject.endatuJointErrors.size()
+
+    !selectedRef = !name.dbref()
+    !currentRef = !this.convertObject.endatuJointErrors[!i][1].name.dbref()
+
+    if (!selectedRef.eq(!currentRef)) then
+      !index = !i
+      break
+    endif
+  enddo
+
+  if (!index.eq(-1)) then
+    return object ARRAY()
+  endif
+
+  !record = !this.convertObject.endatuJointErrors[!index]
+
+  --get the old SCTN ref and the new GENSEC ref
+  !convertedRef = !record[1]
+  !originalRef = !record[2]
+  handle (2,752)
+    !originalRef = object DBREF()
+  endhandle
+
+  if (!originalRef.unset()) then
+    !useRef = !convertedRef
+  else
+    !useRef = !originalRef
+  endif
+
+  !!comElementZoom3DView(!useRef, !this.aidNumber1)
+
+  --reset the view to show the two items being compared and the volume boxes around them
+  !!ce = !useRef
+  rem all add $!convertedRef
+  if (!originalRef.set()) then
+    add $!originalRef
+  endif
+
+  !errorDetails = object ARRAY()
+  !tempErrorDetails = object ARRAY()
+  !tempErrorDetails.append(!convertedRef.flnm)
+  if (!originalRef.unset()) then
+    !tempErrorDetails.append('could not resolve converted item back to original template reference')
+  else
+    !tempErrorDetails.append(!originalRef.flnm)
+  endif
+  !tempErrorDetails.append(!this.convertObject.endatuJointErrors[!i][3])
+  !errorDetails.append(!tempErrorDetails)
+
+  !returnArray.append(!title)
+  !returnArray.append(!headings)
+  !returnArray.append(!errorDetails)
+
+  return !returnArray
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      populateRuleErrorDetails
+--
+-- Description: populate error details for the current selected rule error
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .populateRuleErrorDetails(!selectedRow is ARRAY) is ARRAY
+
+  !returnArray = object ARRAY()
+
+  !title = 'Rule Error Details'
+  !headings = object ARRAY()
+  !headings.append('Item')
+  !headings.append('Rule definition')
+
+  !dbref = !selectedRow[1][1].dbref()
+  !index = -1
+  do !i from 1 to !this.convertObject.ruleErrors.size()
+    if (!this.convertObject.ruleErrors[!i].eq(!dbref)) then
+      !index = !i
+      break
+    endif
+  enddo
+
+  if (!index.eq(-1)) then
+    return object ARRAY()
+  endif
+
+  !ref = !this.convertObject.ruleErrors[!index]
+
+  rem all add $!ref
+  !!comElementZoom3DView(!ref, !this.aidNumber1)
+
+  !current = !!ce
+  !!ce = !ref
+  var !rule rule
+  !!ce = !current
+
+  !errorDetails = object ARRAY()
+  !tempErrorDetails = object ARRAY()
+  !tempErrorDetails.append(!ref.flnm)
+  !tempErrorDetails.append(!rule)
+  !errorDetails.append(!tempErrorDetails)
+
+  !returnArray.append(!title)
+  !returnArray.append(!headings)
+  !returnArray.append(!errorDetails)
+  return !returnArray
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkValidity
+--
+-- Description: check the validity of the conversion process to ensure we can't try a conversion that is not required
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkValidity() is ARRAY
+
+  --Get MDS/TEMPLATES sites
+  var !allTemplateSites coll all site with name eq '/MDS/TEMPLATES'
+  var !allSpecialTemplateSites coll all site with name eq '/MDS/SPECIALS'
+  var !allOriTemplateSites coll all site with name eq '/MDS/TEMPLATES/ORI'
+  var !allHangerTemplateSites coll all site with name eq '/MDS/HANGERS'
+  !allTemplateSites.appendArray(!allHangerTemplateSites)
+  !allTemplateSites.appendArray(!allSpecialTemplateSites)
+  !allTemplateSites.appendArray(!allOriTemplateSites)
+
+  --is there a /SUPPORT/FRAMES/SUFFIX application dataworld
+  var !appldws coll all APPLDW with PURP eq 'MDST'
+  var !appldws append coll all APPLDW with PURP eq 'MDSS'
+  var !appldws append coll all APPLDW with PURP eq 'MDSO'
+  var !appldws append coll all APPLDW with PURP eq 'MDSH'
+
+  !sitesToConvert = ARRAY()
+
+  if (!appldws.set()) then
+
+    -- Go through the MDS template sites and check there is an APPLDW for each one
+    do !site values !allTemplateSites
+
+      !dbname = !site.dbref().dbname
+      if (!site.dbref().dbname.occurs('-').neq(0)) then
+        !split = !dbname.split('-')
+        if (!split[!split.size()].neq('')) then
+          !suffix = !split[!split.size()]
+          --Special case for ORI site which has '-ORI' at the end
+          if (!suffix.eq('ORI')) then
+            !suffix = !split[!split.size() - 1]
+          endif
+          if (!suffix.length().gt(4)) then
+            !suffix = !suffix.substring(1,4)
+          endif
+        else
+          !suffix = !index.string()
+        endif
+      else
+        !suffix = !index.string()
+      endif
+
+      if (!site.dbref().name.eq('/MDS/TEMPLATES')) then
+        !appldwName = '/SUPPORT/FRAMES/' + !suffix
+        !test = !appldwName.dbref()
+        handle (2,109)
+          --the appldw does not exist based upon prefix
+          !sitesToConvert.append(!site)
+          skip
+        endhandle
+      elseif (!site.dbref().name.eq('/MDS/SPECIALS')) then
+        !appldwName = '/SUPPORT/FRAMES/SPECIALS/' + !suffix
+        !test = !appldwName.dbref()
+        handle (2,109)
+          --the appldw does not exist based upon prefix
+          !sitesToConvert.append(!site)
+          skip
+        endhandle
+      elseif (!site.dbref().name.eq('/MDS/TEMPLATES/ORI')) then
+        !appldwName = '/SUPPORT/FRAMES/ORI/' + !suffix
+        !test = !appldwName.dbref()
+        handle (2,109)
+          --the appldw does not exist based upon prefix
+          !sitesToConvert.append(!site)
+          skip
+        endhandle
+      elseif (!site.dbref().name.eq('/MDS/HANGERS')) then
+        !appldwName = '/SUPPORT/HANGERS/' + !suffix
+        !test = !appldwName.dbref()
+        handle (2,109)
+          --the appldw does not exist based upon prefix
+          !sitesToConvert.append(!site)
+          skip
+        endhandle
+      endif
+
+    enddo
+
+  else
+    -- No APPLDW so convert all sites
+    !sitesToConvert = !allTemplateSites
+  endif
+
+  if (!sitesToConvert.set()) then
+    !siteWritable = !sitesToConvert[1].dbref().dbwrite
+    if (!siteWritable) then
+
+      --check the gensec and sctn uda definitions to make sure we can translate sctn data to the gensec. if not then we cannot convert the site.
+      !!mdsConversionUDAcheck.checkUdas()
+      if (!!mdsConversionUDAcheck.missingGensecUdaList.size().gt(0)) then
+        --we cannot continue with the conversion until the missing uda element lists contain GENSEC
+        show !!mdsConversionUDAcheck
+        --return error 98 noalert
+      endif
+
+      -- Convert these sites - no corresponding APPLDW for them so need converting, if do not convert then if no APPLDW then abort entry
+      -- if do not convert and APPLDW exists then allow entry
+      !message = 'The following old SITE based MDS Template areas have been detected:
+      '
+      do !siteString values !sitesToConvert
+        !message = !message + !siteString.dbref().flnm + '(' + !siteString.dbref().dbname + ')' + '
+        '
+      enddo
+      !message = !message + '
+      These sites are no longer used by the Supports application. Do you wish to convert them to use the correct template data structure?
+      (Note: the original site(s) will not be changed during this process)'
+      !choice = !!alert.confirm(!message)
+
+      if (!choice.eq('NO') AND !appldws.unset()) then
+        !!alert.warning('No valid Template dataworlds with purpose MDST e.g. /SUPPORT/FRAMES/BS can be found...Aborting entry to the Supports Application')
+        return error 99 noalert
+      elseif (!choice.eq('NO') AND !appldws.set()) then
+        -- Allow entry but do not convert
+        !sitesToConvert = ARRAY()
+        return !sitesToConvert
+      else
+        -- User says yes to convert, return array of sites to convert and convert them
+        return !sitesToConvert
+      endif
+
+    else
+      !message = 'The following old MDS Template Sites have been found in the current MDB:
+
+      '
+      do !siteString values !sitesToConvert
+        !message = !message + !siteString.dbref().flnm + '
+        '
+      enddo
+      !message = !message + '
+      An Administrator with write access to the current template database can convert these site(s) into the required format. Please contact your Administrator'
+      !!alert.warning(!message)
+      return error 99 noalert
+    endif
+
+  elseif (!appldws.set() AND !sitesToConvert.unset()) then
+    --we have a valid APPLDW template site to work from, and no non-matching template sites so return empty array as we don't need to convert
+    return !sitesToConvert
+
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      tidy
+--
+-- Description: tidy up any aid graphics and paragraph formatting
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .tidy()
+
+  aid clear all $!<this.aidNumber1>
+  aid clear all $!<this.aidNumber2>
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      populateRuleErrorLists
+--
+-- Description: populate the rule error grids with errors
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .populateRuleErrorLists() is ARRAY
+
+  -- Populate drawlist with standard TOOLTIP text (name, type & description)
+  !rawErrorList = !this.convertObject.ruleErrors
+  !ruleErrorList = object ARRAY()
+  do !i from 1 to !rawErrorList.size()
+    !tempArray = object ARRAY()
+    !tempArray.append(!rawErrorList[!i].flnm)
+    !tempArray.append(!rawErrorList[!i].type)
+    !tempArray.append('RULE DEFINITION')
+    !current = !!ce
+    !!ce = !rawErrorList[!i]
+    var !ruleErr ruleerr
+    !!ce = !current
+    !tempArray.append(!ruleErr)
+    !ruleErrorList.append(!tempArray)
+  enddo
+
+  return !ruleErrorList
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      populateGeomErrorLists
+--
+-- Description: populate the geometry error grids with errors
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .populateGeomErrorLists() is ARRAY
+
+  -- Populate drawlist with standard TOOLTIP text (name, type & description)
+  !rawErrorList = !this.convertObject.geometryErrors
+  !geomErrorList = object ARRAY()
+  do !i from 1 to !rawErrorList.size()
+    !tempArray = object ARRAY()
+    !tempArray.append(!rawErrorList[!i][3].flnm)
+    !tempArray.append(!rawErrorList[!i][3].type)
+    !tempArray.append('GEOMETRY DEFINITION')
+    !tempArray.append('Volume definition of original Sctn differs from that of the converted Gensec')
+    !geomErrorList.append(!tempArray)
+  enddo
+
+  return !geomErrorList
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      populateEndatuErrorLists
+--
+-- Description: populate the endatu error grids with errors
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .populateEndatuErrorLists() is ARRAY
+
+  -- Populate drawlist with standard TOOLTIP text (name, type & description)
+  !rawErrorList = !this.convertObject.endatuJointErrors
+  !endatuErrorList = object ARRAY()
+  do !i from 1 to !rawErrorList.size()
+    !tempArray = object ARRAY()
+    !tempArray.append(!rawErrorList[!i][1].flnm)
+    !tempArray.append(!rawErrorList[!i][1].type)
+    !tempArray.append('JOINT CONVERSION DEFINITION')
+    !tempArray.append(!rawErrorList[!i][3])
+    !endatuErrorList.append(!tempArray)
+  enddo
+
+  return !endatuErrorList
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      populateErrorDetails
+--
+-- Description: <populate the error details grid for the current error>
+--
+----------------------------------------------------------------------
+define method .populateErrorDetails(!args is ARRAY)
+
+  --tidy up the aid graphics and clear the grid before adding new ones
+  !this.tidy()
+  !this.allErrorDetailsGrid.cleargrid()
+
+  using namespace 'Aveva.core.presentation'
+
+  !selection = !this.allErrorGrid.getselectedrows()
+  if (!selection.unset()) then
+    return
+  endif
+
+  if (!selection[1][3].match('RULE').eq(1)) then
+    !detailGridData = !this.populateRuleErrorDetails(!selection)
+  elseif (!selection[1][3].match('GEOMETRY').eq(1)) then
+    !detailGridData = !this.populateGeomErrorDetails(!selection)
+  elseif (!selection[1][3].match('JOINT CONVERSION').eq(1)) then
+    !detailGridData = !this.populatePnodToEndatuErrorDetails(!selection)
+  else
+    return
+  endif
+
+  if (!detailGridData.unset()) then
+    return
+  endif
+
+  !title = !detailGridData[1]
+  !headings = !detailGridData[2]
+  !errorDetailsArray = !detailGridData[3]
+  !nds = object NETDATASOURCE(!title, !headings, !errorDetailsArray)
+  !this.allErrorDetailsGrid.bindToDataSource(!nds)
+
+  if (!selection[1][3].match('GEOMETRY').eq(1)) then
+    !columnsToCheck = object ARRAY()
+    !columnsToCheck.append(3)
+    !columnsToCheck.append(4)
+    !columnsToCheck.append(5)
+    !columnsToCheck.append(6)
+    !this.highlightColumnDifferences(!columnsToCheck)
+    !this.allErrorDetailsGrid.setcolumnwidth(1, 300)
+    !this.allErrorDetailsGrid.setcolumnwidth(2, 75)
+    !this.allErrorDetailsGrid.setcolumnwidth(3, 300)
+    !this.allErrorDetailsGrid.setcolumnwidth(4, 100)
+    !this.allErrorDetailsGrid.setcolumnwidth(5, 100)
+    !this.allErrorDetailsGrid.setcolumnwidth(6, 100)
+  elseif (!selection[1][3].match('RULE').eq(1)) then
+    !this.allErrorDetailsGrid.setcolumnwidth(1, 300)
+    !this.allErrorDetailsGrid.setcolumnwidth(2, 1225)
+  elseif (!selection[1][3].match('JOINT CONVERSION').eq(1)) then
+    !this.allErrorDetailsGrid.setcolumnwidth(1, 300)
+    !this.allErrorDetailsGrid.setcolumnwidth(2, 350)
+    !this.allErrorDetailsGrid.setcolumnwidth(3, 900)
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      highlightColumnDifferences
+--
+-- Description: <geometry conversion differences need to be highlighted so mark up any column value differences>
+--
+----------------------------------------------------------------------
+define method .highlightColumnDifferences(!columnIndexesToCheck is ARRAY)
+
+  do !columnToCheck values !columnIndexesToCheck
+    !highlightColumn = FALSE
+    !columnData = !this.allErrorDetailsGrid.getColumn(!columnToCheck)
+    if (!columnData.unset()) then
+      skip
+    endif
+    !colomnDataCheckValue = !columnData[1]
+    do !i from 1 to !columnData.size()
+      if (!columnData[!i].neq(!colomnDataCheckValue)) then
+        !highlightColumn = TRUE
+        break
+      endif
+    enddo
+
+    if (!highlightColumn) then
+      do !i from 1 to !columnData.size()
+        !this.allErrorDetailsGrid.setCellColor(!i, !columnToCheck , 'TOMATO')
+      enddo
+    else
+      do !i from 1 to !columnData.size()
+        !this.allErrorDetailsGrid.setCellColor(!i, !columnToCheck , 'DEFAULT')
+      enddo
+    endif
+
+  enddo
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      initialise
+--
+-- Description: <initialise the form from a supplied template data file object>
+--
+----------------------------------------------------------------------
+define method .initialise(!file is FILE)
+
+  !convertObject = object MDSCONVERTTOGENSEC()
+  !convertObject.readConversionDataFile(!file)
+  !this.convertObject = !convertObject
+  !this.populateErrorLists()
+
+endmethod

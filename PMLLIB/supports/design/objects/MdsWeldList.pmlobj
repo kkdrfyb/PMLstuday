@@ -1,0 +1,430 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-------------------------------------------------------------------
+--
+--   File:      MdsWeldList.pmlobj
+--   Type:      Object Definition
+--   Group:     Multi Discipline Supports Application
+--   Keyword:   MDS
+--   Module:    design
+--   Replaces:
+--
+-- Author:  T.Martin
+-- Created: 19/05/04
+--
+--
+-- Description:
+-- Multi Discipline support object
+--
+-- Methods
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  clearWelds()                     -
+--  drawWelds()                      -
+--  getAttaPPoints(DBREF)            -
+--  getPlateWelds(DBREF)             -
+--  getSctnWelds(DBREF)              -
+--  getSuitableWelds(DIRECTION,REAL) ARRAY
+--  mdsWeldList(DBREF)               -
+--  mdsWeldList(DBREF,ARRAY,ARRAY)   -
+--  mdsWeldList(DBREF,BOOLEAN)       -
+--  mdsWeldList(DBREF,FORM)          -
+--  mdsWeldList(DBREF,REAL)          -
+--  mdsWeldList(DBREF,STRING)        -
+--
+--------------------------------------------------------------------------
+
+define object MDSWELDLIST
+
+  member .welds is ARRAY
+  member .currentWeld is MDSWELD
+  member .dtse is DBREF
+  member .designItem is DBREF
+  member .ppoint is REAL
+  member .description is STRING
+  member .symbol is STRING
+  -- mode can be std or des
+  member .mode is STRING
+  member .valid is BOOLEAN
+  member .form is FORM
+
+endobject
+--------------------------------------------------------------------------------
+-- constructor method for starting at an area
+define method .mdsWeldList(!area is DBREF, !dummyStd is STRING)
+
+  var !ddse coll all DDSE for $!area
+  !weldArray = ARRAY()
+  do !a values !ddse
+    !weld = object MDSWELD(!a.dbref())
+    !weldArray.append(!weld)
+  enddo
+
+  !this.welds = !weldArray
+  !this.currentWeld = !this.welds[1]
+  handle ANY
+  endhandle
+
+endmethod
+---------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+-- constructor method for starting at an atta, plat or gensec
+define method .mdsWeldList(!atta is DBREF)
+
+  !this.valid = FALSE
+  !this.designItem = !atta
+  if (!atta.type eq 'ANCI') then
+    !this.getAttaPPoints(!atta)
+  elseif (!atta.type inset('SJOI','PJOI','FITT','FIXING')) then
+    !this.getPlateWelds(!atta)
+  elseif (!atta.type.eq('GENSEC')) then
+    !this.getSctnWelds(!atta)
+  endif
+
+endmethod
+------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+-- constructor method for starting at an atta, plat or gensec and resetting all the weld sizes to !size
+define method .mdsWeldList(!atta is DBREF, !size is REAL)
+
+  !this.valid = FALSE
+  !this.designItem = !atta
+  if (!atta.type eq 'ANCI') then
+    !this.getAttaPPoints(!atta)
+  elseif (!atta.type inset('SJOI','PJOI','FITT','FIXING')) then
+    !this.getPlateWelds(!atta)
+  elseif (!atta.type.eq('GENSEC')) then
+    !this.getSctnWelds(!atta)
+  endif
+
+  do !a values !this.welds
+    !a.tagText = !size.string()
+    !a.createDesWeld(TRUE, !a.name, !a.wpurp)
+  enddo
+
+  !!ce = !atta
+
+endmethod
+------------------------------------------------------------------------------------
+
+
+
+--------------------------------------------------------------------------------
+-- constructor method for starting at a structure
+-- converts the template welds to local ones
+-- this method is called by the creation routine
+define method .mdsWeldList(!stru is DBREF, !form is FORM)
+
+  !this.form = !form
+  !!ce = !stru
+  --revisit should we be collecting and storing joint welds as well in the tmpl? Need to see whether they are still drawn in draft
+  var !gensec coll all gensec for $!!ce
+  !welds = ARRAY()
+  do !a values !gensec
+    !this.welds = ARRAY()
+    !this.getSctnWelds(!a.dbref())
+    !welds.appendArray(!this.welds)
+  enddo
+  if (!welds.empty()) then
+    return
+  endif
+
+  -- create the tpwl for the local welds if it does not exist already
+  !this.currentWeld = !welds[1]
+  !this.currentWeld.form = !this.form
+  !this.currentWeld.createDataset('Convert')
+
+  !this.welds = !welds
+
+  -- now loop through the current welds and make a new name
+  do !b index !this.welds
+    !this.welds[!b].setLocalName(!this.currentWeld.areaName)
+    !this.welds[!b].remWeldFromSctn()
+    !this.welds[!b].createDesWeld(FALSE, !this.welds[!b].name, !this.welds[!b].wpurp)
+    !this.welds[!b].addWeldToSctn()
+  enddo
+
+  -- If weld form is show then reinitialise
+  if (!!mdsSpecialWelds.shown()) then
+    !!mdsSpecialWelds.init(!form)
+  endif
+
+endmethod
+--------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+-- constructor method for starting at a SPECIAL at gensec level
+-- renames the welds
+define method .mdsWeldList(!gensec is DBREF, !dummyRename is BOOLEAN)
+
+  !welds = !gensec.:MDSWeldData
+
+  do !a index !welds
+
+    !!ce = !welds[!a]
+    handle ANY
+      skip
+    endhandle
+
+    !name = '/DDSE-' & !gensec.namn & '/SWELD' & !a
+    name $!name
+    handle ANY
+      !!alert.error('$!!error.text')
+    endhandle
+
+    do !w values !!ce.members
+      !!ce = !w
+      -- substitute the new name before the last part
+      !!ce.name = !name.replace('DDSE','DDAT') & '/' & !!ce.name.split('/')[!!ce.name.split('/').size()]
+    enddo
+
+  enddo
+
+endmethod
+------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+-- constructor method for starting at a SPECIAL at gensec level
+-- renames the welds
+define method .mdsWeldList(!gensec is DBREF, !oldNames is ARRAY, !newNames is ARRAY)
+
+  !welds = !gensec.:MDSWeldData
+
+  do !a index !welds
+
+    !noIntStart = FALSE
+    !noIntEnd = FALSE
+
+    !!ce = !welds[!a]
+    handle ANY
+      skip
+    endhandle
+
+    !weld = object MDSWELD(!!ce)
+    if (!weld.start.split(',').size().neq(3)) then $* its an intersection
+      !noIntStart = TRUE
+    endif
+
+    if (!weld.end.split(',').size().neq(3)) then $* its an intersection
+      !noIntEnd = TRUE
+    endif
+
+    if (!noIntStart and !noIntEnd) then
+      return
+    endif
+
+    if (!noIntStart.not()) then
+      !startCode = !weld.start.split(',')[2]
+      -- loop through the old names and find the old name in the list
+      do !b index !oldNames
+        if (!oldNames[!b].match(!startCode) eq (!oldNames[!b].length() - (!startCode.length() - 1))) then
+          !partIndex = !newNames[!b].match('-V') + 1
+          !substring = !newNames[!b].substring(!partIndex)
+          !weld.start = !weld.start.replace(!weld.start.split(',')[2], !substring)
+          break
+        endif
+      enddo
+    endif
+
+    if (!noIntEnd.not()) then
+      !endCode = !weld.end.split(',')[2]
+      -- loop through the old names and find the old name in the list
+      do !b index !oldNames
+        if (!oldNames[!b].match(!endCode) eq (!oldNames[!b].length() - (!endCode.length() - 1))) then
+          !partIndex = !newNames[!b].match('-V') + 1
+          !substring = !newNames[!b].substring(!partIndex)
+          !weld.end = !weld.end.replace(!weld.end.split(',')[2], !substring)
+          break
+        endif
+      enddo
+    endif
+
+    !weld.createDesWeld(TRUE, !weld.name, !weld.wpurp )
+  enddo
+
+endmethod
+------------------------------------------------------------------------------------
+
+------------------------------------------------------------------------------------
+--- method for creating a list of weld items based on weld references of sections
+define method .getSctnWelds(!gensec is DBREF)
+
+  -- get the welds referenced by the :mdsweldref uda
+  !welds = !gensec.:MDSWeldData
+
+  !weldList = ARRAY()
+  !weldArray = ARRAY()
+
+  -- if there are no ppoints then return
+  if (!welds.size().gt(0)) then
+    do !a values !welds
+      !test = !a
+      if (!test.badref()) then
+        skip
+      endif
+      !weldArray.append(object MDSWELD(!a, !gensec))
+    enddo
+  else
+    !this.valid = FALSE
+    return
+  endif
+
+  if (!weldArray.size().gt(0)) then
+    !this.valid = TRUE
+  endif
+
+  !this.welds = !weldArray
+
+endmethod
+------------------------------------------------------------------------------------
+
+------------------------------------------------------------------------------------
+-- method  called by the constructor method to get plate welds for pjoi sjoi atta
+define method .getPlateWelds(!atta is DBREF)
+
+  !weld = object MDSWELD()
+  !weld.designItem = !atta
+  !welds = !weld.getWeldName('GENERIC', 'STD', 'OLD')
+
+  do !a values !welds
+    !test = !a.dbref()
+    handle ANY
+      break
+    endhandle
+    !this.welds.append(object MDSWELD(!a.dbref(), !atta))
+  enddo
+
+  -- There are no generic welds so look for :MDSWelds
+  !welds = !atta.:MDSWeldData
+  if (!welds.size().neq(0)) then
+
+    do !a index !welds
+      if (!welds[!a].badref()) then
+        !welds.deleteTo(!a, 1)
+      endif
+    enddo
+
+    !welds.compress()
+    do !a values !welds
+      !this.welds.append(object MDSWELD(!a, !atta))
+      !this.valid = TRUE
+    enddo
+
+    !atta.:MDSWeldData = !welds
+
+  endif
+
+  if (!this.welds.size().gt(0)) then
+    !this.valid = TRUE
+  endif
+
+endmethod
+------------------------------------------------------------------------------------
+
+------------------------------------------------------------------------------------
+-- method to find the weld ppoints on an atta weld
+define method .getAttaPPoints(!atta is DBREF)
+
+  -- get the ppoints with purp of mweld
+  -- if the weld list is set then go and get the
+  !ptref = !atta.ptre
+  var !welds coll all ptca with purp eq 'MWEL' and number gt 300 for $!ptref
+
+  !weldList = ARRAY()
+  -- create a weld for each ppoint
+  !weldArray = ARRAY()
+
+  -- if there are no ppoints then return
+  if (!welds.size().gt(0)) then
+
+    -- find out if there are any datasets
+    !stype = !atta.stype
+    !datasetName = '/DDAR-' & !stype
+
+    !ddar = !datasetName.dbref()
+    handle ANY
+      !this.valid = FALSE
+      return
+    endhandle
+
+    var !ddse coll all DDSE for $!ddar
+    if (!ddse.size() eq 0) then
+      !this.valid = FALSE
+      return
+    endif
+
+    do !a values !ddse
+      !weld = object MDSWELD(!a.dbref())
+      !weld.designItem = !atta
+      !weld.getPPoints()
+      !weldArray.append(!weld)
+    enddo
+
+    if (!weldArray.size().eq(0)) then
+      !this.valid = FALSE
+      return
+    else
+      !this.valid = TRUE
+    endif
+
+  endif
+
+  !this.welds = !weldArray
+
+endmethod
+-------------------------------------------------------------------------------
+
+
+-------------------------------------------------------------------------------
+define method .getSuitableWelds(!dir is DIRECTION, !index is REAL) is ARRAY
+
+  !wdir = !dir.wrt(/* )
+  !return = ARRAY()
+
+  do !b index !this.welds[!index].directions
+    if (!this.welds[!index].directions[!b].angle(!wdir).lt(15) or !this.welds[!index].directions[!b].opposite().angle(!wdir).lt(15)) then
+      -- its a possible target
+      !return.append(!b)
+    endif
+  enddo
+
+  if (!return.size().eq(0)) then
+    !return = ARRAY()
+    do !a index !this.welds[!index].ppoints
+      !return.append(!a)
+    enddo
+  endif
+
+  return !return
+
+endmethod
+-------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+define method .drawWelds()
+
+  do !a values !this.welds
+    !this.currentWeld = !a
+    !a.drawWeld()
+  enddo
+
+endmethod
+--------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------
+define method .clearWelds()
+
+  do !a values !this.welds
+    !a.clearWeld()
+  enddo
+
+endmethod
+--------------------------------------------------------------------------------

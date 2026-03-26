@@ -1,0 +1,662 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            sftshowlist.pmlfrm
+--   Type:          Form Definition
+--   Group:         General Application
+--     Keyword:     GEN
+--   Module:        Design
+--   Replaces:
+--
+-- Author:          Sun You
+-- Created:         <day> <date> <time> <year>
+--
+-- Description:     Select surface treatment from a list of available values
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  clearComboTitem()                -
+--  clearTextGadget()                -
+--  gridControlOnPopup(ARRAY)        -                   Show the grid control popup on grid right click.
+--  initClear()                      -
+--  initialise()                     -
+--  purposeCallback()                -                   Callback event when comboPurpose data for purpose is change
+--  retrieveComboTitem()             -
+--  setBoth()                        -
+--  setDataToArray()                 -
+--  setInside()                      -
+--  setOutside()                     -
+--  setTableItemToGadget()           -
+--  sftShowList()                    -
+--  tableItemCallback()              -                   Callback event when comboTitem data is change
+--
+------------------------------------------------------------------------
+
+import 'GridControl'
+handle (1000,0)
+endhandle
+
+-- Specify the namespace so we can refer to the .NET stuff
+using namespace 'Aveva.Core.Presentation'
+	
+------------------------------------------------------------------------
+-- Form:      sftShowList
+------------------------------------------------------------------------
+
+layout form !!sftShowList dialog docking
+
+   frame .frmCondition                            width 60
+    combobox  .comboPurpose  'Table Group:' 			at xmin.frmCondition+.5 ymin.frmCondition+.25  tagwid 13 tooltip 'Purpose of Table Group' width 6
+    combobox  .comboTitem    'Table Item:' 				at xmin.frmCondition+24 ymin 			anchor t+l+r tagwid 10 scroll 50 width 27
+    text      .txtSpec       'Specification:' 		at xmin.frmCondition+.5 ymax+.2 	tagwid 13 width 8 is STRING
+    text      .txtSymbolCode 'Symbol Code:' 			at xmin.frmCondition+24 ymin 			tagwid 10 width 8 is STRING
+    text      .txtPunchCode  'Punch Code:' 				at xmin.frmCondition+45 ymin 			anchor t+l+r tagwid 10 width 8 is STRING
+    text      .txtSrftrt     'Surface Treatment:' at xmin.frmCondition+.5 ymax+.2		tagwid 13 width 16 is STRING
+    text      .txtSurmat     'Material:' 					at xmin.frmCondition+32 ymin 			anchor t+l+r tagwid 7 width 24 is STRING
+    text      .txtShopPri    'Shop Primer:' 			at xmin.frmCondition+.5 ymax+.2		tagwid 13 width 5 is STRING
+    text      .txtSurprep 	 'Preparation:'				at xmin.frmCondition+24 ymin 			anchor t+l+r tagwid 10 width 29 is STRING
+   exit
+
+   frame .frmSurfTreatList  'Coating Lists'  at xmin form                ymax  		 	anchor t+r+l+b							width.frmCondition height 10
+     container .gridControlFrame nobox PMLNetCONTROL 'NET' dock fill
+   exit
+
+	 frame .buttonFrame panel at xmin form ymax anchor b+l+r width.frmCondition
+	   button .btnInside     ' Inside'                     at xmin.buttonFrame + 0.5   ymax		tooltip 'Inside' width 10  	CALLBACK '!this.setInside()'
+	   button .btnOutside    'Outside'                     at xmax.btnInside+.2              tooltip 'Outside'	width 10  CALLBACK '!this.setOutside()'
+	   button .btnBoth       '  Both '                     at xmax.btnOutside+.2             tooltip 'Both'	width 10    CALLBACK '!this.setBoth()'
+	   button .btnClear      ' Clear '                     at xmax.btnBoth+.2               tooltip 'Clear'	width 10    CALLBACK '!this.initClear()'
+   exit
+
+-- End of FORM definition
+
+-- Define member variables
+   member .gridControl   is  NETGRIDCONTROL
+   member .coatingHeadings     is  ARRAY
+
+   member .debug               is  BOOLEAN
+
+-- SURFACETREATMENT object
+  member .surfaceTreat         is  SURFACETREATMENT
+
+-- Purpose of TABGROUP
+  member .purpose              is STRING
+
+-- Selected table item on comboTitem
+  member .selectedTableItem    is STRING
+
+-- Rtext of selected table item on comboTitem
+  member .selectedRtextSpec    is STRING
+
+-- Data of selection Table item below CTABLE
+  member .allTableItems        is ARRAY
+
+-- SRFTREF data of GPART
+  member .surfaceRef           is DBREF
+
+-- comboBox Value and text Value
+  member .comboArray           is ARRAY
+  member .codeArray            is ARRAY
+exit
+
+
+------------------------------------------------------------------------
+--
+-- Method:      sftShowList
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .sftShowList()
+
+-- Define titles and initialisation call
+  !this.formTitle = 'Surface Treatment - Selection'
+  !this.iconTitle = 'Surface Treatment - Selection'
+  !this.initcall  = '!this.initialise()'
+
+-- Control of additional debugging messages during processing
+  !this.debug = FALSE
+  if (defined(!!debug) ) then
+    !this.debug = TRUE
+  endif
+
+-- setup controls for PML containers
+  using namespace 'Aveva.Core.Presentation'
+
+-- add .Net control to PML container for PAINT
+  !this.gridControl = object NETGRIDCONTROL()
+  !this.gridControlFrame.control = !this.gridControl.handle()
+
+-- Add callbacks for the Grid Control
+  !this.gridControl.addeventhandler('OnPopup', !this, 'gridControlOnPopup')
+
+  -- define pop up menu for output page
+  !popup = !this.newMenu('gridPopup')
+  !popup.add( 'callback', 'Export to Excel...', '!!exportToExcel(!this.gridControl, ||, |Save As|)' )
+  !popup.add( 'callback', 'Print Preview...', '!this.gridControl.printpreview()' )
+  !this.gridControlFrame.popup = !popup
+
+endmethod
+-- End of method definition for .sftShowList()
+
+
+------------------------------------------------------------------------
+--
+-- Method:      Initialise()
+--
+-- Description: Initialise the form each time it is displayed
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initialise()
+
+  if (!this.debug) then
+    WRITE |Running sftshowlist.initialise()|
+  endif
+
+  !dtext = ARRAY()
+  !dtext.append('IPSP')
+  !dtext.append('OPSP')
+  !dtext.append('FACE')
+  !dtext.append('GENE')
+
+  !this.comboPurpose.dtext = !dtext
+
+-- setup controls for PML containers
+  using namespace 'Aveva.Core.Presentation'
+
+-- Setup the display grid headings
+  !this.coatingHeadings[1] = 'DESCRIPTION'
+  !this.coatingHeadings[2] = 'MAKER'
+
+    if (!!isImperialLength('DIST')) then
+      !this.coatingHeadings[3] = 'THICKNESS (MIL)'
+    else
+      !this.coatingHeadings[3] = 'THICKNESS (MICRONS)'
+    endif
+
+  !t = true
+  !f = false
+
+-- Basic settings for PAINT grid - column specific settings go in POPULATEHOLELIST()
+  !this.gridControl.columnExcelFilter(!f)
+  !this.gridControl.outlookGroupStyle(!f)
+  !this.gridControl.fixedHeaders(!f)
+  !this.gridControl.fixedRows(!f)
+  !this.gridControl.editableGrid(!f)
+  !this.gridControl.singlerowselection(!t)
+  !this.gridControl.setalternaterowcolor('lightgray')
+
+-- Remove any previous selection
+  !this.gridControl.clearrowselection()
+
+  !this.txtSpec.editable = !f
+  !this.txtSymbolCode.editable = !f
+  !this.txtPunchCode.editable = !f
+  !this.txtSrftrt.editable = !f
+  !this.txtSurmat.editable = !f
+  !this.txtShopPri.editable = !f
+  !this.txtSurprep.editable = !f
+
+  !this.comboPurpose.callback = '!this.purposeCallback()'
+  !this.comboTitem.callback = '!this.tableItemCallback()'
+
+-- All member variable set initialize
+  !this.initClear()
+  --!this.setDataToArray()
+
+endmethod
+-- End of method definition for .initialise()
+
+------------------------------------------------------------------------
+-- Method:      gridControlOnPopup()
+-- Description: Show the grid control popup on grid right click.
+------------------------------------------------------------------------
+
+define method .gridControlOnPopup(!a is ARRAY)
+
+	!this.gridControlFrame.showPopup(!a[0], !a[1])
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      SetInside()
+--
+-- Description: Take user selection in list and set as Inside value
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setInside()
+
+  if (!this.debug) then
+      WRITE |Running sftshowList.setInside()|
+  endif
+
+  !this.setDataToArray()
+
+  if (!!sftassignmodel.shown()) then
+      !!sftassignmodel.updateTextGadget(!this.comboArray, !this.codeArray, !this.surfaceRef, 'IN')
+  endif
+endmethod
+-- End of method definition for .setInside()
+
+
+------------------------------------------------------------------------
+--
+-- Method:      SetOutside()
+--
+-- Description: Take user selection in list and set as Outside value
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setOutside()
+
+   if (!this.debug) then
+      WRITE |Running sftshowList.setOutside()|
+   endif
+
+   !this.setDataToArray()
+
+   if (!!sftassignmodel.shown()) then
+       !!sftassignmodel.updateTextGadget(!this.comboArray, !this.codeArray, !this.surfaceRef, 'OU')
+   endif
+
+endmethod
+-- End of method definition for .setOutside()
+
+------------------------------------------------------------------------
+--
+-- Method:      SetBoth()
+--
+-- Description: Take user selection in list and set as Inside/Outside value
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setBoth()
+
+  if (!this.debug) then
+      WRITE |Running sftshowList.setBoth()|
+  endif
+
+  !this.setDataToArray()
+
+  if (!!sftassignmodel.shown()) then
+      !!sftassignmodel.updateTextGadget(!this.comboArray, !this.codeArray, !this.surfaceRef, 'BOTH')
+  endif
+
+endmethod
+-- End of method definition for .setBoth()
+
+------------------------------------------------------------------------
+--
+-- Method:      SetDataToArray()
+--
+-- Description: Set Data to member variable
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setDataToArray()
+
+  if (!this.debug) then
+      WRITE |Running sftshowList.setDataToArray()|
+  endif
+
+  if (!this.comboTitem.selection('Rtext').trim() eq '' ) then
+      !this.surfaceRef = object DBREF()
+  endif
+
+  !this.comboArray = object ARRAY()
+  !this.codeArray = object ARRAY()
+
+  !this.comboArray.append(!this.comboPurpose.selection('Rtext'))
+  !this.comboArray.append(!this.comboTitem.selection('Dtext'))
+  !this.comboArray.append(!this.comboTitem.selection('Rtext'))
+
+  !this.codeArray.append(!this.txtSymbolCode.val.trim())
+  !this.codeArray.append(!this.txtPunchCode.val.trim())
+
+endmethod
+-- End of method definition for .setBoth()
+
+------------------------------------------------------------------------
+--
+-- Method:      .purposeCallback()
+--
+-- Description: Callback event when comboPurpose data for purpose is change
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .purposeCallback()
+
+    if (!this.debug) then
+      WRITE |Running sftshowList.purposeCallback()|
+    endif
+
+    if (!this.purpose neq '') then
+       if ( !this.purpose eq !this.comboPurpose.selection()) then
+          return
+       endif
+    endif
+
+    !this.purpose = !this.comboPurpose.selection()
+    if (( !this.purpose eq 'IPSP') or  ( !this.purpose eq 'OPSP')) then
+      !this.txtSpec.val = 'Specification'
+      !this.txtSpec.active = TRUE
+    elseif ( !this.purpose eq 'FACE') then
+      !this.txtSpec.val = 'Face Code'
+      !this.txtSpec.active = TRUE
+    else
+      !this.txtSpec.val = 'Unused field'
+      !this.txtSpec.active = FALSE
+    endif
+
+    !this.clearComboTitem()
+    !this.retrieveComboTitem()
+    !this.setDataToArray()
+
+endmethod
+-- End of method definition for .purposeCallback()
+
+------------------------------------------------------------------------
+--
+-- Method:      .tableItemCallback()
+--
+-- Description: Callback event when comboTitem data is change
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .tableItemCallback()
+
+   if (!this.debug) then
+      WRITE |Running sftshowList.tableItemCallback()|
+   endif
+
+    if (!this.comboTitem.selection().trim() neq '') then
+       if ( !this.selectedTableItem neq !this.comboTitem.selection()) then
+          !this.clearTextGadget()
+          !this.selectedTableItem = !this.comboTitem.selection('Dtext')
+          !this.selectedRtextSpec = !this.comboTitem.selection('Rtext')
+          !this.setTableItemToGadget()
+       endif
+    else
+       if (!this.selectedTableItem neq !this.comboTitem.selection()) then
+          !this.clearTextGadget()
+       endif
+    endif
+    !this.selectedTableItem = !this.comboTitem.selection('Dtext')
+    --!this.setDataToArray()
+endmethod
+-- End of method definition for .tableItemCallback()
+
+------------------------------------------------------------------------
+--
+-- Method:      RetrieveComboTitem()
+--
+-- Description: Retrieve Table items below Table group and assign it to dtext and rtext of comboTitemShow
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .retrieveComboTitem()
+
+   if (!this.debug) then
+      WRITE |Running sftshowList.retrieveComboTitem()|
+   endif
+
+   !para = |'| + !this.purpose + |'|
+
+-- Getting all TABGROUP with purpose
+   !this.surfaceTreat.getTablegroup(!para)
+   !allTabgroup = !this.surfaceTreat.tableGroup
+
+   if (!allTabgroup.unset() OR !allTabgroup.size().eq(0)) then
+      !error = 'TABGRO element (PURP=' + $!this.purpose + ') does not exists'
+      !!alert.error(!error)
+      return
+   endif
+
+-- Getting all TABITEM below TAQBGROUP
+   !this.surfaceTreat.getTableItems(!allTabgroup)
+   !this.allTableItems = !this.surfaceTreat.tableItems
+
+   if (!this.allTableItems.unset() OR !this.allTableItems.size().eq(0)) then
+      !!alert.error('TABITE element does not exists')
+      return
+   endif
+
+   !dtext = object ARRAY()
+   !rtext = object ARRAY()
+
+   !this.allTableItems.sort()
+
+   !dtext.append('')
+   !rtext.append('')
+
+   do !i index !this.allTableItems
+      if(!this.allTableItems[!i][2].subString(1,1) ne '/') then
+          !this.allTableItems[!i][2] = '/' & !this.allTableItems[!i][2]
+      endif
+      if(!this.allTableItems[!i][3].subString(1,1) ne '/') then
+          !this.allTableItems[!i][3] = '/' & !this.allTableItems[!i][3]
+      endif
+      !name = !this.allTableItems[!i][2]
+      !spec = !this.allTableItems[!i][3]
+      !dtext.append(!name)
+      !rtext.append(!spec)
+   enddo
+
+   !this.comboTitem.dtext = !dtext
+   !this.comboTitem.rtext = !rtext
+
+endmethod
+-- End of method definition for .retrieveComboTitem()
+
+------------------------------------------------------------------------
+--
+-- Method:      SetTableItemToGadget()
+--
+-- Description: Show spec data to combo box from catalogue database
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setTableItemToGadget()
+
+   if (!this.debug) then
+      WRITE |Running sftshowList.RetrieveSpecList()|
+   endif
+
+   using namespace 'Aveva.Core.Presentation'
+
+   if (!this.purpose neq 'GENE') then
+       !this.txtSpec.val = !this.selectedRtextSpec
+   endif
+
+   !gpart = !this.selectedTableItem.dbref().prtref
+   if (!gpart.unset()) then
+      !error = 'PRTREF of TABITEM(' + !this.selectedTableItem + ') is unset'
+      !!alert.error(!error)
+      return
+   elseif (BADREF(!gpart)) then
+      !error = 'PRTREF of TABITEM(' + !this.selectedTableItem + ') is BAD Reference'
+      !!alert.error(!error)
+      return
+   endif
+
+   !this.txtSymbolCode.val = !gpart.stcd
+   !this.txtPunchCode.val = !gpart.pucd
+   !this.surfaceRef  = !gpart.srftre
+
+   if (!this.surfaceRef.unset()) then
+      !error = 'SRFTRE of GPART(' + !gpart.string() + ') is unset'
+      !!alert.error(!error)
+      return
+   elseif (BADREF(!this.surfaceRef)) then
+      !error = 'SRFTRE of GPART(' + !gpart.string() + ') is BAD Reference'
+      !!alert.error(!error)
+      return
+   endif
+
+   !this.txtSrftrt.val = !this.surfaceRef.name
+   !this.txtSurmat.val = !this.surfaceRef.surmat
+
+   !this.txtShopPri.val = !this.surfaceRef.shopri.string()
+   !this.txtSurprep.val = !this.surfaceRef.surpre
+
+   !this.surfaceTreat.getCoatingList(!this.surfaceRef)
+   !coatingList = !this.surfaceTreat.coatingList
+
+-- Bind example data to grid
+  !nds = object NETDATASOURCE('Selected Coatings', !this.coatingHeadings, !coatingList)
+  !this.gridControl.bindToDataSource(!nds)
+
+-- Set to member variable for send it to main form
+  --!this.setDataToArray()
+
+endmethod
+-- End of method definition for .setTableItemToGadget()
+
+------------------------------------------------------------------------
+--
+-- Method:      ClearTextGadget()
+--
+-- Description: Clear Text gadget value
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .clearTextGadget()
+
+  if (!this.debug) then
+     WRITE |Running sftshowList.clearTextGadget)|
+  endif
+
+   !this.txtSpec.val = ''
+   !this.txtSymbolCode.val = ''
+   !this.txtPunchCode.val = ''
+   !this.txtSrftrt.val = ''
+   !this.txtSurmat.val = ''
+   !this.txtShopPri.val = ''
+   !this.txtSurprep.val = ''
+   !this.gridControl.clearGrid()
+endmethod
+-- End of method definition for .clearTextGadget()
+
+------------------------------------------------------------------------
+--
+-- Method:      ClearComboTitem()
+--
+-- Description: Clear member variable when Table purpose is changed
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .clearComboTitem()
+
+  if (!this.debug) then
+     WRITE |Running sftshowList.clearComboTitem)|
+  endif
+   !this.selectedTableItem = ''
+   !this.selectedRtextSpec = ''
+   !this.allTableItems = object ARRAY()
+   !this.surfaceRef = object DBREF()
+
+   !this.clearTextGadget()
+
+endmethod
+-- End of method definition for .clearComboTitem()
+
+------------------------------------------------------------------------
+--
+-- Method:      InitClear()
+--
+-- Description: Clear for Initialize
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initClear()
+
+  if (!this.debug) then
+      WRITE |Running sftshowList.initClear()|
+  endif
+  !this.purpose = 'IPSP'
+  !this.surfaceTreat = object SURFACETREATMENT()
+  !this.comboPurpose.select('Rtext','IPSP')
+  !this.comboArray = object ARRAY()
+  !this.codeArray = object ARRAY()
+  !this.txtSpec.val = 'Specification'
+  !this.txtSpec.active = TRUE
+
+  !this.clearComboTitem()
+  !this.retrieveComboTitem()
+
+endmethod
+-- End of method definition for .initClear()

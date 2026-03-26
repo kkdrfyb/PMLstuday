@@ -1,0 +1,677 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:        MdsSpecialWelds.pmlfrm
+-- Type:        Form Definition
+-- Group:       Multi Discipline Supports Application
+-- Keyword:     MDS
+-- Module:      Design
+-- Replaces:
+--
+-- Author:      T.Martin
+-- Created:     22/05/2004 09:07
+--
+--
+-- Description:
+-- Form Definition for selecting ALL ancillary items found in dimensions default file
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  clearWeldDisplay()               -
+--  createWeld()                     -
+--  deleteWeld()                     -
+--  dismiss()                        -
+--  drawFrameWelds()                 -
+--  editWeld()                       -
+--  elementName()                    -
+--  getFrameMem()                    -
+--  getPPoints(DBREF)                -
+--  getPlateWelds(DBREF)             -
+--  getSctnWeldMem()                 -
+--  getSelWeld()                     -
+--  init(FORM)                       -
+--  modName()                        -
+--  recall()                         -
+--  saveEdits()                      -
+--  selectWeld()                     -
+--  setEdit(BOOLEAN)                 -
+--  setRGroup(REAL)                  -
+--
+setup form !!mdsSpecialwelds
+
+  track 'DESICE' call '!this.elementName()'
+
+  !!mdsSpecialwelds.formtitle    = |Framework Weld Selection|
+  !!mdsSpecialwelds.icontitle    = ||
+  !!mdsSpecialwelds.callback     = ||
+  !!mdsSpecialwelds.quitCall     = |!this.dismiss()|
+  !!mdsSpecialwelds.formrevision = | $Revision: 1.1.19.1 $ |
+
+  -- Body of Form
+  list .memberList | Members | at xmin+0.3 ymax+0.3 call '!this.getSctnWeldMem()' width 26 height 10
+  list .welds |  Welds  | at xmax+0.3 ymin call '!this.getSelWeld()' width 26 height 10
+  list .ppointList |PPoints| at xmax+0.3 ymin multiple width 6 height 10
+
+  path down
+  vdist 1
+
+  button .selStd  | New Weld... | at xmin .memberList ymax call |!this.createWeld()|
+  button .delWeld | Delete Weld | at xmax+1.5 ymin call |!this.deleteWeld()|
+  toggle .showWhat 'Show Selected Weld ' at xmax+1 ymin call |!this.getSelWeld()|
+
+  path down
+  vdist 0
+
+  frame .additional 'Section/Weld Data'  at xmin.selStd ymax
+
+    button .resel ' Reselect Std... ' at x0.5 y1  call '!this.recall()'
+    rgroup .joints 'Joint and Fitting Welds'  at xmax+2 ymin-0.5 horizontal
+      add tag ' Generic '       select 'GENERIC'
+      add tag ' Current Joint ' select 'SPECIFIC'
+    exit
+
+    text .sctnName 'Owner:        ' at xmin .resel ymax+0.5  width 53 is STRING
+    text .dtsen    'Weld name:    ' at xmin.sctnName ymax call '!this.modName()' width 53 is STRING
+    text .symbol   'Symbol Name:  ' at xmin.sctnName ymax width 53 is STRING
+    text .desc     'Description:  ' at xmin.sctnName ymax width 53 is STRING
+    text .tagText  'Weld Size:    ' at xmin.sctnName ymax width 53 is STRING
+    text .ppoint   'PPoints:      ' at xmin.sctnName ymax width 53 is STRING
+
+    frame .posi    ' Set Weld Position ' at xmin.sctnName ymax
+      rgroup .endDef ' Weld Position ' at xmin + 1 ymax-0.2 call '!this.setRGroup(!this.endDef.val)' horizontal
+        add tag ' Single Position ' select 'LOC'
+        add tag ' Start & End  ' select 'SEND'
+      exit
+
+      vdist 1
+
+      text   .start 'Start: ' at xmin .endDef ymax+0.5 width 49 is STRING
+      button .idStart  ' Pick ' at xmax ymin call |!!mdsPickWeld.type.val = 'Start' !!mdsPickWeld.form = !this show !!mdsPickWeld|
+      text   .end   'End:   ' at xmin .endDef ymax+0.5 width 49 is STRING
+      button .idEnd    ' Pick ' at xmax ymin call |!!mdsPickWeld.type.val = 'End' !!mdsPickWeld.form = !this show !!mdsPickWeld|
+    exit
+
+    button .save ' Save ' at xmin ymax+0.3  call '!this.saveEdits()'
+
+  exit
+
+  -- Bottom Line
+  button .cancel |Cancel| at xmax form-.25-size ymax+.25 width 8 call '!this.dismiss()' ok
+
+  -- Members
+  member .sizes is ARRAY
+  member .weldList is MDSWELDLIST
+  member .currentStd is MDSWELD
+  member .currentStandard is DBREF
+  member .form is FORM
+
+exit
+
+-- Load ALL ancillary types for user to select the standard he wants to modify
+-------------------------------------------------------------------------------------------
+define method .init(!form is FORM)
+
+  !this.currentStandard = !form.support.stru
+
+  !numberOfAttas = !form.support.atta.size()
+  if (!numberOfAttas.eq(0)) then
+    !!alert.error('No members have been created, unable to modify welds')
+    return
+  endif
+
+  !this.form = !form
+  !this.showWhat.val = FALSE
+
+  -- populate the list of available standards
+  !this.getFrameMem()
+
+  !this.show()
+
+endmethod
+
+--------------------------------------------------------------------------------------------
+-- method to write the changes to the database for a weld
+define method .saveEdits()
+
+  -- set the new :MDSWeldSize string if the current selection is an atta
+  if (!this.weldList.designItem.type inset('ANCI','PJOI','SJOI','FIXING')) then
+
+    -- set the :MDSWeldSize string to suit
+    -- first get the existing values from the atta
+    !exist = !this.weldList.designItem.:MDSWeldSize
+
+    if (!this.welds.dtext.size().eq(1)) then
+      !this.weldList.designItem.:MDSWeldSize = !this.tagText.val
+    else
+      !list = !exist.split(',')
+      !list[!this.welds.val] = !this.tagText.val
+      !weldString = !list[1]
+      do !a from 2 to !list.size()
+        !weldString = !weldString & ','
+        !weldString = !weldString & !list[!a]
+      enddo
+      !this.weldList.designItem.:MDSWeldSize = !weldString
+    endif
+
+    return
+
+  endif
+
+  -- check to make sure that all the values have been set
+  if (!this.tagText.val eq '') then
+    if (!!alert.confirm('Weld size is unset - Do you want to continue?').eq('NO')) then
+      return
+    endif
+  endif
+
+  if (!this.start.val eq '') then
+    !!alert.error('Weld Position is unset')
+    return
+  endif
+
+  !this.currentStd.form = !this
+  !this.currentStd.tagText = !this.tagText.val
+  !this.currentStd.wpurp = 'SCTN'
+
+  -- set the design item for the current weld
+  !this.currentStd.designItem = !this.sctnName.val.dbref()
+  !this.currentStd.name = !this.dtsen.val
+
+  -- create the dataset or if it exists do nothing
+  !this.currentStd.start = !this.start.val
+  !this.currentStd.end = !this.end.val
+
+  if (!this.endDef.val eq 2) then
+    !this.currentStd.startptype = 'SEND'
+  else
+    !this.currentStd.startptype = 'LOC'
+  endif
+
+  -- create or modify the dataset
+  !this.currentStd.createDataset('Special')
+
+  -- save the references
+  -- could we change this to any item with :MDSWeldData
+  if (!this.currentStd.designItem.type.eq('GENSEC')) then
+
+    !!ce = !this.memberList.selection().dbref()
+    !weldList = !!ce.:MDSWeldData
+    !final = ARRAY()
+
+    do !a values !weldList
+      if (!a.badref().not()) then
+        !final.append(!a)
+      endif
+    enddo
+
+    !final.append(!this.currentStd.dtse)
+    !final.unique()
+
+    -- set the welddata pointers
+    !!ce.:MDSWeldData = !final
+
+  elseif ((!this.currentStd.designItem.type inset('SJOI','PJOI','FITT','FIXING')) and ('$!this.joints' eq 'SPECIFIC')) then
+
+    !!ce = !this.memberList.selection().dbref()
+    !weldList = !!ce.:MDSWeldData
+    !final = ARRAY()
+
+    do !a values !weldList
+      if (!a.badref().not()) then
+        !final.append(!a)
+      endif
+    enddo
+
+    !final.append(!this.currentStd.dtse)
+    !final.unique()
+
+    -- set the welddata pointers
+    !!ce.:MDSWeldData = !final
+
+  endif
+
+  -- refresh the form
+  !this.getSctnWeldMem()
+
+endmethod
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+define method .modName()
+
+  !this.currentStd.name = !this.dtsen.val
+
+endmethod
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+-- method to fill in the bits when a user selects the end weld column
+define method .getSelWeld()
+
+  !this.selectWeld()
+
+  if (!this.weldList.designItem.type inset('ANCI','PJOI','SJOI','FIXING')) then
+    if (!this.weldList.designItem.type.eq('PJOI') and !this.weldList.designItem.gtype inset('PART','COMP','BEAR','COMB')) then
+      !mdsWeldSize = !this.weldList.designItem.:MDSWeldSize
+      !this.tagText.val = !mdsWeldSize.split(',')[$!this.welds.val]
+    elseif (!this.weldList.designItem.:MDSWeldSize.neq('0')) then
+      !mdsWeldSize = !this.weldList.designItem.:MDSWeldSize
+      !this.tagText.val = !mdsWeldSize.split(',')[$!this.welds.val]
+    endif
+    !this.setEdit(FALSE)
+  else
+    !this.setEdit(TRUE)
+  endif
+
+  !this.drawFrameWelds()
+
+endmethod
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+define method .setRGroup(!val is REAL)
+
+  if (!val eq 1  ) then
+    !active = FALSE
+    !inactive = TRUE
+    !this.currentStd.startptype = 'LOC'
+  else
+    !active = TRUE
+    !inactive = FALSE
+    !this.currentStd.startptype = 'SEND'
+  endif
+
+  !this.end.active     = !active
+  !this.idEnd.active   = !active
+
+endmethod
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+-- method to update the list of welds when the user navigates to a different element
+define method .elementName()
+
+  -- find the navigated item in the sections memberlist list
+  !this.memberList.select('rtext', !!ce.string())
+  handle ANY
+    return
+  endhandle
+
+  !this.getSctnWeldMem()
+
+endmethod
+--------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+-- method to collect all sctn and joints for a particular standard
+define method .getFrameMem()
+
+  -- get section welds
+  var !tempList coll all (gensec sctn sjoi pjoi fitt fixing) for $!this.currentStandard
+
+  !supportMembers = object MDSSUPPORTMEMBERS(!this.form.support.datum)
+  do !a values !supportMembers.anci
+    !tempList.append(!a.string())
+  enddo
+
+  if (!tempList.size().eq(0)) then
+
+    !names[1] = 'None Found'
+    !tempList[1] = 'unset'
+
+  else
+
+    var !names eval name for all from !tempList
+    do !a index !names
+      if (!names[!a].match('=').eq(1)) then
+        !names[!a] = !names[!a].dbref().flnm
+      endif
+    enddo
+
+    !this.memberList.dtext = !names
+    !this.memberList.rtext = !tempList
+
+  endif
+
+  -- add the stru to the volume view
+  add $!this.currentStandard
+
+  -- fill in the welds list
+  !this.getSctnWeldMem()
+
+endmethod
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+-- method to look at the existing standard and get the welds associated with it
+define method .getSctnWeldMem()
+
+  -- goto the section identified
+  !!ce = !this.memberList.selection().dbref()
+  handle ANY
+    return
+  endhandle
+
+  -- set the section name
+  !this.sctnName.val = !this.memberList.selection().dbref().name
+  handle (2,813)
+    return
+  endhandle
+
+  !component = !this.memberList.selection().dbref()
+  !this.currentStd.designItem = !component
+  !type = !component.type
+
+  if (!type inset('SJOI','PJOI','FITT','FIXING')) then
+
+    -- go and see if there are some generic welds available
+    !this.joints.active = TRUE
+    !this.ppoint.active = TRUE
+    !this.ppointList.active = TRUE
+    !this.weldList = object MDSWELDLIST(!component)
+
+    -- this sets the ppoint list
+    !this.getPPoints(!component)
+
+  else  $* its a section
+
+    !this.joints.active = FALSE
+    !this.ppoint.active = FALSE
+    !this.ppointList.active = FALSE
+    !this.ppointList.dtext = ARRAY()
+    !this.weldList = object MDSWELDLIST(!component)
+
+  endif
+
+  if (!this.weldList.welds.size().eq(0)) then
+    !names[1] = 'None Found'
+    !dbref[1] = 'unset'
+    $!this.memberList :MDSWeldData unset
+    handle (2,614)
+    endhandle
+  else
+    do !a index !this.weldList.welds
+      !names[!a] = !this.weldList.welds[!a].name.replace('/DDSE-','')
+      !dbref[!a] = !this.weldList.welds[!a].designItem.string()
+    enddo
+  endif
+
+  !this.welds.dtext = !names
+  !this.welds.rtext = !dbref
+
+  -- now call the routine which displays the weld details
+  !this.getSelWeld()
+
+  -- if the weld can be drawn then draw an aid line and text
+  !this.drawFrameWelds()
+
+endmethod
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+-- get the ppoints for a catalogue weld
+-- if there are no ppoints then there cannot be a weld
+define method .getPPoints(!cataItem is DBREF)
+
+  -- save the current element
+  !ptref = !cataItem.ptre
+  if (!ptref.unset()) then
+    !weldArray = ARRAY()
+  else
+    var !ppoints coll all ptca with purp eq 'MWEL' and number gt 300 for $!ptref
+    var !numbers eval number for all from !ppoints
+    !weldArray = ARRAY()
+    do !a index !ppoints
+      !weldArray.append(!numbers[!a].string())
+    enddo
+  endif
+
+  if (!weldArray.size().eq(0)) then
+    !weldArray[1] = 'None Found'
+    !this.welds.dtext = !weldArray
+    !this.ppointList.dtext = ARRAY()
+    !this.clearWeldDisplay()
+  endif
+
+  !this.ppointList.dtext = !weldArray
+
+endmethod
+
+---------------------------------------------------------------------------------------------
+-- method to get a set of generic welds for a plate item
+define method .getPlateWelds(!cataItem is DBREF)
+
+  -- if its a generic weld then the name will be in the format DDAR-Jointname
+  !tempWeld = object MDSWELD()
+  !tempWeld.designItem = !this.memberList.selection().dbref()
+  !name = !tempWeld.getWeldName(!this.joints.selection(), 'std')
+
+  $!name[1]
+  handle ANY
+    -- no welds yet defined
+    !array[1] = 'None Found'
+    !this.welds.dtext = !array
+    return
+  elsehandle NONE
+  endhandle
+
+  -- we now have a list of datasets for welds
+  !weldList = object MDSWELDLIST(!!ce, 'STD')
+  !this.weldList = !weldList
+
+  !this.weldList.currentWeld = !this.weldList.welds[1]
+  handle ANY
+    !array[1] = 'None Found'
+    !this.welds.dtext = !array
+    return
+  endhandle
+
+  !this.currentStd = !this.weldList.currentWeld
+
+  do !a index !this.weldList.welds
+    !array[!a] = 'WELD $!a'
+    !rarray[!a] = !this.weldList.welds[!a].name
+  enddo
+
+  !this.welds.dtext = !array
+  handle ANY
+    !array[1] = 'None'
+    !this.welds.dtext = !array
+  elsehandle NONE
+    !this.welds.rtext = !rarray
+  endhandle
+
+  -- now we have a weld object which should have the ppoints set
+  do !a values !this.currentStd.ppoints
+    !this.ppointList.select('dtext','$!a')
+  enddo
+
+  !this.sctnName.val = !this.memberList.selection().dbref().name
+  handle (2,813)
+    return
+  endhandle
+
+endmethod
+-------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+-- method to get the frame welds based on the selected standard
+define method .drawFrameWelds()
+
+  aid clear text all
+  handle ANY
+  endhandle
+
+  aid clear cyli all
+  handle ANY
+  endhandle
+
+  !this.weldList = object MDSWELDLIST(!this.memberList.selection().dbref())
+  !weldList = !this.weldList
+
+  if (defined(!weldList.welds[1])) then
+    if (!this.showWhat.val) then
+      !weldList.welds[!this.welds.val].drawWeld(!this.welds.val)
+    else
+      do !weld index !weldList.welds
+        !weldList.welds[!weld].drawWeld(!weld)
+      enddo
+    endif
+  endif
+
+endmethod
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+-- method to look at the existing standard and get the welds associated with it
+define method .selectWeld()
+
+  if (!this.welds.selection().eq('unset')) then
+    !weld = object MDSWELD()
+    !this.currentStd = !weld
+  else
+    !weld = !this.weldList.welds[!this.welds.val]
+    handle ANY
+    endhandle
+    -- we have found a proper weld, now we need to decide what to do with it
+  endif
+
+  !this.currentStd = !weld
+  handle ANY
+  endhandle
+
+  !this.currentStd.fillForm(!this)
+
+  if (!this.currentStd.startptype.eq('SEND')) then
+    !this.endDef.val = 2
+  else
+    !this.endDef.val = 1
+  endif
+  !this.setRGroup(!this.endDef.val)
+
+endmethod
+----------------------------------------------------------------------------------
+
+-------------------------------------------------------------------------------------------
+-- method to get welds from the standard list and create a new one
+-- shows the mdsstdwelds form to get a new standard
+-- returns an mdsweld object with the standard weld data
+-- replaces the currentweld object
+-- or maybe an editobject to be merged
+--------------------------------------------------------------------------------------------
+define method .createWeld()
+
+  if (!this.memberList.selection().dbref().type inset('SJOI','PJOI','FITT','FIXING')) then
+    if (!this.ppointList.selection().size().eq(0)) then
+      !!alert.error('No PPoints Selected - You must select at least 1 PPoint')
+      return
+    endif
+  endif
+
+  !!mdsNewWeld.form = !this
+  !!mdsNewWeld.context = 'NEW'
+  show !!mdsNewWeld
+
+endmethod
+--------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------------
+-- method to call the weld select form to reselect a weld
+define method .recall()
+
+  !!mdsNewWeld.form = !this
+  !!mdsNewWeld.context = 'RESEL'
+  show !!mdsNewWeld
+
+endmethod
+--------------------------------------------------------------------------------------------
+
+-------------------------------------------------------------------------------------------
+-- method to show the edit weld form
+--- may not be used?
+define method .editWeld()
+
+  !!mdsNewWeld.source = !this.memberList.selection().dbref()
+  show !!mdsNewWeld
+
+endmethod
+------------------------------------------------------------------------------------------
+
+-------------------------------------------------------------------------------------------
+-- method to delete the selected weld
+define method .deleteWeld()
+
+  !!ce = !this.dtsen.val.dbref()
+  handle ANY
+    !!alert.error('No Welds Selected')
+    return
+  endhandle
+
+  if (!!alert.confirm('Do you want to Delete this weld $!!ce.name') eq 'YES') then
+    delete ddse
+  endif
+  -- can we find a section which points to the weld and delete the references to it
+  !this.getSctnWeldMem()
+
+endmethod
+------------------------------------------------------------------------------------------
+
+--------------------------------------------------------------------------------------
+-- clears the bottom paragraph gadgets when there is no current weld
+define method .clearWeldDisplay()
+
+  !this.dtsen.val  = ''
+  !this.symbol.val = ''
+  !this.desc.val   = ''
+  !this.ppoint.val = ''
+  !this.tagText.val = ''
+
+endmethod
+---------------------------------------------------------------------------------------
+
+define method .setEdit(!type is BOOLEAN)
+
+  !this.selStd.active = !type
+  !this.delWeld.active = !type
+  !this.sctnName.active = false
+  !this.dtsen.active = !type
+  !this.symbol.active = !type
+  !this.desc.active = !type
+  !this.ppoint.active = !type
+  !this.posi.active = !type
+  !this.start.active = !type
+  !this.idStart.active = !type
+
+  if (!type eq TRUE) then
+    !this.setRGroup(!this.endDef.val)
+  else
+    !this.setRGroup(1)
+  endif
+
+  !this.resel.active = !type
+  !this.joints.active = !type
+  !this.endDef.active = !type
+
+endmethod
+
+
+-----------------------------------------------------------------------------------------
+define method .dismiss()
+
+  aid clear text all
+  handle ANY
+  endhandle
+
+  aid clear cyli all
+  handle ANY
+  endhandle
+
+endmethod
+-----------------------------------------------------------------------------------------

@@ -1,0 +1,155 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: bocsethdrdets.pmlfnc
+--   Type:          Function Definition
+--   Group:         Integration Services
+--   Keyword: Bocad
+--   Module:        design
+--   Replaces:
+--
+-- Author:          D.Wilson,,,
+-- Created:         Mon Apr 28 14:07:39 1998
+--
+--
+-- Description:
+--   Sets the Header details on the SITE element.
+-- Autoname
+-- Storage Area
+-- Specification
+-- Material
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Source object name/refno
+--
+-- Return:
+--   [Data Type]   [Description]
+--    BOCERROROBJ  Error object
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!bocSetHdrDets( !form is FORM, !data is ANY ) is BOCERROROBJ
+
+  -- Save start position
+  !start = ( ref )
+  !source = !form.hdrSource
+
+  $!source
+
+  -- Initialise Error object
+  !error          = object BOCERROROBJ( )
+  !error.severity = !!bocSevOK
+  !error.status   = !!bocErrOK
+  !error.query    = !!bocQueNone
+
+   if( !!ce.lock )then
+      UNLOCK
+   endif
+
+      -- If user has changed the name to a valid PDMS one use it
+      if( !!bocViewExpFile.vHdrName.val.trim( ).match( |ZONE| ).eq( 1 ) )then
+         -- still constructed name - do nothing
+      else
+         -- Tidy name up
+         !name = !!bocViewExpFile.vHdrName.val
+         if( !name.length( ).eq( 0 ) )then
+            -- TFS105018: Cannot add an unnamed Project Header
+            !error          = object BOCERROROBJ( )
+            !error.severity = !!bocSevWarn
+            !error.status   = !!bocHDRMustbeNamed
+            !error.query    = !!bocQueNone
+            !!bocError( !error )
+            !name = |renameThis|
+         endif
+         !name = |/| + !name.replace( |_|, |-| ).replace( |$$|, |%| ).replace( | |, |-| )
+         -- Has the name changed?
+         !oldName = !!ce.name
+         !testName = !name + !!bocHdrSuffix
+         if( !oldName.neq( !testName ) )then
+            !name = !!bocGetValidName( !name, !!bocHdrSuffix )
+         endif
+         !name = !name + !!bocHdrSuffix
+         name $!name
+         !!bocConfigSite = !name
+         !form.hdrSource = !!bocConfigSite
+      endif
+
+      -- Set Header details
+      :FABEFID |$!!bocViewExpFile.vFirm.val|
+      :FABCLID |$!!bocViewExpFile.vClient.val|
+      :FABSTID |$!!bocViewExpFile.vStructure.val|
+      :FABPRID |$!!bocViewExpFile.vProject.val|
+      !progSource = ( :FABSOURCE )
+      if( !progSource eq |unset| or !progSource.empty( ) )then
+         :FABSOURCE |$!data.source|
+      endif
+
+      !form.modelNr = 1
+
+      -- set model offset and rotation
+      !pos = object POSITION( )
+      !pos.east   = !!bocViewExpFile.vOffX.val
+      !pos.north  = !!bocViewExpFile.vOffY.val
+      !pos.up     = !!bocViewExpFile.vOffZ.val
+      !pos.origin = /*
+      at $!pos
+      !rot        = !!bocViewExpFile.vModelRot.val
+      ori Y is N wrt /* and Z is U wrt /*
+      rotate by -$!rot
+      !ori = ( ori )
+      !form.modelOffset = !pos
+      !form.modelOrient = !ori
+
+      $!!bocConfigSite
+
+   -- Shut the door
+   LOCK
+
+   -- Show axes
+   aid clear all
+   !!gphAxesEdit.setup(!!ce)
+   handle ANY
+      -- TFS 104936: !!gphAxesEdit form probably deleted (by module switch/DEV TTY) and
+      -- ABSI remaining initialised.
+      pml load form !!gphAxesEdit
+      !!gphAxesEdit.setup(!!ce)
+   endhandle
+   if( !form.name().match( |IMP| ).gt( 0 ) )then
+      !form.validateHdrSrce( )
+   endif
+   if( !form.name().match( |EXP| ).gt( 0 ) )then
+      !!bocupdatelimitstring( )
+   endif
+
+   -- Finished
+   label /Finished
+
+   !form.hdrSource = !source
+   !pos = ( pos )
+   !pos.origin = /*
+   !ori = ( ori )
+   !ori.origin = /*
+   !form.modelOffset = !pos
+   !form.modelOrient = !ori
+
+  -- Set the Gadgets inactive
+  !!boctogglehdrdets( false )
+  !!bocViewExpFile.apply.active       = false
+  !!bocViewExpFile.edit.active        = true
+
+  -- Update form
+  !form.updateoffsorilist( )
+
+  -- Return to start
+  $!start
+  return !error
+
+endfunction
+
+------------------------------------------------------------------------

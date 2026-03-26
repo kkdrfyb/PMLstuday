@@ -1,0 +1,353 @@
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+-------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdsModifySupport.pmlobj
+--  Author:          stuart smith
+--  Created:         20-05-2014
+--
+--  Description:  Mds modify support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkHangerTemplate(DBREF)       BOOLEAN             <when modifying a template hanger we need to perform checks to ensure that our hanger template defaults are correct for the modified hanger>
+--  edgCallback()                    -                   The method to call from EDG
+--  execute()                        -                   executes the delete support operation
+--  mdsModifySupport()               -                   Constructor method
+--  modifySupport(DBREF)             -                   Modifies the support DBREF passed in
+--  templateHangerOrderCheck(ARRAY,ARRAY,DBREF) BOOLEAN             <check that items in hanger being modified have the same number of components as the template and that the components are in the same order>
+--  templateHangerSpecificationCheck(ARRAY,ARRAY,DBREF) BOOLEAN             <check that items in hanger being modified have the same spec as the template components>
+--
+define object MDSMODIFYSUPPORT
+  -- object members
+endobject
+
+----------------------------------------------------------------------
+--
+-- Method:      .mdsModifySupport
+--
+-- Description: Constructor method
+--
+----------------------------------------------------------------------
+define method .mdsModifySupport()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      execute
+-- Description: executes the delete support operation
+--
+------------------------------------------------------------------------
+define method .execute()
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.find(true, 'MODIFY', !edgCallbackObject)
+endmethod
+-- End of method
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG
+--
+----------------------------------------------------------------------
+define method .edgCallback()
+  if (!!findSupports.selectedSupports.size().eq(0)) then
+    return
+  endif
+
+  !selectedSupports = !!findSupports.selectedSupports
+  !this.modifySupport(!selectedSupports[1])
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      modifySupport
+--
+-- Description: Modifies the support DBREF passed in
+--
+----------------------------------------------------------------------
+define method .modifySupport(!selectedSupport is DBREF)
+
+  if (!selectedSupport.badref().not()) then
+    if (!!mdsSupportEditor.shown()) then
+      if (!selectedSupport.eq(!!mdsSupportEditor.support.datum.own.own)) then
+        !!alert.warning('This support is already being modified using the Support Editor form')
+      else
+        !!alert.error('A support is currently being created or modified using the Support Editor form. Please complete support creation/modification before modifying a support')
+      endif
+      unenhance $!selectedSupport
+      return
+    endif
+
+    !invalidCompref = true
+    -- Search for bad compref and dis-allow modification if found
+    !suppMembers = object MDSSUPPORTMEMBERS(!selectedSupport)
+
+    do !anci values !suppMembers.anci
+      if(!anci.compref.badref().not()) then
+        !invalidCompref = false
+        break
+      endif
+    enddo
+    do !tranci values !suppMembers.tranci
+      if(!tranci.compref.badref().not()) then
+        !invalidCompref = false
+        break
+      endif
+    enddo
+    do !luanci values !suppMembers.luanci
+      if(!luanci.compref.badref().not()) then
+        !invalidCompref = false
+        break
+      endif
+    enddo
+
+    !supportType = !!mdsGetSupportType(!selectedSupport)
+    if (!supportType.eq('FT22')) then
+      !invalidCompref = false
+    endif
+
+    if(!invalidCompref) then
+      !!alert.warning('This support has invalid compref. Please reattach it before modifying.')
+      return
+    endif
+
+    !!mdsUndo('MARK', 'MDSCANCEL', FALSE)
+    !!mdsSupportEditor.cancel.callback = |call !!mdsUndo('UNDOMODIFY', 'MDSCANCEL', FALSE)|
+    !!mdsSupportEditor.quitcall = |call !!mdsUndo('UNDOMODIFY', 'MDSCANCEL', TRUE)|
+
+    -- Clear support object
+    !!mdsSupportEditor.support = object MDSSUPPORT()
+
+    if (!supportType.substring(1,2).eq('TT')) then
+      !mdsTrunnion = object MDSTRUNNION(!supportType, !selectedSupport.members[1])
+      !!mdsSupportEditor.initialise('MODIFY', !supportType, !selectedSupport, !mdsTrunnion)
+    elseif (!supportType.substring(1,2).eq('FH') or !supportType.substring(1,2).eq('VH')) then
+
+      --this is a template hanger, perform checks to ensure that the integrity of the built hanger is in line with the template original
+      !continue = !this.checkHangerTemplate(!selectedSupport)
+      if (!continue.not()) then
+        return
+      endif
+
+      --initialise the mdshangersupportobject which in turn initialises the mdshang objects
+      !!mdsSupportEditor.support.mdsHangerSupportObject = object MDSHANGERSUPPORTOBJECT(!selectedSupport)
+      --create the mdsHang objects which must be done after the main initialisation of the MDSHANGERSUPPORTOBJECT
+      !!mdsSupportEditor.support.mdsHangerSupportObject.createModifyModeHangObjects()
+      !!mdsSupportEditor.initialise('MODIFY', !supportType, !selectedSupport)
+    else
+      !!mdsSupportEditor.initialise('MODIFY', !supportType, !selectedSupport)
+    endif
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      checkHangerTemplate
+--
+-- Description: <when modifying a template hanger we need to perform checks to ensure that our hanger template defaults are correct for the modified hanger>
+--               we shouldn't for instance be modifying a PSL template hanger when our defaults are for GRINNELL
+--
+----------------------------------------------------------------------
+define method .checkHangerTemplate(!selectedSupport is DBREF) is BOOLEAN
+
+  !currentElem = !!ce
+
+  --first get the hanger anci
+  !!ce = !selectedSupport
+  anci 1 of supc 1
+  !datumAnci = !!ce
+
+  --get the styp so we can feed it into the template name i.e. 'FH01'
+  !hangerStyp = !datumAnci.styp
+
+  --get the compref bore so we can feed it into the template name
+  !datumAnciCompref = !datumAnci.compref
+  if (!datumAnciCompref.set()) then
+    if (!datumAnciCompref.type.eq('BRAN')) then
+      !hangerBore = !datumAnciCompref.hbore.real().value()
+    else
+      !hangerBore = !datumAnciCompref.lbore.real().value()
+    endif
+  else
+    --our compref is unset, abort
+    !!alert.error('The component reference of the hanger is not set. Cannot continue')
+    return FALSE
+  endif
+
+  --create an mdshangerConfiguration object so we can get the hanger template reference
+  !config = object MDSHANGERCONFIGURATION(!hangerStyp)
+  !hangerTemplateZoneRef = !config.getTemplateRef()
+  !hangerTemplateName = !hangerTemplateZoneRef.name + '/' + !hangerBore.string()
+  !hangerTemplateRef = !hangerTemplateName.dbref()
+  if (!hangerTemplateRef.unset()) then
+    --our template ref cannot be resolved, abort
+    !!alert.error('The template on which this hanger is based cannot be found within the template definitions of ' + !!mdsOptions.templateHangers.val + '. Do you have the correct template defaults selected for this hanger?')
+    return FALSE
+  endif
+
+  --do a simple check to ensure that our hanger contains the same number of hangers as the template
+  var !currentElemHangers coll all hangers for $!selectedSupport
+  var !templateHangers coll all hangers for $!hangerTemplateRef
+  if (!currentElemHangers.size().neq(!templateHangers.size())) then
+    --the template contains a different number of hangers to the original so we cannot be modifying the hanger under the original defaults set, abort
+    !!alert.error('The template: ' + !hangerTemplateRef.name + ' on which this hanger is based contains a different number of hangers than the selected hanger. Do you have the correct template defaults selected for this hanger?')
+    return FALSE
+  endif
+
+  --do a specification check on hanger components from the selected hanger and from the template to ensure they are the same
+  !continue = !this.templateHangerSpecificationCheck(!currentElemHangers , !templateHangers, !hangerTemplateRef)
+  if (!continue.not()) then
+    return FALSE
+  endif
+
+  --ensure that we have the same component types in the same order for both the template and current hanger (when HANCI and items with STYP 'PIPE CLAMP ADAPTER' are ignored)
+  !continue = !this.templateHangerOrderCheck(!currentElemHangers , !templateHangers, !hangerTemplateRef)
+  if (!continue.not()) then
+    return FALSE
+  endif
+
+  !!ce = !currentElem
+
+  return TRUE
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      templateHangerSpecificationCheck
+--
+-- Description: <check that items in hanger being modified have the same spec as the template components>
+--
+----------------------------------------------------------------------
+define method .templateHangerSpecificationCheck(!currentElemHangers is ARRAY, !templateHangers is ARRAY, !hangerTemplateRef is DBREF) is BOOLEAN
+
+  --first get the spec of a valid component from the current hanger
+  !currentSpec = ''
+  !breakout = false
+  do !i from 1 to !currentElemHangers.size()
+    !currentElemMembers = !currentElemHangers[!i].dbref().members
+    do !component values !currentElemMembers
+      --find the first valid component (i.e. not a HANCI or pipe clamp adapter) in one of the hangers and get the spec
+      if (!component.type.eq('HANCI') or !component.stype.eq('PIPE CLAMP ADAPTER')) then
+        skip
+      endif
+      var !currentSpec spec of spref of $!component
+      !breakout = true
+      break
+    enddo
+    if (!breakout) then
+      break
+    endif
+  enddo
+
+  --now get the spec of a valid component from the template hanger
+  !templateSpec = ''
+  !breakout = false
+  do !i from 1 to !templateHangers.size()
+    !templateElemMembers = !templateHangers[!i].dbref().members
+    do !templateComponent values !templateElemMembers
+      --find the first valid component (i.e. not a HANCI or pipe clamp adapter) in one of the hangers and get the spec
+      if (!templateComponent.type.eq('HANCI') or !templateComponent.stype.eq('PIPE CLAMP ADAPTER')) then
+        skip
+      endif
+      var !templateSpec spec of spref of $!templateComponent
+      !breakout = true
+      break
+    enddo
+    if (!breakout) then
+      break
+    endif
+  enddo
+
+  --finally compare the spec names and see if they are the same
+  if (!currentSpec.neq(!templateSpec)) then
+    --the template contains components of a different spec to the current hanger
+    !!alert.error('The template: ' + !hangerTemplateRef.name + ' on which this hanger is based contains items from spec ' + !templateSpec + ' but the current hanger is based upon spec ' + !currentSpec + '. Do you have the correct template defaults selected for this hanger?')
+    return FALSE
+  endif
+
+  return TRUE
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      templateHangerOrderCheck
+--
+-- Description: <check that items in hanger being modified have the same number of components as the template and that the components are in the same order>
+--              note: this check only operates on items that are not created during modification. therefore HANCI and pipe clamp adapters are filtered out
+--
+----------------------------------------------------------------------
+define method .templateHangerOrderCheck(!currentElemHangers is ARRAY, !templateHangers is ARRAY, !hangerTemplateRef is DBREF) is BOOLEAN
+
+  --loop through each hanger in the current support and filter out any hanci and pipe clamp adapters
+  !orderedCurrentHangers = object ARRAY()
+  do !hang values !currentElemHangers
+    !orderedCurrentHanger = object ARRAY()
+    do !member values !hang.dbref().members
+      if (!member.type.eq('HANCI') or !member.styp.eq('PIPE CLAMP ADAPTER')) then
+        skip
+      else
+        !orderedCurrentHanger.append(!member)
+      endif
+    enddo
+    !orderedCurrentHangers.append(!orderedCurrentHanger)
+  enddo
+
+  --loop through each hanger in the template and filter out any hanci and pipe clamp adapters
+  !orderedTemplateHangers = object ARRAY()
+  do !hang values !templateHangers
+    !orderedTemplateHanger = object ARRAY()
+    do !member values !hang.dbref().members
+      if (!member.type.eq('HANCI') or !member.styp.eq('PIPE CLAMP ADAPTER')) then
+        skip
+      else
+        !orderedTemplateHanger.append(!member)
+      endif
+    enddo
+    !orderedTemplateHangers.append(!orderedTemplateHanger)
+  enddo
+
+  --first check that the numbers of components match for each hanger
+  do !i from 1 to !orderedCurrentHangers.size()
+    !orderedMemberNumber = !orderedCurrentHangers[!i].size()
+    !templateMemberNumber = !orderedTemplateHangers[!i].size()
+    if (!orderedMemberNumber.neq(!templateMemberNumber)) then
+      --the template contains different numbers of components within a hanger than the one being modified
+      !!alert.error('The template: ' + !hangerTemplateRef.name + ' on which this hanger is based contains different numbers of hanger components than the current support. Do you have the correct template defaults selected for this hanger?')
+      return FALSE
+    endif
+  enddo
+
+  --now check that the order of component types match between template and current support
+  do !i from 1 to !orderedCurrentHangers.size()
+    !orderedMembers = !orderedCurrentHangers[!i]
+    !templateMembers = !orderedTemplateHangers[!i]
+    do !j from 1 to !orderedMembers.size()
+      !orderedMemberType = !orderedMembers[!j].type
+      !templateMemberType = !templateMembers[!j].type
+      if (!orderedMemberType.neq(!templateMemberType)) then
+        --the template contains different member types at coincident member orders indicating a different hanger configuration
+        !!alert.error('The template: ' + !hangerTemplateRef.name + ' on which this hanger is based contains differing component types than the current support. Do you have the correct template defaults selected for this hanger?')
+        return FALSE
+      endif
+    enddo
+  enddo
+
+  return TRUE
+
+endmethod

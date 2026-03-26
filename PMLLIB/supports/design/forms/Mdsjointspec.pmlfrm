@@ -1,0 +1,1791 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:       Mdsjointspec.pmlfrm
+-- Type:       Form Definition
+-- Group:      Multi Discipline Supports Application
+-- Keyword:    MDS
+-- Module:     Design
+-- Replaces:
+--
+-- Author:     Andrew Kirkland
+-- Created:    Mon 22nd June 1998
+--
+--
+-- Description:
+-- Form Definition for Spec selection for joints, specific to the MDS spec.
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  disconnect(BOOLEAN)              -                   Disconnect and delete all joints and connections
+--  dtseDefs()                       -                   Set defaults
+--  forceConnect()                   -                   Force connect to a pline (if the wrong pline has been calculated)
+--  init()                           -                   Initialisation method
+--  init(STRING)                     -                   Initialisation method
+--  jointCheck()                     -                   Clear aids and dismiss form
+--  loopJline(STRING)                -                   Loop through a defined set of pline and ask the user to confirm
+--  mdsjointspec()                   -                   Constructor method
+--  pickJoint()                      DBREF               Pick a joint
+--  setJGadgets()                    -                   Populate dimension details from the dataset
+--  setJointSpec(STRING)             -                   Set joint spec
+--  showJoinFile()                   -                   Show plot file for this support
+--
+
+-- Kill existing form definition
+Kill !!mdsjointspec
+
+setup form  !!mdsjointspec at xr0 yr0
+
+  --Initialisation callback
+
+  !this.formtitle    = |Joint Specification|
+  !this.icontitle    = |JOINTS|
+  !this.formrevision = | $Revision: 1.1.19.1 $ |
+  !this.initCall = |!!mdsjointspec.init()|
+  !this.cancelCall = |!!mdsjointspec.jointCheck()|
+
+  -- Option gadget showing joints to connect
+  frame .jframe at x0.5 y 0  |Joint List| width 34
+    button .jpick |Pick| at xmin+1 ymax call |!this.pickJoint()|
+    option .jlist | | at xmax+1 ymin  call |!this.init('JLIST')| width 28
+  exit
+
+  -- Spec Selection
+  frame .sframe at x0.5 ymax+0.2 |MDS Joint Specification|
+
+    -- Available Specs
+    button .load |Specification| at x1 y0.9 call |!this.init('SPEC')|
+    option .spec | | at xmax+1 ymin  call |!this.init('SPEC')| width 19
+
+    -- Available Sections Types
+    path down
+    halign right
+    option .styp |Sub-Type |  call |!this.init('STYP')| width19
+
+    -- Available Sections
+    list .spre call |!this.setJGadgets()| width 36 length 4
+
+  exit
+
+  -- Settings
+  frame .pframe at x0.5 ymax_sframe+0.2 |Joint Alignment|
+
+    -- Justification Line
+    para .jtex at x1 y1 text |Justification|
+    option .just at xmax-8 ymin+1 call |!this.setJointSpec('JUST')| width 4
+
+    --Option to flip plate joints
+    button .flip | Flip | at xmax+3 ymin tooltip 'Flip orientation' call |!this.setJointSpec('FLIP')|
+
+    -- Cutback
+    text   .cutb |Cutback| at xmax+1 ymin width 7 is REAL format !!distanceFmt
+
+    -- Loop option
+
+    para .loopText at x1 ymax+0.5 text 'Loop: '
+
+    button .left 'L' at xmax+1 ymin call |!this.loopJline('LEFT')|
+    button .centre 'C' at xmax+1 ymin call |!this.loopJline('CENTRE')|
+    button .right 'R' at xmax+1 ymin call |!this.loopJline('RIGHT')|
+
+    -- Beta Angle
+    --text   .bang |Beta Angle| at xmax+3.25 ymin width 7 numeric min -180 max 180
+    text   .ydir |Y Direction| at xmax+3.25 ymin width 7 string
+
+  exit
+
+  -- Design Parameters
+  frame .dframe at x0.5 ymax_pframe+0.2 |Joint Dimensions|
+
+    -- Dimensions
+    text   .leng |Length    | at x1 ymax width 7 is REAL format !!distanceFmt
+    text   .widt |Width     | width 7 is REAL format !!distanceFmt
+    text   .thkn |Thickness | width 7 is REAL format !!distanceFmt
+    text   .owcc |O-Beam c/c | at xmax+1 ymin.leng width 7 is REAL format !!distanceFmt
+    text   .atcc |A-Beam c/c | width 7 is REAL format !!distanceFmt
+    text   .bdia |Bolt Dia.  | width 7 is REAL format !!distanceFmt
+    text   .pang |Plate Angle| width 7 is REAL format !!distanceFmt
+    button .default  | Default  | at x1 ymax-1  call |!this.dtseDefs()|
+
+  exit
+
+  -- Bottom Line
+  button .dismiss  | Dismiss | at xmax form-size ymax+0.5 call |!this.jointCheck()|
+  button .apply      | Apply | at x0             ymin     Call |!this.setJointSpec('APPLY')| apply
+  button .plot      |View...|  at xmax+2         ymin     Call |!this.showJoinFile()|
+
+  -- joints in support
+
+  member .joints is ARRAY
+  member .support is MDSSUPPORT
+  -- form called from
+  member .form    is FORM
+  -- mode form is in (modify/Create)
+  member .mode    is STRING
+
+  -- End form definition
+exit
+
+------------------------------------------------------------------------
+--
+-- Method: .mdsjointspec
+--
+-- Description: Constructor method
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsjointspec()
+
+  !this.cutb.val = 0
+  !this.ydir.val = ||
+  !this.leng.val = 0
+  !this.widt.val = 0
+  !this.thkn.val = 0
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: .init
+--
+-- Description: Initialisation method
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .init()
+  !this.init('SHOW')
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: .init
+--
+-- Description: Initialisation method
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .init(!method is STRING)
+
+  --note the contents of this method came from mdsijointspec.pmlfnc
+  !stypes                 = ARRAY()
+  !dtext                  = ARRAY()
+  !savedStyp              = !this.styp.selection()
+
+  !jointsObjects = !!mdsSupportEditor.support.connections
+
+  !joints = ARRAY()
+
+  do !i values !jointsObjects
+    if (!i.endatu.set() AND !i.endatu.ownref.set()) OR (!i.hanci.set() AND !i.hanci.compref.set()) then
+      !joints.append(!i.fixing)
+    endif
+  enddo
+
+  if !joints.size().eq(0) then
+    !!alert.error('No valid connections found')
+    return error 999 NOALERT
+  endif
+
+  if (!method.neq('JLIST')) then
+    !!mdsSupportEditor.deleteConnections.active = false
+    !!mdsSupportEditor.modifyConnection.active = false
+  endif
+
+
+  !jointsAsStrings        = !!kConvertArray(!joints,'STRING','')
+
+  -- Apply to all joints
+  !jointsAsStrings.append('ALL')
+
+  -- load spec gadget only
+  if(!method.neq('SPEC') and !method.neq('STYP') and !method.neq('JLIST')) then
+    -- show Joint Positions on view
+    do !i indices !joints
+      !pos = !joints[!i].pos.wrt(worl)
+      aid text number 1001 'Joint $!i' at $!pos
+      !dtext.append('Joint $!i')
+    enddo
+
+    -- Apply to all joints
+    !dtext.append('Apply to All Joints')
+
+    -- set jlist gadget to list of joints
+    !this.jlist.dtext = !dtext
+    !this.jlist.rtext = !jointsAsStrings
+
+    -- Select 'ALL' joints as default
+    !this.jlist.select('rtext','ALL')
+
+    -- load spec gadgets up with data from the /MDS/External_Joints spec
+  endif
+
+  !joint = !this.jlist.selection().dbref()
+
+  handle ANY
+    -- Apply to all joints
+    !joint = !this.jlist.rtext.first().dbref()
+  endhandle
+
+  -- first find out what gtype of mainstl and vertical are
+  !mainSteel    = !joint.owner.ownref
+  !mainType     = !mainSteel.gtype
+  !uprightSteel = !joint.owner.owner
+  !uprightType  = !uprightSteel.gtype
+
+  if (!mainSteel.prls.find('WTHK').set() AND !uprightSteel.prls.find('WTHK').set()) then
+    --Steel is using new steelwork catalogue, so use new MDS joint catalogue
+    !spec = /E3D/SUPP-Ext_Joi-Spec
+  elseif (!mainSteel.prls.find('WTHK').unset() AND !uprightSteel.prls.find('WTHK').unset()) then
+    !spec = /MDS-External_Joints-Spec
+  else
+    !mainSteelSpec = name of spec of spref of $!mainSteel
+    !mainSteelDB = !mainSteel.spref.dbname
+    !uprightSteelSpec = name of spec of spref of $!uprightSteel
+    !uprightSteelDB = !mainSteel.spref.dbname
+
+    !message = 'Unable to modify joint between support and connecting steelwork as they are using incompatible steelwork catalogues.
+
+Support Steel:
+$!mainSteelSpec from DB $!mainSteelDB
+
+Connected Steelwork:
+$!uprightSteelSpec from DB $!uprightSteelDB'
+
+    !!alert.error(!message)
+    return
+  endif
+
+  !spref = !joint.spref
+  handle ANY
+    -- Apply to all joints
+    !spref = !this.jlist.rtext.first().dbref().spref
+  endhandle
+  !currentJline = !this.jlist.selection().dbref().jline
+  handle ANY
+    -- Apply to all joints
+    !currentJline = !this.jlist.rtext.first().dbref().jline
+  endhandle
+
+  -- populate spec gadget with mds spec (could be extended to more)
+  if(!method.neq('STYP')) then
+    if(!spec.desc.eq('')) then
+      !specs[1] = !spec.flnn
+      !this.spec.dtext = !specs
+    else
+      !specs[1] = !spec.desc
+      !this.spec.dtext = !specs
+    endif
+    !specsR[1] = !spec.string()
+    !this.spec.rtext = !specsR
+    if(!spref.unset().not()) then
+      -- assume modify and back fill spec gadgets with current spref
+      var !currentSpec refe of spec of $!spref
+      !this.spec.select('Rtext',!currentSpec)
+    endif
+  endif
+
+  -- then collect the choices from the spec in the gadget above
+  !spec = !this.spec.selection().dbref()
+
+  -- collect the tans to owner type to match the support mainstl
+  var !ownerType coll all sele with owner eq $!spec and tans eq '$!mainType' for $!spec
+
+  if(!ownerType.unset()) then
+    -- none found (clear gadgets)
+    !dtext.clear()
+    !dtext[1] = 'None Available'
+    !rtext[1] = 'NONE'
+    !this.spec.dtext = !dtext
+    !this.spec.rtext = !rtext
+    !this.styp.dtext = !dtext
+    !this.styp.rtext = !rtext
+    !this.spre.dtext = !dtext
+    !this.spre.rtext = !rtext
+    !this.just.dtext = !rtext
+    !this.just.rtext = !rtext
+    !!alert.error('Could not find any joints suitable for steelwork with a GTYP of $!mainType')
+    return
+  endif
+
+  -- Always ADD the Tans 'ANY' Connection types
+  var !attachedType coll all sele with owner eq $!ownerType[1] and tans eq 'ANY' for $!ownerType[1]
+
+  -- Append Owner Type Specific Joints
+  var !attachedType append coll all sele with owner eq $!ownerType[1] and tans eq '$!uprightType' for $!ownerType[1]
+
+  if(!attachedType.unset()) then
+    -- none found (clear gadgets)
+    !dtext.clear()
+    !dtext[1] = 'None Available'
+    !rtext[1] = 'NONE'
+    !this.styp.dtext = !dtext
+    !this.styp.rtext = !rtext
+    !this.spre.dtext = !dtext
+    !this.spre.rtext = !rtext
+    !this.just.dtext = !rtext
+    !this.just.rtext = !rtext
+    return
+  endif
+
+  -- collect all choices from attached level to populate styp gadget
+  do !aInd indices !attachedType
+    var !stypesA coll all sele with owner eq $!attachedType[$!aInd] for $!attachedType[$!aInd]
+    !stypes.appendarray(!stypesA)
+  enddo
+  if(!stypes.unset()) then
+    -- none found (clear gadgets)
+    !dtext.clear()
+    !dtext[1] = 'None Available'
+    !rtext[1] = 'NONE'
+    !this.styp.dtext = !dtext
+    !this.styp.rtext = !rtext
+    !this.spre.dtext = !dtext
+    !this.spre.rtext = !rtext
+    !this.just.dtext = !rtext
+    !this.just.rtext = !rtext
+    return
+  endif
+
+  var !stypeDesc eval desc for all from !stypes
+
+  --if called from jlist (the joint) then don't refresh if the data in the form is the same
+  if(!method.eq('JLIST')  and !spref.string().eq(!this.spre.selection())) then
+  else
+    if(!method.neq('STYP')) then
+      !this.styp.dtext = !stypeDesc
+      !this.styp.rtext = !stypes
+    endif
+    -- populate list with joints available
+    !stype = !this.styp.selection()
+
+    -- set to selected styp
+    if(!method.eq('STYP')) then
+      !this.styp.select('RTEXT',!savedStyp)
+    endif
+
+    var !spcos coll all spco for $!stype
+
+    if(!spcos.unset()) then
+      -- none found (clear gadgets)
+      !dtext.clear()
+      !dtext[1] = 'None Available'
+      !rtext[1] = 'NONE'
+      !this.spre.dtext = !dtext
+      !this.spre.rtext = !rtext
+      !this.just.dtext = !rtext
+      !this.just.rtext = !rtext
+      return
+    endif
+
+    var !jointDesc eval catr for all from !spcos
+
+    !this.spre.dtext = !jointDesc
+    !this.spre.rtext = !spcos
+
+  endif
+
+  -- set to current joint setting
+  if(!method.neq('STYP')) then
+    if(!spref.unset().not()) then
+      !this.spre.select('RTEXT',!spref.string())
+      handle any
+        -- if not in current list try another styp
+        do !index to !this.styp.rtext.size()
+          !this.styp.val = !index
+          !stype = !this.styp.selection()
+
+          var !spcos coll all spco for $!stype
+
+          if(!spcos.unset()) then
+            -- none found (clear gadgets)
+            !dtext.clear()
+            !dtext[1] = 'None Available'
+            !rtext[1] = 'NONE'
+            !this.spre.dtext = !dtext
+            !this.spre.rtext = !rtext
+            !this.just.dtext = !rtext
+            !this.just.rtext = !rtext
+            return
+          endif
+
+          var !jointDesc eval catr for all from !spcos
+
+          !this.spre.dtext = !jointDesc
+          !this.spre.rtext = !spcos
+
+          !this.spre.select('RTEXT',!spref.string())
+          handle any
+          elsehandle NONE
+            break
+          endhandle
+        enddo
+      endhandle
+    endif
+  endif
+
+  -- populate justification gadget with available jlines for selected spco
+  !this.just.dtext = !!mdsGetJlines(!this.spre.selection().dbref())
+  handle ANY
+    -- if no plines are available
+    !dtext.clear()
+
+    !dtext[1] = 'NA'
+    !rtext[1] = 'NA'
+    !this.just.dtext = !dtext
+    !this.just.rtext = !rtext
+  elsehandle NONE
+    !this.just.rtext = !!mdsGetJlines(!this.spre.selection().dbref())
+    if(!spref.unset().not()) then
+      !this.just.select('RTEXT',!currentJline)
+      handle (61,567) (61,615) $* F&M: Cannot find required field in list/menu (Selecting a Joint NOT having the currentjpline)
+        !this.just.select('RTEXT','NA')
+      endhandle
+    endif
+  endhandle
+
+  -- Populate dimension details from the dataset
+  !this.setJGadgets()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: .setJGadgets
+--
+-- Description: Populate dimension details from the dataset
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setJGadgets()
+
+  -- Find current units and set the distance unit to metric
+
+  !currentUnits = !!kGetSetUnits()
+
+  -- initialise Variables
+
+  !refe      = !!ce
+  !selected  = !this.spre.selection().dbref()
+  !spref     = !this.jlist.selection().dbref().spref
+  handle ANY
+    -- Apply to all joints
+    !spref = !this.jlist.rtext.first().dbref().spref
+  endhandle
+  --Flip setting for single plate joints
+  !specname    = !selected.fullname.after('/')
+  if (!specname.eq('MDS-SingleOneSide_Stiffeners')) then
+    !this.flip.active = TRUE
+  else
+    !this.flip.active = FALSE
+  endif
+
+  !jlineTest = !!mdsGetJlines(!selected)
+
+  -- set gadgets up (if modify joints is included, this will have to get the atts from the joint)
+
+  !!ce = !this.jlist.selection().dbref()
+  handle any
+    -- in case ALL is selected, then use joint 1
+    !!ce = !this.jlist.rtext[1].dbref()
+  endhandle
+
+  !this.cutb.val    = !!ce.cutb
+  !this.ydir.val    = !!ce.owner.ydir.string().before(' WRT')
+
+  if(!jlineTest.neq(!this.just.dtext)) then
+    !this.just.dtext = !!mdsGetJlines(!this.spre.selection().dbref())
+    !this.just.rtext = !!mdsGetJlines(!this.spre.selection().dbref())
+  endif
+
+  -- set dataset information (if desps exist)
+
+  var !dataSets coll all data with purp eq 'DESP' for $!selected.dtre
+  handle ANY
+    -- in case there are no datasets of that type
+    return
+  endhandle
+
+  -- grey out gadgets if there are no desps
+  if(!dataSets.unset()) then
+
+    --additional settings for plate joints
+    -- Flip and Pang added
+    !this.flip.active = FALSE
+    !this.leng.active = FALSE
+    !this.widt.active = FALSE
+    !this.thkn.active = FALSE
+    !this.default.active = FALSE
+    !this.leng.val    = 0
+    !this.widt.val    = 0
+    !this.thkn.val    = 0
+    !this.owcc.active = FALSE
+    !this.atcc.active = FALSE
+    !this.bdia.active = FALSE
+    !this.pang.active = FALSE
+    !this.owcc.val    = 0
+    !this.atcc.val    = 0
+    !this.bdia.val    = 0
+    !this.pang.val    = 0
+
+  else
+
+    var !dkey eval dkey for all from !dataSets
+    !properties = prls
+    !desp = Despar
+
+    if(defined(!spref) and !spref.unset().not() and !desp.unset().not()) then
+
+      do !d indices !desp
+        !this.$!dkey[$!d]$n.active = TRUE
+        handle any
+        endhandle
+        !this.$!dkey[$!d]$n.val = $!desp[$!d]
+        handle any
+        endhandle
+      enddo
+
+      -- Temporarily set Joint Spref to the Selected Joint to get DTSET properties
+      !savedSpref = !!ce.spref
+      SPREF $!selected
+
+      if (defined(!dkey[4])) then
+        if (!dkey[4].eq('OWCC')) then
+          if (!this.owcc.val.eq(0)) then
+            var !dflt4 prde OWCC
+            !dfltValue4 = !dflt4.real()
+            handle any
+              -- Handle ERROR if the JOINT Owning section does NOT have the OPAR defined in the DTSE
+              var !para10 (para num 10 of $!!ce.cref)
+              !dfltValue4 = !para10.real() * 2
+              handle any
+                !dfltValue4 = 90
+              endhandle
+            endhandle
+            !this.owcc.val = !dfltValue4
+          endif
+        endif
+      endif
+
+      if (defined(!dkey[5])) then
+        if (!dkey[5].eq('ATCC')) then
+          if (!this.atcc.val.eq(0)) then
+            var !dflt5 prde ATCC
+            !dfltValue5 = !dflt5.real()
+            handle any
+              -- Handle ERROR if the JOINT Attached section does NOT have the APAR defined in the DTSE
+              var !para10 (para num 10 of $!!ce.cref)
+              !dfltValue5 = !para10.real() * 2
+              handle any
+                !dfltValue5 = 90
+              endhandle
+            endhandle
+            !this.atcc.val = !dfltValue5
+          endif
+        endif
+      endif
+
+      if (defined(!dkey[6])) then
+        if (!dkey[6].eq('BDIA')) then
+          if (!this.bdia.val.eq(0)) then
+            var !dflt6 prde BDIA
+            !dfltValue6 = !dflt6.real()
+            !this.bdia.val = !dfltValue6
+          endif
+        endif
+      endif
+
+      --Reset original Joint Spref
+      SPREF $!savedSpref
+
+      -- Deactivate Gadgets if a Welded Despar Joint is Selected(Only 3 DKEYS)
+      if (!dkey.size().lt(4)) then
+        !this.owcc.active = FALSE
+        !this.atcc.active = FALSE
+        !this.bdia.active = FALSE
+        !this.pang.active = FALSE
+        !this.owcc.val    = 0
+        !this.atcc.val    = 0
+        !this.bdia.val    = 0
+        !this.pang.val    = 0
+      endif
+
+    else
+      -- get the value of the default expressions
+      !!ce = !this.jlist.selection().dbref()
+      handle any
+        -- in case ALL is selected, then use joint 1
+        !!ce = !this.jlist.rtext[1].dbref()
+      endhandle
+
+      -- temporarily set spre to get properties
+      !savedSpref = !!ce.spref
+      SPREF $!selected
+      -- get dflts values and properties
+      --account for Doubler plate joint
+      var !dataSets coll all data with purp eq 'DESP' for $!selected.dtre
+      var !properties eval dkey for all from !dataSets
+      !properties = prls
+      do !pind indices !properties
+        -- this line don't work in PML2
+        var !dflt[$!pind] prde $!properties[$!pind]
+        -- convert to real
+        !dfltValue[!pind] = !dflt[!pind].real()
+        handle any
+          -- Handle ERROR if the JOINT Owning section does NOT have the OPAR defined in the DTSE
+          var !para10 (para num 10 of $!!ce.cref)
+          !dfltValue[!pind] = !para10.real() * 2
+          handle any
+            !dfltValue[!pind] = 90
+          endhandle
+        endhandle
+
+        -- set those that are desps active
+        !this.$!dkey[$!pind]$n.active = TRUE
+        !this.$!dkey[$!pind]$n.val = !dfltValue[!pind]
+      enddo
+
+      -- Deactivate Gadgets if a Welded Despar Joint is Selected(Only 3 DKEYS)
+      if (!properties.size().lt(4)) then
+        !this.owcc.active = FALSE
+        !this.atcc.active = FALSE
+        !this.bdia.active = FALSE
+        !this.pang.active = FALSE
+        !this.owcc.val    = 0
+        !this.atcc.val    = 0
+        !this.bdia.val    = 0
+        !this.pang.val    = 0
+      endif
+      SPREF $!savedSpref
+    endif
+    !this.default.active = TRUE
+  endif
+
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+
+  -- return to original
+  !!ce = !refe
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: .setJointSpec
+--
+-- Description: Set joint spec
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setJointSpec(!option is STRING)
+
+  -- Clear Field Weld aidtext from Graphical display
+  $M/%PMLUI%/DES/CLIB/GAIDTEXT 300
+  handle any
+  endhandle
+
+  -- Initialise Variables
+  !refe     = !!ce
+  !jline    = !this.just.selection()
+  !joint    = !this.jlist.selection()
+  !desp     = ARRAY()
+
+  !support  = !!mdsSupportEditor.support
+  if (!support.type inset ('FT14')) then
+    if (!support.config.eq(4)) then
+      !movemem  = false
+    else
+      !movemem  = true
+    endif
+  elseif (!support.type inset ('FT19')) then
+    if (!support.config.eq(4)) then
+      !movemem  = true
+    else
+      !movemem  = false
+    endif
+  else
+    !movemem  = true
+  endif
+
+  !jlistval = !this.jlist.val
+  if (!support.type.eq('FT15')) then
+    if (!jlistval.eq(2) or !jlistval.eq(3)) then
+      !num = 2
+    else
+      !num = 1
+    endif
+  else
+    !num = 1
+  endif
+
+  -- check if desps are to be used (assume if leng inactive all are for now)
+  if(!this.pang.active) then
+    !desp[1] = !this.leng.val
+    !desp[2] = !this.widt.val
+    !desp[3] = !this.thkn.val
+    !desp[4] = !this.pang.val
+  elseif(!this.leng.active) then
+    !desp[1] = !this.leng.val
+    !desp[2] = !this.widt.val
+    !desp[3] = !this.thkn.val
+    !desp[4] = !this.owcc.val
+    !desp[5] = !this.atcc.val
+    !desp[6] = !this.bdia.val
+    !desp[7] = !this.pang.val
+  endif
+
+  -----------------------------------------------------------------------------------------------------
+  -- Store EXISTING Single Joint SPREF and Existing Joint PLATE Thickness if it is appropriate for;
+  -- FT03 FT04 FT18 FT19 -> ONLY Config '4' - applies to these MDS FRAMEWORKS - (Config '5' does NOT exist)
+  --                FT13 -> Config '4' or Config '5' applies to this MDS FRAMEWORK
+  --                FT14 -> Configs '2', '3' or '5' applies to this MDS FRAMEWORK - (Config '4' EXISTS but is NOT applicable)
+  --                FT15 -> Configs '2', '3' or '4' applies to this MDS Framework - (Config '1' EXISTS but is NOT applicable)
+  !ceref   = !!ce
+  !ethkn   = ARRAY()
+
+  if (!support.type.eq('FT15')) then
+    if (!support.config.eq(4)) then
+      !j  = 1
+    else
+      if (!support.config.eq(2) and !jlistval.eq(1)) then
+        !movemem = false
+        !j = 1
+      else
+        !j = 2
+      endif
+    endif
+  else
+    !j = 1
+  endif
+
+  if ((!support.type inset ('FT03','FT04','FT18','FT19') and (!support.config.eq(4))) or (!support.type inset('FT13','FT14') and !support.config.eq(5)) or (!support.type inset('FT14') and !support.config.eq(2)) or (!support.type inset('FT14') and !support.config.eq(3)) or (!support.type inset('FT15') and !support.config.eq(2) or !support.config.eq(3) or !support.config.eq(4)) ) then
+
+    !connections = ARRAY()
+    -- Get all connections which are not bracing connections
+    do !conn values !support.connections
+      if (!conn.memberID.match('BR').eq(0)) then
+        !connections.append(!conn)
+      endif
+    enddo
+
+    if (!connections[!num].fixing.spref.set()) then
+      if (!support.type.eq('FT15')) then
+        if (!support.config.eq(4)) then
+          !jspref  = !connections[1].fixing.spref
+        else
+          if (!jlistval.eq(2) or !jlistval.eq(3)) then
+            !jspref = !connections[2].fixing.spref
+          else
+            !jspref = !connections[1].fixing.spref
+          endif
+        endif
+      else
+        !jspref = !connections[1].fixing.spref
+      endif
+
+      -- Determine EXISTING Joint Plate Thickness from its Dataset
+      !!ce  = !jspref
+      !ethknString = prop THKN
+      handle any
+        !ethkn[1] = 0
+      elsehandle none
+        !ethkn[1] = !ethknString.real(!!distanceFmt)
+      endhandle
+
+    else
+      !ethkn[1] = 0
+    endif
+
+    !ceref = !!ce
+  endif
+  -----------------------------------------------------------------------------------------------------
+
+  if(!option.eq('APPLY')) then
+    !spref    = !this.spre.selection().dbref()
+
+    !ydir     = !this.ydir.val.direction()
+    handle any
+      !!alert.error(|Invalid value for Y Direction|)
+      return
+    endhandle
+    !cutBack  = !this.cutb.val
+    -- set attributes and spref
+    if(!joint.eq('ALL')) then
+
+      do !ind indices !!mdsSupportEditor.support.connections
+        --loop through connection objects here
+
+        !!mdsSupportEditor.support.connections[!ind].setSpref(!spref,!desp)
+        handle ANY
+          -- in case there is not any geometry to select
+        elsehandle none
+          !!mdsSupportEditor.support.connections[!ind].setJline(!jline)
+
+        endhandle
+
+        !!mdsSupportEditor.support.connections[!ind].setYdir(!ydir)
+
+        !!mdsSupportEditor.support.connections[!ind].setCutBack(!cutBack)
+
+        !!mdsSupportEditor.support.connections[!ind].reconnect()
+        handle any
+          -- in case the pline is not playing
+        endhandle
+        --Oglaend joints
+        !jointcatr = !spref.catref.fullname
+        !jointpart = !jointcatr.part(2,'/')
+        if (!jointpart inset('O-49-70','O-49-80','80466','80921','84283') and $!ind gt 1) then
+          --!jointname = !!mdsSupportEditor.support.connections[!ind].fixing.fullname
+          --$!jointname
+          --revisit this just sets bangle which we can no longer do, set ydir on main form
+          --show !!mdsJointAngle
+          --return
+          --Additional settings for Plate joints
+          -- elseif (!jointcatr eq '/Doubler_plate_rolled') then
+          -- goto cref
+          -- !defaultdir = N
+          -- !line       = object LINE()
+          -- !line.startposition = poss wrt world
+          -- !line.endposition   = pose wrt world
+          -- !direction = !line.direction()
+          -- !angle     = !defaultdir.angle(!direction)
+          -- same
+          -- desp num4 $!angle
+        elseif (!jointcatr eq '/SingleOneSide_Stiffener_Joint') then
+          !!mdsSupportEditor.support.connections[!ind].setDesp(4,0mm)
+          !!mdsSupportEditor.support.connections[!ind].setDesp(5,1mm)
+        endif
+      enddo
+    else
+      --match object to chosen fixing
+      do !ind indices !!mdsSupportEditor.support.connections
+        if (!!mdsSupportEditor.support.connections[!ind].fixing.eq(!joint.dbref())) then
+          !connectionIndex = !ind
+
+          skip
+        endif
+      enddo
+
+      !!mdsSupportEditor.support.connections[!connectionIndex].setSpref(!spref,!desp)
+      handle ANY
+        -- in case there is not any geometry to select
+      elsehandle none
+        !!mdsSupportEditor.support.connections[!connectionIndex].setJline(!jline)
+
+      endhandle
+
+      !!mdsSupportEditor.support.connections[!connectionIndex].setYdir(!ydir)
+
+      !!mdsSupportEditor.support.connections[!connectionIndex].setCutBack(!cutBack)
+      !!mdsSupportEditor.support.connections[!connectionIndex].reconnect()
+    endif
+
+    -- Support type (1)->'FT03', 'FT04', 'FT18', 'FT19' and Config is No. '4'
+    -- Support type (2)->'FT13' and the Config No. is '4' or '5'
+    -- Support type (3)->'FT14' and the Config No. is '2', '3' or '5'
+    -- Support type (4)->'FT15' and the Config No. is '2', '3' or '4'
+    -- Move the MDS Framework and Associated ATTAs 'UP or DOWN' or 'INFRONT or BEHIND'
+    -- to suit the NEW Selected Joint's Plate Thickness
+    if ((!support.type inset ('FT03','FT04','FT18','FT19') and (!support.config.eq(4))) or (!support.type inset('FT13','FT14') and !support.config.eq(5)) or (!support.type inset('FT14') and !support.config.eq(2)) or (!support.type inset('FT14') and !support.config.eq(3)) or (!support.type inset('FT15') and !support.config.eq(2) or !support.config.eq(3) or !support.config.eq(4)) ) then
+
+      -- Determine NEW Joint Plate Thickness from its Dataset
+      !!ce  = !connections[!num].fixing
+      !thknString = prop THKN
+      handle any
+        !thkn[1] = 0
+      elsehandle none
+        !thkn[1] = !thknString.real(!!distanceFmt)
+      endhandle
+
+      if (!support.type inset ('FT03', 'FT04', 'FT18', 'FT19')) then
+        -- Determine the Location of the Support, at 'TOS' or 'BOS' of Connecting Beam
+        -- and the Direction to Move Support, 'UP' or 'DOWN'
+
+        !steelworkUtils = object MDSSTEELWORKUTILS(!connections[1].connectedElement)
+
+        !postos = object POSITION()
+
+        if(!steelworkUtils.specVersion().eq(1)) then
+          var !tpos pplin TOS start of $!<connections[1].connectedElement> wrt /*
+        elseif(!steelworkUtils.specVersion().eq(2)) then
+          var !tpos pplin CTOP start of $!<connections[1].connectedElement> wrt /*
+        endif
+
+        !postos = !tpos.position()
+        !uptos  = !postos.up
+
+        !posbos = object POSITION()
+
+        if(!steelworkUtils.specVersion().eq(1)) then
+          var !bpos pplin BOS start of $!<connections[1].connectedElement> wrt /*
+        elseif(!steelworkUtils.specVersion().eq(2)) then
+          var !bpos pplin CBOT start of $!<connections[1].connectedElement> wrt /*
+        endif
+
+        !posbos = !bpos.position()
+        !upbos  = !posbos.up
+
+        !joipos = !connections[1].fixing.pos.wrt( /* )
+        !upjoi  = !joipos.up
+
+        !diftos = !uptos - !upjoi
+        !difbos = !upbos - !upjoi
+
+        if (!diftos.abs().lt(!difbos.abs())) then
+          !movedir = U
+        else
+          !movedir = D
+        endif
+
+      elseif ((!support.type.eq('FT13') or !support.type.eq('FT14') or !support.type.eq('FT15') and !support.config.eq(2) or !support.config.eq(3) or !support.config.eq(5) ) or (!support.type.eq('FT15') and !support.config.eq(4))) then
+
+        !!ce  = !connections[!j].endatu
+        !posl = !!ce.posl
+        var !posldir pplin $!posl dir of $!<connections[$!j].connectedElement> wrt /*
+        !movedir = $!posldir
+      endif
+
+      !movedist = !thkn[1]
+
+      -- Get all the MDS Support members
+      !memb = ARRAY()
+      !memb.append(!support.stru)
+      if (!support.type.neq('FT15')) then
+        !memb.appendarray(!support.atta)
+      endif
+
+      -- If Existing Joint with Plate Thickness Exists ONLY move the Difference in Thicknesses
+      if (!ethkn[1].neq(0)) then
+        if (!thkn[1].gt(!ethkn[1])) then
+          !movedist = (!thkn[1] - !ethkn[1])
+        elseif (!ethkn[1].gt(!thkn[1])) then
+          !movedist = -(!ethkn[1] - !thkn[1])
+        elseif (!ethkn[1].eq(!thkn[1])) then
+          !movedist = 0
+        endif
+      endif
+
+      -- Move ALL of the MDS members
+      if (!movemem) then
+        do !val values !memb
+          !!ce = !val
+          if ((!support.type.eq('FT14')) and (!support.config.eq(5))) then
+            skip if (!!ce.type.neq('STRU'))
+          endif
+          move $!movedir dist $!movedist
+        enddo
+      endif
+
+      -- Set the forms Distance Gadget to the Correct Value
+      if ( (!support.type.neq('FT14') and !support.config.neq(5)) or (!support.type.neq('FT15')) ) then
+        !type = !support.type
+        !form = !!mdsSupportEditor
+        !unusededis = !form.distanceValue
+        !!ce  = !support.datum
+
+        -- Find current units and set the distance unit to metric to write back to the current forms !form.dist.val' gadget member
+        !currentUnits = !!kGetSetUnits()
+
+        var !cdis cons dist p0 to p0 of prev
+        handle (2,113)
+          var !cdis cons dist p0 to ph
+        endhandle
+
+        !form.updateDistanceValue(!cdis.real().nint())
+
+        -- Reset the Units
+        !!kRestoreUnits(!currentUnits)
+
+        !!ce = !ceref
+      endif
+    endif
+
+    -- For Support Type 'FT14' Configs '4' and '5' -- The SUBS Stiffener Plate is NOT REQUIRED when
+    -- an EXTERNAL Joint is attached to the Cross BAR member of the MDS Framework.
+    -- As the SUBS element needs to exist for modification purposes etc...,
+    -- the BOX element size attributes of the SUBS element will automatically be set to XLEN 0, YLEN 0 and ZLEN 0.
+
+    if (!support.type.eq('FT14') and (!support.config.eq(4) or !support.config.eq(5))) then
+      -- Navigate to BOX 1 of the SUBS of the MDS STRUCTURE
+      !subs = !support.stru.name & '/SUBS1'
+      !!ce  = !subs.dbref()
+      !!ce  = box 1
+      -- Get Existing Data and Save it
+      !xlen = !!ce.xlen
+      !ylen = !!ce.ylen
+      !zlen = !!ce.zlen
+      !!ce  = !subs.dbref()
+      if (!xlen.neq(0)) then
+        :MDSCp2 '$!xlen;$!ylen;$!zlen'
+        !type = !support.type
+        !fnam = '!!mds' & !type
+        !form = $!fnam
+        !form.oldstiffener[1] = !xlen.string()
+        !form.oldstiffener[2] = !ylen.string()
+        !form.oldstiffener[3] = !zlen.string()
+      endif
+      !!ce  = box 1
+      xlen 0 ylen 0 zlen 0
+      !!ce = !ceref
+    endif
+
+  else
+
+    if(!joint.eq('ALL')) then
+
+      do !ind indices !!mdsSupportEditor.support.connections
+        --loop through connection objects here
+        !!mdsSupportEditor.support.connections[!ind].setJline(!jline)
+        !!mdsSupportEditor.support.connections[!ind].reconnect()
+        handle any
+          -- in case the pline is not playing
+        endhandle
+      enddo
+
+    else
+
+      do !ind indices !!mdsSupportEditor.support.connections
+        if (!!mdsSupportEditor.support.connections[!ind].fixing.eq(!joint.dbref())) then
+          !connectionIndex = !ind
+
+          skip
+        endif
+      enddo
+      !!mdsSupportEditor.support.connections[!connectionIndex].setJline(!jline)
+      !!mdsSupportEditor.support.connections[!connectionIndex].reconnect()
+    endif
+  endif
+
+  --Additional settings for Plate joints
+  if(!option.eq('FLIP')) then
+
+    do !ind indices !!mdsSupportEditor.support.connections
+      --loop through connection objects here
+      !!mdsSupportEditor.support.connections[!ind].setDesp(4,1mm)
+      !!mdsSupportEditor.support.connections[!ind].setDesp(5,0mm)
+
+      !!mdsSupportEditor.support.connections[!ind].reconnect()
+    enddo
+
+  endif
+
+  -- back to original element
+  !!ce = !refe
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: .pickJoint
+--
+-- Description: Pick a joint
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .pickJoint() is DBREF
+
+
+  -- Find current units and set the distance unit to metric
+
+  !currentUnits = !!kGetSetUnits()
+
+  -- identify upright or joint
+  label /repick
+
+  prompt off
+  prompt load escape 'Identify Section End Connected or Connection Joint.'
+  var !pick PICK
+  handle (61,528)
+    prompt on
+    return object DBREF()
+  endhandle
+  prompt on
+
+  !pickedItem = !pick[1].dbref()
+  if(!pickedItem.type.neq('GENSEC') and !pickedItem.type.neq('FIXING')) then
+    prompt off
+    prompt load escape 'Invalid type picked.'
+    handle any
+      prompt on
+      return object DBREF()
+    endhandle
+
+    golabel /repick
+  endif
+
+  -- Picked item is GENSEC goto nearest end and the joint of that end
+  if(!pickedItem.type.eq('GENSEC')) then
+    -- calculate nearest end
+    !poss = poss of $!pickedItem wrt worl
+    !pose = pose of $!pickedItem wrt worl
+    var !gensecLine const line join $!poss to $!pose
+    var !inter const pos inter $!gensecLine $!pick[2]
+    !distEnd = !!kstrReal('Const dist $!inter to $!pose')
+    !distStt = !!kstrReal('Const dist $!inter to $!poss')
+    if(!distEnd.lt(!distStt)) then
+      -- start is the pick goto the joint
+      !joint = !pickedItem.joie
+      if(!joint.unset()) then
+        prompt off
+        prompt load escape 'Section end selected is not connected.'
+        handle any
+          prompt on
+          return object DBREF()
+        endhandle
+
+        golabel /repick
+      endif
+    else
+      !joint = !pickedItem.jois
+      if(!joint.unset()) then
+        prompt off
+        prompt load escape 'Section end selected is not connected.'
+        handle any
+          prompt on
+          return object DBREF()
+        endhandle
+
+        golabel /repick
+      endif
+    endif
+    !this.jlist.select('RTEXT',!joint.string())
+    handle any
+      prompt off
+      prompt load escape 'Joint selected is not part of the current support'
+      handle any
+        prompt on
+        return object DBREF()
+      endhandle
+
+      golabel /repick
+    endhandle
+    !this.init('JLIST')
+    handle any
+      -- don't do this when force connect uses this function
+    endhandle
+  elseif(!pickedItem.type.eq('FIXING')) then
+    !joint = !pickedItem
+    !this.jlist.select('RTEXT',!pickedItem.string())
+
+    handle any
+      prompt off
+      prompt load escape 'Joint selected is not part of the current support'
+      handle any
+        prompt on
+        return object DBREF()
+      endhandle
+
+      golabel /repick
+    endhandle
+    !this.init('JLIST')
+    handle any
+      -- don't do this when force connect uses this function
+    endhandle
+  endif
+
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+
+  -- return joint for pline picking function in selectjoints.pml
+  return !joint
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method: .dtseDefs
+--
+-- Description: Set defaults
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .dtseDefs()
+
+  -- Initialise Variables
+  !selected = !this.spre.selection().dbref()
+  !spref     = !this.jlist.selection().dbref().spref
+  handle ANY
+    -- Apply to all joints
+    !spref = !this.jlist.rtext.first().dbref().spref
+  endhandle
+
+  -- set dataset information (if desps exist)
+  var !dataSets coll all data with purp eq 'DESP' for $!selected.dtre
+  handle ANY
+    -- in case there are no datasets of that type
+    return
+  endhandle
+
+  -- grey out gadgets if there are no desps
+  if(!dataSets.unset()) then
+    !this.leng.active = FALSE
+    !this.widt.active = FALSE
+    !this.thkn.active = FALSE
+    !this.owcc.active = FALSE
+    !this.atcc.active = FALSE
+    !this.bdia.active = FALSE
+    !this.leng.val    = 0
+    !this.widt.val    = 0
+    !this.thkn.val    = 0
+    !this.owcc.val    = 0
+    !this.atcc.val    = 0
+    !this.bdia.val    = 0
+
+  else
+
+    var !dkey eval dkey for all from !dataSets
+
+    --get the value of the default expressions
+    !!ce = !this.jlist.selection().dbref()
+    handle any
+      -- in case ALL is selected, then use joint 1
+      !!ce = !this.jlist.rtext[1].dbref()
+    endhandle
+
+    -- temporarily set spre to get properties
+    !savedSpref = !!ce.spref
+
+    SPREF $!selected
+
+    -- get dflts values and properties
+    !properties = prls
+
+    do !pind indices !properties
+      -- this line don't work in PML2
+      var !dflt[$!pind] prde $!properties[$!pind]
+      -- convert to real
+      !dfltValue[!pind] = !dflt[!pind].real()
+      handle any
+        -- Handle ERROR if the JOINT Owning section does NOT have the OPAR defined in the DTSE
+        var !para10 (para num 10 of $!!ce.cref)
+        !dfltValue[!pind] = !para10.real() * 2
+        handle any
+          !dfltValue[!pind] = 90
+        endhandle
+      endhandle
+      -- set those that are desps active
+      !this.$!dkey[$!pind]$n.active = TRUE
+      !this.$!dkey[$!pind]$n.val = !dfltValue[!pind]
+    enddo
+
+    SPREF $!savedSpref
+
+  endif
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method: .loopJline
+--
+-- Description: Loop through a defined set of pline and ask the user to confirm
+-- or skip to next.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .loopJline(!option is STRING)
+
+  -- The option string will be set to either CENTRE, LEFT, or RIGHT
+  -- Where
+  -- Left will loop through all plines starting with L
+  -- Right will loop through all plines starting with R
+  -- and CENTRE will loop through all plines not starting with L or R
+
+  -- Get all possible plines
+  !allPlines = ARRAY()
+
+  !allPlines = !this.just.dtext
+
+  -- Sort out required plines
+  !lPlines = ARRAY()
+  !rPlines = ARRAY()
+  !cPlines = ARRAY()
+  do !addPlines values !allPlines
+    if (!addPlines.match('L').eq(1)) then
+      !lPlines.append(!addPlines)
+    elseif (!addPlines.match('R').eq(1)) then
+      !rPlines.append(!addPlines)
+    else
+      !cPlines.append(!addPlines)
+    endif
+  enddo
+
+  if (!option.eq('LEFT')) then
+    !plines = !lPlines
+  elseif (!option.eq('RIGHT')) then
+    !plines = !rPlines
+  else
+    !plines = !cPlines
+  endif
+
+  -- Put the joints to set in a list
+  !joints = ARRAY()
+  !selectedJoints = !this.jlist.rtext[$!this.jlist.val]
+
+  if (!selectedJoints.eq('ALL')) then
+    !list = !this.jlist.rtext
+    do !addToList values !list
+      if (!addToList.match('=').eq(1)) then
+        !joints.append(!addToList)
+      endif
+    enddo
+  else
+    !joints.append(!this.jlist.rtext[$!this.jlist.val])
+  endif
+
+  -- Save the current jline settings for the joints
+  !savedJline = ARRAY()
+
+  do !save values !joints
+    !!ce = !save.dbref()
+    !savedJline.append(!!ce.jline)
+  enddo
+
+  !confirmedJline = false
+  !cancel = false
+
+  -- Loop through each value of jline and confirm with user to set it or skip or cancel
+  do !loopThrough values !plines
+    -- Access Joints and set the jline
+    do !setJline values !joints
+      do !conn values !!mdsSupportEditor.support.connections
+        if (!conn.fixing.eq(!setJline.dbref())) then
+          !conn.setJline(!loopThrough)
+          !conn.reconnect()
+          break
+        endif
+      enddo
+    enddo
+    -- Now confirm
+    !action = !!alert.question('Do you require the justification line to be set to ' & !loopThrough & ' as shown?')
+    if (!action.eq('NO')) then
+      skip
+    elseif (!action.eq('YES')) then
+      !confirmedJline = true
+      break
+    else
+      !cancel = true
+      break
+    endif
+  enddo
+
+  -- Reset main form with new jline if a new jline has been confirmed
+  if (!confirmedJline) then
+    !!ce = !joints[1].dbref()
+    !newjline = !!ce.jline
+    --    !this.just.select('DTEXT','NA')
+    !this.just.select('DTEXT',!newjline)
+  elseif ((!cancel) or (!cancel.not() and !confirmedJline.not())) then
+    -- User selects cancel or the loop has finished without
+    -- the user selecting a new jline
+    do !count from 1 to !joints.size()
+      do !conn values !!mdsSupportEditor.support.connections
+        if (!conn.fixing.eq(!joints[!count].dbref())) then
+          !conn.setJline(!savedJline[!count])
+          !conn.reconnect()
+          break
+        endif
+      enddo
+    enddo
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: .jointCheck
+--
+-- Description: Clear aids and dismiss form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .jointCheck()
+
+  -- Initialise Variables
+  !!kAidClear('1001','ALL')
+  !!kAidClear('1002','ALL')
+
+  !!mdsSupportEditor.deleteConnections.active = true
+  !!mdsSupportEditor.modifyConnection.active = true
+
+  !this.hide()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: .showJoinFile
+--
+-- Description: Show plot file for this support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .showJoinFile()
+
+  -- Initialise variables
+  !plotFileName = !this.spre.rtext[!!mdsjointspec.spre.val].dbref().catref.owner.cplot
+
+  -- Load required plotfile
+  var !plotPath file /%MDSPLOTS%/$!plotFileName
+  handle any
+    var !plotPath file /%PMLUI%/DES/MDS/PLOT/$!plotFileName
+    handle any
+      !!alert.warning(|Cannot access plotfile for reading|)
+      return
+    endhandle
+  endhandle
+
+  edit !!mdsShowPlot.plot PLOT
+    add /$!plotPath
+    handle (61,251)
+      !!alert.warning(|Cannot access plotfile for reading|)
+      return
+    endhandle
+  exit
+
+  !projectStandard = !!mdsSupportEditor.fdimcont1.tag
+
+  -- Modify project support type para gadget
+  !!mdsShowPlot.projtype.val = 'Project Standard = $!projectStandard'
+
+  !!mdsShowPlot.sheets.val = 'Displaying Sheet 1 of 1'
+
+  !!mdsShowPlot.prev.active = false
+  !!mdsShowPlot.next.active = false
+
+  call !!kshowForm(!!mdsShowPlot)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: .disconnect
+--
+-- Description: Disconnect and delete all joints and connections
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R      BOOLEAN     Whether to display the confirmation message or not
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .disconnect(!confirm is BOOLEAN)
+
+  if (!!mdsSupportEditor.support.connections.unset() OR !!mdsSupportEditor.support.connections.empty()) then
+    return
+  else
+    if (!confirm) then
+      !confirmed = !!alert.confirm('Are you sure you want to delete the connections and joints for the support?')
+      if(!confirmed.eq('NO')) then
+        return
+      endif
+    endif
+    !connections = !!mdsSupportEditor.support.connections
+  endif
+
+  --revisit is this still needed?
+  ---- Get Posline of FT03/FT04, FT13, FT18/19 Config 4, i.e.'TOS' or 'BOS',
+  ---- or FT15 Config 2 (Joint2 only) and Configs 3 or 4 (Both Joints) if Joint is to be DELETED
+  --if (!!mdsSupportEditor.support.type inset ('FT03', 'FT04', 'FT18' , 'FT19') and !!mdsSupportEditor.support.config.eq(4)) then
+  --do !connection values !connections
+  --if (!connection.memberID.eq('V1')) then
+  --!jposl = !connection.jointPosLine
+  --break
+  --endif
+  --enddo
+  --
+  --elseif (!!mdsSupportEditor.support.type.eq('FT15') or !!mdsSupportEditor.support.type.eq('FT14')) then
+  --!jnum = 1
+  --if (!!mdsSupportEditor.support.type.eq('FT15') and !!mdsSupportEditor.support.config.neq(1)) then
+  --!jnum = 2
+  --elseif (!!mdsSupportEditor.support.type.eq( 'FT14') and !!mdsSupportEditor.support.config.eq(5)) then
+  --!jnum = 1
+  --endif
+  ---- Determine Existing Joint Plate Thickness from its Dataset
+  --!spref = !connections[!jnum].fixing.spref.unset()
+  --!badrf = !connections[!jnum].fixing.spref.badRef()
+  --
+  --if (!spref.not() or !badrf.not()) then
+  --!dtref = !connections[!jnum].fixing.dtref
+  --!data = !!kCollectAllFor('DATA', 'DKEY eq |THKN|' , !dtref )
+  --!purp = object BLOCK('!data[!evalindex].purp')
+  --!pval = !data.evaluate(!purp)
+  --!numb = object BLOCK('!data[!evalindex].numb')
+  --!nval = !data.evaluate(!numb)
+  --!!ce  = !connections[!jnum].fixing
+  --!thkn = $!pval[1] number $!nval[1]
+  --else
+  --!thkn[1] = 0
+  --endif
+  --endif
+
+  do !connection values !connections
+    if (!connection.endatu.badRef().not() OR !connection.hanci.badRef().not()) then
+      if (!connection.endatu.badRef().not()) then
+        if (!connection.end.eq('START')) then
+          !connection.gensec.jois = nulref
+        else
+          !connection.gensec.joie = nulref
+        endif
+      endif
+      if (!connection.endatu.unset().not()) then
+        !!ce = !connection.endatu
+        delete ENDATU
+        handle ANY
+        endhandle
+      else
+        !!ce = !connection.hanci
+        delete HANCI
+        handle ANY
+        endhandle
+      endif
+    endif
+    do !dimNum values !connection.gensec.:MDSDimNum
+      !!mdsSupportEditor.dimCont1.setDimensionActive('dimension$!<dimNum>', TRUE)
+    enddo
+    handle ANY
+    endhandle
+  enddo
+
+  -- Also Unset the Support Object member .connections
+  !!mdsSupportEditor.support.connections.clear()
+  !!mdsSupportEditor.deleteConnections.active = FALSE
+  !!mdsSupportEditor.modifyConnection.active = FALSE
+  !!mdsSupportEditor.forceConnect.active = FALSE
+
+  --revisit is this still needed?
+  ----Reset FT03/FT04, FT18/19, Config 4 to 'TOS' or 'BOS' if Joint is to be DELETED
+  --if (!!mdsSupportEditor.support.type inset ('FT03', 'FT04', 'FT18' , 'FT19') and !!mdsSupportEditor.support.config.eq(4)) then
+  --if (!jposl.eq('TOS')) then
+  --!!mdsSupportEditor.selectA.val = 1
+  --elseif (!jposl.eq('BOS')) then
+  --!!mdsSupportEditor.selectA.val = 2
+  --endif
+  --!func = '!!mdsslide' & !!mdsSupportEditor.support.type
+  --$!func()
+  --
+  ---- Reset FT13 configs 4 and 5
+  --elseif (!form.support.type.eq('FT13') and !form.support.config.eq(4) or !form.support.type.eq('FT13') and !form.support.config.eq(5))  then
+  --if (!form.support.config.eq(4)) then
+  --!slide = 'FRONT'
+  --elseif (!form.support.config.eq(5)) then
+  --!slide = 'BACK'
+  --endif
+  --!func = '!!mdsslide' & !form.support.type
+  --$!func(!slide, !form.support.connections[1])
+  --
+  ---- Reset FT13 configs 2 and 3
+  --elseif (!form.support.type.eq('FT14') and !form.support.config.eq(2) or !form.support.type.eq('FT14') and !form.support.config.eq(3)) then
+  --if (!form.support.config.eq(3)) then
+  --!slide = 'FRONT'
+  --elseif (!form.support.config.eq(2)) then
+  --!slide = 'BACK'
+  --endif
+  --!func = '!!mdsslide' & !form.support.type
+  --$!func(!slide, !form.support.connections[1])
+
+  -- Reset FT14 configs 4 and 5
+  --elseif (!form.support.type.eq('FT14') and !form.support.config.eq(4) or !form.support.type.eq('FT14') and !form.support.config.eq(5)) then
+  --
+  ---- Navigate to BOX 1 of the SUBS of the MDS STRUCTURE and ResetSize Attributes when Joint is DELETED
+  --!subs = !form.support.stru.name & '/SUBS1'
+  --!!ce  = !subs.dbref()
+  --!!ce  = box 1
+  ---- Get Existing Data and Reset at the Stiffener
+  --xlen  $!form.oldstiffener[1]
+  --ylen  $!form.oldstiffener[2]
+  --zlen  $!form.oldstiffener[3]
+  --
+  ---- Move STRU to underside of supporting BEAM
+  --if (!form.support.config.eq(5)) then
+  --!!ce = !form.support.stru
+  --move up dist $!thkn[1]
+  --endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: .forceConnect
+--
+-- Description: Force connect to a pline (if the wrong pline has been calculated)
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .forceConnect()
+
+  !jointsObjects = !!mdsSupportEditor.support.connections
+  !joints = ARRAY()
+  do !i values !jointsObjects
+    if (!i.endatu.set() AND !i.endatu.ownref.set()) OR (!i.hanci.set() AND !i.hanci.compref.set()) then
+      !joints.append(!i.fixing)
+    endif
+  enddo
+
+  if !joints.size().eq(0) then
+    !!alert.error('No valid connections found')
+    return
+  endif
+
+  !currentUnits = !!kGetSetUnits()
+
+  label /repick
+
+  prompt off
+  prompt load escape 'Identify Pline to force connect to..'
+  var !pick pick pline
+  handle (61,528)
+    prompt on
+    !!kRestoreUnits(!currentUnits)
+    return
+  endhandle
+  prompt on
+  !pline = !pick[1].upcase().after('PLINE ').before(' OF')
+
+  !jointsObjects = !!mdsSupportEditor.support.connections
+
+  !joints = ARRAY()
+
+  do !i values !jointsObjects
+    !joints.append(!i.fixing)
+  enddo
+
+  if (!!mdsSupportEditor.support.type.eq('FT28')) then
+    !pJoint = !this.pickJoint()
+    if (!pJoint.badRef().eq(FALSE)) then
+      !!ce = !pJoint
+      OWN
+      POSL $!pline
+      SAME
+      var !plindir ppline $!pline of ownref of own dir wrt worl
+      CUTP $!plindir wrt worl
+      RECONN RECALC
+      handle ANY
+        -- in case bad geometry is in error because wrong pline is picked
+        !query = !!alert.confirm('Pline chosen is not valid. Do you wish to choose another?')
+        if(!query.eq('NO')) then
+          !!kRestoreUnits(!currentUnits)
+          return
+        else
+          golabel /repick
+        endif
+      endhandle
+    endif
+  else
+    -- are both connections connected to the same thing
+    if(defined(!!mdsSupportEditor.support.connections[2]) and !!mdsSupportEditor.support.connections[1].connectedElement.eq(!!mdsSupportEditor.support.connections[2].connectedElement)) then
+      do !jnts values !joints
+        !!ce = !jnts
+        OWN
+        POSL $!pline
+        SAME
+        var !plindir ppline $!pline of ownref of own dir wrt worl
+        CUTP $!plindir wrt worl
+        RECONN RECALC
+        handle ANY
+        endhandle
+      enddo
+    else
+      -- general case
+      !pJoint = !this.pickJoint()
+      if (!pJoint.badRef().eq(FALSE)) then
+        !!ce = !pJoint
+        OWN
+        POSL $!pline
+        SAME
+        var !plindir ppline $!pline of ownref of own dir wrt worl
+        CUTP $!plindir wrt worl
+        RECONN RECALC
+        handle ANY
+          -- in case geometry error because wrong pline is picked
+          !query = !!alert.confirm('Pline chosen is not valid. Do you wish to choose another?')
+          if(!query.eq('NO')) then
+            !!kRestoreUnits(!currentUnits)
+            return
+          else
+            golabel /repick
+          endif
+        endhandle
+      endif
+    endif
+  endif
+
+endmethod

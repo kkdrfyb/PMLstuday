@@ -1,0 +1,95 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+--   File: mdsGetAT60FlangeOffset.pmlfnc
+--   Type:      Function Definition
+--   Group:     Multi Discipline Supports Application
+--   Keyword:   mds
+--   Module:    DESIGN
+--   Replaces:
+--
+--   Author:    Richard Martin
+--   Created:   01/05/2014
+--
+--
+
+-- Description:
+-- function to get the offset from the flange face to the back of the flange bolt ring
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsGetAT60FlangeOffset(!flan is DBREF) is REAL
+
+  --Create point vector that mimics P1 of flange (P1 is flange face)
+  !pvP1 = object POINTVECTOR(!flan.ppos[1].wrt( /* ), !flan.pdir[1].wrt( /* ))
+  !pvP1Plane = !pvP1.plane()
+  !xdirP1 = !pvP1Plane.orientation.xDir().wrt( /* )
+
+  !pvP1XDir = !pvP1
+  !pvP1XDir.direction = !xdirP1
+
+  --Create two temp point vectors that search for the top of the flange 1mm apart
+  !pvATemp1 = !pvP1.offset(-2mm)
+  !pvATemp1.direction = !xdirP1
+  !pvATemp1Intersections = !pvATemp1.intersections(!flan, false)
+  !pvATemp2 = !pvP1.offset(-1mm)
+  !pvATemp2.direction = !xdirP1
+  !pvATemp2Intersections = !pvATemp2.intersections(!flan, false)
+
+  --Use two temp vectors to create a point vector along the top of the flange
+  !pvTop = !pvATemp2
+  !pvTop.position = !pvATemp2Intersections[!pvATemp2Intersections.size()].position.wrt( /* )
+  !offsetPos = !pvTop.offset(-1mm).position.wrt( /* )
+  !pvTop = !pvTop.towards(!pvATemp1Intersections[!pvATemp1Intersections.size()].position.wrt( /* ))
+
+  --Move the Top vector 1mm in from the top edge, find the intersection that identifies the top back face of the flange
+  !pvTop.position = !offsetPos
+  !pvTopBackIntersections = !pvTop.intersections(!flan, false)
+  --Create a new point vector here looking towards the front of the flange
+  !pvBackOffset = !pvP1
+  !pvBackOffset.position = !pvTopBackIntersections[!pvTopBackIntersections.size()].position.wrt( /* )
+
+  --Reverse the Top vector to find the intersection that identifies the top front face of the flange.
+  --This time use point vector from P1 to find the intersect instead of the flange geometry (in case there ia lip)
+  !pvTop.direction = !pvTop.direction.opposite()
+  !pvTopFrontIntersection = !pvTop.intersection(!pvP1XDir)
+  --Create a new point vector here looking towards the back of the flange
+  !pvFrontOffset = !pvP1
+  !pvFrontOffset.position = !pvTopFrontIntersection.wrt( /* )
+  !pvFrontOffset.direction = !pvFrontOffset.direction.opposite()
+
+  --Using the front and back vectors find the thickness of the flange
+  !pvFrontOffsetIntersections = !pvFrontOffset.intersections(!flan, false)
+  !pvBackOffsetIntersections = !pvBackOffset.intersections(!flan, false)
+  !distanceFromBack = !pvBackOffset.position.wrt( /* ).distance(!pvBackOffsetIntersections[!pvBackOffsetIntersections.size()].position.wrt( /* ))
+  !distanceFromFront = !pvFrontOffset.position.wrt( /* ).distance(!pvFrontOffsetIntersections[!pvFrontOffsetIntersections.size()].position.wrt( /* ))
+
+  if (!distanceFromBack.gt(0).not() and !distanceFromBack.gt(0).not()) then
+  --we don't have a valid back face
+    return error 99
+  endif
+
+
+  --If the top of the flange was sloping or had a lip then the values from front and back may be different. Take the greatest one as the thickness.
+  if !distanceFromBack.gt(!distanceFromFront) then
+    !offset = !distanceFromBack
+  else
+    !offset = !distanceFromFront
+  endif
+
+  --the original edg based functions added 2mm padding to the offset value
+  return (!offset + 2)
+
+endfunction

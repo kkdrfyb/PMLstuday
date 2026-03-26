@@ -1,0 +1,1703 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           mdscreatefttwentyfive.pmlobj
+--  Type:           Object Definition
+--  Group:          Multi Discipline Supports Application
+--  Keyword:        MDS
+--  Module:         Design
+--  Replaces:
+--  Author:         Michael Board
+--  Last Modify:    Wan Oh (Alex)
+--  Created:        13 Mon Jan 2014
+--
+--  Description:     Object to create FT25 support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createFT25(STRING)               BOOLEAN             Create FT25 framework support
+--  mdscreatefttwentyfive()          -                   Constructor
+--  setGadgetForPacker(BOOLEAN)      -                   set gadget for adding packer
+--  setSizeAndClearance()            -                   set size and clearance
+--
+define object MDSCREATEFTTWENTYFIVE
+
+  member .option is STRING
+  member .selection is STRING
+  member .downDirection is DIRECTION
+  member .upDirection is DIRECTION
+  member .templateRef is DBREF
+  -- below member will be used to add packer on existing profile
+  member .ancillaryRefToAdd     is DBREF
+  member .profileRefToAdd       is DBREF
+  member .backupOptions is ARRAY
+  member .frameworkMirror is BOOLEAN
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      mdscreatefttwentyfive
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return FALSE:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdscreatefttwentyfive()
+
+  --constructor
+  !this.option = object STRING()
+  !this.selection = object STRING()
+  !this.downDirection = object DIRECTION(|D|)
+  !this.upDirection = object DIRECTION(|U|)
+  !this.ancillaryRefToAdd = object DBREF()
+  !this.profileRefToAdd   = object DBREF()
+  !this.frameworkMirror= object BOOLEAN()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createFT25
+--
+-- Description: Create FT25 framework support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return FALSE:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createFT25(!method is STRING) is BOOLEAN
+
+  -- Find current units and set the distance unit to metric
+  !currentUnits = !!kGetSetUnits()
+
+  -- Reset all pins associated with this support
+  call !!mdsResetPins(1,10)
+
+  if (!this.frameworkMirror.set().not()) then
+    !this.frameworkMirror = false
+  endif
+  if (defined(!!createFtTwentyFive)) then
+    !this.ancillaryRefToAdd = !!createFtTwentyFive.ancillaryRefToAdd
+    !this.profileRefToAdd   = !!createFtTwentyFive.profileRefToAdd
+    !this.frameworkMirror = !!createFtTwentyFive.frameworkMirror
+  else
+    !this.frameworkMirror = !!mdsSupportEditor.support.mirror
+  endif
+
+  -- Initialise Variables
+  !origin = !!ce
+  !support = !!mdsSupportEditor.support
+  !stru = !support.stru
+  if (!this.ancillaryRefToAdd.badRef().not()) then
+    !datum = !this.ancillaryRefToAdd
+  else
+    !datum = !support.datum
+  endif
+
+  !supportMembers = object MDSSUPPORTMEMBERS(!datum)
+  !name = !stru.name
+  !form = !!mdsSupportEditor
+
+  !frame = !name & |/MAIN|
+
+  !this.templateRef = !!mdsOptions.templates.val.dbRef()
+  handle any
+    return FALSE
+
+  endhandle
+
+  !movePosition = false
+  !distanceValue = object REAL()
+
+  if (!supportMembers.gensec.set().and(!method.neq(|CURSOR|))) then
+    !movePosition = true
+    !distanceValue = !form.dimCont1.getDimensionValueById(|distance|)
+
+  endif
+
+  if (!this.option.unset()) then
+    !this.option = !!mdsSupportEditor.selectA.selection(|RTEXT|)
+  endif
+
+  !allowOptions  = split('A,B',',')
+  !changedOption = false
+  if (!this.option.empty().not() and !allowOptions.findFirst(!this.option).unset()) then
+    !this.option   = !!createFtTwentyFive.option
+    !changedOption = true
+  endif
+
+  if (!this.option.trim().empty()) then
+    !this.option = |A|
+
+  endif
+  if (defined(!!netDimControlIndex)) then
+    !tabIndex = !!netDimControlIndex
+  else
+    !tabIndex = 1
+  endif
+
+  !clearance = 0
+  if (!method ne 'CREATE') then
+    !clearance = !!mdsSupportEditor.dimCont$!<tabIndex>.getDimensionValueById(|dimension1|)
+  endif
+
+  --<K.Pleschner>May 06
+  !anchorDef = object MDSANCGEOMDFLTS(!!mdsSupportEditor.support.datum)
+  --<K.Pleschner>May 06
+
+  if (!clearance.eq(0)) then
+    !clearance = !anchorDef.oend
+  endif
+
+  !supportImage = |FT25| & !this.option
+  !!mdsSupportEditor.dimCont$!<tabIndex>.show(!supportImage)
+
+  --<WD>2 Sep 1998
+  !!mdsSupportEditor.dimCont$!<tabIndex>.setDimensionValueById(|dimension1|, !clearance)
+  --<WD>2 Sep 1998
+
+  !collection = object COLLECTION()
+
+  if (!method.eq(|TYPE|)) then
+    !mdsTemplateRef = object DBREF(!this.templateRef.name & |/FT25| & !this.option)
+
+    !collection.scope(!mdsTemplateRef)
+    !collection.type(|GENSEC|)
+    !gensecList = !collection.results()
+
+    !sizeList = object ARRAY()
+
+    do !i indices !gensecList
+      !sizeList.append(!gensecList[!i].catRef.desc)
+    enddo
+    !form.selectB.dText = !sizeList
+  endif
+
+  if (!method.neq(|SIZE|)) then
+    if (!supportMembers.gensec.set()) then
+      !currentSize = !supportMembers.gensec.first().catRef.desc
+      !index = !form.selectB.dText.findFirst(!currentSize)
+
+      if (!index.set()) then
+        !form.selectB.val = !index
+
+      endif
+    endif
+  endif
+
+  if (!this.selection.unset()) then
+    !this.selection = !form.selectB.val.string()
+  endif
+
+  if (!changedOption) then
+    !this.selection = !!createFtTwentyFive.selection
+  endif
+
+  if (!this.selection.eq(|0|)) then
+    !this.selection = |1|
+
+  endif
+
+  !mdsTemplateRef = object DBREF(!this.templateRef.name & |/FT25| & !this.option & |/| & !this.selection)
+
+  -- Store section name and matref for each member
+  -- for resetting later
+  !storeMat = object ARRAY()
+  !storeMat = !!mdsStoreMat(!name)
+  !picks = object ARRAY()
+
+  if (!support.type.eq(|FT25|)) then
+    -- Check that datum anci has been created
+    if (!datum.set().not()) then
+      !!alert.message(|datum support ancillary has not been created|)
+      !!kRestoreUnits(!currentUnits)
+      return FALSE
+    endif
+
+    if ((undefined(!support.associations[1].associated[1])) or (!method.eq(|CURSOR|))) then
+      do
+        !idType = 2
+        -- Identify Structural Section to Associate with Packing Piece
+        !!mdsIdPick = object MDSIDPICK()
+        !picked = !!mdsIdPick.pick(!idType, 'Identify Structural Section to Add Packing Piece to')
+
+        if (unset(!picked)) then
+          !!ce = !origin
+          !!kRestoreUnits(!currentUnits)
+          return FALSE
+        endif
+        !targetRef = !!ce
+        !collection.scope(!stru)
+        !collection.type(|GENSEC|)
+        !gensecList = !collection.results()
+        break if (!gensecList.findFirst(!targetRef).unset())
+      enddo
+
+      --revisit
+      !!mdsSupportEditor.crBar = !targetRef
+    else
+      !targetRef = !support.associations[1].associated[1]
+    endif
+    !picks.append(!targetRef)
+  endif
+
+  if (!this.profileRefToAdd.badRef().not()) then
+    !targetRef = !this.profileRefToAdd
+    if (!picks.findFirst(!targetRef).unset()) then
+      !picks.append(!targetRef)
+    endif
+  endif
+
+  -- Selected anci and Cross Bar to add Packing Piece FT25
+  --revisit - !suppRef to !suppRef
+  --  !suppRef = !!mdsFT25.fAtta
+  !suppRef = !datum
+
+  --collect up any items that are linked to the current element via :mdsLinkRef
+  !initArray = object ARRAY()
+  !anciList = !!mdsGetAllLinkedAncills(!suppRef, !initArray)
+  !linkRefs = object ARRAY()
+  do !anci values !anciList
+    if (!anci.eq(!suppRef)) then
+      skip
+    elseif (!anci.compref.eq(!suppRef.compref)) then
+      !linkRefs.append(!anci)
+    endif
+  enddo
+
+  if (undefined(!targetRef) and defined(!!createFtTwentyFive)) then
+    !targetRef = !!createFtTwentyFive.profileRefToAdd
+  endif
+  --  !packRef = !!mdsFT25.crBar
+  !packRef = !targetRef
+  !packType = !packRef.type
+  !deletePackRef = FALSE
+
+  !!ce = !packRef
+  NEW $!<packType> COPY $!<packRef>
+  !pack = !!ce
+  do !mem values !!ce.members
+    skip if (!mem.type.eq(|SPINE|))
+    !!ce = !mem
+    DELETE $!!<ce.type>
+  enddo
+
+  -- Get general direction of pleave of datum anci
+  -- General Pleave direction is nearest value to 1 or -1
+  !!ce = !support.datum
+  !pLDir = PL DIR WRT WORLD
+  !pADir = PA DIR WRT WORLD
+
+  !up = !pLDir.up.abs()
+  !east = !pLDir.east.abs()
+  !north = !pLDir.north.abs()
+
+  !max = !up.max(!east).max(!north)
+
+  if (!max.eq(!up)) then
+    if (!pLDir.up.lt(0)) then
+      !planeDir = object DIRECTION(|D|)
+
+    else
+      !planeDir = object DIRECTION(|U|)
+
+    endif
+
+  elseif (!max.eq(!east)) then
+    if (!pLDir.east.lt(0)) then
+      !planeDir = object DIRECTION(|W|)
+
+    else
+      !planeDir = object DIRECTION(|E|)
+
+    endif
+
+  else
+    if (!pLDir.north.lt(0)) then
+      !planeDir = object DIRECTION(|S|)
+
+    else
+      !planeDir = object DIRECTION(|N|)
+
+    endif
+  endif
+
+  -- Set up Orientation of Selected anci
+  -- Navigate to Selected anci
+
+  !!ce = !suppRef
+
+  !suppP9Dir = P9 DIR WRT WORLD
+  !suppPLDir = PL DIR WRT WORLD
+  !suppPADir = PA DIR WRT WORLD
+
+  -- Get general direction of pleave of selected anci
+  -- General Pleave direction is nearest value to 1 or -1
+  !suppUp = !suppPLDir.up.abs()
+  !suppEast = !suppPLDir.east.abs()
+  !suppNorth = !suppPLDir.north.abs()
+
+  !suppMax = !suppUp.max(!suppEast).max(!suppNorth)
+
+  if (!suppMax.eq(!suppUp)) then
+    if (!suppPLDir.up.lt(0)) then
+      !suppPlaneDir = object DIRECTION(|D|)
+    else
+      !suppPlaneDir = object DIRECTION(|U|)
+    endif
+  elseif (!suppMax.eq(!suppEast)) then
+    if (!suppPLDir.east.lt(0)) then
+      !suppPlaneDir = object DIRECTION(|W|)
+    else
+      !suppPlaneDir = object DIRECTION(|E|)
+    endif
+  else
+    if (!suppPLDir.north.lt(0)) then
+      !suppPlaneDir = object DIRECTION(|S|)
+    else
+      !suppPlaneDir = object DIRECTION(|N|)
+    endif
+  endif
+
+  -- Set Directions
+  !dDir = !suppP9Dir
+  !uDir = !dDir.opposite()
+  if (!suppPLDir.eq(!this.upDirection) or !suppPLDir.eq(!this.downDirection)) then
+    --!dDir = !suppP9Dir
+
+    var !p3P9Dir CONST DIR P3 OF $!<suppRef> TO P9 OF $!<suppRef>
+
+    !uDir = !p3P9Dir.direction()
+    !type = |VERT|
+
+    --<WD>24 Sep 1998
+    -- Set object definition
+    !direction = object KEQUALDIR()
+    !direction.directionA = !pLDir
+    !direction.directionB = !suppPLDir
+    !direction.tolerance  = 0.05
+
+    -- Check directions
+    if (!!kDirEqualDir(!direction)) then
+      if (!support.rotatecur) then
+        !suppP10Dir = P11 DIR WRT WORLD
+        !suppP11Dir = P10 DIR WRT WORLD
+      else
+        !suppP10Dir = P10 DIR WRT WORLD
+        !suppP11Dir = P11 DIR WRT WORLD
+      endif
+      !orthogonalPADir  = !suppPADir
+      !orthogonalPLDir1  = !suppPLDir
+    else
+      if (!support.rotatecur) then
+        !suppP10Dir = P10 DIR WRT WORLD
+        !suppP11Dir = P11 DIR WRT WORLD
+      else
+        !suppP10Dir = P11 DIR WRT WORLD
+        !suppP11Dir = P10 DIR WRT WORLD
+      endif
+      !orthogonalPADir  = !suppPLDir
+      !orthogonalPLDir1  = !suppPADir
+    endif
+    --<WD>24 Sep 1998
+
+  else
+    !type = |HORI|
+
+    --<WD>28 Aug 1998
+    if (!support.type inset(|FT05|, |FT06|, |FT07|, |FT21|)) then
+      --!dDir = !suppP9Dir
+      var !p3P9Dir CONST DIR P3 OF $!<suppRef> TO P9 OF $!<suppRef>
+      --!uDir = !p3P9Dir.direction()
+      !suppP10Dir = P10 DIR WRT WORLD
+      !suppP11Dir = P11 DIR WRT WORLD
+      --<WD>28 Aug 1998
+      --else
+      --!dDir = !this.downDirection
+      --!uDir = !this.upDirection
+    endif
+
+    -- Set Orthogonal PL ans PA directions of anci on Horizontal Pipe
+    -- Set Packing Piece section Directions
+    if (!this.frameworkMirror and !support.rotatecur.not() or !this.frameworkMirror.not() and !support.rotatecur) then
+      !!ce = !suppRef
+
+      if (!planeDir.eq(!suppPlaneDir)) then
+        !suppPADir = PA DIR WRT WORLD
+        !suppPLDir = PL DIR WRT WORLD
+        !suppP10Dir = P10 DIR WRT WORLD
+        !suppP11Dir = P11 DIR WRT WORLD
+      else
+        !suppPADir = PL DIR WRT WORLD
+        !suppPLDir = PA DIR WRT WORLD
+        !suppP10Dir = P11 DIR WRT WORLD
+        !suppP11Dir = P10 DIR WRT WORLD
+      endif
+
+      !orthogonalPLDir1 = !suppPADir.string().split().first().direction().wrt(World)
+      !orthogonalPADir = !suppPLDir.string().split().first().direction().wrt(World)
+
+    else
+      !!ce = !suppRef
+
+      if (!planeDir.eq(!suppPlaneDir)) then
+        !suppPADir = PA DIR WRT WORLD
+        !suppPLDir = PL DIR WRT WORLD
+        !suppP10Dir = P10 DIR WRT WORLD
+        !suppP11Dir = P11 DIR WRT WORLD
+
+      else
+        !suppPADir = PL DIR WRT WORLD
+        !suppPLDir = PA DIR WRT WORLD
+        !suppP10Dir = P11 DIR WRT WORLD
+        !suppP11Dir = P10 DIR WRT WORLD
+
+      endif
+
+      !orthogonalPLDir1 = !suppPLDir.string().split().first().direction().wrt(World)
+      !orthogonalPADir = !suppPADir.string().split().first().direction().wrt(World)
+
+    endif
+  endif
+
+  -- Check the Picked anci(!suppRef) is above it's Associated Beam/Cross Bar(!packRef)
+  -- Goto Cross Bar
+  !!ce = !packRef
+
+  --<WD>19 Aug 1998
+  !packRefName = !packRef.name
+  --<WD>19 Aug 1998
+
+  !startPosition = !!ce.poss.wrt(World)
+  !endPosition = !!ce.pose.wrt(World)
+  PIN 9 AT $!<startPosition>
+  PIN 8 AT $!<endPosition>
+
+  -- Goto Picked anci
+  !!ce  = !suppRef
+  !suppName = !suppRef.name
+
+
+  --<WD>19 Aug 1998
+  -- Position pin 7 at p9 selected anci and NOT the datum anci
+  PIN 7 COPY P9 OF $!<suppRef>
+  --<WD>19 Aug 1998
+
+  PIN 7 PLANE PIN 7 THRO $!<startPosition>
+
+  if (!type.eq(|HORI|).and(!method.eq(|CURSOR|)))  then
+    -- Check Dimensions
+    !checkDist = !!kStrReal(|CONST DIST PIN 9 TO PIN 8|)
+    !dist1 = !!kStrReal(|CONST DIST PIN 9 TO PIN 7|)
+    !dist2 = !!kStrReal(|CONST DIST PIN 8 TO PIN 7|)
+
+    if (!dist1.gt(!checkDist) or !dist2.gt(!checkDist)) then
+      !!mdsResetPins(1,10)
+
+      --<WD>19 Aug 1998
+      !!alert.error(|ANCI $!<suppName> is NOT located within the Length of the Associated Beam/Cross Bar $!<packRefName>|)
+      --<WD>19 Aug 1998
+
+      !!kRestoreUnits(!currentUnits)
+      return FALSE
+
+    endif
+  endif
+
+  !ssrefe = !!mdsSupportEditor.support.datum.members[1]
+  -- Check if anci has Packing Piece Already
+  if (!suppRef.:mdsPackRef.badRef().not()) then
+    if (!method.eq(|CURSOR|)) then
+      --<WD>2 Sep 1998
+      !confirm = !!alert.confirm(|Packing Piece already exists on the Support $!<suppRef.name>. **RE-BUILD** the Packing Piece using the ''Size, Type and Clearance'' shown on the form?|).boolean()
+      --<WD>2 Sep 1998
+    else
+      !confirm = TRUE
+    endif
+    if (!confirm) then
+      !!ce = !suppRef.:mdsPackRef
+      !packName = !!ce.name
+      DELETE $!!<ce.type>
+      !suppRef.:mdsPackRef = object DBREF()
+    else
+      !!mdsSupportEditor.dimCont$!<tabIndex>.setDimensionValueById(|dimension1|, !ssrefe.desp[4])
+      !!mdsResetPins(1, 9)
+      !!kRestoreUnits(!currentUnits)
+      return FALSE
+    endif
+  endif
+
+
+  -- Move Stru to datum anci Position if an Independent FT25 Structure
+  if (!support.type.eq(|FT25|)) then
+    !!ce = !stru
+    AT P9 OF $!<datum>
+  endif
+
+  -- Temporarily (Re-)Position P9 of selected anci Inline with Structure
+  !!ce = !suppRef
+
+  MOVE P9 $!<pLDir> THRO $!<stru>
+  do !linkRef values !linkRefs
+    !!ce = !linkRef
+    MOVE P9 $!<pLDir> THRO $!<stru>
+  enddo
+  !!ce = !suppRef
+
+  if (!type.eq(|VERT|)) then
+    ORI AND P9 IS $!<dDir>
+  else
+    ORI AND P9 IS $!<suppP9Dir>
+  endif
+
+  PLANE $!<suppPLDir> THRO CE
+
+  do !linkRef values !linkRefs
+    !!ce = !linkRef
+    PLANE $!<suppPLDir> THRO CE
+  enddo
+
+  !!ce = !suppRef
+
+  !barRef = object DBREF(!mdsTemplateRef.name & |-BAR-1|)
+
+  -- NOW Determine what has to be created and where.
+  -- Packing Piece is NOT a part of an INDIVIDUAL 'FT25' Structure
+  if (!support.type.neq(|FT25|)) then
+    -- Navigate to the Framework of the Owning Structure
+    !!ce = !frame.dbRef()
+
+    -- Create Packing Piece as a member of ANOTHER Original Framework Type
+    NEW GENSEC COPY $!<barRef>
+
+    -- Try to name NEW Section with the original NAME
+    NAME $!<packName>
+    handle none
+      !setPackName = true
+      !packerRef = !!ce
+
+    elsehandle any
+      do !count
+        name $!<name>-PP-$!<count>
+        handle any
+          skip
+
+        elsehandle none
+          !packerRef = !!ce
+          !setPackName = false
+          break
+
+        endhandle
+      enddo
+    endhandle
+
+    !!mdsSupportEditor.dimContDbref[!tabIndex] = !packerRef
+    !!mdsSupportEditor.netDimCont$!<tabIndex>.callback = '!!mdsCreateFT(|FT25|, |DIMENSION|)'
+
+  else
+    -- FT25 is to have its OWN Structure - for example) Framework '!support.type' is 'FT25'
+    !!ce = !stru
+    DELETE STRU MEM
+    handle (41,66) (2,113) (2,113)
+    endhandle
+
+    --<WD>Oct 2000
+    !stru.:mdsCheck = !mdsTemplateRef.:mdsCheck
+    !stru.:mdsFraMirror = !mdsTemplateRef.:mdsFraMirror
+    !stru.desc = !mdsTemplateRef.desc
+    !stru.:mdsBars = !mdsTemplateRef.:mdsBars
+    --<WD>Oct 2000
+
+    -- Position Structure and Create Framework
+    AT P9 OF $!<datum>
+    NEW FRMW $!<name>/MAIN
+
+    !frmw = !!kCollectAllFor(|FRMW|, ||, !mdsTemplateRef)
+    !frameFormat = !frmw.first().name.before(|-FRMW|)
+
+    -- Navigate back to support and create template elements
+    COPY ATTRIB OF $!<frmw[1]>
+    COPY MEM OF $!<frmw[1]> RENAME $!<frameFormat> $!<name>
+
+    NEW $!<packType> COPY $!<packRef>
+    !packPosition = !packRef.pos.wrt(!stru)
+    !!ce.pos = !packPosition
+
+    !packRef = !!ce
+
+    !gensecMember = !!ce.member
+
+    do !i indices !gensecMember
+      skip if (!gensecMember[!i].type.eq(|SPINE|))
+
+      !!ce = !gensecMember[!i]
+      DELETE $!!<ce.type>
+
+    enddo
+
+    !deletePackRef = TRUE
+    !!ce = !stru
+
+    -- Set anci reference to datum cross bar
+    !packerRef = object DBREF(!name & |-BAR-1|)
+    !packName = !packerRef.name
+    !setPackName = true
+
+    !suppList = object ARRAY()
+    !suppList.append(!datum)
+
+    !packerRef.:MdsAttaRef = !suppList
+
+    !support.barLen[1] = !packerRef.length
+
+    --Navigate to Stru and Orientate
+    ORI Y IS $!<orthogonalPLDir1> AND Z IS $!<uDir>
+
+  endif
+
+  -- Common Code for All Frameworks Including 'FT25' Independent Structures
+  -- Position Top of Packing Piece at 'p9' of selected anci
+  !!ce = !packerRef
+
+  PIN 1 COPY P9 OF $!<suppRef>
+  PIN 1 DIR $!<dDir>
+  -- Position Pack at Pin 1
+  AT PIN 1
+
+  -- Rotate Packing Piece if Framework is MIRRORED
+  if (!support.type.neq(|FT25|) and !this.frameworkMirror) then
+    ROTATE THRO PIN 1 ABOUT PIN 1 BY 180
+  endif
+
+  -- Set midpoint of Packing Piece
+  var !midPosition DERI MIDP WRT WORLD
+
+  -- Determine Packing Piece 'Horizontal BACKMARK' from the Template Member '*-BAR-1'
+  -- Store Pin 1 Position and Direction
+  var !p1Pos PIN 1 POS WRT WORLD
+  var !p1Dir PIN 1 DIR WRT WORLD
+
+  !pin1Pos = !p1Pos.position()
+  !pin1Dir = !p1Dir.direction()
+
+  -- Store Pin 2 Position and Direction
+  var !p2Pos PIN 2 POS WRT WORLD
+  var !p2Dir PIN 2 DIR WRT WORLD
+
+  !pin2Pos = !p2Pos.position()
+  !pin2Dir = !p2Dir.direction()
+
+  -- Navigate to Template  Member '*-BAR-1'
+  -- Determine the Main Channel Cross Bar Width
+  !!ce = !barRef
+
+  if (!this.option.eq(|A|)) then
+    !tDir = object DIRECTION(|S|)
+
+  elseif (!this.option.eq(|B|)) then
+    !tDir = object DIRECTION(|N|)
+  endif
+
+  PIN 1 AT STRU
+  PIN 2 COPY PIN 1
+  PIN 2 DIR $!<tDir>
+  PIN 2 PLANE PIN 2 CLEAR 0 BEH CE
+  -- Set value of Packing Piece Back mark
+  !horizontalBackMark = !!kStrReal(|CONST DIST PIN 1 TO PLANE PIN 2|)
+
+  !internallyBolted = false
+
+  if (!support.type.neq(|FT25|)) then
+    !internallyBoltedPlDir = !pLDir
+    !internallyBoltedPaDir = !pADir
+    -- check for internally bolted
+    if ((!this.frameworkMirror and !support.rotatecur.not() or !this.frameworkMirror.not() and !support.rotatecur)) then
+      !tempDir = !internallyBoltedPlDir
+      !internallyBoltedPlDir = !internallyBoltedPaDir
+      !internallyBoltedPaDir = !tempDir
+    endif
+    !gDir = !this.upDirection
+    !gAngle = !suppP10Dir.angle(!gDir)
+    if ((!support.type.eq(|FT05|) and !gAngle.lt(90)) or (!support.type inset (|FT06|) and !gAngle.gt(90))) then
+      !tempDir = !internallyBoltedPlDir
+      !internallyBoltedPlDir = !internallyBoltedPaDir
+      !internallyBoltedPaDir = !tempDir
+    endif
+    !ce = !!ce
+    !!ce = !datum
+    PIN 1 AT P9
+    PIN 2 COPY PIN 1
+    PIN 2 DIR $!<internallyBoltedPlDir>
+    PIN 2 PLANE PIN 2 CLEAR 0 BEH CE
+    PIN 3 COPY PIN 1
+    PIN 3 DIR $!<internallyBoltedPlDir>
+    PIN 3 PLANE PIN 3 CLEAR 0 INF CE
+    !!ce = !ce
+    !distp8to2 = !!kStrReal(|CONST DIST PIN 8 TO PLANE PIN 2|)
+    !distp8to3 = !!kStrReal(|CONST DIST PIN 8 TO PLANE PIN 3|)
+    if (!distp8to2.gt(!distp8to3)) then
+      !internallyBolted = true
+    endif
+
+    if (!internallyBolted) then
+      PIN 1 COPY P9 OF $!<suppRef>
+      PIN 1 DIR $!<dDir>
+      !ce = !!ce
+      !!ce = !packerRef
+      !gensec = object MDSGENSEC(!!ce)
+      !gensec.flip()
+      !!ce = !ce
+    endif
+  endif
+
+  -- Navigate back to the Packing Piece
+  !!ce = !packerRef
+  --Reset Pin 1 and 2 back to their Previous positions
+  PIN 1 DIR $!<pin1Dir>
+  PIN 1 AT $!<pin1Pos>
+  PIN 2 DIRE $!<pin2Dir>
+  PIN 2 AT $!<pin2Pos>
+
+  if (!support.type.eq(|FT17|) and !support.rotatecur) then
+    PIN 1 COPY P9 OF $!<suppRef>
+    PIN 1 DIR $!<dDir>
+    !ce = !!ce
+    !!ce = !packerRef
+    !gensec = object MDSGENSEC(!!ce)
+    !gensec.flip()
+    !!ce = !ce
+  endif
+
+  -- Packing Piece 'Horizontal BACKMARK' from the Template Member '*-BAR-1' - above
+  -- Select Packing Piece 'Type'
+  -- Position Packing Piece and Move anci
+
+  if (!this.option.eq(|A|)) then
+    -- Packing Piece Type 'A'
+    if ((!this.frameworkMirror and !support.rotatecur.not() or !this.frameworkMirror.not() and !support.rotatecur)) then
+      !tempDir = !pLDir
+      !pLDir = !pADir
+      !pADir = !tempDir
+    endif
+
+    --<WD>1 Sep 1998
+    !gDir = !this.upDirection
+    !gAngle = !suppP10Dir.angle(!gDir)
+    if (!support.type.eq(|FT05|) and !gAngle.lt(90)) then
+      !tempDir = !pLDir
+      !pLDir = !pADir
+      !pADir = !tempDir
+    elseif (!support.type.eq(|FT06|) and !gAngle.gt(90)) then
+      !tempDir = !pLDir
+      !pLDir = !pADir
+      !pADir = !tempDir
+    endif
+    --<WD>1 Sep 1998
+
+    PIN 4 AT $!<midPosition> WRT WORLD
+    PIN 4 DIR $!<pLDir>
+
+
+
+    --<WD>Oct 2002
+    if (!type.eq(|HORI|)) then
+      !orthogonalPLDir2  = !pLDir.string().split().first().direction().wrt(World)
+      handle any
+        !orthogonalPLDir2 = !pLDir
+      elsehandle none
+        PIN 4 DIR $!<orthogonalPLDir2>
+      endhandle
+    endif
+    --<WD>Oct 2002
+
+    PIN 6 COPY PIN 4
+    PIN 6 PLANE PIN 6 THRO PIN 1
+    PIN 6 DIR TO PIN 1
+
+    var !pin6Dir DIR PIN 6 WRT WORLD
+
+    -- Move Top of Packing Piece to Bottom of Atta and CL of Packing Piece
+    !halfLength = !!ce.length / 2
+    MOVE $!<pin6Dir> WRT WORLD DIST $!<halfLength>
+    MOVE $!<dDir> CLEAR 0 BEH P9 OF $!<suppRef>
+
+    --<WD>28 Aug 1998
+    !gensec = object MDSGENSEC(!!ce)
+    if (!support.type inset (|FT05|, |FT07|, |FT21|)) then
+      !gensec.flip()
+      ROTATE THRO PIN 4 ABOUT PIN 4 BY -90
+    elseif (!support.type.eq(|FT06|)) then
+      !gensec.flip()
+      ROTATE THRO PIN 4 ABOUT PIN 4 BY 90
+    endif
+
+    --<WD>28 Aug 1998
+
+    -- Move Packing Piece to the Correct Position
+    PIN 6 COPY PIN 4
+    PIN 4 PLANE PIN 4 CLEAR 0 BEH $!<packerRef>
+    PIN 6 PLANE PIN 6 CLEAR 0 INF $!<packerRef>
+
+    PIN 7 COPY PIN 4
+    PIN 7 PLANE PIN 7 CLEAR 0 BEH $!<pack>
+
+    PIN 9 COPY PIN 4
+    PIN 9 PLANE PIN 9 CLEAR 0 INF $!<pack>
+
+    !pin6Pin7Dist = !!kStrReal(|CONST DIST PIN 6 TO PLANE PIN 7|)
+    !pin6Pin9Dist = !!kStrReal(|CONST DIST PIN 6 TO PLANE PIN 9|)
+    -- Distance from Edge of Cross bar to Edge of Packer
+    !pin4Pin9Dist = !!kStrReal(|CONST DIST PIN 4 TO PLANE PIN 9|)
+
+    -- Determine whether to Move The Stru or the Packing Piece
+    if (!support.type.eq(|FT25|)) then
+      !!ce = !stru
+    endif
+
+    var !pin4Dir PIN 4 DIR WRT WORLD
+    if (!internallyBolted.not()) then
+      MOVE $!<pin4Dir> WRT WORLD DIST $!<pin6Pin7Dist>
+    else
+      !sum = !pin4Pin9Dist
+      !dir = !pLDir.opposite()
+      MOVE $!<dir> DIST $!<sum>
+    endif
+
+    if (!support.type inset(|FT01|, |FT02|)) then
+      !!ce = object DBREF(!support.stru.name & |-BAR-2|)
+      handle none
+        -- TWO Cross Bars for 'FT01' or 'FT02' Framework type
+        !!ce = !packerRef
+        if (!this.frameworkMirror) then
+          MOVE $!<pLDir> CLEAR 0 INF PIN 7
+        else
+          MOVE $!<pLDir> CLEAR 0 BEH PIN 7
+        endif
+      elsehandle any
+        !!ce = !packerRef
+        -- Only ONE Cross Bar for 'FT01' or 'FT02' Framework type
+        -- Do Nothing
+      endhandle
+    endif
+
+    -- Move Atta to the Correct Position
+    !!ce = !suppRef
+    if (!internallyBolted.not()) then
+      PIN 5 COPY PIN 7
+      PIN 5 DIST $!<horizontalBackMark>
+    else
+      !dir = !pLDir.opposite()
+      PIN 5 DIR $!<dir>
+      PIN 5 PLANE PIN 5 CLEAR 0 BEH $!<pack>
+      !diff = !horizontalBackMark
+      PIN 5 DIST $!<diff>
+    endif
+
+    MOVE ALONG $!<pLDir> THRO PIN 5
+    do !linkRef values !linkRefs
+      !!ce = !linkRef
+      MOVE ALONG $!<pLDir> THRO PIN 5
+    enddo
+
+    !!ce = !suppRef
+    if (!type.eq(|VERT|)) then
+      ORI AND P9 IS $!<dDir>
+    else
+      ORI AND P9 IS $!<suppP9Dir>
+    endif
+    PLANE $!<suppPLDir> THRO CE
+
+    -- End of Type 'A' Packing Piece
+  elseif (!this.option.eq(|B|)) then
+    -- Packing Piece Type 'B'
+    --<WD>25 Sep 1998
+
+    if ((!this.frameworkMirror and !support.rotatecur.not() or !this.frameworkMirror.not() and !support.rotatecur)) then
+      !tempDir = !pLDir
+      !pLDir = !pADir
+      !pADir = !tempDir
+    endif
+    --<WD>1 Sep 1998
+    !gDir = !this.upDirection
+    !gAngle = !suppP10Dir.angle(!gDir)
+    if (!support.type.eq(|FT05|) and !gAngle.lt(90)) then
+      !tempDir = !pLDir
+      !pLDir = !pADir
+      !pADir = !tempDir
+    elseif (!support.type.eq(|FT06|) and !gAngle.gt(90)) then
+      !tempDir = !pLDir
+      !pLDir = !pADir
+      !pADir = !tempDir
+    endif
+    --<WD>1 Sep 1998
+
+    PIN 4 AT $!<midPosition> WRT WORLD
+    PIN 4 DIR $!<pLDir>
+
+    --<WD>Oct 2002
+    if (!type.eq(|HORI|)) then
+      !orthogonalPLDir2  = !pLDir.string().split().first().direction().wrt(World)
+      handle any
+        !orthogonalPLDir2 = !pLDir
+      elsehandle none
+        PIN 4 DIR $!<orthogonalPLDir2>
+      endhandle
+    endif
+    --<WD>Oct 2002
+
+    PIN 6 COPY PIN 4
+    PIN 6 PLANE PIN 6 THRO PIN 1
+    PIN 6 DIR TO PIN 1
+    var !pin6Dir DIRE PIN 6 WRT WORLD
+
+    -- Move Top of Packing Piece to Bottom of Atta and CL of Packing Piece
+    !halfLength = !!ce.length / 2
+
+    MOVE $!<pin6Dir> WRT WORLD DIST $!<halfLength>
+    MOVE $!<dDir> CLEAR 0 BEH P9 OF $!<suppRef>
+
+
+    !gensec = object MDSGENSEC(!!ce)
+    if (!support.type inset (|FT05|, |FT07|, |FT21|)) then
+      !gensec.flip()
+      ROTATE THRO PIN 4 ABOUT PIN 4 BY -90
+    elseif (!support.type.eq(|FT06|)) then
+      !gensec.flip()
+      ROTATE THRO PIN 4 ABOUT PIN 4 BY 90
+    endif
+
+    -- Move Packing Piece to the Correct Position
+    -- Get Angle Thickness
+    var !pin4Dir PIN 4 DIR WRT WORLD
+    !aDir = !pin4Dir.direction()
+
+    PIN 8 AT PPLINE NA START
+    PIN 8 DIR $!<aDir>
+
+    var !pin8Pos PIN 8 POS WRT WORLD
+    -- Position Pin 8 on Inside face of Angle
+
+    !closestList = !!kClosestPline(!packerRef, !pin8Pos.position(), !aDir)
+    !inter = !closestList[10]
+
+    PIN 8 AT $!<inter>
+    PIN 6 COPY PIN 4
+    PIN 4 PLANE PIN 4 CLEAR 0 BEH $!<packerRef>
+    PIN 6 PLANE PIN 6 CLEAR 0 INF $!<packerRef>
+    PIN 7 COPY PIN 4
+
+    -- Position Pin 7 on Edge of Cross Bar
+    PIN 7 PLANE PIN 7 CLEAR 0 BEH $!<pack>
+    PIN 5 COPY PIN 4
+    PIN 5 DIR $!<pADir>
+
+    PIN 9 COPY PIN 4
+    -- Position Pin 7 on Edge of Cross Bar
+    PIN 9 PLANE PIN 9 CLEAR 0 INF $!<pack>
+
+    -- Distance from Edge of Cross bar to Edge of Packer
+    !pin4Pin7Dist = !!kStrReal(|CONST DIST PIN 4 TO PLANE PIN 7|)
+
+    -- Thickness of Packer
+    !pin4Pin8Dist = !!kStrReal(|CONST DIST PIN 4 TO PLANE PIN 8|)
+
+    -- Distance from Edge of Cross bar to Edge of Packer (Inside face of Angle)
+    !pin7Pin8Dist = !!kStrReal(|CONST DIST PIN 7 TO PLANE PIN 8|)
+
+    -- Distance from Edge of Cross bar to Edge of Packer
+    !pin4Pin9Dist = !!kStrReal(|CONST DIST PIN 4 TO PLANE PIN 9|)
+
+    !pin6Pin9Dist = !!kStrReal(|CONST DIST PIN 6 TO PLANE PIN 9|)
+
+    -- Determine whether to Move The Stru or the Packing Piece
+    if (!support.type.eq(|FT25|)) then
+      !!ce = !stru
+    endif
+
+    if (!support.type inset(|FT01|, |FT02|)) then
+      !pin7Pin8Dist = !!kStrReal(|CONST DIST PIN 7 TO PLANE PIN 8|)
+      !!ce = object DBREF(!support.stru.name & |-BAR-2|)
+      handle none
+        -- TWO Cross Bars for 'FT01' or 'FT02' Framework type
+        !!ce = !packerRef
+        if (!this.frameworkMirror) then
+          MOVE $!<pLDir> DIST -$!<pin7Pin8Dist>
+        else
+          MOVE $!<pADir> DIST $!<pin7Pin8Dist>
+        endif
+      elsehandle any
+        -- Only ONE Cross Bar for 'FT01' or 'FT02' Framework type
+        !!ce = !packerRef
+
+        var !pin4pos pin4 pos wrt world
+        var !pin7pos pin7 pos wrt world
+
+        !baseLine = object LINE(!pin4pos.position(), !pin7pos.position())
+        !packerEdgePos = !baseLine.near(!!ce.plst.toax)
+
+        !tempOffset = !packerEdgePos.distance(!pin7pos.position())
+
+        if (!tempOffset gt !pin4Pin8Dist) then
+          var !offsetDir const dir pin 4 to pin 7
+        else
+          var !offsetDir const dir pin 7 to pin 4
+        endif
+
+        !offset = abs(!pin4Pin7Dist - !pin4Pin8Dist)
+        if (!offset gt 0.5mm) then
+          MOVE $!<offsetDir> DIST $!<offset>
+        endif
+
+        --  !sum = !pin4Pin7Dist + !pin4Pin8Dist
+        -- MOVE $!<pLDir> DIST $!<sum>
+      endhandle
+
+    else
+
+      -- All Other Framework Types
+      !!ce = !packerRef
+      if ( !pin7Pin8Dist.gt(!pin4Pin8Dist) or !pin4Pin7Dist.gt(!pin4Pin8Dist)) then
+
+        if (!pin4Pin7Dist.lt(!pin7Pin8Dist)) then
+          !sum = !pin4Pin7Dist + !pin4Pin8Dist
+        else
+          !sum = !pin4Pin7Dist - !pin4Pin8Dist
+        endif
+
+      else
+        !sum = !pin4Pin8Dist - !pin4Pin7Dist
+      endif
+
+      if (!internallyBolted.not()) then
+        MOVE $!<pLDir> DIST $!<sum>
+      else
+        !dir = !pLDir.opposite()
+        PIN 8 AT PPLINE NA START
+        PIN 8 DIR $!<dir>
+        var !pin8Pos PIN 8 POS WRT WORLD
+        -- Position Pin 8 on Inside face of Angle
+        !closestList = !!kClosestPline(!packerRef, !pin8Pos.position(), !dir)
+        !inter = !closestList[10]
+        PIN 8 AT $!<inter>
+        -- Distance from Edge of Cross bar to Edge of Packer (Inside face of Angle)
+        !pin6Pin8Dist = !!kStrReal(|CONST DIST PIN 6 TO PLANE PIN 8|)
+        !pin8Pin9Dist = !!kStrReal(|CONST DIST PIN 8 TO PLANE PIN 9|)
+
+        if (!pin8Pin9Dist.lt(!pin6Pin8Dist)) then
+          -- case when the packer is outside the profile
+          !sum = !pin8Pin9Dist
+        else
+          -- packer inside profile - move by thickness and difference to profile bound
+          !sum = !pin6Pin9Dist + !pin6Pin8Dist
+        endif
+        MOVE $!<dir> DIST $!<sum>
+      endif
+    endif
+
+    -- Move Atta to the Correct Position
+    !!ce = !suppRef
+
+    !dir = !pLDir
+    if (!internallyBolted.not()) then
+      PIN 5 PLANE PIN 5 CLEAR 0 INF $!<pack>
+      !diff = !horizontalBackMark - !pin4Pin8Dist
+      PIN 5 DIST $!<diff>
+    else
+      PIN 5 COPY PIN 9
+      !diff = !horizontalBackMark - !pin6Pin8Dist
+      PIN 5 DIST $!<diff>
+    endif
+
+    MOVE ALONG $!<dir> THRO PIN 5
+
+    do !linkRef values !linkRefs
+      !!ce = !linkRef
+      MOVE ALONG $!<pLDir> THRO PIN 5
+    enddo
+
+    !!ce = !suppRef
+    if (!type.eq(|VERT|)) then
+      ORI AND P9 IS $!<dDir>
+    else
+      ORI AND P9 IS $!<suppP9Dir>
+    endif
+
+    PLANE $!<suppPLDir> THRO CE
+    do !linkRef values !linkRefs
+      !!ce = !linkRef
+      PLANE $!<suppPLDir> THRO CE
+    enddo
+
+    !!ce = !suppRef
+    -- End of Type 'B' Packing Piece
+  endif
+
+  -- If form is !!mdsFT25, i.e. an Independent 'FT25' move Origin of Stru to P9 of datum anci
+  -- and Adjust Location of !pack - for example) $!<name>-BAR-1
+  if (!support.type.eq(|FT25|)) then
+    !!ce = !stru
+
+    PIN 9 AT STRU
+    PIN 9 DIR $!<uDir>
+    AT $!<datum>
+    MOVE $!<dDir> THRO P9 OF $!<datum>
+
+    !!ce  = !packerRef
+
+    if (!this.option.eq(|A|)) then
+      MOVE $!<orthogonalPADir> CLEAR 0 INF PIN 7
+
+    elseif (!this.option.eq(|B|)) then
+      MOVE $!<orthogonalPLDir1> CLEAR 0 INF PIN 7
+      MOVE $!<orthogonalPLDir1> DIST $!<pin4Pin8Dist>
+
+    endif
+
+    PIN 9 AT STRU
+    PIN 9 DIR $!<uDir>
+
+    -- Move anci to the Correct Position
+    !!ce = !datum
+
+    MOVE P9 ALONG $!<orthogonalPLDir1> THRO PIN 5
+    do !linkRef values !linkRefs
+      !!ce = !linkRef
+      MOVE P9 ALONG $!<orthogonalPLDir1> THRO PIN 5
+    enddo
+    !!ce = !datum
+
+    if (!type.eq(|VERT|)) then
+      ORI AND P9 IS $!<dDir>
+    else
+      ORI AND P9 IS $!<suppP9Dir>
+    endif
+
+    PLANE $!<suppPLDir> THRO CE
+    do !linkRef values !linkRefs
+      !!ce = !linkRef
+      PLANE $!<suppPLDir> THRO CE
+    enddo
+    !!ce = !datum
+
+    -- Reset the Distance Gadget on the Form
+    call !!mdsDistance(!!mdsSupportEditor)
+
+  endif
+
+  if (!deletePackRef) then
+    !!ce = !packRef
+    DELETE $!<packType>
+  endif
+
+  -- Common for Type 'A' and 'B' Packing Pieces
+  -- Adjust Position 'TOS' to be at P9 of !suppRef
+  -- Determine whether to Move The Stru or the Packing Piece
+  if (!support.type.eq(|FT25|)) then
+    !!ce = !stru
+  else
+    !!ce = !packerRef
+  endif
+
+  MOVE $!<dDir> CLEAR 0 BEH P9 OF $!<suppRef>
+
+  -- Adjust Length of Packing Piece Using the Default Clearance Value
+  !!ce = !packerRef
+
+  PIN 1 AT $!<suppRef>
+  PIN 1 DIR $!<suppP10Dir>
+  PIN 2 AT $!<suppRef>
+  PIN 2 DIR $!<suppP11Dir>
+
+  --<WD2 Sep 1998
+  -- Navigate to the selected anci
+  !!ce = !suppRef
+  -- Get Despar Number of Dataset Dkey 'FWID'
+  !despNum = !!mdsGetDesp(|FWID|)
+
+  -- Check if the Support anci is a SHOE Type by Checking for the dkey 'FWID' (Flange Width)
+  if (!despNum.neq(0)) then
+    -- Dkey 'FWID' exists at the Dataset
+    !distanceVal = (!!ce.desp[!despNum] / 2) + !clearance
+    PIN 1 DISTANCE $!<distanceVal>
+    PIN 2 DISTANCE $!<distanceVal>
+  else
+    if (!anchorDef.clge.eq(|GEOM|)) then
+      --<K.Pleschner>May 06 use clearance from geometry
+      PIN 1 PLANE PIN 1 CLEAR $!<clearance> BEH $!<suppRef>
+      PIN 2 PLANE PIN 2 CLEAR $!<clearance> BEH $!<suppRef>
+    else
+      --<K.Pleschner>May 06 use distance from centreline
+      PIN 1 PLANE PIN 1 DISTANCE $!<clearance>
+      PIN 2 PLANE PIN 2 DISTANCE $!<clearance>
+    endif
+  endif
+
+  -- Navigate back to the Packing Piece
+  !!ce = !packerRef
+  !gensec = object MDSGENSEC(!!ce)
+  --<WD>2 Sep 1998
+
+  -- Packing Piece Type 'A'
+  if (!this.option.eq(|A|)) then
+
+    if (!internallyBolted.not()) then
+      !gensec.extend(|START|, |PIN|, 2)
+      !gensec.extend(|END|, |PIN|, 1)
+    endif
+
+    if (!this.frameworkMirror and !support.rotatecur.not() or !this.frameworkMirror.not() and !support.rotatecur) then
+      if (!internallyBolted.not()) then
+        !gensec.flip()
+      endif
+    endif
+
+    !gDir = !this.upDirection
+    !gAngle = !suppP10Dir.angle(!gDir)
+
+    --<WD>1 Sep 1998
+    if (!support.type.eq(|FT05|) and !gAngle.lt(90)) then
+      !gensec.flip()
+
+    elseif (!support.type.eq(|FT06|) and !gAngle.gt(90)) then
+      !gensec.flip()
+      MOVE $!<dDir> CLEAR 0 BEH P9 OF $!<suppRef>
+
+    endif
+    --<WD>1 Sep 1998
+
+    -- Packing Piece Type 'B'
+  elseif (!this.option.eq(|B|)) then
+
+    if (!internallyBolted.not()) then
+      !gensec.extend(|START|, |PIN|, 1)
+      !gensec.extend(|END|, |PIN|, 2)
+    endif
+
+    if (!this.frameworkMirror and !support.rotatecur.not() or !this.frameworkMirror.not() and !support.rotatecur) then
+      if (!internallyBolted.not()) then
+        !gensec.flip()
+      endif
+    endif
+    --<WD>1 Sep 1998
+    !gDir = !this.upDirection
+    !gAngle = !suppP10Dir.angle(!gDir)
+    --<WD>1 Sep 1998
+
+    if (!support.type.eq(|FT05|) and !gAngle.lt(90)) then
+      !gensec.flip()
+    elseif (!support.type.eq(|FT06|) and !gAngle.gt(90)) then
+      !gensec.flip()
+      MOVE $!<dDir> CLEAR 0 BEH P9 OF $!<suppRef>
+    elseif (!support.type.eq(|FT07|) and !internallyBolted) then
+      !gensec.extend(|START|, |PIN|, 1)
+      !gensec.extend(|END|, |PIN|, 2)
+      !gensec.flip()
+    endif
+    --<WD>1 sep1998
+  endif
+
+  !!ce = !packerRef
+  !gensecLength = !!ce.length
+  if (defined(!!createFtTwentyFive)) then
+    DESPAR $!<gensecLength> $!<this.option> $!<this.selection> $!<clearance>
+  else
+    --<WD>Mar 2007<MDS12> -- Set DESPARS at the sref anci for Independent STRUCTURE "FT25" ONLY
+    if (!support.type.eq(|FT25|)) then
+      !!ce = !ssrefe
+      DESPAR $!<gensecLength> $!<this.option> $!<this.selection> $!<clearance>
+      !!ce = !packerRef
+    endif
+  endif
+  --<WD>Mar 2007<MDS12>
+
+  -- Reset materials of sections
+
+  !!mdsResetMat(!storeMat)
+
+
+
+  -- Common Code for all Packing Pieces and Cross Bar Sections
+
+  -- Navigate to the anci and set the Packing Piece Reference to the Correct name
+  if (!setPackName) then
+    !suppRef.:mdsPackRef = !packName.dbRef()
+
+  else
+    !newPackRef = object DBREF(|!name| & |-PP-| & !count)
+    handle (2,813)
+      !newPackRef = !!ce
+    endhandle
+    !suppRef.:mdsPackRef = !newPackRef
+
+  endif
+
+  !suppList = object ARRAY()
+  !suppList.append(!suppRef)
+
+  !packerRef.:MdsAttaRef = !suppList
+
+  -- Adjust for slope on horizontal lines only
+  if (!type.eq(|HORI|)) then
+    -- Check to see if the line is sloping
+    !adjust = 0
+
+    !!ce = !datum
+    !grad = PL GRAD
+
+    --<WD>Oct 2002
+    if (!support.type.eq(|FT25|)) then
+      !currentPackRef = !datum.:mdsPackRef
+
+    else
+      !currentPackRef = !suppRef.:mdsPackRef
+
+    endif
+
+    if (!grad.neq(0)) then
+      !packerList = object ARRAY()
+
+      if (!support.type.eq(|FT25|)) then
+        !targetSuppRef = !datum
+
+      else
+        !targetSuppRef = !suppRef
+
+      endif
+      --<WD>Oct 2002
+
+      !packerList.append(!currentPackRef)
+
+      --<WD>Oct 2002
+      !vHeight = !!mdsAdjustSlope(!packerList, !targetSuppRef)
+      --<WD>Oct 2002
+
+    else
+      !vHeight = 0
+
+    endif
+
+    if (!vHeight.gt(!adjust)) then
+      !adjust = !vHeight
+
+    endif
+
+    -- Adjust Height of Packing Pieces
+    --<WD>Oct 2002
+    !!ce = !currentPackRef
+    --<WD>Oct 2002
+
+
+
+    MOVE D WRT WORLD DIST $!<adjust>
+
+
+  endif
+
+  -- Append NEW Packing Piece to the 'FT25 Support' Object ARRAY
+  !support.packs.append(!packerRef)
+
+  -- Find and Remove bad references in !support.packs ARRAY
+  !packers =  !support.packs
+
+  -- Find Packing Piece bad references
+  do !i indices !packers
+    if (!packers[!i].badRef()) then
+      !storeList = object ARRAY()
+      !storeList.append(!support.packs.remove(!i))
+      handle any
+        skip
+
+      endhandle
+    endif
+  enddo
+
+  -- Remove bad references from the ARRAY
+  do !i index !storeList
+    !storeList[!i]
+    handle any
+      skip
+
+    endhandle
+  enddo
+
+
+  -- Check to see if support is mirrored
+  if (!support.type.eq(|FT25|) and !this.frameworkMirror and !type.eq(|VERT|)) then
+    call !!mdsMirrorFT25(!!mdsSupportEditor, |OWNER|)
+    !support.mirror = true
+  endif
+
+  -- Set '!form.Support' Object ARRAY to the NEW 'FT25' Packing Piece ARRAY
+  -- if called via a Framework Type other than 'FT25'
+  if (!packerRef.badRef().not()) then
+    !support.packs.append(!packerRef)
+  endif
+
+  !form.support.packs = !support.packs.unique()
+
+  -- Navigate to Main Structure of Framework
+  !!ce = !stru
+
+  -- Enhance elements using colour set for highlight
+  !colourList = object ARRAY()
+  !colourList.append(!!ce)
+  !colourList.appendArray(!support.atta)
+
+  -- Colour Support
+  call !!kEnhanceList(!colourList)
+
+  -- Reset all pins associated with this support
+  call !!mdsResetPins(1,10)
+  !!ce = !support.datum
+  END
+  pos ph at pa of same
+  pos pt at pl of same
+  SAME
+
+  if (undefined(!!createFtTwentyFive)) then
+    -- Update support data held in form|
+    !!mdsSupportEditor.support = !support
+  endif
+
+  !!ce = !support.stru
+
+  -- Copy welds locally
+  !unusedCopyWelds = object MDSWELDLIST(!!ce, !form)
+  !!ce = !support.stru
+
+  -- Remove Prompt from Status Bar
+
+  --Set the spref on the SSREFE if it is a framework and not a packer on an existing framework
+  if (undefined(!!createFtTwentyFive)) then
+    !ssrefeObj = object MDSSSREFE(!ssrefe)
+    !ssrefeObj.selectSpref('')
+  endif
+
+  --revisit The below section of code caused an error when repositioning a framework with a packer added
+  --if (!movePosition.and(!distanceValue.set())) then
+    --!form.dimCont$!<tabIndex>.setDimensionValueById(|distance|, !distanceValue)
+    --!!mdsPosDist(!!mdsSupportEditor)
+  --endif
+
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+
+  -- Update the Graphical Aid Text
+  !!mdsAidText(!!mdsSupportEditor)
+
+  if (!pack.badRef().not()) then
+    !!ce = !pack
+    DELETE $!<packType>
+  endif
+
+  return TRUE
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setSizeAndClearance
+--
+-- Description: set size and clearance
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return FALSE:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setSizeAndClearance()
+
+  !!mdsSupportEditor.selectA.dText = split('A;B', ';')
+  !!mdsSupportEditor.selectA.rText = !!mdsSupportEditor.selectA.dText
+
+  if (undefined(!!createFtTwentyFive)) then
+    !supportType = !!mdsSupportEditor.support.datum.members[1].desp[2].string()
+  else
+    !supportType = !!createFtTwentyFive.option
+  endif
+
+  handle any
+    !index1 = 1
+  elsehandle none
+    !index1 = !!mdsSupportEditor.selectA.dText.findFirst(!supportType)
+    if (!index1.unset() or !index1.eq(0)) then
+      !index1 = 1
+    endif
+  endhandle
+
+  !!mdsSupportEditor.selectA.val = !index1
+  !mdsTemplateRef = object DBREF(!!mdsOptions.templates.val.dbRef().name & |/FT25| & !!mdsSupportEditor.selectA.selection(|RTEXT|))
+
+  !collection = object COLLECTION()
+  !collection.scope(!mdsTemplateRef)
+  !collection.type(|GENSEC|)
+  !gensecList = !collection.results()
+  !sizeList = object ARRAY()
+
+  do !i indices !gensecList
+    !sizeList.append(!gensecList[!i].owner.owner.desc)
+  enddo
+
+  !!mdsSupportEditor.selectB.dText    = !sizeList
+  !!mdsSupportEditor.selectB.rText    = !!mdsSupportEditor.selectB.dText
+
+  if (undefined(!!createFtTwentyFive)) then
+    !index2 = !!mdsSupportEditor.support.datum.members[1].desp[3].real()
+  else
+    !index2 = !!createFtTwentyFive.selection.real()
+  endif
+
+  handle any
+    !index2 = 1
+  elsehandle none
+    if (!index2.unset() or !index2.eq(0)) then
+      !index2 = 1
+    endif
+  endhandle
+
+  !!mdsSupportEditor.selectB.val = !index2
+  handle (61,620)
+    !!mdsSupportEditor.selectB.val = 1
+  endhandle
+
+  !updateClearance = false
+
+  !clearance = 0
+
+  if (undefined(!!createFtTwentyFive)) then
+    !clearance = !!mdsSupportEditor.support.datum.members[1].desp[4].real()
+    handle any
+      !updateClearance = true
+
+    elsehandle none
+      if (!clearance.eq(0) or !clearance.unset()) then
+        !updateClearance = true
+
+      endif
+    endhandle
+
+    if (!updateClearance) then
+      !anchorDef = object MDSANCGEOMDFLTS(!!mdsSupportEditor.support.datum)
+      !clearance = !anchorDef.oend
+
+    endif
+  else
+    !anchorDef = object MDSANCGEOMDFLTS(!!createFtTwentyFive.ancillaryRefToAdd)
+    !clearance = !anchorDef.oend
+  endif
+
+  if (defined(!!netDimControlIndex)) then
+    !tabIndex = !!netDimControlIndex
+  else
+    !tabIndex = 1
+  endif
+
+  if (undefined(!!netDimControlIndex)) then
+    !!mdsSupportEditor.dimCont$!<tabIndex>.setDimensionValueById(|dimension1|, !clearance)
+  endif
+
+  !!mdsSupportEditor.selectA.visible = true
+  !!mdsSupportEditor.selectB.visible = true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setGadgetForPacker
+--
+-- Description: set gadget for adding packer
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     flag to check current mode is adding packer or not
+-- return FALSE:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .setGadgetForPacker(!isPackerMode is BOOLEAN)
+
+  if (!isPackerMode) then
+
+    !!mdsSupportEditor.isPackerTab = true
+    !index = !!mdsSupportEditor.getTab()
+    !!netDimControlIndex = !index
+
+    !attapp = !!mdspackers(!!mdsSupportEditor.support)
+    !packerRef = !!mdsSupportEditor.dimContDbref[!index]
+
+    handle(2,754)(2,204)
+      return
+    endhandle
+
+    !asize = !attapp.size()
+    do !data from 1 to $!asize by 6
+      !pRef = !attapp[!data + 1]
+      if (!pRef.eq(!packerRef)) then
+        !!createFtTwentyFive.profileRefToAdd = !attapp[!data + 4].dbRef()
+        handle any
+          !!createFtTwentyFive.profileRefToAdd = !attapp[2]
+        endhandle
+        !!createFtTwentyFive.ancillaryRefToAdd = !attapp[!data].dbRef()
+        !!createFtTwentyFive.option = !attapp[!data + 2]
+        !!createFtTwentyFive.selection = !attapp[!data + 3].string()
+        !!createFtTwentyFive.frameworkMirror = !attapp[!data + 5]
+      endif
+    enddo
+
+    !!mdsSupportEditor.dimCont$!<index>.setDimensionValueById(|dimension1|, !packerRef.desp[4].real())
+    if (!!mdsSupportEditor.support.softType.neq('SPECIAL')) then
+      !!mdsSupportEditor.formSetup.setGadgets('FT25')
+      do !element values !!mdsSupportEditor.support.packs
+        skip if (!element.badRef())
+        enhance $!element col $!!gphColOpt.highlight.code
+      enddo
+      enhance $!packerRef col $!!gphColOpt.tracing.code
+      !!mdsSupportEditor.selectA.callback = |call !!mdsCreateFT('FT25', 'TYPE')|
+      !!mdsSupportEditor.selectB.callback = |call !!mdsCreateFT('FT25', 'SIZE')|
+      !!mdsSupportEditor.netDimCont$!<index>.callback =  |call !!mdsCreateFT('FT25', 'DIMENSION')|
+    else
+      !this.setSizeAndClearance()
+      !!mdsSupportEditor.selectA.active = false
+      !!mdsSupportEditor.selectB.active = false
+      !!mdsSupportEditor.dimCont$!<index>.setDimensionActive('dimension1',false)
+    endif
+  else
+
+    !!mdsSupportEditor.isPackerTab = false
+    !!mdsSupportEditor.formSetup.setGadgets(!!mdsSupportEditor.support.softType)
+
+    if (undefined(!!createFtTwentyFive) or !!createFtTwentyFive.backupOptions.unset()) then
+      return
+    endif
+
+    !!mdsSupportEditor.selectA.dText    = !!createFtTwentyFive.backupOptions[1]
+    !!mdsSupportEditor.selectA.rText    = !!createFtTwentyFive.backupOptions[2]
+
+    !!mdsSupportEditor.selectB.dText    = !!createFtTwentyFive.backupOptions[3]
+    !!mdsSupportEditor.selectB.rText    = !!createFtTwentyFive.backupOptions[4]
+
+    !!mdsSupportEditor.selectA.visible  = !!createFtTwentyFive.backupOptions[5]
+    !!mdsSupportEditor.selectB.visible  = !!createFtTwentyFive.backupOptions[6]
+
+    !!mdsSupportEditor.selectA.callback = !!createFtTwentyFive.backupOptions[7]
+    !!mdsSupportEditor.selectB.callback = !!createFtTwentyFive.backupOptions[8]
+
+  endif
+endmethod

@@ -1,0 +1,590 @@
+-----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            laserFitCommand.pmlcmd
+--   Type:          command
+--   Group:         Laser
+--
+--   Keyword:       laser
+--   Module:        design
+--   Replaces:
+--
+--  Author:          Graham Miatt
+--  Created:         Fri Jul 27 10:31:10 2012
+--
+--  Description:     Command object for Load driver
+--
+----------------------------------------------------------------------
+
+setup command !!laserFitCommand
+   member .pickedAidNumber          is REAL
+   member .aidNumbers               is ARRAY
+exit
+
+------------------------------------------------------------------------
+--
+-- Method:      laserFitCommand
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .laserFitCommand()
+   -- initialise events and command key
+   !this.key                 = 'AVEVA.Laser.FitCommand'
+   !this.execute             = 'execute'
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      execute
+--
+-- Description: General callback for the user interface interaction
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .execute(!args is ARRAY)
+   if (!args.size() lt 1) then
+      return
+   endif
+
+   if     (!args[0] eq 'cylinder') then
+      !packet                                  = object EDGPACKET()
+      !packet.definePosition('')
+      !packet.description                      = 'Fit AID graphic to laser data'
+      !packet.pickpacket.picks[1].pick.stdExternal()
+      !packet.pickpacket.picks[1].positioning  = false
+      !packet.pickpacket.picks[1].prompt       = 'Pick Pipe'
+      !packet.action                           = '!!laserFitCommand.edgAidCylinderFit(!this.return[1])'
+      !packet.remove                           = true
+
+      !!edgCntrl.add(!packet)
+
+   elseif (!args[0] eq 'trim') then
+      !this.pickedAidNumber                    = 0
+
+      !packet                                  = object EDGPACKET()
+      !packet.aidPick('Select AID graphic to trim')
+      !packet.description                      = 'Trim fitted cylinder to laser data'
+      !packet.action                           = '!!laserFitCommand.edgAidCylinderSelect(!this.return[1])'
+      !packet.continue                         = '!!laserFitCommand.edgAidLaserSelect()'
+      !packet.remove                           = true
+
+      !!edgCntrl.add(!packet)
+
+   elseif (!args[0] eq 'aidDelete') then
+      !this.pickedAidNumber                    = 0
+
+      !packet                                  = object EDGPACKET()
+      !packet.aidPick('Graphics to clear: ')
+      !packet.description                      = 'Select AID graphics to remove'
+      !packet.action                           = '!!laserFitCommand.edgAidCylinderDelete(!this.return[1].point)'
+      !packet.remove                           = true
+
+      !!edgCntrl.add(!packet)
+
+   elseif (!args[0] eq 'aidDeleteAll') then
+      !this.aidCylinderDeleteAll()
+
+   elseif (!args[0] eq 'aidToPipe') then
+      -- Check if current element is XGEOM or D-Point set
+      if ((!!ce.type ne 'XGEOM') and (!!ce.type ne 'DPSE') and (!!ce.type ne 'DPCA')) then
+         !!alert.error('Current element needs to be XGEOM or DPSE')
+         return
+      endif
+
+      !this.pickedAidNumber                    = 0
+
+      !packet                                  = object EDGPACKET()
+      !packet.aidPick('Select graphic from which to create dPoints: ')
+      !packet.description                      ='Pick Pipe to Add DPoints'
+      !packet.action                           = '!!laserFitCommand.edgAidCylinderToDPoint(!this.return[1])'
+      !packet.remove                           = true
+
+      !!edgCntrl.add(!packet)
+
+   elseif (!args[0] eq 'dPointInvert') then
+      -- Initialise Variables
+      !packet                                  = object EDGPACKET()
+      !packet.definePosition('Select DPoint for flip: ')
+      !packet.pickpacket.picks[1].prompt       = 'Pick DPoint to invert'
+      !packet.pickpacket.picks[1].positioning  = false
+      !packet.pickpacket.picks[1].pick.stdPpoint()
+      !packet.action                           = '!!laserFitCommand.edgDPointInvert(!this.return[1])'
+      !packet.remove                           = true
+
+      !!edgCntrl.add(!packet)
+
+   elseif (!args[0] eq 'dPointDisplay') then
+      show !!laserDPoints
+
+   endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      edgAidCylinderFit
+--
+-- Description: Pick a point on a pipe of laser data and fit a cylinder to it.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .edgAidCylinderFit(!data is ANY)
+
+   !point               = !data.position.wrt(World)
+   !aidNumber           = !!aidNumbers.add('LFM fit cylinder')
+
+   !east                = !point.east.convertUnits('mm').string().before('mm')
+   !north               = !point.north.convertUnits('mm').string().before('mm')
+   !up                  = !point.up.convertUnits('mm').string().before('mm')
+
+   VAR !message LMI DRIVER 'aveva' EXT 'fitPipe $!east $!north $!up $!aidNumber'
+   handle ANY
+      !!alert.error('Unable to fit pipe')
+      return
+   endhandle
+
+   -- It would be better if LFM Server returned the string will 'mm' if it must be metric
+   if (!message.occurs('AID') gt 0) then
+      !position         = object POSITION(!message.after('POS').before('ORI').replace('X', 'E').replace('Y', 'mm N').replace('Z', 'mm U') & 'mm WRT /*')
+      !orientation      = object ORIENTATION(!message.after('ORI').before('DIAM'))
+      !diameter         = REAL(!message.after('DIAM').before('HEIG') & 'mm')
+      !height           = REAL(!message.after('HEIG') & 'mm')
+
+      AID CYLINDER NUMBER $!aidNumber AT $!position ORIENTATION $!orientation DIAMETER $!diameter HEIGHT $!height FILLED ON
+      !this.aidNumbers[!aidNumber] = object ARRAY()
+
+      !pointVector      = object POINTVECTOR(!position, !orientation.zDir())
+
+      !definition       = object ARRAY()
+      !definition.append(!pointVector.offset( - !height / 2).position)
+      !definition.append(!pointVector.offset(   !height / 2).position)
+      !definition.append(!orientation)
+      !definition.append(!diameter)
+
+      !this.aidNumbers.insert(!aidNumber, !definition)
+   else
+      $!message
+   endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      edgAidCylinderSelect
+--
+-- Description: Callback invoked when AID graphics of fitted pipe is selected
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .edgAidCylinderSelect(!data is ANY)
+   if (!data.aidType eq 'CYLINDER')then
+      !aidNumber                   = !data.point
+      !this.pickedAidNumber        = !aidNumber
+
+      AID CLEAR CYLINDER  $!aidNumber
+      !definition                  = !this.aidNumbers[!aidNumber]
+
+      !line                        = object LINE(!definition[1], !definition[2])
+      !height                      = !line.length()
+      !position                    = !line.proportion(0.5)
+      !orientation                 = !definition[3]
+      !diameter                    = !definition[4]
+
+      AID CYLINDER NUMBER $!aidNumber AT $!position ORIENTATION $!orientation DIAMETER $!diameter HEIGHT $!height
+
+   else
+      !this.pickedAidNumber = 0
+   endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      edgAidLaserSelect
+--
+-- Description: Pick a point the previously selected AID graphic will be trimmed to.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .edgAidLaserSelect()
+   if( !this.pickedAidNumber eq 0) then
+      !packet                                  = object EDGPACKET()
+      !packet.aidPick('Select AID graphic to trim')
+      !packet.description                      = 'Missed select AID to trim'
+      !packet.action                           = '!!laserFitCommand.edgAidCylinderSelect(!this.return[1])'
+      !packet.continue                         = '!!laserFitCommand.edgAidLaserSelect()'
+      !packet.remove                           = true
+      !!edgCntrl.add(!packet)
+
+   else
+      !packet                                  = object EDGPACKET()
+      !packet.definePosition('')
+      !packet.description                      = 'pick 2'
+      !packet.pickpacket.picks[1].positioning  = false
+      !packet.pickpacket.picks[1].prompt       =  'Select point to trim pipe'
+      !packet.pickpacket.picks[1].pick.stdExternal()
+      !packet.action                           = '!!laserFitCommand.edgAidCylinderTrim(!this.return[1])'
+      !packet.escape                           = '!!laserFitCommand.edgPickEscape()'
+      !packet.remove                           = true
+      !!edgCntrl.add(!packet)
+   endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      edgAidCylinderTrim
+--
+-- Description: Trim the selected AID to the desired length.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .edgAidCylinderTrim(!data is ANY)
+   !aidNumber                      = !this.pickedAidNumber
+
+   !point                          = !data.position.wrt(World)
+
+   !east                           = !point.east.convertUnits('mm').string().before('.')
+   !north                          = !point.north.convertUnits('mm').string().before('.')
+   !up                             = !point.up.convertUnits('mm').string().before('.')
+
+   VAR !message LMI DRIVER 'aveva' EXT 'trimPipe $!east $!north $!up $!this.pickedAidNumber'
+   handle ANY
+      !!alert.error('Unable to trim pipe')
+      return
+   endhandle
+
+   -- It would be better if LFM Server returned the string will 'mm' if it must be metric
+   if (!message.occurs('AID') gt 0) then
+      !position                    = object POSITION(!message.after('POS').before('ORI').replace('X', 'E').replace('Y', 'mm N').replace('Z', 'mm U') & 'mm WRT /*')
+      !orientation                 = object ORIENTATION(!message.after('ORI').before('DIAM'))
+      !diameter                    = REAL(!message.after('DIAM').before('HEIG') & 'mm')
+      !height                      = REAL(!message.after('HEIG') & 'mm')
+
+      AID CLEAR CYLINDER  $!aidNumber
+      AID CYLINDER NUMBER $!aidNumber AT $!position ORIENTATION $!orientation DIAMETER $!diameter HEIGHT $!height FILLED ON
+      !this.aidNumbers[!aidNumber] = object ARRAY()
+
+      !pointVector                 = object POINTVECTOR(!position, !orientation.zDir())
+
+      !definition                  = object ARRAY()
+      !definition.append(!pointVector.offset( - !height / 2).position)
+      !definition.append(!pointVector.offset(   !height / 2).position)
+      !definition.append(!orientation)
+      !definition.append(!diameter)
+
+      !this.aidNumbers[!aidNumber] = !definition
+   else
+      $!message
+   endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      edgAidCylinderDelete
+--
+-- Description: Callback invoked to remove AID graphics
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .edgAidCylinderDelete(!aidNumber is REAL)
+
+   AID CLEAR CYLINDER $!aidNumber
+   handle ANY
+   endhandle
+
+   !this.aidNumbers.remove(!aidNumber)
+   handle ANY
+   endhandle
+
+   !!aidNumbers.remove(!aidNumber)
+   handle ANY
+   endhandle
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      edgAidCylinderDeleteAll
+--
+-- Description: Callback invoked to remove AID graphics
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .aidCylinderDeleteAll()
+
+   do !aidNumber indices !this.aidNumbers
+      !this.edgAidCylinderDelete(!aidNumber)
+   enddo
+
+   !this.aidNumbers.clear()
+
+   VAR !result LMI DRIVER 'aveva' EXT 'clearStoredPipes'
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      edgAidCylinderToDPoint
+--
+-- Description: Callback invoked to convert cylinder to DPoints.  Assume
+--              current element is correct location to create D-Point.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .edgAidCylinderToDPoint(!data is ANY)
+
+   if (!this.aidNumbers.indices().find(!data.point).unset() or !this.aidNumbers[!data.point].unset()) then
+      !question             = !!alert.question('Unable to locate details on cylinder, do you wish to remove the AID')
+
+      if (!question eq 'YES') then
+         AID CLEAR CYLINDER $!data.point
+      endif
+
+      return
+   endif
+
+   !information             = !this.aidNumbers[!data.point]
+
+   !startPosition           = !information[1]
+   !endPosition             = !information[2]
+   !orientation             = !information[3]
+   !diameter                = !information[4]
+
+   !currentElement          = !!ce
+
+   -- Suspend the unloading of the laser data
+   VAR !result LMI DRIVER 'aveva' EXT 'DLM'
+
+   !undo                    = object UNDOABLE()
+   !undo.description('Add D-Point from cylinder.')
+   !undo.add()
+
+   -- If XGEOM does not have an DPSE in its members list create one else use the first DPSE
+   if (!!ce.type eq 'XGEOM') then
+      VAR !dpseList COLLECT ALL DPSE FOR CE
+      if (!dpseList.size() eq 0) then
+         NEW DPSE
+         !dpse              = !!ce
+         END
+      else
+         !dpse              = !dpseList[1].dbref()
+      endif
+      -- Set the current element to the newly created or first DPSE
+      !!ce                  = !dpse
+   endif
+
+   -- Get the NUMB value for the new point, first get the DPSE
+   if (!!ce.type eq 'DPCA') then
+      !dpse                 = !!ce.owner
+   endif
+   if (!!ce.type eq 'DPSE') then
+      !dpse                 = !!ce
+   endif
+
+   -- find the highest number of the DPCA in the DPSE group
+   !number                  = 1
+   !dpseMembers             = !dpse.members
+   do !index from 1 to !dpseMembers.size() by 1
+      !dpca                 = !dpseMembers[!index]
+      if (!dpca.numb ge !number) then
+         !vNumb             = !dpca.numb
+         !number            = 1 +!vNumb
+      endif
+   enddo
+
+   -- Create the D-Point after the last one in the current list of D-Points
+   !last                    = !dpse.members.last()
+   handle NONE
+      NEW DPCARTESIAN AFTER $!last
+   elsehandle ANY
+      NEW DPCARTESIAN
+   endhandle
+   DESC 'Connection Point'
+   NUMBER      $!number
+   BORE        $!diameter
+   PVIF        0
+   POSITION    $!startPosition
+   ORIENTATION $!orientation
+   !elementStart            = !!ce
+   END
+   handle ANY
+      !!alert.warning('Failed to create DPCA object.')
+   endhandle
+
+   !number                  = !number + 1
+
+   -- Create the D-Point after the last one in the current list of D-Points
+   !last                    = !dpse.members.last()
+
+   NEW DPCARTESIAN AFTER $!last
+   DESC 'Connection Point'
+   NUMBER      $!number
+   BORE        $!diameter
+   PVIF        0
+   POSITION    $!endPosition
+   ORIENTATION $!orientation
+   !elementEnd              = !!ce
+   END
+   handle ANY
+      !!alert.warning('Failed to create DPCA object.')
+   endhandle
+
+   $!elementStart
+   ORI Z IS TOWARDS $!elementEnd
+   $!elementEnd
+   ORI Z IS TOWARDS $!elementStart
+
+   !!fmsys.currentDocument().view.refresh()
+
+   -- Remove the suspension the unloading of the laser data
+   VAR !result LMI DRIVER 'aveva' EXT 'ELM'
+
+   !!ce                     = !currentElement
+
+   !undo.endUndoable()
+
+   !this.edgAidCylinderDelete(!data.point)
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      edgDPointInvert
+--
+-- Description: Callback invoked to convert cylinder to DPoints.  Assume
+--              current element is correct location to create D-Point.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .edgDPointInvert(!data is ANY)
+
+   !xgeom                    = !data.item
+   handle ANY
+      return
+   endhandle
+
+   -- Traverse the DPSE for the D-Point
+   do !member values !xgeom.members
+      if (!member.type eq 'DPSE') then
+         do !dPoint values !member.members
+            if (!dPoint.number eq !data.pPoint) then
+               !element     = !dPoint
+               break
+            endif
+         enddo
+      endif
+   enddo
+
+   if (not unset(!element)) then
+      -- Get orientation of DPCA
+      !orientation           = !element.orientation.wrt(World)
+
+      !directionY            = !orientation.yDir().opposite()
+      !directionZ            = !orientation.zDir().opposite()
+
+      -- Suspend the unloading of the laser data
+      VAR !result LMI DRIVER 'aveva' EXT 'DLM'
+
+      !undo                    = object UNDOABLE()
+      !undo.description('Add D-Point from cylinder.')
+      !undo.add()
+
+      !element.orientation   = object ORIENTATION(|Y is $!directionY and Z is $!directionZ|)
+
+      !undo.endUndoable()
+
+      -- Remove the suspension the unloading of the laser data
+      VAR !result LMI DRIVER 'aveva' EXT 'ELM'
+
+   endif
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      .edgPickEscape()
+--
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .edgPickEscape()
+   !aidNumber                   = !this.pickedAidNumber
+
+   AID CLEAR CYLINDER  $!aidNumber
+   !definition                  = !this.aidNumbers[!aidNumber]
+
+   !line                        = object LINE(!definition[1], !definition[2])
+   !height                      = !line.length()
+   !position                    = !line.proportion(0.5)
+   !orientation                 = !definition[3]
+   !diameter                    = !definition[4]
+
+   AID CYLINDER NUMBER $!aidNumber AT $!position ORIENTATION $!orientation DIAMETER $!diameter HEIGHT $!height FILLED ON
+
+endmethod

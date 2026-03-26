@@ -1,0 +1,175 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdsmirrorft49.pmlfnc
+--   Type:    Function Definition
+--   Group:    Multi Discipline Supports Application
+--     Keyword:    MDS
+--   Module:    design
+--   Replaces:          MMIRPS132
+--
+-- Author:    I.Osborne
+-- Created:    Wed Jul 02
+--
+--
+-- Description:
+-- function to reverse steelwork in support frame
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+define function !!mdsMirrorFt49()
+
+  -- Initialise variables
+  !form       = !!mdsSupportEditor
+  !support    = !form.support
+  !stru       = !support.stru
+  !name       = !stru.name
+  !frame      = !name & '/MAIN'
+  !origin     = !!ce
+  !bars       = !!kCollectAllFor('GENSEC', '((match(name, |-BAR-|) gt 0) and type of owner eq |FRMW|)', !support.stru)
+  !verticals  = !!kCollectAllFor('GENSEC', '((match(name, |-V|) gt 0) and type of owner eq |FRMW|)', !support.stru)
+
+  -- Check that support structure has been created
+  VAR !supportFrame EXISTS $!frame
+  if (!supportFrame.eq('FALSEA')) then
+    !!alert.message('Support structure has not been created')
+    return
+  endif
+
+  -- Check the template selected can be mirrored
+  if (!stru.:mdsFraMirror.not()) then
+    !!alert.message('The currently selected template cannot be mirrored')
+    return
+  endif
+
+  !vertical1 = object DBREF(!name & '-V1')
+  !!ce = !vertical1
+  !uDir = !vertical1.drns
+
+  -- Cross-Bars
+
+  -- If the cross bar has joints then this will not need doing as the setting of jois and joie
+  -- will sort the ori out
+  do !bar values !bars
+
+    !!ce = !bar
+    PIN 9 AT STRU
+    PIN 9 DIR $!support.p11Dir
+    VAR !midp DERI MIDP
+    PIN 8 AT $!midp
+    PIN 9 PLANE PIN 9 THRO PIN 8
+    PIN 9 DIR $!uDir
+    ROTATE THRO PIN 9 ABOUT $!uDir BY 180
+
+  enddo
+
+  -- Vertical members
+  do !vertical values !verticals
+    !joie = !vertical.joie
+    !jois = !vertical.jois
+
+    -- temporarily remove joint ref
+    !!ce = !vertical
+
+    -- Remove the cut back on the joints so that the section can be flipped correctly
+    if (!!ce.jois.badref().not()) then
+      !joisCutb = !!ce.jois.cutb
+      !!ce.jois.cutb = 0
+      reconn
+    endif
+
+    if (!!ce.joie.badref().not()) then
+      !joieCutb = !!ce.joie.cutb
+      !!ce.joie.cutb = 0
+      reconn
+    endif
+
+    -- handle pads of angle profiles
+    !!mdsMirrorPads(!vertical, 'PREPROCESS')
+
+    PIN 9 AT STRU
+    PIN 9 DIR $!support.p11Dir
+    VAR !midp DERI MIDP
+    PIN 8 AT $!midp
+    PIN 9 PLANE PIN 9 THRO PIN 8
+    PIN 9 DIR $!uDir
+    ROTATE THRO PIN 9 ABOUT $!uDir BY 180
+
+    --------------------------------------***** connexions ***** ------------------------------
+    JOIS $!jois
+    JOIE $!joie
+    !!mdsFrigConns(!vertical)
+    -------------------------------------------------------------------------------------------
+
+    !gensec = object MDSGENSEC(!vertical)
+    !gensec.flip()
+
+    -- PADs of angle profiles
+    !!mdsMirrorPads(!vertical, 'EXECUTE')
+
+    -- Re-instate the cut back
+    if (defined(!joisCutb)) then
+      !vertical.joie.cutb = !joisCutb
+      !joisCutb.delete()
+    endif
+    if (defined(!joieCutb)) then
+      !vertical.jois.cutb = !joieCutb
+      !joieCutb.delete()
+    endif
+
+  enddo
+
+  !!ce = !support.stru
+
+  -------------------------------------------------------------
+  -------------------------------------------------------------
+  -- Mirror Packing Pieces if any Associated with the Framework
+  !!mdsMirrorFt25(!form, 'FRAME')
+
+  -- If the support is mirrored and contains joints because the joints remain on the same side then
+  -- the cross bars will require and extra flip
+  do !bar values !bars
+    !!ce = !bar
+    if (!!ce.jois.badref().not() or !!ce.joie.badref().not()) then
+
+      !gensec = object MDSGENSEC(!bar)
+      !gensec.flip()
+
+      -- PADs of angle profiles
+      !!mdsMirrorPads(!bar, 'EXECUTE')
+    endif
+  enddo
+
+  -- Reset pins
+  !!mdsResetPins(7, 9)
+
+  -- Reset Form Gadget
+  !support.mirror = !support.mirror.not()
+
+  -- If a joint is being used and it is handed then their will be a alternative spref of the
+  -- opposite hand joint and the bang to set separated by a ,
+
+  !!mdsSwapIntJoi(!support.stru, !support.mirror, !support.softType)
+
+  -- Reconnect all connections for the support
+  do !conn values !support.connections
+    !conn.reconnect()
+  enddo
+
+  !!ce = !origin
+
+  -- Update support data held in form
+  !form.support = !support
+
+endfunction

@@ -1,0 +1,200 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:       mdsShowGphOutline.pmlobj
+-- Type:       Form Definition
+-- Group:      Multi Discipline Supports Application
+-- Keyword:    MDS
+-- Module:     Model
+-- Replaces:
+--
+-- Author:     Richard Martin
+-- Created:    3rd December 2013
+--
+--
+-- Description:
+-- Object definition for showing a ghost outline of a support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  clearAids()                      -
+--  drawVolumeBoxes()                -
+--  getElementList(DBREF)            ARRAY
+--  getTransformedPosition(POSITION,DIRECTION,REAL) POSITION
+--  getVolumeBoxes()                 -
+--  mdsShowGphOutline(DBREF,REAL)    -
+--  offset(REAL)                     -
+--  rotate(REAL)                     -
+--  rotateVolume(DIRECTION,GMFBOX,REAL) GMFBOX
+--
+
+define object MDSSHOWGPHOUTLINE
+
+  --member to hold the list of elements that are to be outlined
+  member .elementList is ARRAY
+
+  --member to hold the element that acts as the datum point for any translations or rotations
+  member .datumElement is DBREF
+
+  --member that stores the list of original gmfbox objects created from the untransformed hierarchy
+  member .originalVolumeBoxes is ARRAY
+
+  --member that stores the list of transformed gmfbox objects created from tehe hierarchy
+  member .transformedVolumeBoxes is ARRAY
+
+  member .aidNum is REAL
+
+endobject
+
+define method .mdsShowGphOutline(!datum is DBREF, !aidNum is REAL)
+
+  !this.elementList = !this.getElementList(!datum)
+  !this.datumElement = !datum
+  !this.getVolumeBoxes()
+  !this.aidNum = !aidNum
+
+endmethod
+
+define method .getElementList(!datum is DBREF) is ARRAY
+
+  !elementList = object ARRAY()
+  --locate all of the valid elements to outline in the model (this is currently limited to ANCI elements and GENSECS
+  var !supp collect all ANCI for SUPPORT OF $!datum
+  var !gensec collect all GENSEC for SUPPORT OF $!datum
+  var !tranci collect all TRANCI for SUPPORT OF $!datum
+  var !plat collect all PLAT for SUPPORT OF $!datum
+  var !trunni collect all TRUNNI for SUPPORT OF $!datum
+
+  do !i from 1 to !supp.size()
+    !elementList.append(!supp[!i].dbref())
+  enddo
+  do !i from 1 to !gensec.size()
+    !elementList.append(!gensec[!i].dbref())
+  enddo
+  do !i from 1 to !tranci.size()
+    !elementList.append(!tranci[!i].dbref())
+  enddo
+  do !i from 1 to !plat.size()
+    !elementList.append(!plat[!i].dbref())
+  enddo
+  do !i from 1 to !trunni.size()
+    !elementList.append(!trunni[!i].dbref())
+  enddo
+
+  return !elementList
+
+endmethod
+
+define method .getVolumeBoxes()
+
+  !volumeBoxes = object ARRAY()
+  do !i from 1 to !this.elementList.size()
+    !vol = object LOCALVOLUME(!this.elementList[!i],!this.elementList[!i])
+    !volumeBoxes.append(!vol.box())
+  enddo
+
+  !this.originalVolumeBoxes = !volumeBoxes
+
+endmethod
+
+define method .drawVolumeBoxes()
+
+  do !i from 1 to !this.transformedVolumeBoxes.size()
+
+    !box = !this.transformedVolumeBoxes[!i]
+
+    !ori = !box.orientation
+    !pos = !box.position
+    !xlen = !box.xlength
+    !ylen = !box.ylength
+    !zlen = !box.zlength
+    !number = !this.aidNum
+    aid box number $!number POS $!pos ORI $!ori XLEN $!xlen YLEN $!ylen ZLEN $!zlen
+
+  enddo
+
+endmethod
+
+define method .offset(!distance is REAL)
+
+  !this.clearAids()
+
+  !this.transformedVolumeBoxes = !this.originalVolumeBoxes
+
+  !offsetDir = !this.datumElement.ldir.wrt( /* )
+
+  do !i from 1 to !this.originalVolumeBoxes.size()
+    !oldPosition = !this.originalVolumeBoxes[!i].position
+    !pv = object POINTVECTOR(!oldPosition, !offsetDir)
+    !newPosition = !pv.offset(!distance).position
+    !this.transformedVolumeBoxes[!i].position = !newPosition
+  enddo
+
+  !this.drawVolumeBoxes()
+
+endmethod
+
+define method .rotate(!angle is REAL)
+
+  !this.clearAids()
+
+  !this.transformedVolumeBoxes = !this.originalVolumeBoxes
+
+  !axisDir = !this.datumElement.ldir.wrt( /* )
+
+  do !i from 1 to !this.originalVolumeBoxes.size()
+    !newVolume = !this.rotateVolume(!axisDir, !this.originalVolumeBoxes[!i], !angle)
+    !this.transformedVolumeBoxes[!i] = !newVolume
+  enddo
+
+  !this.drawVolumeBoxes()
+
+endmethod
+
+define method .rotateVolume(!axisDir is DIRECTION, !box is GMFBOX, !angle is REAL) is GMFBOX
+
+  --get the original orientation
+  !originalOri = !box.orientation
+  !originalPos = !box.position.wrt( /* )
+  !xdir = !originalOri.xdir().wrt( /* )
+  !zdir = !originalOri.zdir().wrt( /* )
+
+  !newXdir = !!mdsGetTransformedDirection(!xdir, !axisDir, !angle)
+  !newZdir = !!mdsGetTransformedDirection(!zdir, !axisDir, !angle)
+
+  !newBox = !box
+  !oriString = 'X is $!newXdir and Z is $!newZdir'
+  !newBox.orientation = object ORIENTATION(!oriString)
+  !newBox.position = !this.getTransformedPosition(!originalPos, !axisDir, !angle)
+
+  return !newBox
+
+endmethod
+
+define method .clearAids()
+
+  !num = !this.aidNum
+  aid clear box $!num
+  handle ANY
+  endhandle
+
+endmethod
+
+--take an original direction that is perpendicular to a supplied axis and rotate it about that axis by a supplied angle
+define method .getTransformedPosition(!originalPos is POSITION, !axisDir is DIRECTION, !angle is REAL) is POSITION
+
+  !oldDir = !this.datumElement.position.direction(!originalPos)
+  !oldDist = !this.datumElement.position.distance(!originalPos)
+  !newDir = !!mdsGetTransformedDirection(!oldDir, !axisDir, !angle)
+  !pv = object POINTVECTOR(!this.datumElement.position, !newDir)
+  !pvOffset = !pv.offset(!oldDist)
+  return !pvOffset.position
+
+endmethod

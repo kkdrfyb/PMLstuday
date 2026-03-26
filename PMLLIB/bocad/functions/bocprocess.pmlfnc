@@ -1,0 +1,202 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File: bocprocess.pmlfnc
+--   Type:          Function Definition
+--   Group:         Interfaces
+--   Keyword: Bocad
+--   Module:        design
+--   Replaces:
+--
+-- Author:          D.Wilson
+-- Created:         Mon Apr 28 14:07:39 1998
+--
+--
+-- Description:
+--   Processes input macro file on import.
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Input macro file name
+--    2   R      STRING      Log file name
+--    3   R      STRING      Message mode [BRIEF|FULL]
+--
+-- Return:
+--   [Data Type]   [Description]
+--    BOCERROROBJ  Error object
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!bocprocess( !macroFile is STRING, !logFileF is FILE, !messageMode is STRING, !startType is STRING ) is BOCERROROBJ
+
+  -- Initialise Error object
+  !error          = object BOCERROROBJ( )
+  !error.severity = !!bocSevOK
+  !error.status   = !!bocErrOK
+  !error.query    = !!bocQueNone
+
+  !initProgress = STRING( )
+  !incProgress = STRING( )
+  !!bocSetProgress( !initProgress, !incProgress )
+
+  -- Set local variables
+  !origin     = ( ref )
+  trace off
+  WORL
+
+  -- Delete reference site if it exists
+  !gotSite = true
+  $!!bocRefSite
+  handle any
+    -- Does not exist - OK
+    !gotSite = false
+  endhandle
+  if( !gotSite )then
+     delete SITE
+  endif
+
+  -- Tidy up Deleted and Added areas
+  !transferNo = ( -1 )
+  !revNo = ( -1 )
+  !!bocGetExportHWM( !transferNo, !revNo )
+--  !!bocUpdExportHWM( !transferNo, !revNo )
+  !!bocAddedObj.delete( )
+  handle( 2,751 )
+    -- Variable does not exist
+  endhandle
+  !!bocAddedObj = ARRAY( )
+  !!bocDeletedObj.delete( )
+  handle( 2,751 )
+    -- Variable does not exist
+  endhandle
+  !!bocDeletedObj = ARRAY( )
+  !!bocChangedObj.delete( )
+  handle( 2,751 )
+    -- Variable does not exist
+  endhandle
+  !!bocChangedObj = ARRAY( )
+
+  -- Open input file if we need it.
+  !badMacroFile = false
+  if( !macroFile.length( ) eq 0 )then
+    !error.severity = !!bocSevError
+    !error.status   = !!bocErrNoInFile
+    !badMacroFile = true
+  endif
+  if( not !badMacroFile )then
+    !macroFileF = object FILE( !macroFile )
+
+    -- Process input file
+    !lines =   !macroFileF.readFile( !!bocMaxFileSize )
+    handle (160,47)
+      !macroFileF.close( )
+      !error.severity = !!bocSevError
+      !error.status   = !!bocErrBadFileSiz
+      !badMacroFile = true
+    elsehandle ANY
+      !macroFileF.close( )
+      !error.severity = !!bocSevError
+      !error.status   = !!bocErrNoImpFile
+      !badMacroFile = true
+    endhandle
+  endif
+
+  if( not !badMacroFile )then
+    $!initProgress
+
+-- This section is the start of the work for merging into empty ZONEs and STRUs.  At the moment we can only
+-- omit the merge process if the SITE is empty.  This is because we just rename the reference site, rather
+-- than include the site members.
+
+-- Here we read the import macro down to the point where we create the level we need.
+-- We should pick up the necessary commands on the way down and execute them on the target level.
+
+--      -- Read to container type executing the top commands until we reach the element creation part
+--      !testString = |NEW | + !startType
+--      !startIndex = 0
+--      !commands = ARRAY( )
+--      do !lineCount indices !lines
+--         -- Read input file
+--         !line = !lines[ !lineCount ].trim( )
+--         -- Ignore comments or empty lines
+--         if( !line.length( ) eq 0 or $
+--             !line.substring( 1, 2 ) eq |--| )then
+--            -- Empty line/comment
+--         elseif( !line.match( |NEW| ).gt( 0 ) )then
+--            if( !startIndex.eq( 0 ) )then
+--               -- Found the first NEW
+--               !startIndex = !lineCount
+--            endif
+--            if( !line.match( !testString ).gt( 0 ) )then
+--               !endIndex = !lineCount
+--               $P Skip creation lines $!startIndex to $!endIndex
+--               $P Found $!testString on line $!endIndex
+--               break
+--            endif
+--         else
+--            !commands.append( !line )
+--         endif
+--      enddo
+
+    !totalLines = !lines.size( )
+    do !lineCount from 1 to !totalLines
+
+      -- Read input file
+      !line = !lines[ !lineCount ].trim( )
+
+      -- Ignore comments or empty lines
+      if( !line.length( ) eq 0 or $
+          !line.substring( 1, 2 ) eq |--| )then
+        -- Empty line
+      else
+        -- Go and do it
+        $!line
+        handle( 73,2 )
+          -- Workaround for bug at 11.2/NT for Horizontal beams
+          !line1 = !line.replace( |Y|, |PPLIN NA|, 1, 1 )
+          $!line1
+          handle any
+            -- Debug
+            if( !!bocDebug )then
+              !logFileF.writeRecord( |Error on line $!lineCount in input macro.| )
+              !logFileF.writeRecord( |  $!!error.text| )
+              !logFileF.writeRecord( |  $!line| )
+            endif
+          endhandle
+        elsehandle any
+          -- Debug
+          if( !!bocDebug )then
+              !logFileF.writeRecord( |Error on line $!lineCount in input macro.| )
+              !logFileF.writeRecord( |  $!!error.text| )
+              !line = !line.replace( |_|, |-| ).replace( |$$|, |%| )
+              !logFileF.writeRecord( |  $!line| )
+          endif
+        endhandle
+        -- Go round again
+      endif
+
+      -- prompt
+      !promptMessage = |$!!bocShortProduct Import|
+      !!bocUpdateProgress( !lineCount, !totalLines, !incProgress, !promptMessage )
+
+    enddo
+
+    -- Do all the post import stuff
+    !!bocPostProcess( !logFileF, !messageMode )
+
+    -- Finished
+  endif
+
+  -- Restore original units
+  !origin
+  trace on
+  return !error
+
+endfunction
+
+------------------------------------------------------------------------

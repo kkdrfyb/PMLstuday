@@ -1,0 +1,205 @@
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            mdsalignguide.pmlobj
+--   Type:          Object Definition
+--   Group:         Multi Discipline Supports
+--     Keyword:     MDS
+--   Module:
+--   Replaces:      mdsAlignGuide.pmlfnc
+--
+-- Author:          Sylwia Konieczka
+-- Created:         03/12/2014
+--
+--
+-- Description:     Set width and vertical position of the guide depending on the shoe width and height.
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  edgCallback()                    -                   The method to call from EDG after the pick
+--  execute()                        -                   add the result to grid control
+--  filter(DBREF)                    BOOLEAN             The method to filter for guided ancillaries only
+--
+------------------------------------------------------------------------
+define object MDSALIGNGUIDE
+
+  -- Two steps for find support defined
+  -- 1) Multiple 'find ancillary' in CE and selection - accepted if one or two ancillaries found - shoe and it's guide
+  -- 2) If (1) failed, run single ancillary pick - accepted for shoe or guide picked
+  member .findStep is REAL
+
+endobject
+
+----------------------------------------------------------------------
+--
+-- Method:      execute
+--
+-- Description: Base method to align guide
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+----------------------------------------------------------------------
+define method .execute( )
+
+  if (defined(!!mdsSupportEditor) and !!mdsSupportEditor.shown()) then
+    !!alert.error('Support currently being created/modified using the Support Editor form, please complete support creation/modification before modifying an ancillary.')
+    return
+  endif
+
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+
+  !!findSupports.filterFunction = '!!alignGuide.filter'
+
+  -- Find ancillaries and add results to .selectedSupports member.
+  -- Single element selection is required, but
+  -- first check CE and selection and accept multiple if it's a shoe and its guide
+  if ( not (!!ce.type inset('SITE','ZONE','WORL')) ) then
+    !this.findStep = 1
+    !!findSupports.findAncillaries(false, 'MODIFY', !edgCallbackObject, false, false, true, '')
+  else
+    --- find ancillaries and add results to .selectedSupports member
+    !this.findStep = 2
+  !!findSupports.findAncillaries(true, 'MODIFY', !edgCallbackObject, 'Identify an ancillary to realign or <ESC> to cancel')
+  endif
+
+  endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG after the pick
+--
+----------------------------------------------------------------------
+define method .edgCallback()
+
+  !elements = !!findSupports.selectedSupports
+
+  !element = object DBREF()
+  if (!this.findStep.eq(1)) then
+
+    if (!elements.size().eq(1)) then
+      !element = !elements[1]
+    elseif (!elements.size().eq(2)) then
+      if (!elements[1].:MDSLinkRef.findfirst(!elements[2]).set()) then
+        !element = !elements[1]
+        UNENHANCE $!<elements[2]>
+      endif
+    endif
+
+    if (!element.unset()) then
+      -- unenhance all possible multiple ancillaries found
+      do !e values !elements
+        UNENHANCE $!<e>
+      enddo
+      !this.findStep = 2
+      !!findSupports.findAncillaries(true, 'MODIFY', !edgCallbackObject, true, true, false, 'Identify an ancillary to realign or <ESC> to cancel')
+      return
+    endif
+
+  else
+    -- picking step
+    if (!elements.size().neq(1)) then
+      -- reset the filter for future calls to !!findSupports
+      !!findSupports.filterFunction = ''
+      return
+    endif
+    !element = !elements[1]
+
+  endif
+
+  -- reset the filter for future calls to !!findSupports
+  !!findSupports.filterFunction = ''
+
+  UNENHANCE $!<element>
+  handle ANY
+  endhandle
+
+  !styp = !element.styp
+  handle any
+    !styp = ''
+  endhandle
+  !isGuide = false
+  if (!styp.substring(1,2).eq('GT')) then
+    !isGuide = true
+  endif
+
+  -- CE must be set to guided ancillary
+  if (!isGuide) then
+    !!ce = !element.:MdsLinkRef.first()
+  else
+    !!ce = !element
+  endif
+
+  !!mdsResetGuide(!!ce.:MdsLinkRef)
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      filter
+--
+-- Description: The method to filter for guided ancillaries only
+--
+----------------------------------------------------------------------
+define method .filter(!elem is DBREF) is BOOLEAN
+
+  !alreadyGuided = !elem.:MdsLinkRef
+  handle any
+    !!alert.error('The ancillary is not guidable.')
+    return false
+  endhandle
+
+  !styp = !elem.styp
+  handle any
+    !styp = ''
+  endhandle
+  !isGuide = false
+  if (!styp.substring(1,2).eq('GT')) then
+    !isGuide = true
+  endif
+
+
+  -- Support Atta is 'referencing' an Unknown Guide Atta
+  -- or guide is not referencing a valid atta
+  if (!alreadyGuided.unset()) then
+    if (!isGuide) then
+      !!alert.error('The guide is not connected to the ancillary.')
+    else
+      !!alert.error('The ancillary is not guided.')
+    endif
+    return false
+  endif
+
+  if (!isGuide.not()) then
+    --Find a guide
+    do !linkRef values !elem.:MDSLinkRef
+      !guide = object DBREF()
+      if !linkRef.styp.substring(1,2).eq('GT') then
+        !guide = !linkRef
+      endif
+    enddo
+
+    if !guide.set() then
+      -- need to check if guide can be modified
+      !isValidGuide = !!findSupports.isValidAncillary(!guide, false)
+      if (!isValidGuide.not()) then
+        !!alert.error('The guide cannot be modified.')
+        return false
+      endif
+    else
+      !!alert.error('The ancillary is not guided.')
+      return false
+    endif
+  endif
+
+  return true
+
+endmethod

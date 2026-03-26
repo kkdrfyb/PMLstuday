@@ -1,0 +1,478 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:     Mdsbopdir.pmlfrm
+-- Type:     Form Definition
+-- Group:    Multi Discipline Supports Application
+-- Keyword:  MDS
+-- Module:   Design
+-- Replaces: FBOPDIR
+--
+-- Author:   I.osborne
+-- Created:  Wed May 07
+--
+--
+-- Description:
+-- Pipe Direction Form
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  acceptAncillaryOriForFt21()      -                   Alternative apply method for changing the direction for FT21
+--  apply(BOOLEAN)                   -                   apply
+--  cancel()                         -                   cancel
+--  cancelAncillaryOriForFt21()      -                   Alternative cancel method for changing the direction for FT21
+--  changeDirection()                BOOLEAN             change direction of ancillary
+--  getTubeDir(DBREF,STRING)         DIRECTION           Gets the bop form tube direction
+--  init()                           -                   initialise this form
+--  resetCallBacks()                 -                   resets all the callbacks to their default values because FT21 changes them
+--  useBopDir(DBREF,STRING,BOOLEAN)  BOOLEAN             Checks whether the bopdir form should be shown
+--
+
+-- Kill existing form definition
+Kill !!mdsBopDir
+
+setup form !!mdsBopDir
+
+  !!mdsBopDir.formtitle    = |Ancillary Direction|
+  !!mdsBopDir.icontitle    = ||
+  !!mdsBopDir.callback     = ||
+  !!mdsBopDir.initCall     = |!this.init()|
+  !!mdsBopDir.quitCall     = |!this.cancel()|
+  !!mdsBopDir.formrevision = | $Revision: 1.1.19.1 $ |
+
+  -- Body of Form
+  text .dir |Direction           | callback |!this.changeDirection()| width 14 string
+
+  path down
+  vdist 1
+
+  -- Bottom Line
+  button .apply   |   OK   | Call |!this.apply(TRUE)|
+
+  path right
+  hdist 18
+
+  button .dismiss | Cancel | Call |!this.cancel()| cancel
+
+  member .dirElement   is DBREF
+  member .softType     is STRING
+  member .aidNumber    is REAL
+  member .previousOri  is ORIENTATION
+  member .tagID is REAL
+exit
+
+------------------------------------------------------------------------
+--
+-- Method:      init
+--
+-- Description: initialise this form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .init()
+  !!mdsAncill.hide()
+  !this.tagID = !!aidNumbers.add('MDSBopDir')
+
+  if (!this.dirElement.badRef()) then
+    return
+  endif
+  !!ce = !this.dirElement
+  !height = !!ce.lbor.real() + 200
+  if (!!ce.compref.type eq ('BRAN')) then
+    !position = !!ce.compref.hPos.wrt(world)
+    !lDir = !!ce.compref.hDir
+  elseif (!!ce.compref.type eq ('CTRAY')) then
+    !position  = P2 POS OF $!!ce.compref WRT /*
+    !lDir = P2 DIR OF $!!ce.compref WRT /*
+  else
+    !position = !!ce.compref.lPos.wrt(world)
+    !lDir = !!ce.compref.lDir
+  endif
+
+  !pv = object POINTVECTOR(!position, !lDir)
+  !pv = !pv.offset(200)
+  !position = !pv.position
+
+  AID ARROW    NUMBER $!<this.tagID>  AT $!<position> DIRECTION $!<this.dir.val> HEIGH $!<height> PROPORTION 0.4
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      changeDirection
+--
+-- Description: change direction of ancillary
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .changeDirection() is BOOLEAN
+  !direction = !this.dir.val
+  !origin = !!ce
+
+  !saveOri = !this.dirElement.ori.wrt(world)
+  !!ce = !this.dirElement
+
+  ORI AND P3 IS $!direction WRT WORLD
+  handle any
+    ORI AND P9 IS $!direction WRT WORLD
+    handle any
+      !!alert.error('Unable to orientate in direction given')
+      !!ce = !origin
+      return false
+    endhandle
+  endhandle
+
+  if (!this.softType inset ('FT05','FT06')) then
+    !isVerticalDirection = !this.dirElement.pDir[9].dot(D).abs() gt 0.999
+    if (!isVerticalDirection) then
+      ori $!saveOri
+      !!alert.message('Unable to orientate in direction given (Vertical Direction)')
+      !!ce = !origin
+      return false
+    endif
+  endif
+
+  AID CLEAR ALL $!<this.tagID>
+  !height = !!ce.lbor.real() + 200
+  if (!!ce.compref.type eq ('BRAN')) then
+    !position = !!ce.compref.hPos.wrt(world)
+    !lDir = !!ce.compref.hDir
+  elseif (!!ce.compref.type eq ('CTRAY')) then
+    !position  = P2 POS OF $!!ce.compref WRT /*
+    !lDir = P2 DIR OF $!!ce.compref WRT /*
+  else
+    !position = !!ce.compref.lPos.wrt(world)
+    !lDir = !!ce.compref.lDir
+  endif
+
+  !pv = object POINTVECTOR(!position, !lDir)
+  !pv = !pv.offset(200)
+  !position = !pv.position
+
+  AID ARROW    NUMBER $!<this.tagID>  AT $!<position> DIRECTION $!<this.dir.val> HEIGH $!<height> PROPORTION 0.4
+
+  !!ce = !origin
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      apply
+--
+-- Description: apply
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .apply(!ancillActions is BOOLEAN)
+  -- Initialise variables
+  if (!this.changeDirection().not()) then
+    return
+  endif
+
+  AID CLEAR ALL $!<this.tagID>
+
+  !name = !!mdsGetSuppName(!this.dirElement)
+
+  -- Update the STEX to contain the ORIENTATION to be output on the Isometric Drawing
+  !!mdstransport(!this.dirElement, !name)
+
+  --go and orientate lugs if it needs them
+  !!mdsCreateLugs()
+
+  !this.hide()
+
+  axes off
+
+  --Only run kactioncommands if the form was initialised by the ancillary selection form
+  if (!ancillActions) then
+    !this.dirElement.orif = false
+    !!kActionCommands(!!mdsAncill.action)
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      cancel
+--
+-- Description: cancel
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .cancel()
+
+  !!ce = !this.dirElement
+
+  SUPPORT
+  handle (2,111)
+    return
+  endhandle
+  DELETE SUPPORT
+
+  AID CLEAR ALL $!<this.tagID>
+  axes off
+
+  !this.hide()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      useBopDir
+--
+-- Description: Checks whether the bopdir form should be shown
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF        Ancillary of support being modified
+--    2   R      STRING       The styp of the ancillary
+--    3   R      BOOLEAN      Whether the support is created from a preliminary support
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN      Whether the BOPDIR form needs to be shown
+--
+------------------------------------------------------------------------
+define method .useBopDir(!anci is DBREF, !styp is STRING, !isPreliminary is BOOLEAN) is BOOLEAN
+
+  !ce = !!ce
+  !needToReDefineAncillaryDir = false
+
+  if (!!mdsSupportEditor.support.datum.badRef().not() and !anci.neq(!!mdsSupportEditor.support.datum)) then
+    return false
+  endif
+
+  if (!anci.compref.badRef().not() and !anci.compref.type.eq('CTRAY')) then
+    return false
+  endif
+
+  !softType = !!mdsSupportEditor.support.softType
+  if (!softType.unset()) then
+    !softType = ''
+  endif
+
+  if (!softType.match('CT').gt(0) or !softType.match('RACK').gt(0)) then
+    return false
+  endif
+
+  if (!!mdsSupportEditor.ancillaryMode.eq('RESELECT')) then
+    return false
+  endif
+
+  --TT ancillaries do not need to be controlled by bopdir
+  if (!anci.type.eq('TRANCI')) then
+    !!ce = !ce
+    return false
+  endif
+
+  if (!styp.substring(1,2).eq('GT') and not(!styp inset ('GT05', 'GT09', 'GT10')) ) then
+    --  guides do not need to be rotated except framework GT types
+    !!ce = !ce
+    return false
+  elseif (!styp inset ('ST12', 'ST11A', 'ST11B', 'ST20', 'ST32') or !!mdsSoftTypeList(!softType).eq('FT50')) then
+    !!ce = !ce
+    return false
+  else
+
+    !tubeDir = !this.getTubeDir(!anci, !softType)
+
+    if (not(!softType inset ('FT30'))) then
+      !isVerticalPipe = !tubeDir.dot(D).abs() gt 0.999
+      if (!isVerticalPipe AND !isPreliminary.not()) then
+        !needToReDefineAncillaryDir = not (!styp inset('AT33A','AT33B','AT33C','AT33D','AT33E','AT33F','AT34A','AT34B','AT34C','AT34D','AT34E','AT34F','AT35','AT59','AT68','RT01','LT17'))
+      endif
+    endif
+  endif
+
+  if (!softType inset ('FT05','FT06','FT07')) then
+    !needToReDefineAncillaryDir = true
+  elseif (!softType inset ('FT44','FT54A','FT54D','FT55A','FT55D')) then
+    !needToReDefineAncillaryDir = false
+  elseif (!softType inset ('FT30') or !softType.substring(1,2) inset ('AT','LT')) then
+    !needToReDefineAncillaryDir = false
+  endif
+
+  !isVerticalPipe = !tubeDir.dot(D).abs() gt 0.999
+
+  if (!isVerticalPipe and (!styp.substring(1,2) inset ('BT')) and (!!mdsSupportEditor.support.atta.size().gt(0)) and (!!mdsSupportEditor.support.atta[1].stype inset ('ST09A','ST09B'))) then
+
+    -- apply same ori for BT that ST09A/B have
+    -- bt.ori = st.ori cause HEALTH CHECK error for BT orientation (invalid)
+    !softType = !!mdsSupportEditor.support.softType
+    !!mdsBopDir.dirElement = !anci
+    !!mdsBopDir.softType = !softType
+    show !!mdsBopDir at xr0.3 yr0.3
+    !!mdsBopDir.apply(FALSE)
+    !needToReDefineAncillaryDir = FALSE
+  endif
+
+  !!ce = !ce
+
+  return !needToReDefineAncillaryDir
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getTubeDir
+--
+-- Description: Gets the bop form tube direction
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R      DBREF       Ancillary being modified
+--    2    R      STRING      Soft type of support being created
+-- Return:
+--   [Data Type] [Description]
+--    DIRECTION    Direction of the tube
+------------------------------------------------------------------------
+define method .getTubeDir(!anci is DBREF, !softType is STRING) is DIRECTION
+
+  if (!softType inset('FT46','FT45')) then
+    !tubeDir = !anci.pDir[1]
+  elseif (!softType inset('FT44', 'FT47')) then
+    if (!anci.compref.type.eq('BRAN')) then
+      !tubeDir = !anci.compref.hDir
+    else
+      !tubeDir = !anci.compref.lDir
+    endif
+  else
+    if (!anci.compref.type.eq('CTRAY')) then
+      !tubeDir = !anci.compref.pDir[1]
+    else
+      !!ce = !anci
+      !tubeRef = il tube of compref
+      handle any
+        --Special case for if the component is at the end of the branch and therefore has no implied tube
+        !tubeDir = !anci.compref.lDir
+        handle any
+          !tubeDir = !anci.compref.hDir
+        endhandle
+      elsehandle none
+        !tubeDir = !tubeRef.aPos.wrt(world).direction(!tubeRef.lPos.wrt(world))
+      endhandle
+    endif
+  endif
+
+  return !tubeDir
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      acceptAncillaryOriForFt21
+--
+-- Description: Alternative apply method for changing the direction for FT21
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .acceptAncillaryOriForFt21()
+
+  if (!this.changeDirection().not()) then
+    return
+  endif
+
+  !ancillaryList = !!mdsSupportEditor.support.atta.unique()
+
+  !isValidCondition = true
+  -- validate datum direction
+  if (!ancillaryList.size() gt 1) then
+    !basePos  = !ancillaryList.first().position
+    !baseLine = object LINE(!basePos, !basePos.offset(!ancillaryList.first().pDir[10], 100mm))
+
+    !distance = !basePos.distance(!baseLine.near(!ancillaryList.last().position))
+    if (!distance lt 0.5mm) then
+      !isValidCondition = false
+    endif
+  endif
+
+  if (!isValidCondition) then
+    !!mdsSetBopDir(!!mdsSupportEditor)
+    !this.hide()
+    !!mdsCreateFt('FT21', 'DIMENSION')
+    handle any
+      !isValidCondition = false
+    endhandle
+  endif
+
+  if (!isValidCondition.not()) then
+    call !!mdsResetPins(1,9)
+    !!alert.error('Unable to orientate in direction given')
+    !!mdsSupportEditor.support.datum.ori = !!mdsBopDir.previousOri
+  endif
+
+  -- Reset to the default Callback on the '.apply' button on the form because FT21 changes it
+  !this.resetCallBacks()
+
+  AID CLEAR ALL $!<this.tagID>
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      cancelAncillaryOriForFt21
+--
+-- Description: Alternative cancel method for changing the direction for FT21
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .cancelAncillaryOriForFt21()
+  !!mdsSupportEditor.support.datum.ori = !!mdsBopDir.previousOri
+  !this.resetCallBacks()
+
+  AID CLEAR ALL $!<this.tagID>
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      resetCallBacks
+--
+-- Description: resets all the callbacks to their default values because FT21 changes them
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .resetCallBacks()
+  !this.apply.callback   = '!this.apply(TRUE)'
+  !this.dismiss.callback = '!this.cancel()'
+  !this.initCall         = '!this.init()'
+  !this.quitCall         = '!this.cancel()'
+endmethod

@@ -1,0 +1,461 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            ruledef.pmlfrm
+--   Type:          Form Definition
+--   Group:         Rule handling routines
+--     Keyword:     RULES
+--   Module:        common
+--   Replaces:
+--
+-- Author:          C.Brown
+-- Created:         Mon Dec 15 18:19:40 GMT 1997
+--
+-- Description:
+-- form to edit representation options
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  apply()                          -                   method to execute on ok callback
+--  displayRule()                    -                   display a rule in the edit gadgets
+--  include()                        -                   include a rule
+--  init()                           -                   form initialisation
+--  listRules()                      -                   list defined rules
+--  load()                           -                   load the defaults
+--  remove()                         -                   remove a rule
+--  replace()                        -                   replace a rule
+--  ruleDef()                        -                   constructor
+--  save()                           -                   save the defaults
+--  toggleLocation()                 -                   toggle the location for saving rules
+--
+------------------------------------------------------------------------
+
+-- Define form
+layout form !!ruleDef  dialog resize
+
+  -- current location
+  member .currentLoc is STRING
+
+  member .data is RULESTOREDATA
+
+  -- store additional pml code to run on ok action
+  member .function is STRING
+
+  -- Rule Title
+  para .head anchor t+l+r at xmin ymax width 50 lines 1
+
+  frame .frame |Definition| anchor t+l+r at xmin ymax
+
+    path down
+    vdist 0.2
+    halign left
+
+    -- Location
+    option .locationOption 'Location:' anchor t+l+r at xmin+1 ymax tagwid 10 width 20
+
+    -- Name (used as key)
+    text .name 'Name:' anchor t+l+r tagwid 10 width 30 scroll 30 is STRING
+
+    -- Generic Types
+    text .types 'Types:' anchor t+l+r tagwid 10 width 45 is STRING
+
+    -- Rules
+    text .rule 'Rule:'  anchor t+l+r tagwid 10 width 45 is STRING
+
+    -- Description
+    text .description 'Description:'  anchor t+l+r tagwid 10 width 45 scroll 60 is STRING
+
+    -- Include/Replace/Delete
+    button .include 'Include' anchor t+r at xmax.description-28 ymax+.25 callback '!this.include()' tooltip 'Include' width 8
+    button .replace 'Replace' anchor t+r at xmax+.25 ymin callback '!this.replace()' tooltip 'Replace' width 8
+    button .remove  'Remove' anchor t+r at xmax+.25 ymin callback '!this.remove()' tooltip 'Remove' width 8
+
+  exit
+
+  -- Available Rules
+  frame .definedFrame 'Defined' anchor all at xmin.frame ymax width.frame
+    list .list anchor all at xmin.head+1 ymax callback |!!ruleDef.displayRule()|  width 54 height 14
+  exit
+
+  button .loadButton 'Load' at xmin.definedFrame ymax+.25 anchor b+l tooltip 'Load Settings' width 8
+  button .saveButton 'Save' at xmax+1 ymin anchor b+l tooltip 'Save Settings' width 8
+
+  button .applyButton   'Apply'   anchor b+r at xmax form-10-size ymin width 8
+  button .dismissButton 'Cancel'  anchor b+r at xmax form-size    ymin width 8 cancel
+
+exit
+-- End of form definition for !!ruleDef
+
+------------------------------------------------------------------------
+--
+-- Method:      !ruleDef()
+--
+-- Description: constructor
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .ruleDef()
+
+  !!ruleDef.formTitle     = 'Define Rules'
+  !!ruleDef.iconTitle     = 'Define Rules'
+  !!ruleDef.callback      = '!!ruleDef.init()'
+
+  -- Callbacks
+  !this.loadButton.callback = '!this.load()'
+  !this.saveButton.callback = '!this.save()'
+  !this.locationOption.callback = '!this.toggleLocation()'
+
+  !this.currentLoc = 'USER'
+
+  !this.applyButton.callback = '!this.apply()'
+
+  -- Location option items
+  !dText    = ARRAY()
+  !rText    = ARRAY()
+  !dText[1] = 'User'
+  !rText[1] = 'USER'
+  -- check that the user has admin status
+  if (!!comAdminStatus()) then
+    !dText[2] = 'Project'
+    !dText[3] = 'Default'
+    !rText[2] = 'PROJ'
+    !rText[3] = 'DEFAULT'
+  endif
+  !this.locationOption.dText = !dText
+  !this.locationOption.rText = !rText
+
+endmethod
+-- End of method definition for .ruleDef()
+
+------------------------------------------------------------------------
+--
+-- Method:      !init()
+--
+-- Description: form initialisation
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .init()
+
+  -- set the rule type paragraph
+  if (!this.data.set()) then
+    !this.head.val = !this.data.ruleType.subString(1, 1).upcase() + !this.data.ruleType.subString(2) + ' Rules'
+
+    -- set the type gadget status
+    if (!this.data.ruleType.upcase() eq 'ELEMENT') then
+      !this.types.active = true
+    else
+      !this.types.val = ''
+      !this.types.active = false
+    endif
+
+    -- list the rules
+    !this.listRules()
+
+    !field = !this.locationOption.selection()
+    !this.currentLoc = !field
+
+    -- display the selected rule
+    !this.displayRule()
+  endif
+
+endmethod
+-- End of method definition for .init()
+
+------------------------------------------------------------------------
+--
+-- Method:      !listRules()
+--
+-- Description: list defined rules
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .listRules()
+
+  !dText = ARRAY()
+  !rText = ARRAY()
+
+  if (!this.data.userNameTable.empty().not()) then
+    !dText.append('User Defined Rules')
+    !rText.append('NULL')
+    do !i indices !this.data.user
+      !dText.append('    ' + !this.data.user[!i].name)
+      !rText.append(!this.data.userNameTable[!i])
+    enddo
+  endif
+
+  if (!this.data.projNameTable.empty().not()) then
+    !dText.append('Project Defined Rules')
+    !rText.append('NULL')
+    do !i indices !this.data.proj
+      !dText.append('    ' + !this.data.proj[!i].name)
+      !rText.append(!this.data.projNameTable[!i])
+    enddo
+  endif
+
+  if (!this.data.defaultNameTable.empty().not()) then
+    !dText.append('Defined Rules')
+    !rText.append('NULL')
+    do !i indices !this.data.default
+      !dText.append('    ' + !this.data.default[!i].name)
+      !rText.append(!this.data.defaultNameTable[!i])
+    enddo
+  endif
+
+  if (!this.data.avevaNameTable.empty().not()) then
+    !dText.append('AVEVA Supplied Rules')
+    !rText.append('NULL')
+    do !i indices !this.data.aveva
+      !dText.append('    ' + !this.data.aveva[!i].name)
+      !rText.append(!this.data.avevaNameTable[!i].upcase())
+    enddo
+  endif
+
+  if (!dText.empty()) then
+    !dText.append('< No Rule >')
+    !rText.append('NULL')
+  endif
+
+  !this.list.dText = !dText
+  !this.list.rText = !rText
+
+endmethod
+-- End of method definition for .listRules()
+
+------------------------------------------------------------------------
+--
+-- Method:      !displayRule()
+--
+-- Description: display a rule in the edit gadgets
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .displayRule()
+
+  !currentRtext = !this.list.selection()
+  if (!currentRtext ne 'NULL') then
+    -- get the rule
+    !ruleObject = !this.data.getRule(!this.list.selection('dtext').trim())
+
+    -- copy data to edit gadgets
+    !this.name.val = !ruleObject.name
+    !this.types.val = !ruleObject.types
+    !this.rule.val = !ruleObject.rule
+    !this.description.val = !ruleObject.description
+    if (!this.currentLoc.upcase() eq !ruleObject.location.upcase()) then
+      !this.replace.active = true
+      !this.remove.active = true
+    else
+      !this.replace.active = false
+      !this.remove.active = false
+    endif
+  else
+    !this.name.val = ''
+    !this.types.val = ''
+    !this.rule.val = ''
+    !this.description.val = ''
+
+    !this.replace.active = false
+    !this.remove.active = false
+  endif
+
+
+endmethod
+-- End of method definition for .displayRule()
+
+------------------------------------------------------------------------
+--
+-- Method:      !include()
+--
+-- Description: include a rule
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .include()
+
+  -- check name is not empty
+  if (!this.name.val.trim() eq '') then
+  !!alert.warning('Name must be supplied')
+    return
+  endif
+
+  -- get data for rule
+  !ruleObject = object RULE()
+
+  -- Check for valid rule
+  if(!ruleObject.rule(!this.name.val.trim(), !this.rule.val, !this.types.val, !this.description.val).not()) then
+  !!alert.warning('Problem creating rule: ' & !!error.text)
+    return
+  endif
+
+  !ruleObject.location(!this.currentLoc)
+
+  !this.data.include(!ruleObject)
+
+  !this.listRules()
+
+  !this.list.select('rtext', !ruleObject.name.upcase())
+  handle any
+  endhandle
+
+  -- display the selected rule
+  !this.displayRule()
+
+endmethod
+-- End of method definition for .include()
+
+------------------------------------------------------------------------
+--
+-- Method:      !replace()
+--
+-- Description: replace a rule
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .replace()
+
+  -- check name is not empty
+  if (!this.name.val.trim() eq '') then
+    -- error
+  endif
+
+  -- get data for rule
+  !ruleObject = object RULE()
+
+    -- Check for valid rule
+  if(!ruleObject.rule(!this.name.val.trim(), !this.rule.val, !this.types.val, !this.description.val).not()) then
+    !!alert.warning(!!error.text)
+    return
+  endif
+
+  !ruleObject.location(!this.currentLoc)
+
+  !this.data.replace(!this.list.selection('dtext').trim(), !ruleObject)
+
+  !this.listRules()
+
+  !this.list.select('rtext', !ruleObject.name.upcase())
+  handle any
+  endhandle
+
+  -- display the selected rule
+  !this.displayRule()
+
+endmethod
+-- End of method definition for .replace()
+
+------------------------------------------------------------------------
+--
+-- Method:      !remove()
+--
+-- Description: remove a rule
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .remove()
+
+  !this.data.remove(!this.list.selection('dtext').trim())
+
+  !this.listRules()
+
+endmethod
+-- End of method definition for .remove()
+
+------------------------------------------------------------------------
+--
+-- Method:      !toggleLocation()
+--
+-- Description: toggle the location for saving rules
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [1] [R] [MENU] [menu that has been picked]
+--   [2] [R] [STRING] [user action]
+--
+------------------------------------------------------------------------
+define method .toggleLocation()
+
+  !field = !this.locationOption.selection()
+  !this.currentLoc = !field
+
+  -- display the selected rule
+  !this.displayRule()
+
+endmethod
+-- End of method definition for .toggleLocation(MENU, STRING)
+
+------------------------------------------------------------------------
+--
+-- Method:      !save()
+--
+-- Description: save the defaults
+--
+-- Method Type: Function
+--
+------------------------------------------------------------------------
+define method .save()
+
+  -- save all the data
+  !this.data.save()
+
+endmethod
+-- End of method definition for .save()
+
+------------------------------------------------------------------------
+--
+-- Method:      !load()
+--
+-- Description: load the defaults
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .load()
+
+  -- load the data
+  !this.data.load()
+
+  -- display the data
+  !this.listRules()
+
+endmethod
+-- End of method definition for .load()
+
+------------------------------------------------------------------------
+--
+-- Method:      !apply()
+--
+-- Description: method to execute on ok callback
+--
+-- Method Type: Procedure
+--
+------------------------------------------------------------------------
+define method .apply()
+
+  -- save all the data
+  !this.save()
+  handle (12, 003)
+    show !!ruleDef
+  elsehandle none
+    -- copy the data to the global ruleStore
+    !this.data.copyToGlobal()
+  endhandle
+
+  -- run the additional pml code
+  $!<this.function>
+  !this.function = ''
+
+endmethod
+-- End of method definition for .apply()

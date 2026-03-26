@@ -1,0 +1,118 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: bocgetconfig.pmlfnc
+--   Type:          Function Definition
+--   Group:         Interfaces
+--   Keyword: Bocad
+--   Module:        Design
+--   Replaces:
+--
+-- Author:          D.Wilson
+-- Created:         Mon Apr 28 14:07:39 1998
+--
+-- Description:
+--   Extracts system configuration details.
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    None
+--
+-- Return:
+--   [Data Type]  [Description]
+--    BOCERROROBJ Error object
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!bocGetConfig( ) is BOCERROROBJ
+
+   -- Save start position
+   !start = ( ref )
+
+   -- Initialise Error object
+   !error          = object BOCERROROBJ( )
+   !error.severity = !!bocSevOK
+   !error.status   = !!bocErrOK
+   !error.query    = !!bocQueNone
+
+   -- Test for updated Catalogue
+   WORL
+   var !coll collect all PLIN with ( PKEY eq !!bocCPPkeys[ !!bocCPMaxIndex ] )
+   handle any
+      -- Probably uninitialised system - was it installed?
+      !!alert.error( |Interface not initialised.| )
+   endhandle
+   if( !coll.empty( ) )then
+      -- Bocad Plines not present
+      -- List upgrade instructions if possible
+      !fileName = !!pml.getpathname( |boccataupgrade.pmldat| )
+      handle any
+         -- File does not exist - was it installed?
+         !error.severity = !!bocSevFatal
+         !error.status   = !!bocErrNoPlines
+      endhandle
+      !file = object FILE( !fileName )
+      !lines = !file.readFile( )
+      do !line values !lines
+         write( !line )
+      enddo
+      -- Fatal error
+      !error.severity = !!bocSevFatal
+      !error.status   = !!bocErrNoPlines
+   endif
+
+   if( !error.severity.eq( !!bocSevOK ) )then
+      -- go to Config Site
+      $!!bocConfigSite
+      handle( 2,109 )
+         -- Try going to the default one
+         !!bocConfigSite = !!bocGlobal.mConfigSite
+         $!!bocConfigSite
+         handle( 2,109 )
+            -- Configuration object does not exist
+            !error.severity = !!bocSevConfirm
+            !error.status   = !!bocErrNoConfig
+            !error.query    = !!bocQueInstall
+            !error.default  = |NO|
+            !reply = !!bocError( !error )
+            if( !reply eq |YES| )then
+               -- Load up the data
+               !error = !!bocLoadConfig( )
+               $!!bocConfigSite
+            else
+               -- Fatal Error - Give up
+               !error.severity = !!bocSevFatal
+               !error.query    = !!bocQueNone
+               !reply = !!bocError( !error )
+               golabel /Finished
+            endif
+         endhandle
+      endhandle
+
+      -- Try editing it to see if we have R/W access to it
+      -- But... this may be in a different database from the main model.
+      if( not !!ce.dbwrite )then
+         -- Fatal Error - Give up
+         !error.severity = !!bocSevFatal
+         !error.status   = !!bocErrNoRWAcces
+         !error.query    = !!bocQueNone
+      endif
+   endif
+
+   -- Finished
+   label /Finished
+   if( !error.severity.neq( !!bocSevOK ) )then
+      !reply = !!bocError( !error )
+   endif
+   -- Return to start
+   $!start
+   return !error
+
+endfunction
+
+------------------------------------------------------------------------

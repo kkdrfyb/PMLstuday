@@ -1,0 +1,123 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: bocadditem.pmlfnc
+--   Type:          Function Definition
+--   Group:         Integration Services
+--   Keyword: Bocad
+--   Module:        design
+--   Replaces:
+--
+-- Author:          D.Wilson,,,
+-- Created:         Fri Mar 06 14:07:39 1998
+--
+--
+-- Description:
+--   Notes and possibly merges an added item.
+-- Autoname
+-- Storage Area
+-- Specification
+-- Material
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Source of comparison
+--    2   R      STRING      Message mode
+--
+-- Return:
+--   [Data Type]   [Description]
+--    BOCERROROBJ Error object
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!bocAddItem( !source is STRING, !mergeFile is FILE, !logFile is FILE, !messageMode is STRING ) is BOCERROROBJ
+
+  -- Initialise Error object
+  !error          = object BOCERROROBJ( )
+  !error.severity = !!bocSevOK
+  !error.status   = !!bocErrOK
+  !error.query    = !!bocQueNone
+
+  -- Set initial status
+  !start = ( ref )
+
+  !bocType = STRING( )
+  !argList  = STRING( )
+   !diffArray = ARRAY( )
+  !!bocGetAddedMemDets( !source.dbref( ), !bocType, !argList )
+
+   -- set :FABMARK
+   !!bocsetmarkno( !source.dbref( ) )
+
+  -- This item has been added
+    -- Transfer to Added area
+    $!!bocSessAddedObj
+    FRMW 1
+    handle( 2,113 )
+      -- Framework does not exist
+      NEW FRMW
+    endhandle
+    include $!source
+    handle( 41,224 )( 2,166 )
+      -- Already included
+      golabel /AlreadyIncluded
+    elsehandle (2,852)
+      -- Reference data and target site are in different databases
+      !error.severity = !!bocSevError
+      !error.status   = !!bocErrSTDiffDbs
+      !error.query    = !!bocQueNone
+      return error
+    endhandle
+    !!bocAddedObj.append( ( ref of $!source ) )
+    label /AlreadyIncluded
+    if( !messageMode eq |FULL| )then
+      !logFile.writeRecord( | $!bocType $!source has been added.| )
+    else
+      !logFile.writeRecord( |$!bocType $!source$!argList| )
+    endif
+    -- Record addition
+    !!bocOpCount = !!bocOpCount + 1
+
+    -- Write Merging instructions
+    !mergeFile.writeRecord( |$!source| )
+    !nulref = nulref
+    -- Item added - use which $!!bocConfigSite incremented revision numbers
+    !revNo = ( :FABREVNO of $!!bocConfigSite + 1 )
+    !mergeFile.writeRecord( |:FABREVNO ( $!revNo )| )
+   !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !nulref, $
+      -1, ||, |:FABREVNO ( $!revNo )|, !!bocColAdded, false ) )
+    -- Update Transfer number, though Site has not been incremented yet
+    !traNo = ( :FABTRANO of $!!bocConfigSite )
+    !mergeFile.writeRecord( |:FABTRANO ( $!traNo )| )
+   !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !nulref, $
+      -1, ||, |:FABTRANO ( $!traNo )|, !!bocColAdded, false ) )
+    -- Build text version
+    !trrvNo = !!bocVersionList.substring( !traNo, 1 ) + |.| + |$!revNo|
+    !mergeFile.writeRecord( |:FABTRRVNO  '$!trrvNo'| )
+   !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !nulref, $
+      -1, ||, |:FABTRRVNO  '$!trrvNo'|, !!bocColAdded, false ) )
+    -- Set status
+    !mergeFile.writeRecord( |:FABSTATUS 'ADDED'| )
+   !diffArray.append( object BOCDIFFOBJ( !source.dbref(), !nulref, $
+      !!bocAddedItem, |Item added|, |:FABSTATUS 'ADDED'|, !!bocColAdded ) )
+
+   -- update difference array
+   !!bocDiffReport.appendElement( !diffArray )
+  -- There's something different
+  if( not !!boctty ) then
+    enhance $!source colour $!!bocColAdded
+    !mergeFile.writeRecord( |enhance $!source colour $!!bocColAdded| )
+  endif
+
+  -- Return to start
+  $!start
+  return !error
+
+endfunction
+
+------------------------------------------------------------------------

@@ -1,0 +1,530 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           mdscreatefttwentyone.pmlobj
+--  Type:           Object Definition
+--  Group:          Multi Discipline Supports Application
+--  Keyword:        MDS
+--  Module:         Design
+--  Replaces:
+--  Author:         Michael Board
+--  Last Modify:    Jaehun.Choi(Daniel)
+--  Created:        13/01/2013
+--
+--  Description:     Object to create FT21 support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createft21(STRING)               BOOLEAN             Create FT21 framework support
+--
+define object MDSCREATEFTTWENTYONE
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      createft21
+--
+-- Description: Create FT021 framework support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return FALSE:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createft21(!method is STRING) is BOOLEAN
+  -- Find current units and set the distance unit to metric
+  !currentUnits = !!kGetSetUnits()
+
+  -- Initialise variables
+  call !!mdsresetpins(1,9)
+
+  !support   = !!mdsSupportEditor.support
+  !selection = !!mdsSetSteel.size.selection('Rtext')
+
+  !type     = !!mdsSupportEditor.selectA.selection()
+
+  !stru      = !support.stru
+  !datum     = !support.datum
+  --  !datumDflts = object MDSANCGEOMDFLTS(!datum)
+  --  !clearance = !datumDflts.Cend
+
+  -------------------------------------------------------------------------------------------------------
+  --Find an appropriate template which is valid for the dimensions of the support and bore of the pipe
+  !continue = !!mdsSelectTemplate(!selection, !currentUnits)
+  if (!continue[3] eq FALSE) then
+    --If a template could not be found, display the error message and return
+    !!alert.error(!continue[2])
+    !!mdsSupportEditor.restoreDims()
+    return FALSE
+  endif
+  --Set the same template if it is valid, or set the new template if a new valid template was found.
+  !selection = !continue[1]
+  -------------------------------------------------------------------------------------------------------
+
+  -- Does the support have attached/Associated supports
+  if (!!mdsgetconnectedsupp(!stru)) then
+    !!kRestoreUnits(!currentUnits)
+    !!mdsSupportEditor.restoreDims()
+    return false
+  endif
+
+  --  !form = !!mdsSupportEditor
+  !stru      = !support.stru
+  !name      = !stru.name
+  !anci      = !support.bars[1]
+
+  -- Set DATUM Atta Directions
+  !p9dir     = !support.p9dir
+  !p10dir    = !support.p10dir
+  !p11dir    = !support.p11dir
+
+  -- Store section name and matref for each member
+  -- for resetting later
+  !storeMat = object ARRAY()
+  !storeMat = !!mdsStoreMat(!name)
+
+  !!ce = !anci[1]
+
+  if (!method eq 'MdsADDPIPE') then
+    !saveCe = !!ce
+    !!ce = !!ce.compRef
+    if (!!ce.type eq 'BRAN') then
+      !currcomp  = !!ce
+    elseif (!!ce.owner eq BRAN) then
+      !currcomp  =  !!ce
+    endif
+
+    !!ce = !saveCe
+    handle any
+    endhandle
+  endif
+
+  -- The following code has been added if the 'Type' - 'True' is selected on the form.
+  -- Determine Which ANCI on the Support is the FURTHEST distance from the DATUM ANCI,
+  -- and USE this Atta to DETERMINE the 'TRUE' Angle of ALL the ATTA's and the
+  -- Supporting Structure
+
+  if (!type eq 'T' OR !method eq 'MdsADDPIPE') then
+
+    -- Determine the Furthest Atta from the DATUM Atta on the P10 side of the DATUM Atta
+    !p10dim = 0
+    !anci.unique()
+
+    do !x10atta values !anci
+      skip if (!x10atta eq !datum)
+
+      pin 3 copy p10 of $!datum
+      pin 3 plane pin 3 thro $!x10atta
+      var !x10dir cons dire p0 of $!datum to pin 3
+      skip if (!x10dir.empty())
+
+      -- Set object definition and Determine if Atta is on the
+      -- P10 side of the DATUM Atta
+      !direction = object KEQUALDIR()
+      !direction.directionA = !x10dir.direction()
+      !direction.directionB = !p10dir
+      !direction.tolerance  = 0.05
+
+      if (!!kdirequaldir(!direction)) then
+
+        -- Calculate Maximum Distance from the DATUM Atta to the FURTHEST Atta
+        -- away from the DATUM Atta on the P10 side of the DATUM Atta
+
+        pin 1 at $!datum
+        pin 2 at $!x10atta
+        pin 1 dir to pin 2
+        pin 2 dir to pin 1
+
+        !x10dim = !!kStrReal('const dist pin 1 to plane pin 2')
+
+        if (!x10dim gt !p10dim) then
+          !p10dim = !x10dim
+          !xatta  = !x10atta
+          var !xpin1dir pin 1 dir wrt /*
+          !xdir   = !xpin1dir.direction()
+        endif
+      endif
+    enddo
+
+    -- Determine the Furthest Atta from the DATUM Atta on the P11 side of the DATUM Atta
+    !p11dim = 0
+
+    do !z11atta values !anci
+      skip if (!z11atta eq !datum)
+
+      pin 3 copy p11 of $!datum
+      pin 3 plane pin 3 thro $!z11atta
+      var !z11dir cons dire p0 of $!datum to pin 3
+      skip if (!z11dir.empty())
+
+      -- Set object definition and Determine if Atta is on the
+      -- P11 side of the DATUM Atta
+      !direction = object KEQUALDIR()
+      !direction.directionA = !z11dir.direction()
+      !direction.directionB = !p11dir
+      !direction.tolerance  = 0.05
+
+      if (!!kdirequaldir(!direction)) then
+
+        -- Calculate Maximum Distance from the DATUM Atta to the FURTHEST Atta
+        -- away from the DATUM Atta on the P11 side of the DATUM Atta
+
+        pin 1 at $!datum
+        pin 2 at $!z11atta
+        pin 1 dir to pin 2
+        pin 2 dir to pin 1
+
+        !z11dim = !!kStrReal('const dist pin 1 to plane pin 2')
+
+        if (!z11dim gt !p11dim) then
+          !p11dim  = !z11dim
+          !zatta   = !z11atta
+          var !zpin1dir pin 1 dir wrt /*
+          !zdir    = !zpin1dir.direction()
+        endif
+      endif
+    enddo
+
+    -- Now Determine Which Atta is Furthest Away from the DATUM Atta between the
+    -- Atta on the P10 side, '!xatta', and  the Atta on the P11 side, '!zatta'.
+
+    !xdef = (defined(!xatta))
+    !zdef = (defined(!zatta))
+
+    if (!xdef and !zdef) then
+      -- Attas exist on BOTH sides of the DATUM Atta
+      if (!p10dim ge !p11dim) then
+        !usedire = !xdir
+        !useppt  = 'p10'
+      elseif (!p11dim gt !p10dim) then
+        !usedire = !zdir
+        !useppt  = 'p11'
+      endif
+    elseif (!xdef and !zdef.not()) then
+      -- Atta ONLY Exists on the P10 side of the DATUM Atta
+      !usedire = !xdir
+      !useppt  = 'p10'
+    elseif (!xdef.not() and !zdef) then
+      -- Atta ONLY Exists on the P11 side of the DATUM Atta
+      !usedire = !zdir
+      !useppt  = 'p11'
+    else
+      -- Only the DATUM Atta Exists, so Use the P10 side
+      !usedire = !p10dir
+      !useppt  = 'p10'
+    endif
+
+    if (!support.atta.size() gt 1) then
+      !ancillaryDirection = !support.atta.first().position.direction(!support.atta.last().position).wrt(world)
+      if (!ancillaryDirection.isParallel(!usedire).not()) then
+        !usedire = !support.atta.first().position.direction(!support.atta.last().position).wrt(world)
+      endif
+    endif
+
+    -- Then RE-Orientate the DATUM ANCI and All Other ANCIs on the Support
+    do !dbref values !support.atta
+      !!ce = !dbref
+      ori and $!useppt is $!usedire
+    enddo
+
+    -- Reset Direction Members held in the object MdsSUPPORT
+    !support.p9dir  = p9  dir of $!datum wrt /*
+    !support.p10dir = p10 dir of $!datum wrt /*
+    !support.p11dir = p11 dir of $!datum wrt /*
+    !p9dir          = !support.p9dir
+    !p10dir         = !support.p10dir
+    !p11dir         = !support.p11dir
+
+  elseif (!type eq 'S') then
+
+    -- Re-Orientate All Attas to be the same as the DATUM Atta
+    do !dbref values !support.atta
+      !!ce = !dbref
+      ori and p9 is $!p9dir
+    enddo
+  endif
+
+  -- Reset All Pins before Positioning Pins for the Structural Layout
+  call !!mdsresetpins(1,10)
+
+  -- Generate Creation Prompt..
+
+  -- Set initial orientation
+  pin 1 copy p9 of $!support.datum
+  pin 1 dist 100
+  pin 1 dir to p9 of $!support.datum
+  var !p1dir dir pin 1 wrt /*
+  !ddir = !p1dir.direction()
+
+  -- Generate Pin Positions
+
+  -- Position Pins 3 and 8 at P9 of Datum Atta
+  pin 8 copy p10 of $!datum
+  pin 8 at p9 of $!datum
+  pin 3 copy p11 of $!datum
+  pin 3 at p9 of $!datum
+
+  !dim  = 0
+  !pin1 = 0
+
+  -- Set First Direction
+  -- Position Pin 4 Clear of Furthest Atta away from Datum in P10dir direction
+  do !iref values !anci
+    !i = object MDSANCGEOMDFLTS(!iref)
+    pin 4 copy pin 8
+    pin 4 at $!datum
+    pin 1 copy pin 4
+    --pin 4 plane pin 4 clear $!clearance beh $!i
+    if (!i.clge.eq('GEOM')) then
+      -- use clearance from geometry
+      PIN 4 plane PIN 4 CLEAR $!i.oEnd BEH $!i
+    else
+      -- use distance from centreline
+      PIN 4 plane PIN 4 THR $!i
+      PIN 4 plane PIN 4 DIST $!i.oEnd
+    endif
+    handle (2,109)
+      break
+    endhandle
+
+    pin 1 plane pin 1 thro $!i
+    var !cdir const dir p0 of $!datum to pin 4
+    !cDim = !!kStrReal('const dist p0 of $!datum to plane pin 4')
+    !cPn1 = !!kStrReal('const dist p0 of $!datum to plane pin 1')
+
+    -- Set object definition
+    !direction = object KEQUALDIR()
+    !direction.directionA = !cdir.direction()
+    !direction.directionB = !p10dir
+    !direction.tolerance  = 0.05
+
+    if (!cDim.gt(!dim) and !!kdirequaldir(!direction)) then
+      pin 4 at $!datum
+      pin 4 dist $!cDim
+      !dim = !cDim
+      pin 1 at $!datum
+      pin 1 dist $!cPn1
+      !pin1 = !cPn1
+    else
+      pin 4 at $!datum
+      pin 4 dist $!dim
+      pin 1 at $!datum
+      pin 1 dist $!pin1
+    endif
+  enddo
+
+  pin 4 dir $!ddir
+  pin 4 plane pin 4 thro pin 8
+  pin 4 dir to pin 8
+
+  !dim  = 0
+  !pin2 = 0
+
+  -- Set Second Direction
+  -- Position Pin 9 Clear of Furthest Atta away from Datum in P11dir direction
+  do !iref values !anci
+    !i = object MDSANCGEOMDFLTS(!iref)
+    pin 9 copy pin 3
+    pin 9 at $!datum
+    pin 2 copy pin 9
+    --pin 9 plane pin 9 clear $!clearance beh $!i
+    if (!i.clge.eq('GEOM')) then
+      -- use clearance from geometry
+      PIN 9 plane PIN 9 CLEAR $!i.oEnd BEH $!i
+    else
+      -- use distance from centreline
+      PIN 9 plane PIN 9 THR $!i
+      PIN 9 plane PIN 9 DIST $!i.oEnd
+    endif
+    handle (2,109)
+      break
+    endhandle
+
+    pin 2 plane pin 2 thro $!i
+    var !cdir const dir p0 of $!datum to pin 9
+    !cDim = !!kStrReal('const dist p0 of $!datum to pin 9')
+    !cPn2 = !!kStrReal('const dist p0 of $!datum to plane pin 2')
+
+    --------------------------------------------------------------------------------------
+
+    -- Set object definition
+    !direction = object KEQUALDIR()
+    !direction.directionA = !cdir.direction()
+    !direction.directionB = !p11dir
+    !direction.tolerance  = 0.05
+
+    if (!cDim.gt(!dim) and !!kdirequaldir(!direction)) then
+      pin 9 at $!datum
+      pin 9 dist $!cDim
+      !dim = !cDim
+      pin 2 at $!datum
+      pin 2 dist $!cPn2
+      !pin2 = !cPn2
+    else
+      pin 9 at $!datum
+      pin 9 dist $!dim
+      pin 2 at $!datum
+      pin 2 dist $!pin2
+    endif
+  enddo
+
+  pin 9 dir $!ddir
+  pin 9 plane pin 9 thro pin 3
+  pin 9 dir to pin 3
+
+  -- Create and ARRAY of Attas with Packing Pieces (PDMS Names ONLY)
+  -- and the Type and Size of the Packing Pieces to Recreate
+  !ancipp = !!mdspackers(!support)
+
+  !!ce = !stru
+
+  -- Pins now in position create framework
+  delete stru mem
+  handle (41,66) (2,113) (2,113)
+  endhandle
+
+  !templatesName = !!mdsOptions.templates.val
+  !softType         = !support.softType
+
+  !mdsTemp       = $!templatesName/$!softType/$!selection
+  :mdscheck $!mdsTemp.:mdscheck
+  :mdsframirror $!mdsTemp.:mdsframirror
+
+  at $!datum
+
+  new frmw $!name/MAIN
+  !frmwsupport = !!ce
+
+  -- Copy required template/s
+  !!ce = $!mdsTemp
+  !frmw = !!kcollectallfor('FRMW', '', !!ce)
+  !frameformat = before(!frmw[1].name, '-FRMW')
+  !desc = desc
+  !mdsbars = :mdsBars
+
+  -- Navigate back to support and create template elements
+  !!ce = !frmwsupport
+  copy attrib of $!frmw[1]
+  copy mem oF $!frmw[1] rename $!frameformat $!name
+
+
+  -- Get direction of P9 of datum atta and dist between p9 and p0
+  !!ce = !stru
+
+  -- Set stru description for template recognition
+  desc '$!desc'
+  :mdsBars $!mdsbars
+
+  move $!p9dir thro p9 of $!datum
+
+  -- Move the STRU to the Offset Position relative to the setting in the UDA
+  -- :MdsNudgeDist of the DATUM ATTA only.
+  !nudgeDist = !datum.:MDSNudgeDist
+  if (!nudgeDist.neq(0)) then
+    if (!nudgeDist.string().match('-').eq(1)) then
+      !nudgeDist = !nudgeDist.abs()
+    else
+      !nudgeDist = -!nudgeDist
+    endif
+    move $!this.support.pldir dist $!nudgeDist
+  endif
+
+  !orix = !p11dir
+  !oriz = !ddir
+
+  orientation x is $!orix and z is $!oriz
+
+  -- Set dimensions
+  !dim1 = !!kStrReal('const dist pin 1 to pin 2')
+  !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension1',!dim1)
+  !!mdsSupportEditor.dimCont1.setDimensionActive('dimension1', false)
+
+  -- Extend and move bar 1
+  !!ce = $!<name>-BAR-1
+
+  !gensec = object MDSGENSEC(!!ce)
+  !gensec.extend('START','PIN',4)
+  !gensec.extend('END','PIN',9)
+
+  --------------------------------------------------------------------------------------
+  !!ce = !stru
+
+  -- Associate attas to bar
+  !list = !support.bars[1]
+  !references = ''
+  do !i indices !list
+    !references = !references & ' ' & !list[!i].string()
+  enddo
+
+  -- Set atta references
+  !!ce = $!<name>-BAR-1
+
+  :MdsAttaRef $!references
+  !support.barlen[1] = deri length of ce
+  !!ce = !stru
+
+  --------------------------------------------------------------------------------------
+  -- Reset materials of sections
+  !!mdsResetMat(!storeMat)
+  --------------------------------------------------------------------------------------
+
+  -- Navigate to structure
+  !!ce = !stru
+  if (!support.mirror)then
+    call !!mdsmirrorft21()
+    !support.mirror = true
+  endif
+
+  ----------------------------------------------------------------------
+
+  -- Set 'FT25' form Support Object to be the same as 'FT21' form Support Object
+  !!mdsSupportEditor.support = !support
+
+  -- Clear packs from 'BOTH forms' Support Objects as the SCTNs have already been deleted
+  -- During the Framework Creation above
+  !!mdsSupportEditor.support.packs.clear()
+  !support.packs.clear()
+
+  -- Create Required Packing Pieces(SCTNs) at the Necessary Attas
+  call !!mdscrpacksft25(!ancipp, !!mdsSupportEditor)
+
+  -- Update 'FT21' support.packs data to that held in form 'FT25'
+  !support.packs = !!mdsSupportEditor.support.packs
+
+  -- Navigate to Main Structure of Framework
+  !!ce = !stru
+
+  ----------------------------------------------------------------------
+  -- Enhance elements using colour set for highlight
+  !colourlist = object ARRAY()
+  !colourlist.append(!!ce)
+  !colourlist.appendarray(!support.atta)
+
+  -- Colour Support
+  call !!kenhancelist(!colourlist)
+
+  -- Reset all pins associated with this support
+  call !!mdsresetpins(1,9)
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !support
+
+  --------------------------------------------------------------------------------------
+  -- Navigate back to Original Element
+  if (!method eq 'MdsADDPIPE') then
+    !!ce = !currcomp
+  endif
+
+
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+
+  return true
+endmethod

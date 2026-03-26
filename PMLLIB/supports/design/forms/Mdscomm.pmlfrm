@@ -1,0 +1,341 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdscomm.pmlfrm
+--   Type:    Form Definition
+--   Group:    Multi Discipline Supports Application
+--   Keyword:    MDS
+--   Module:    Design
+--   Replaces:
+--
+-- Author:    N.Morris
+-- Created:    Thur Aug 14
+--
+--
+-- Description:
+-- Form Definition for Adding a drawing comment for supports
+-- This will be stored in the :MDSComment uda of the datum atta
+
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  apply()                          -                   Apply drawing comment changes
+--  cancel()                         -                   called when this form is closed
+--  edgCallback()                    -                   The method to call from EDG
+--  getSupport(STRING)               -
+--  selectSupportByPicking()         -                   start an EDG process to identify a support by picking in 3D view
+--  setComment(DBREF)                BOOLEAN             Set drawing comment for given element
+--
+------------------------------------------------------------------------
+
+-- Kill existing form definition
+-- Kill existing form definition
+Kill !!mdsComm
+
+-- Define Form
+setup form  !!mdsComm
+
+  !!mdsComm.formtitle    = |Modify Drawing Comment|
+  !!mdsComm.icontitle    = |Drwg Comment|
+  !!mdsComm.quitCall     = |!this.cancel()|
+  !!mdsComm.killingCall  = |!this.cancel()|
+  !!mdsComm.formrevision = | $Revision: 1.1.19.1 $ |
+
+  -- Body of Form
+  frame .selectSupportFrame 'Select Support' width 50
+    button .ce |CE| at xmin     ymin Call |!this.getSupport('CE')|
+    text .name      at xmax+.25 ymin Call |!this.getSupport('NAME')| width 24.5 name
+    button .cursor |Identify By Cursor| at xmax+.25 ymin call '!this.selectSupportByPicking()'
+  exit
+
+  frame .option |Comment| at xmin ymax
+    textpa  .comment  at xmin ymin width 50 height 10
+    !dummy[1] = 'unset'
+    !!mdsComm.comment.val = !dummy
+    halign right
+    path down
+  exit
+
+  -- Bottom Line
+  button .ok     |Apply|  at xmax form-10-size ymax+.25 width 8 call |!this.apply()|
+  button .cancel |Cancel| at xmax form-size    ymin     width 8 call |!this.cancel()| cancel
+
+  member .originName is STRING
+  member .restRef is DBREF
+
+  -- End form definition
+exit
+
+--------------------------------------------------------------------------------
+--
+-- Method:  getSupport
+--
+-- Description:
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        STRING        Method of selecting 'CE or NAME'
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+define method .getSupport(!selectBy is STRING)
+
+  if (!selectBy.upcase() eq 'NAME')then
+
+    !!findSupports = object MDSFINDSUPPORTS()
+    !element = !!findSupports.findByName(!!mdsComm.name.val, 'MODIFY', false)
+
+    if !element.badref() then
+      !!mdsComm.name.val = !this.originName
+      !!mdsComm.name.setfocus()
+      return
+    endif
+
+    elseif (!selectBy.upcase() eq 'CE')then
+
+      !!findSupports = object MDSFINDSUPPORTS()
+      !edgCallbackObject = ARRAY()
+      !edgCallbackObject[1] = !this
+      !!findSupports.find(true, 'MODIFY', !edgCallbackObject, true, false, true, ' ')
+      return
+
+    else
+      !!mdsComm.name.setfocus()
+      !!alert.error('Incorrect selection argument passed. Contact your MDS Administrator.')
+      return
+    endif
+
+    !this.setComment(!element)
+
+    -- End method
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:  setComment
+--
+-- Description: Set drawing comment for given element
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        DBREF        Element to set comment for
+--
+-- Return:
+--    [Data Type]   [Description]
+--    BOOLEAN        TRUE if element is valid for drawing comment
+--------------------------------------------------------------------------------
+
+define method .setComment(!element is DBREF) is BOOLEAN
+
+  !supportMembers = object MDSSUPPORTMEMBERS(!element)
+  !suppRef = !supportMembers.supp.first()
+  handle (2,752)
+    !!alert.error(|Invalid support is selected|)
+    !!mdsComm.name.val = !this.originName
+    return false
+  endhandle
+
+  if (!supportMembers.datum.badref().eq(TRUE)) then
+    !!alert.error('Cannot modify drawing comment. Type of support reference is unknown.')
+    return false
+  endif
+
+  --<wd>18mar2002
+  !form     = !!mdscomm
+  !suppname = !suppRef.name
+  !error    = ''
+  if (!!mdscheckstatus(!form, !suppname, !error)) then
+    !!alert.error(!error)
+    !!mdsComm.name.val = !this.originName
+    return false
+  endif
+  --<wd>18mar2002
+
+  if (!supportMembers.stru.empty().not()) then
+    !stru = !supportMembers.stru[1]
+    if (!stru.badref().not()) then
+    endif
+    -- stru case
+  elseif (!supportMembers.hang.empty().not()) then
+
+    !hang = !supportMembers.hang[1]
+    if (!hang.badref().eq(TRUE)) then
+      -- hang case (hangers not implemented yet 25/09/14)
+      -- TO DO check if all validate condition from original function Mdscommselect are met for new DB structure
+    endif
+  else
+    --other cases
+    !!alert.error('Cannot modify drawing comment. Type of support is not valid for this operation.')
+    !!mdsComm.name.val = !this.originName
+    !!mdsComm.name.setfocus()
+    return false
+  endif
+
+  -- Set form gadgets
+--   Navigate to support and set name gadget to support name
+  !!mdsComm.name.val = after(!suppRef.name, '/')
+
+  !this.originName = !!mdsComm.name.val
+  !this.restRef = !suppRef
+  !temp[1] =!supportMembers.datum.:MDSComment
+  !!mdsComm.comment.val = !temp
+  !!mdsComm.comment.setFocus()
+
+  --highlight new valid element
+  unenhance all
+  !!findSupports.enhance(!suppRef)
+  return true
+
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:   selectSupportByPicking
+--
+-- Description: start an EDG process to identify a support by picking in 3D view
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .selectSupportByPicking()
+
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !!mdsComm
+  !!findSupports.find(true, 'MODIFY', !edgCallbackObject, true, true, false, 'Identify support to modify the drawing comment')
+
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG
+--
+----------------------------------------------------------------------
+
+define method .edgCallback()
+
+  if (!!findSupports.selectedSupports.size().eq(0)) then
+    return
+  endif
+
+  !selectedSupport = !!findSupports.selectedSupports[1]
+  unenhance $!selectedSupport
+
+  if (!selectedSupport.badref().not()) then
+    if (!this.setComment(!selectedSupport).eq(TRUE)) then
+      if (!!mdsComm.shown() neq TRUE) then
+        !!mdsComm.show('FREE')
+      endif
+    endif
+  endif
+
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:      cancel
+--
+-- Description: called when this form is closed
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+
+define method .cancel()
+
+  !!edgCntrl.remove('Pick Support')
+  unenhance all
+
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:      apply
+--
+-- Description: Apply drawing comment changes
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+
+define method .apply()
+
+  !oldCE = !!ce
+  -- Is the name gadget have a valid name
+  if (!!mdsComm.name.val.upcase() eq |UNSET|)then
+    !!alert.error ('Support has not been selected to add a drawing comment to')
+    return
+  endif
+
+  -- Initialise gadgets
+  !supportMembers = object MDSSUPPORTMEMBERS(!this.restRef)
+  !!ce = !supportMembers.datum
+
+  -- Set the :MDSComment attribute after checking the number of characters does
+  -- exceed the maximum of 120 characters
+
+  !total = 0
+  !array = !!mdsComm.comment.val
+
+  do !readarray values !array
+    !length = (length(!readarray))
+    !total = !total + !length
+  enddo
+
+  -- Add the number of lines - 1 to add the carriage returns
+  !lines = !array.size()
+  !subtotal = !total
+  !sublines = !lines - 1
+  !total = !total + !lines - 1
+
+  if (!total gt 120) then
+    !!alert.error('The length of the comment exceeds the maximum of 120 characters, Current length is $!subtotal characters and $!sublines carriage returns')
+    !!ce = !oldCE
+    return
+  endif
+
+  -- Set the :MDSComment uda but first set the first line
+  :MDSComment ''
+  do !writearray values !array
+    !text = !!ce.:MDSComment
+    if ('$!text' eq 'unset') then
+      :MDSComment '$!writearray'
+    else
+      :MDSComment '$!text
+$!writearray'
+    endif
+  enddo
+
+  !!ce = !oldCE
+
+endmethod

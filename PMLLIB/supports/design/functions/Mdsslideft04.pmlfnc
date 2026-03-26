@@ -1,0 +1,298 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:     Mdsslideft04.pmlfnc
+-- Type:     Function Definition
+-- Group:    Multi Discipline Supports Application
+-- Keyword:  MDS
+-- Module:   design
+-- Replaces: MSLIPS127
+--
+-- Author:   I.Osborne
+-- Created:  Mon Jun 23
+--
+--
+-- Description:
+-- function to slide support frame to top or bottom of beam
+-- frame type configuration 4 only
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         STRING       Text string to determine TOP or BTM
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+define function !!mdsSlideFt04()
+
+  -- Find current units and set the distance unit to metric
+
+  !currentunits = !!kGetSetUnits()
+
+  -- Initialise variables
+  !form     = !!mdsSupportEditor
+  !support  = !form.support
+  !struPos  = !support.stru.position
+  !name     = !support.stru.name
+  !frame    = !name & '/MAIN'
+  VAR !supportFrame  EXISTS $!frame
+
+  !side = !form.selectA.selection()
+
+  -- Check that the support configuration is of the correct type
+  if (!support.config neq 4)then
+    !!alert.message('Not able to slide this frame configuration, Sliding is only available for configuration 4')
+    !!kRestoreUnits(!currentunits)
+    return
+  endif
+
+  -- Check that support structure has been created
+  if (!supportFrame eq 'FALSEA')then
+    !!alert.message('Support structure has not been created')
+    !!kRestoreUnits(!currentunits)
+    return
+  endif
+
+  -- Can we move all components of the support
+
+  if !!mdsCheckAccess(!form,'DACMOD','POS').not() then
+    !!ce = !form.support.datum
+    handle none
+      !!kRestoreUnits(!currentunits)
+    elsehandle any
+    endhandle
+    return
+  endif
+
+  -- Only a vertical pipe with the V1 member not pointing u or d is allowed
+
+  !!ce = !support.datum
+  VAR !padir PA DIR WRT WORLD
+  VAR !pldir PL DIR WRT WORLD
+  if (|$!padir| NEQ |U| AND |$!pldir| NEQ |U|) then
+    !!alert.error('Can only slide if pipe is vertical')
+    !!kRestoreUnits(!currentunits)
+    return
+  endif
+
+  !!ce = $!<name>-V1
+  VAR !drns DRNS WRT WORLD
+  VAR !drne DRNE WRT WORLD
+  if (|$!drns| EQ |U| OR |$!drne| EQ |U|) then
+    !!alert.error('Can only slide horizontal supports')
+    !!kRestoreUnits(!currentunits)
+    return
+  endif
+
+  -- OK Slide
+
+  if (!side.upcase() eq |TOP|) then
+    !dir = D
+  else
+    !dir = U
+  endif
+
+  !conn = object MDSCONNECTION()
+  do !connection values !support.connections
+    if (!connection.memberID.eq('V1')) then
+      !conn = !connection
+      break
+    endif
+  enddo
+
+  if (!support.connections.empty() or !conn.unset() or !conn.badref()) then
+    -- Select section to slide to
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(2, 'Identify Structural Element to slide to')
+    if (unset(!picked)) then
+      !!ce = !support.stru
+      !!kRestoreUnits(!currentunits)
+      return
+    endif
+    !section = !!ce
+  else
+    !section = !conn.connectedElement
+  endif
+
+  PIN 9 COPY PL OF $!support.datum
+  PIN 9 DIR $!dir
+  PIN 9 PLANE PIN 9 CLEAR 0 INF $!section
+  PIN 8 COPY PIN 9
+  PIN 8 PLANE PIN 8 CLEAR 0 BEH $!<name>-V1
+
+  -- Work out direction and distance to move everything
+
+  VAR !direction CONST DIR PIN 8 TO PIN 9
+  if (!direction eq '')then
+    !direction = 'D'
+  endif
+  !dist = !!kStrReal('CONST DIST PIN 9 TO PIN 8')
+
+  !!ce = !support.stru
+  MOVE $!direction WRT WORLD DIST $!dist
+
+  !!ce = !support.datum
+  MOVE $!direction WRT WORLD DIST $!dist
+
+  !pos = !!ce.pos.wrt(world)
+
+  $M/%PMLUI%/DES/CLIB/GAIDTEXT 210 Datum $<$!pos$>
+
+  do !count from 1
+    $!<name>.$!count
+    handle any
+      break
+    endhandle
+
+    MOVE $!direction WRT WORLD DIST $!dist
+    !pos = !!ce.pos.wrt(world)
+    !num = 210 + !count
+
+    $M/%PMLUI%/DES/CLIB/GAIDTEXT $!num $!count $<$!pos$>
+
+  enddo
+
+  !!ce = !support.datum
+
+  Call !!mdsDistance(!form)
+
+  -- MAKE ADJUSTMENT IF REQUIRED. TO ALLOW FOR CLEARANCE COMMAND ON SECTION. IT MIGHT
+  -- NOT BE IN THE CORRECT PLACE
+
+  -- Get position to check against
+  !!ce = $!<name>-V1
+  !checkPos = !!ce.posend.wrt(world)
+
+  !testCe = !!mdsRelToDatum(!support.datum, !section, D, 1)
+
+  if (!testCe[1].upcase() eq 'BELOW')then
+    if (!side.upcase() eq |TOP|) then
+      !array = !!kClosestPline(!section, !checkPos, D)
+      !inter = !array[2]
+    else
+      !array = !!kFarPline(!section, !checkPos, D)
+      !inter = !array[2]
+    endif
+  elseif (!testCe[1].upcase() eq 'ABOVE')then
+    if (!side.upcase() eq |TOP|) then
+      !array = !!kFarPline(!section, !checkPos, D)
+      !inter = !array[2]
+    else
+      !array = !!kClosestPline(!section, !checkPos, D)
+      !inter = !array[2]
+    endif
+  elseif (!testCe[1].upcase() eq 'EQUAL')then
+    -- Selected section is at same elevation
+    !!alert.error('Identified Structural Element is not suitable for this operation')
+    !!kRestoreUnits(!currentunits)
+    return
+  else
+    -- Selected section is unsuitable
+    !!alert.error('Identified Structural Element is not suitable for this operation')
+    !!kRestoreUnits(!currentunits)
+    return
+  endif
+  PIN 1 AT $!inter
+
+  PIN 9 COPY PL OF $!support.datum
+  PIN 9 DIR $!dir
+  PIN 9 PLANE PIN 9 THRO PIN 1
+  PIN 1 OFF
+  PIN 8 COPY PIN 9
+  PIN 8 PLANE PIN 8 CLEAR 0 BEH $!<name>-V1
+
+  -- Work out direction and distance to move everything
+
+  VAR !direction CONST DIR PIN 8 TO PIN 9
+
+  if (!direction eq '')then
+    -- Reset pins
+    Call !!mdsResetPins(1,9)
+    !!kRestoreUnits(!currentunits)
+    return
+  endif
+
+  !dist = !!kStrReal('CONST DIST PIN 9 TO PIN 8')
+
+  if (!dist.eq(0))then
+    -- Reset pins
+    Call !!mdsResetPins(1,9)
+    !!kRestoreUnits(!currentunits)
+    return
+  endif
+
+  !!ce = !support.stru
+  MOVE $!direction WRT WORLD DIST $!dist
+
+  !!ce = !support.datum
+  MOVE $!direction WRT WORLD DIST $!dist
+
+  !!ce = $!<name>/SREF
+  POS AT $!support.datum
+
+  !pos = !!ce.pos.wrt(world)
+
+  $M/%PMLUI%/DES/CLIB/GAIDTEXT 210 Datum $<$!pos$>
+
+  do !count from 1
+    $!<name>.$!count
+    handle any
+      break
+    endhandle
+
+    MOVE $!direction WRT WORLD DIST $!dist
+    !pos = !!ce.pos.wrt(world)
+    !num = 210 + !count
+
+    $M/%PMLUI%/DES/CLIB/GAIDTEXT $!num $!count $<$!pos$>
+
+  enddo
+
+  !!ce = !support.datum
+
+  Call !!mdsDistance(!form)
+
+  if (!conn.set()) then
+    !conn.reconnect()
+  endif
+
+  !!ce = !support.stru
+
+  --offset bracing members of support object by offset of stru so when run mdsrestorebracing the bracing restores in new position
+
+  !offsetDist = !!ce.position.distance(!struPos)
+  !offsetDirection = !struPos.direction(!!ce.position)
+  handle any
+  elsehandle none
+
+    !bracings = !support.bracings
+
+    do !index index !bracings
+      !bracemem     = !bracings[!index]
+      !pose = !bracemem.sctnpose
+      !poss = !bracemem.sctnposs
+      !poseNew = !pose.offset(!offsetDirection, !offsetDist)
+      !possNew = !poss.offset(!offsetDirection, !offsetDist)
+      !bracemem.sctnpose = !poseNew
+      !bracemem.sctnposs = !possNew
+      !bracings[!index] = !bracemem
+    enddo
+
+    --Restore bracing
+
+    !support.bracings = !bracings
+    !support = !!mdsrestorebracing(!support)
+    !!mdsSupportEditor.support = !support
+
+  endhandle
+
+  -- Reset Units
+  !!kRestoreUnits(!currentunits)
+
+endfunction

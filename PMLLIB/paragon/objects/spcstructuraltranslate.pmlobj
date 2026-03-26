@@ -1,0 +1,468 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            spcstructuraltranslate.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Stephen Hudson
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Copy and Translate Joints or Fittings Specification
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  copy(DBREF,DBREF,BOOLEAN)        DBREF
+--  isFitting(DBREF)                 BOOLEAN
+--  spcStructuralTranslate(DBREF,STRING) -
+--  translate(BOOLEAN)               ARRAY
+--  translate(DBREF,BOOLEAN)         ARRAY
+--  translateFitting(DBREF,DBREF)    ARRAY
+--  translateJoint(DBREF,DBREF)      ARRAY
+--
+define object SPCSTRUCTURALTRANSLATE
+
+  member .mOldSpecs is ARRAY
+  member .mPrefix is STRING
+  member .mErrors is ARRAY
+  member .mIsFitting is ARRAY
+  member .mInParagon is BOOLEAN
+  member .mCatalogue is CATSTRUCTURALTRANSLATE
+  member .mOwnerTranslator is SPCJOINTFITTINGTRANSLATE
+  member .mAttachedTranslator is  SPCJOINTFITTINGTRANSLATE
+
+endobject
+--------------------------------------------------
+define method .spcStructuralTranslate(!aElement is DBREF, !aPrefix is STRING)
+  -- Constructor
+  !this.mErrors = object ARRAY()
+  !vMembers = object ARRAY()
+  if (!aElement.unset()) then
+    !this.mErrors.append( 'Select a SPWL or specification' )
+    return
+  endif
+  if (!aElement.type eq 'SPWL') then
+    if (!aElement.purpose ne 'STL') then
+		  !this.mErrors.append( !aElement.flnm & ' is not a structural spec world' )
+		  return
+    else
+      !vMembers = !aElement.members
+    endif
+  -- Validation checks
+	elseif (!aElement.type eq 'SPEC') then
+	  if (!aElement.owner.purpose ne 'STL' ) then
+		  !this.mErrors.append(  !aElement.flnm & ' is not a structural specification' )
+		  return
+	  endif
+	  if (!aElement.purpose ne 'JOIN' and !aElement.purpose ne 'FITT' ) then
+		  !this.mErrors(  !aElement.flnm & ' is neither a joints nor a fitting specification' )
+		  return
+	  endif
+	  !vMembers[1] = !aElement
+  else
+		!this.mErrors.append( !aElement.flnm & ' is not a SPEC element' )
+		return
+	endif
+  do !vIndex indices !vMembers
+    !isFitting = !this.isFitting(!vMembers[!vIndex] )
+    if (!isFitting.set() ) then
+      !this.mOldSpecs.append( !vMembers[!vIndex] )
+      !this.mIsFitting.append( !isFitting )
+    endif
+  enddo
+  !currentSession = current session
+  !module = !currentSession.module()
+  if (!module eq 'PARAGON') then
+    !this.mInParagon = true
+  elseif (!module eq 'DESIGN') then
+    !this.mInParagon = false
+  else
+		!this.mErrors.append(  'This object can only be used in model and paragon modules' )
+  endif
+  !this.mPrefix = !aPrefix
+  !this.mOwnerTranslator = object SPCJOINTFITTINGTRANSLATE()
+  !this.mAttachedTranslator  = object SPCJOINTFITTINGTRANSLATE()
+
+endmethod
+--------------------------------------------------
+define method .isFitting(!aSpec is DBREF) is BOOLEAN
+  -- is this element a fitting spec (return unset if not a joint spec either)
+  -- private method
+  	if (!aSpec.purpose eq 'FITT' ) then
+      if (!aSpec.question ne 'TYPE' ) then
+        !this.mErrors.append(  !aSpec.flnm & ' should have a question of TYPE' )
+      endif
+      return true
+	  elseif (!aSpec.purpose eq 'JOIN' ) then
+      if (!aSpec.question ne 'OTYP' ) then
+        !this.mErrors.append(  !aSpec.flnm & ' should have a question of OTYP' )
+      endif
+		  return false
+	  else
+		  !this.mErrors.append(  !aSpec.flnm & ' is neither a joints nor a fitting specification' )
+		  return object BOOLEAN()
+	  endif
+
+endmethod
+--------------------------------------------------
+define method .translate(!aTest is BOOLEAN) is ARRAY
+  -- Translate whole spec
+  if (!this.mInParagon and not !aTest) then
+	  if (!!ce.type ne 'SPWL' or !!ce.purpose ne 'STL' or not !!ce.dbwrite ) then
+		  -- /* Do not navigate to world, create at current location
+		  NEW SPWL
+      !!ce.purpose = 'STL'
+      !!ce.description = 'Translated Joint and Fitting Specifications'
+	  endif
+		
+	  !vSpecWorld = !!ce
+  else
+    !vSpecWorld = object DBREF()
+  endif
+-- Spec
+	!this.mErrors.appendArray( !this.translate(!vSpecWorld, !aTest) )
+
+  !uniqueErrors = !this.mErrors.sortunique()
+
+  !this.mErrors = !uniqueErrors
+
+	return !uniqueErrors
+
+endmethod
+--------------------------------------------------
+define method .translate(!aSpecWorld is DBREF, !aTest is BOOLEAN) is ARRAY
+  -- Translate whole spec
+  !this.mCatalogue = object CATSTRUCTURALTRANSLATE(!this.mPrefix)
+	!oldce = !!ce
+  !errors = object ARRAY()
+-- Spec
+  do !vIndex indices !this.mOldSpecs
+ 	  !newSpec = !this.copy(!this.mOldSpecs[!vIndex], !aSpecWorld, !aTest)
+	  if (!this.mIsFitting[!vIndex]) then
+		  !errors.appendArray( !this.translateFitting(!this.mOldSpecs[!vIndex], !newSpec) )
+	  else
+		  !errors.appendArray( !this.translateJoint(!this.mOldSpecs[!vIndex], !newSpec) )
+	  endif
+  enddo
+	!!ce = !oldce
+
+	return !errors
+
+endmethod
+--------------------------------------------------
+define method .translateFitting(!aOldSpec is DBREF, !aNewSpec is DBREF) is ARRAY
+  -- Translate fitting spec
+  -- private method
+  if (!aNewSpec.badref() ) then
+    !vTest = true
+  else
+    !vTest = false
+  endif
+	!errors = object ARRAY()
+  if (!this.mInParagon and !aNewSpec.question ne 'TYPE' and not !vTest) then
+    !aNewSpec.question = 'TYPE'
+  endif
+	-- First level of selectors
+	do !oldFirstLevel values !aOldSpec.members
+		!newFirstLevel = !this.copy(!oldFirstLevel, !aNewSpec, !vTest)
+		!this.mOwnerTranslator.setGtype( !oldFirstLevel.tans )
+    if (!this.mInParagon and not !vTest ) then
+      !newFirstLevel.tans = !this.mOwnerTranslator.getGtype()
+    endif
+	-- Second level of selectors
+		do !oldSecondLevel values !oldFirstLevel.members
+      if (!oldSecondLevel.type eq 'SELE') then
+			  !newSecondLevel = !this.copy(!oldSecondLevel, !newFirstLevel, !vTest )
+	  -- Spec Components
+	  -- Find all spcos under this selector as structure may not be correct
+        !vCollection = object COLLECTION()
+        !vCollection.scope(!oldSecondLevel )
+        !vCollection.type('SPCO')
+        !vSpcos = !vCollection.results()
+      elseif (!oldSecondLevel.type eq 'SPCO' and not !vTest) then
+        !!ce = !newFirstLevel
+        NEW SELE
+        !newSecondLevel = !!ce
+        !vSpcos = object ARRAY()
+        !vSpcos[1] = !oldSecondLevel
+      else
+        !vSpcos = object ARRAY()
+        !vSpcos[1] = !oldSecondLevel
+      endif
+			do !oldSpco values !vSpcos
+        skip if (!oldSpco.type ne 'SPCO' )
+				!newSpco = !this.copy(!oldSpco, !newSecondLevel, !vTest )
+        if (!newSpco.badref() ) then
+            if (!vTest) then
+         -- Only test
+              if (not !oldSpco.catref.badref() ) then
+         -- Translate any reference to opar
+                !errorPrefix = !oldSpco.catref.flnn
+                !fittingErrors = !this.mOwnerTranslator.translateOwner(!oldSpco.catref, !vTest)
+                do !fittingError values !fittingErrors
+					        !errors.append( !errorPrefix & ' :' &  !fittingError )
+                enddo
+              elseif(not !oldSpco.tmpref.badref() ) then
+                !errorPrefix = !oldSpco.tmpref.flnn
+                !fittingErrors = !this.mOwnerTranslator.translateOwner(!oldSpco.tmpref, !vTest)
+                do !fittingError values !fittingErrors
+					        !errors.append( !errorPrefix & ' :' &  !fittingError )
+                enddo
+              endif
+            else
+              !errors.append( !oldSpco.flnn & ' could not be copied as invalid reference'  )
+            endif
+        else
+				  if (not !newSpco.catref.badref() and !this.mInParagon ) then
+    -- Create new catalogue element
+					  !newFitting = !this.mCatalogue.copy(!newSpco.catref )
+            if (!newFitting.badref() ) then
+                !errors.append( !newSpco.flnn & ' could not be copied as ' & !newSpco.catref )
+            else
+					    !newSpco.catref = !newFitting
+      -- Translate any reference to opar
+              !errorPrefix = !newFitting.flnn
+              !fittingErrors = !this.mOwnerTranslator.translateOwner(!newFitting, !vTest)
+              do !fittingError values !fittingErrors
+					      !errors.append( !errorPrefix & ' :' &  !fittingError )
+              enddo
+            endif
+          elseif( not !newSpco.tmpref.badref() ) then
+            if (!this.mInParagon ) then
+              -- reset reference to copy
+              !newTemplateName = '/' & !this.mPrefix & !newSpco.tmpref.name
+              !newTemplate = !newTemplateName.dbref()
+              handle (2,109)
+                -- Undefined name
+                !errors.append( !newTemplateName & ' does not exist - run template translator in model before this translator' )
+              elsehandle NONE
+					      !newSpco.tmpref = !newTemplate
+              endhandle
+            else
+              -- translate templates
+      -- Create new template element
+					    !newTemplate = !this.mCatalogue.copy(!newSpco.tmpref )
+              if (!newTemplate.badref() ) then
+                 !errors.append( !newSpco.flnn & ' could not be copied as ' & !newSpco.tmpref )
+              else
+      -- Translate any reference to opar
+                !errorPrefix = !newTemplate.flnn
+                !fittingErrors = !this.mOwnerTranslator.translateOwner(!newTemplate, !vTest)
+                do !fittingError values !fittingErrors
+					        !errors.append( !errorPrefix & ' :' &  !fittingError )
+                enddo
+              endif
+            endif
+          endif
+				endif
+			enddo
+		enddo
+	enddo
+
+	return !errors
+
+endmethod
+--------------------------------------------------
+define method .translateJoint(!aOldSpec is DBREF, !aNewSpec is DBREF) is ARRAY
+  -- Translate joint spec
+  -- private method
+  if (!aNewSpec.badref() ) then
+    !vTest = true
+  else
+    !vTest = false
+  endif
+	!errors = object ARRAY()
+  if (!this.mInParagon and !aNewSpec.question ne 'OTYP' and not !vTest) then
+    !aNewSpec.question = 'OTYP'
+  endif
+	-- First level of selectors
+	do !oldFirstLevel values !aOldSpec.members
+		!newFirstLevel = !this.copy(!oldFirstLevel, !aNewSpec, !vTest)
+		!this.mOwnerTranslator.setGtype( !oldFirstLevel.tans )
+    if (!this.mInParagon and not !vTest ) then
+      !newFirstLevel.tans = !this.mOwnerTranslator.getGtype()
+    endif
+	-- Second level of selectors
+		do !oldSecondLevel values !oldFirstLevel.members
+			!newSecondLevel = !this.copy(!oldSecondLevel, !newFirstLevel, !vTest )
+			!this.mAttachedTranslator.setGtype( !oldSecondLevel.tans )
+      if (!this.mInParagon and not !vTest ) then
+        !newSecondLevel.tans = !this.mAttachedTranslator.getGtype()
+      endif
+	-- Third level of selectors
+			do !oldThirdLevel values !oldSecondLevel.members
+        if (!oldThirdLevel.type eq 'SELE') then
+			    !newThirdLevel = !this.copy(!oldThirdLevel, !newSecondLevel, !vTest )
+	    -- Spec Components
+	    -- Find all spcos under this selector as structure may not be correct
+          !vCollection = object COLLECTION()
+          !vCollection.scope(!oldThirdLevel )
+          !vCollection.type('SPCO')
+          !vSpcos = !vCollection.results()
+        elseif (!oldThirdLevel.type eq 'SPCO' and not !vTest) then
+          !!ce = !newSecondLevel
+          NEW SELE
+          !newThirdLevel = !!ce
+          !vSpcos = object ARRAY()
+          !vSpcos[1] = !oldThirdLevel
+        else
+          !vSpcos = object ARRAY()
+          !vSpcos[1] = !oldThirdLevel
+        endif
+				do !oldSpco values !vSpcos
+					!newSpco = !this.copy(!oldSpco, !newThirdLevel, !vTest )
+          if (!newSpco.badref() ) then
+            if (!vTest) then
+         -- Only test
+              if (not !oldSpco.catref.badref() ) then
+         -- Translate any reference to opar
+                !errorPrefix = !oldSpco.catref.flnn
+                !fittingErrors = !this.mOwnerTranslator.translateOwner(!oldSpco.catref, !vTest)
+                do !fittingError values !fittingErrors
+					        !errors.append( !errorPrefix & ' :' &  !fittingError )
+                enddo
+		    -- Translate any reference to apar
+                !jointErrors = !this.mAttachedTranslator.translateAttached(!oldSpco.catref, !vTest)
+                do !jointError values !jointErrors
+					        !errors.append( !errorPrefix & ' (APAR):' &  !jointError )
+                enddo
+              elseif(not !oldSpco.tmpref.badref() ) then
+                !errorPrefix = !oldSpco.tmpref.flnn
+                !fittingErrors = !this.mOwnerTranslator.translateOwner(!oldSpco.tmpref, !vTest)
+                do !fittingError values !fittingErrors
+					        !errors.append( !errorPrefix & ' :' &  !fittingError )
+                enddo
+		    -- Translate any reference to apar
+                !jointErrors = !this.mAttachedTranslator.translateAttached(!oldSpco.tmpref, !vTest)
+                do !jointError values !jointErrors
+					        !errors.append( !errorPrefix & ' (APAR):' &  !jointError )
+                enddo
+              endif
+            else
+              !errors.append( !oldSpco.flnn & ' could not be copied as invalid reference'  )
+            endif
+          else
+					  if (not !newSpco.catref.badref() and !this.mInParagon ) then
+		  -- Create new catalogue element
+						  !newFitting = !this.mCatalogue.copy(!newSpco.catref )
+              if (!newFitting.badref() ) then
+                 !errors.append( !newSpco.flnn & ' could not be copied as ' & !newSpco.catref )
+              else
+						    !newSpco.catref = !newFitting
+		    -- Translate any reference to opar
+                !errorPrefix = !newFitting.flnn
+                !jointErrors = !this.mOwnerTranslator.translateOwner(!newFitting, !vTest)
+                do !jointError values !jointErrors
+					        !errors.append( !errorPrefix & ' (OPAR):' &  !jointError )
+                enddo
+		    -- Translate any reference to apar
+                !errorPrefix = !newFitting.flnn
+                !jointErrors = !this.mAttachedTranslator.translateAttached(!newFitting, !vTest)
+                do !jointError values !jointErrors
+					        !errors.append( !errorPrefix & ' (APAR):' &  !jointError )
+                enddo
+              endif
+            elseif( not !newSpco.tmpref.badref() ) then
+              if (!this.mInParagon ) then
+                -- reset reference to copy
+                !newTemplateName = '/' & !this.mPrefix & !newSpco.tmpref.name
+                !newTemplate = !newTemplateName.dbref()
+                handle (2,109)
+                  -- Undefined name
+                  !errors.append( !newTemplateName & ' does not exist - run template translator in model before this translator' )
+                elsehandle NONE
+					        !newSpco.tmpref = !newTemplate
+                endhandle
+              else
+                -- translate templates
+        -- Create new template element
+					      !newTemplate = !this.mCatalogue.copy(!newSpco.tmpref )
+                if (!newTemplate.badref() ) then
+                   !errors.append( !newSpco.flnn & ' could not be copied as ' & !newSpco.tmpref )
+                else
+        -- Translate any reference to opar
+                  !errorPrefix = !newTemplate.flnn
+                  !fittingErrors = !this.mOwnerTranslator.translateOwner(!newTemplate, !vTest)
+                  do !fittingError values !fittingErrors
+					          !errors.append( !errorPrefix & ' (OPAR):' &  !fittingError )
+                  enddo
+		    -- Translate any reference to apar
+                  !errorPrefix = !newTemplate.flnn
+                  !jointErrors = !this.mAttachedTranslator.translateAttached(!newTemplate, !vTest)
+                  do !jointError values !jointErrors
+					          !errors.append( !errorPrefix & ' (APAR):' &  !jointError )
+                  enddo
+                endif
+              endif
+            endif
+					endif
+				enddo
+			enddo
+		enddo
+	enddo
+
+	return !errors
+
+endmethod
+--------------------------------------------------
+define method .copy(!aElement is DBREF, !aOwner is DBREF, !aTest is BOOLEAN) is DBREF
+  -- Copy individual element and prefix name of copy
+  -- private method
+  if (!aTest) then
+    return object DBREF()
+  endif
+  if (!this.mInParagon) then
+	  !oldName = !aElement.name
+	  !newName = '/' & !this.mPrefix & !oldName
+	  !type = !aElement.type
+	  !!ce = !aOwner
+	  if (!aElement.isnamed ) then
+		  if (!aOwner.mcount le 1) then
+			  new $!type $!newName copy attributes of $!oldName
+        handle (41,52)
+--          Trying to put a reference of illegal type.
+          return object DBREF()
+        elsehandle (41,12)
+--          Name  already used.
+          return object DBREF()
+        endhandle
+		  else
+			  new $!type $!newName after last member copy attributes of $!oldName rename $!oldName $!newName
+        handle (41,52)
+--          Trying to put a reference of illegal type.
+          return object DBREF()
+        elsehandle (41,12)
+--          Name  already used.
+          return object DBREF()
+        endhandle
+		  endif			
+	  else
+		  if (!aOwner.mcount le 1) then
+			  new $!type copy attributes of $!oldName
+        handle (41,52)
+--          Trying to put a reference of illegal type.
+          return object DBREF()
+        endhandle
+		  else
+			  new $!type after last member copy attributes of $!oldName
+        handle (41,52)
+--          Trying to put a reference of illegal type.
+          return object DBREF()
+        endhandle
+		  endif
+	  endif
+	  !rElement = !!ce
+  else
+    !rElement = !aElement
+  endif
+
+return !rElement
+
+endmethod

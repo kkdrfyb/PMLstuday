@@ -1,0 +1,562 @@
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            mdsalignsupport.pmlfrm
+--   Type:          Object Definition
+--   Group:         Multi Discipline Supports
+--     Keyword:     MDS
+--   Module:
+--   Replaces:
+--
+-- Author:          DoHyoung.Kim (Bright)
+-- Created:         09/12/2013
+--
+--
+-- Description:     realign existing supports (SUPPORT elements) with the pipe so that they are on the centreline of the supported pipes.
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addResult(ARRAY)                 -                   add result to the grid control
+--  alignSupports()                  -                   start aligning supports
+--  centre(DBREF)                    -                   centre the given element in the Design View
+--  clearResults()                   -                   clear result grid control
+--  edgCallback()                    -                   Process found items
+--  mdsAlignSupport()                -                   constructor
+--  onClickCentreOnSelection()       -
+--  onClickExportToExcel()           -                   export the result to excel file
+--  onClickNavigateOnSelection()     -
+--  onPopupGridResults(ARRAY)        -                   show popup menu on the result grid
+--  onQuit()                         -                   called when this form is closed
+--  onSelectChangeGridResults(ARRAY) -                   called when row selection is changed
+--  showSupport(DBREF)               -                   highlight and tag the given support
+--
+------------------------------------------------------------------------
+import 'GridControl'
+handle ANY
+endhandle
+
+import 'PmlFileBrowser'
+handle ANY
+endhandle
+
+using namespace 'Aveva.Core.Presentation'
+
+--- form definition
+setup form !!mdsAlignSupport dialog docking
+
+  !this.formTitle = 'Align Support'
+  !this.quitCall  = '!this.onQuit()'
+
+  container .resultsControl PMLNETCONTROL dock fill 'SupportList' width 60 height 10
+
+  member  .gridResults    is NETGRIDCONTROL
+
+  member  .ancillaries    is ARRAY
+
+  member  .current        is REAL
+
+  member  .result         is STRING
+
+  member  .undo           is UNDOABLE
+
+  member  .selected       is DBREF
+
+  member  .aidNo          is REAL
+
+  member  .alignObject    is MDSALIGNSUPPORTS
+
+exit
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsAlignSupport
+-- Description: constructor
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsAlignSupport()
+
+  !this.undo.description('MDS Align Support')
+
+  -- get AID number
+  do !i indices !!aidNumbers.numbers
+    !alreadyExists = !!aidNumbers.get(!i).eq('MDS Align Support')
+    handle ANY
+      -- not a string
+      skip
+    elsehandle NONE
+      if !alreadyExists then
+        !this.aidNo = !i
+        break
+      endif
+    endhandle
+  enddo
+
+  if !this.aidNo.unset() then
+    !this.aidNo = !!aidNumbers.add('MDS Align Support')
+  endif
+
+  !this.alignObject.aidNo = !this.aidNo
+
+  -- initialize grid control
+  using namespace 'Aveva.Core.Presentation'
+
+  !this.gridResults = object NETGRIDCONTROL()
+  !this.resultsControl.control = !this.gridResults.handle()
+  !this.gridResults.singleRowSelection(true)
+
+  !this.gridResults.addEventHandler('OnPopup',           !this, 'onPopupGridResults')
+  !this.gridResults.addEventHandler('AfterSelectChange', !this, 'onSelectChangeGridResults')
+
+  !this.clearResults()
+
+  -- create context menu
+  !popup = !this.newMenu('popupMenu')
+  !popup.add('CALLBACK', 'Clear All',             '!this.clearResults()',               'CLEAR_ALL')
+  !popup.add('SEPARATOR')
+  !popup.add('TOGGLE',   'Navigate on Selection', '!this.onClickNavigateOnSelection()', 'NAVIGATE')
+  !popup.add('TOGGLE',   'Centre on Selection',   '!this.onClickCentreOnSelection()',   'CENTRE')
+  !popup.add('SEPARATOR')
+  !popup.add('CALLBACK', 'Export to Excel...',    '!this.onClickExportToExcel()',       'EXPORT')
+  !popup.add('CALLBACK', 'Print Preview...',      '!this.gridResults.printPreview()',   'PRINT_PREVIEW')
+  !this.resultsControl.popup = !popup
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      onClickNavigateOnSelection
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .onClickNavigateOnSelection()
+
+  !selected = !this.popupMenu.fieldProperty('NAVIGATE', 'SELECTED')
+  if !selected then
+    !rowTags = !this.gridResults.getSelectedRowTags()
+    if !rowTags.empty() then
+      return
+    endif
+
+    !name = !this.gridResults.getCell(!rowTags.first(), 'REFNO')
+    !element = !name.dbref()
+    handle ANY
+      !!alert.error('Cannot get the selected ancillary ' & !name)
+      return
+    endhandle
+
+    !!ce = !element
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      onClickCentreOnSelection
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .onClickCentreOnSelection()
+  !rowTags = !this.gridResults.getSelectedRowTags()
+  if !rowTags.empty() then
+    return
+  endif
+
+  !name = !this.gridResults.getCell(!rowTags.first(), 'REFNO')
+  !element = !name.dbref()
+  handle ANY
+    !!alert.error('Cannot get the selected ancillary ' & !name)
+    return
+  endhandle
+
+  !restRef = support of $!element
+  handle ANY
+    !this.centre(!element)
+  elsehandle NONE
+    !this.centre(!restRef)
+  endhandle
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      onClickExportToExcel
+-- Description: export to excel
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .onClickExportToExcel()
+  if !this.gridResults.getNumberRows().eq(0) then
+    !!alert.warning('No data to export')
+    return
+  endif
+
+  !fileName = 'AlignSupport.xls'
+
+  using namespace 'Aveva.Core.Presentation'
+  !browser = object PMLFILEBROWSER('SAVE')
+  !pdmsUser = !!evarSplit('PDMSUSER')[1]
+
+  --show Browser
+  !browser.show(!pdmsUser, !fileName, 'Save To Excel', false, 'Microsoft Office Excel Files (*.xls)|*.xls', 1)
+  if (!browser.file().empty()) then
+    return
+  endif
+
+  !this.gridResults.saveGridToExcel(!browser.file())
+  handle ANY
+    !!alert.error(!!error.text)
+  endhandle
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      clearResults
+-- Description: clear all rows and setup columns
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .clearResults()
+  -- initialize columns and rows
+  !headings = object ARRAY()
+  !headings[1] = 'REFNO'
+  !headings[2] = 'Support'
+  !headings[3] = 'Ancillary'
+  !headings[4] = 'Offline'
+  !headings[5] = 'Result'
+
+  using namespace 'Aveva.Core.Presentation'
+  !dataSource = object NETDATASOURCE('Results', !headings, object ARRAY())
+  !this.gridResults.bindToDataSource(!dataSource)
+  !this.gridResults.setColumnVisibility(1, false)
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      onSelectChangeGridResults
+-- Description: called when the selection of the result grid is changed
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]         [Description]
+--    1   R      ARRAY
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .onSelectChangeGridResults(!data is ARRAY)
+
+  if undefined(!data[0]) then
+    return
+  endif
+
+  if !data[0].empty() then
+    return
+  endif
+
+  !name = !this.gridResults.getCell(!data[0].first(), 'REFNO')
+  !element = !name.dbref()
+  handle ANY
+    !!alert.error('Cannot get the selected element ' & !name)
+    return
+  endhandle
+
+  !this.showSupport(!element)
+
+  !selected = !this.popupMenu.fieldProperty('NAVIGATE', 'SELECTED')
+  if !selected then
+    !!ce = !element
+  endif
+
+  !selected = !this.popupMenu.fieldProperty('CENTRE', 'SELECTED')
+  if !selected then
+    !restRef = support of $!element
+    handle ANY
+      !this.centre(!element)
+    elsehandle NONE
+      !this.centre(!restRef)
+    endhandle
+  endif
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      onPopupGridResults
+-- Description: show context menu
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       args
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .onPopupGridResults(!args is ARRAY)
+
+  !rowCount = !this.gridResults.getNumberRows()
+
+  !this.popupMenu.setFieldProperty('CLEAR_ALL',      'ACTIVE', !rowCount.gt(0))
+  !this.popupMenu.setFieldProperty('EXPORT',         'ACTIVE', !rowCount.gt(0))
+  !this.popupMenu.setFieldProperty('PRINT_PREVIEW',  'ACTIVE', !rowCount.gt(0))
+
+  !this.resultsControl.showPopup(!args[0], !args[1])
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      showSupport
+-- Description: highlight and tag the given support
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]         [Description]
+--    1   R      DBREF
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .showSupport(!element is DBREF)
+
+  -- highlight off
+  if !this.selected.badref().not() then
+    UNENHANCE $!<this.selected>
+  endif
+
+  -- clear all AID elements for previous element
+  AID CLEAR ALL $!<this.aidNo>
+
+  !this.selected = object DBREF()
+
+  if !element.badref().not() then
+
+    !restRef = support of $!element
+    handle ANY
+      !target = !element
+    elsehandle NONE
+      !target = !restRef
+    endhandle
+
+    -- add element to Design View
+    ADD $!target
+
+    -- add pipe
+    !branRef = BRAN OF $!<element.compRef>
+    handle ANY
+    elsehandle NONE
+      ADD $!branRef
+    endhandle
+
+    -- highlight
+    ENHANCE $!target COL $!!<gphColOpt.highlight>
+
+    -- skip if the selected ancillary is belonged to the support of the support editor
+    if !!mdsSupportEditor.shown() and !!mdsSupportEditor.support.datum.badref().not() then
+      !datum = !!mdsSupportEditor.support.datum
+      !restRef1 = support of $!datum
+      handle ANY
+        !restRef1 = object DBREF()
+      endhandle
+
+      if !target.eq(!restRef1) then
+        -- the selected support is currently used by support editor
+        return
+      endif
+    endif
+
+    !this.selected = !target
+
+    -- highlight and display ancillary name
+    !suppRefs = !!kCollectAllFor('ANCI', '', !target)
+    if !suppRefs.size().gt(1) then
+      do !suppRef values !suppRefs
+        !fields = !suppRef.name.split('.')
+        !!drawAidText(!suppRef.namn, !suppRef.ppos[9], !this.aidNo)
+      enddo
+    endif
+
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      centre
+-- Description: centre the given element in the  3D view
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]         [Description]
+--    1   R      DBREF
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .centre(!element is DBREF)
+  !volume = object VOLUME(!element)
+  handle ANY
+    -- ignore
+  elsehandle NONE
+    !midPos = !volume.from.midPoint(!volume.to).wrt( WORLD )
+    !xyz = object ARRAY()
+    !xyz[1] = !!comConvertUnknownValue(!midPos.east,  'MM')
+    !xyz[2] = !!comConvertUnknownValue(!midPos.north, 'MM')
+    !xyz[3] = !!comConvertUnknownValue(!midPos.up,    'MM')
+
+    !!gph3DDesign1.view.through = !xyz
+  endhandle
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      onQuit
+-- Description: called when this form is closed
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]         [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .onQuit()
+
+  -- highlight off
+  if !this.selected.badref().not() then
+    UNENHANCE $!<this.selected>
+  endif
+
+  -- clear all AID elements
+  AID CLEAR ALL $!<this.aidNo>
+
+  !this.selected = object DBREF()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      alignSupports
+-- Description: align all currently selected support to the centreline of the pipe
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .alignSupports()
+
+  !this.clearResults()
+
+  if !this.selected.badref().not() then
+    UNENHANCE $!<this.selected>
+  endif
+
+  AID CLEAR ALL $!<this.aidNo>
+
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+
+  -- find ancillaries and add results to .selectedSupports member
+  !!findSupports.findAncillaries(false, 'MODIFY', !edgCallbackObject, 'Identify an element (ANCI, SUPPORT or BRAN) to realign or <ESC> to finish')
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      edgCallback
+-- Description: Process found items
+--
+------------------------------------------------------------------------
+define method .edgCallback()
+
+  !ancillaries = !!findSupports.selectedSupports
+  if !ancillaries.empty().not() then
+
+    !this.alignObject.alignSupps(!ancillaries)
+    !gridResults = !this.alignObject.gridResults
+    !this.gridResults.cleargriddata()
+    do !i from 1 to !gridResults.size()
+      !this.addResult(!gridResults[!i])
+    enddo
+    !this.gridResults.selectRow(!gridResults.size())
+
+  endif
+
+  !this.gridResults.autoFitColumns()
+  !this.show('FREE')
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      addResult
+-- Description: add result to the grid control
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       result array provided by the mdsalignsupports object
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addResult(!result is ARRAY)
+
+  !this.gridResults.clearRowSelection()
+
+  !refNos = !this.gridResults.getColumn('REFNO')
+  !index = !refNos.findFirst(!result[1])
+  if !index.set() then
+    do !i indices !result
+      !this.gridResults.setCellValue(!index, !i, !result[!i])
+    enddo
+  else
+    !this.gridResults.addRow(!result)
+    !index = !this.gridResults.getNumberRows()
+  endif
+
+endmethod

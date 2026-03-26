@@ -1,0 +1,1158 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            convertProfileSpref.pmlfrm
+--   Type:          Form Definition
+--   Group:         Structural
+--     Keyword:     Upgrade
+--   Module:        Design
+--
+-- Author:          Steve Bentley
+-- Created:         Thu May 29 08:00:00 "GMT 2014
+--
+-- Description:     Form to allow conversion of Old Profiles Spref to New Spref for E3D2.1
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  activateSelectedElementsContextMenu(BOOLEAN) -
+--  callCollect(STRING,BOOLEAN)      -                   Calls collect method to store elements to list
+--  clearGrid()                      -                   Clear the .Net grid
+--  clearRow()                       -                   Clear row selection
+--  close()                          -                   Close the form
+--  collectElements(STRING)          -                   Collects elements for the argument supplied
+--  convert(STRING)                  -                   Converts the Sections
+--  convertProfileSpref()            -                   Constructor
+--  enhanceColour()                  -                   Enhance the colour for collected elements
+--  exportToExcel()                  -                   Saves the main grid
+--  fileBrowser()                    -                   Show File browser for Log File
+--  fileName()                       STRING              Gets the file name
+--  getValues(ARRAY)                 ARRAY               Gets the grid values
+--  initialise()                     -                   Initialise the form
+--  loadItems(STRING)                -                   Load elements into grid
+--  logFileName()                    STRING              Gets the log file name
+--  mappingFileBrowser()             -                   Show File browser for mapping File
+--  mappingFileName()                STRING              Gets the mapping file name
+--  netMainCallback(ARRAY)           -                   main grid callback
+--  netPopupMainCallback(ARRAY)      -                   Popup callback
+--  setColumnWidths()                -                   Sets Columns Widths
+--  setNewLogFileName(FILE)          -                   Sets the log file name
+--  setNewMappingFileName(FILE)      -                   Sets the mapping file name
+--  translateOldToNew(DBREF)         ARRAY               Translate Old profiles To New profiles
+--  undoRedoAction()                 -                   Run by Undo and Redo
+--  unenhance(ARRAY)                 -                   Unenhance the elements
+--
+------------------------------------------------------------------------
+import 'GridControl'
+handle any
+endhandle
+
+layout form !!convertProfileSpref dialog dock R
+
+   using namespace 'Aveva.Core.Presentation'
+
+   -- .Net control object
+   member .dataGrid is NETGRIDCONTROL
+
+  !this.formTitle     = 'Convert Profile Sprefs'
+  !this.callback      = '!this.initialise()'
+  !this.quitcall      = '!this.close()'
+
+  hdist 0
+  vdist 0
+  frame .addFrame 'Add Elements' anchor t+l+r width 55
+    option .loadType    '' anchor l+r+t width 41
+    button .butloadType  'Add' tooltip 'Add Selected Elements' anchor t+r at xmax.loadType+.5 ymin width 8
+    text .textName 'Named Element:' tagwid 11 anchor l+r+t at xmin.loadType ymax+.2 width 31.5 is STRING
+    button .addNamedElementButton 'Add' tooltip 'Add Named Element' anchor t+r at xmin.butloadType ymin width 8
+  exit
+
+  -- Start of net grid frame
+  frame .netGridFrame 'Selected Elements' at xmin form ymax anchor all width.addFrame hei 8
+    -- define PML Container to host my .Net control
+    container .netFrame NOBOX PMLNetControl 'NET' dock fill
+  exit
+  -- End of net grid frame
+
+  frame .mappingFileFrame  ''   anchor b+l+r at xmin ymax  width 55
+    text .mappingFile  'Mapping File:' anchor bottom + left + right at xmin ymin call '' width 34 string
+    button .browseMapping     'Browse...' anchor bottom + right at xmax+1 ymin callback |!!convertProfileSpref.mappingFileBrowser()|
+  exit
+
+  frame .summaryFrame  'Conversion Summary:'  anchor b+l+r at xmin ymax+0.2 width 55
+    textpane .summaryPanel at xmin ymax anchor all Width 54 Height 8
+  exit
+
+  frame .logFileFrame  ''   anchor b+l+r at xmin ymax  width 55
+    text .logFile      'Log File:' anchor bottom + left + right at xmin ymin call '' width 38 string
+    button .browse     'Browse...' anchor bottom + right at xmax+1 ymin callback |!!convertProfileSpref.fileBrowser()|
+  exit
+
+  button .butConvert 'Apply' tooltip 'Convert' at xmax-9 ymax+.2 anchor r+b width 8
+
+  menu .popmenumain
+   !this.popmenumain.add( 'CALLBACK', 'Remove Selected Element(s)', '!this.clearRow()', 'REM' )
+   !this.popmenumain.add( 'callback', 'Remove All Elements', '!this.clearGrid()', 'REMALL' )
+   !this.popmenumain.add( 'SEPARATOR' )
+   !this.popmenumain.add( 'CALLBACK', 'Enhance Profiles in 3D View', '!this.enhanceColour()', 'HIGHALL' )
+   !this.popmenumain.add( 'CALLBACK', 'Unenhance All Elements', '!this.unenhance(!!convertProfileSpref.elementsArray)', 'UNHIGHALL' )
+   !this.popmenumain.add( 'toggle',   'Navigate To', '', 'NAVIGATE' )
+   !this.popmenumain.add( 'SEPARATOR' )
+   !this.popmenumain.add( 'CALLBACK', 'Export to Excel...', '!this.exportToExcel()', 'EXCEL' )
+   !this.popmenumain.add( 'CALLBACK', 'Print Preview...', '!this.dataGrid.printpreview()', 'PRINT' )
+
+  -- Form Members
+
+  -- Elements listed in the Grid
+  member .elementsArray       is ARRAY
+  member .struSCTNtoGENSEC    is STRSCTNGENSEC
+  member .struProfileSpref    is SPCSTEELWORKPROFILETRANSLATE
+  member .logFileRecorded     is FILE
+  member .mappingFileRecorded is FILE
+
+  -- Grid details
+  member .gridName            is STRING
+  member .headings            is ARRAY
+  member .rowElements         is ARRAY
+
+  -- Aid number being modified
+  member .aidNumber           is REAL
+
+  --Undoable member
+  member .undoMember          is UNDOABLE
+
+exit
+------------------------------------------------------------------------
+--
+-- Method:      convertProfileSpref
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .convertProfileSpref()
+
+  -- Callbacks
+  !this.butConvert.callback = '!this.convert(|MAIN|)'
+  -- Undoable gadgets
+  !this.undoMember.description('Undo Converted SPREFs')
+  !this.undoMember.undoAction('!!convertProfileSpref.undoRedoAction()')
+  !this.undoMember.redoAction('!!convertProfileSpref.undoRedoAction()')
+  !this.butConvert.setUndoable(!!convertProfileSpref.undoMember)
+
+  -- Set the cancel call and auto-scroll
+  !this.cancelCall = '!this.close()'
+  !this.autoscroll   = true
+
+  !this.butloadType.callback   = '!this.callCollect(!this.loadType.selection(),TRUE)'
+
+  -- Name gadget
+  !this.textName.val = 'unset'
+  !this.addNamedElementButton.callback = '!this.collectElements(|NAME|)'
+
+  -- options for collection scope
+  !scopeDtext = ARRAY()
+  !scopeDtext.append('Current Element')
+  !scopeDtext.append('Element Members')
+  !this.loadType.dtext  = !scopeDtext
+
+  -- options for collection scope
+  !scopeRtext = ARRAY()
+  !scopeRtext.append('CE')
+  !scopeRtext.append('CEMEM')
+  !this.loadType.rtext  = !scopeRtext
+
+  -- Grid name
+  !this.gridName = ' '
+
+  --row Elements
+  !this.rowElements = object ARRAY()
+
+  -- Clear all aid Elements
+  AID CLEAR ALL
+
+  -- Heading For list gadget
+  !this.headings = ARRAY()
+  !this.headings.append('Type')
+  !this.headings.append('Name')
+  !this.headings.append('Attempted')
+  !this.headings.append('Succeeded')
+
+  !this.aidNumber         = !!aidNumbers.add('Convert to Gensecs')
+
+  using namespace  'Aveva.Core.Presentation'
+  -- create instance of .Net control
+  !this.dataGrid = object NETGRIDCONTROL()
+
+  !netDataSource = object NETDATASOURCE(!this.gridName, !this.headings, !this.rowElements)
+  !this.dataGrid.bindToDataSource(!netDataSource)
+
+  !this.dataGrid.addEventHandler('OnPopup', !this, 'netPopupMainCallback')
+  !this.dataGrid.addEventHandler('AfterSelectChange', !this, 'netMainCallback')
+
+  !this.mappingFile.val      = !this.mappingFileName()
+  !this.mappingFileRecorded  = object FILE(!this.mappingFile.val)
+  !this.logFile.val          = !this.logFileName()
+  !this.logFileRecorded      = object FILE(!this.logFile.val)
+
+endmethod
+-- End of method definition for .convertProfileSpref()
+------------------------------------------------------------------------
+--
+-- Method:      initialise
+--
+-- Description: Initialise the form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initialise()
+
+  !this.clearGrid()
+  !this.logFile.val = !this.logFileRecorded.name()
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      callCollect
+--
+-- Description: Calls collect method to store elements to list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .callCollect(!type is STRING, !add is BOOLEAN)
+
+  --clear grid
+  if !add.not() then
+   !this.clearGrid()
+  endif
+
+  if(!type eq 'CE') then
+      if (!!ce.type eq 'WORL') then
+          !!alert.error('Cannot use from world level')
+          return
+      endif
+      -- load CE object
+      !this.collectElements(!type)
+  elseif(!type eq 'CEMEM' or !type eq 'CEBRANMEM' ) then
+      -- load CE members object
+      !this.collectElements(!type)
+
+  elseif(!type eq 'NAME') then
+
+      -- load named object
+      !this.collectElements(!type)
+
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      loadItems
+--
+-- Description: Load elements into grid
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .loadItems(!grid is STRING)
+
+   using namespace  'Aveva.Core.Presentation'
+  !listArray  = object ARRAY()
+  !memory = !!ce
+  if(!this.elementsArray.set()) then
+    !this.rowElements = !this.getValues(!this.elementsArray)
+    !!ce = !memory
+  endif
+
+  -- suppress grid events
+  !this.dataGrid.allgridevents(FALSE)
+
+  if !grid.eq('MAIN') then
+
+   !this.dataGrid.clearGridData()
+   !netDataSource = object NETDATASOURCE(!this.gridName, !this.headings, !this.rowElements)
+   !this.dataGrid.bindToDataSource(!netDataSource)
+   !this.setColumnWidths()
+
+  endif
+
+  --bring back grid events
+  !this.dataGrid.allgridevents(TRUE)
+
+endmethod
+-- End of method definition
+------------------------------------------------------------------------
+--
+-- Method:      clearGrid
+--
+-- Description: Clear the .Net grid
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .clearGrid()
+
+  --disable the grid events so that clearGrid method works fine
+  !this.dataGrid.allgridevents(FALSE)
+
+  --clear the grid
+  !this.dataGrid.clearGrid()
+
+  --initialise row elements
+  !this.rowElements = object ARRAY()
+
+  using namespace  'Aveva.Core.Presentation'
+
+  -- clear instance of .Net control
+  !this.dataGrid.clearGridData()
+
+  !elements  = ARRAY()
+  !netDataSource = object NETDATASOURCE(!this.gridName, !this.headings, !elements)
+  !this.dataGrid.bindToDataSource(!netDataSource)
+
+  !this.netFrame.control = !this.dataGrid.handle()
+
+  !this.dataGrid.columnExcelFilter(true)
+  !this.dataGrid.outlookGroupStyle(false)
+  !this.dataGrid.fixedHeaders(true)
+  !this.dataGrid.fixedRows(false)
+  !this.dataGrid.gridHeight(100.0)
+  !this.dataGrid.singleRowSelection(false)
+  !this.setColumnWidths()
+
+  -- member List
+  !elements  = ARRAY()
+
+   -- Unenhance the elements in the list
+   if(!this.elementsArray.set()) then
+     do !i indices !this.elementsArray
+       unenhance $!this.elementsArray[$!i]
+       handle ANY
+         -- In case that elements have been deleted from under our feet
+       endhandle
+     enddo
+   endif
+
+   -- Clear the elementsArray
+   !this.elementsArray.clear()
+
+   -- Remove the Axes
+   if(!this.aidNumber.set()) then
+      !!aidNumbers.hide(!this.aidNumber)
+   endif
+
+   --set back the grid events
+   !this.dataGrid.allgridevents(TRUE)
+
+  !this.summaryPanel.val = object ARRAY()
+
+endmethod
+-- End of method definition .clearGrid()
+------------------------------------------------------------------------
+--
+-- Method:      collectElements
+--
+-- Description: Collects elements for the argument supplied
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .collectElements(!collectFrom is STRING)
+
+  -- Initialise Variables
+  !collectedElements = ARRAY()
+
+  -- Collect relevant types
+  !collection = object COLLECTION()
+
+  -- collect for current element
+  if(!collectFrom eq 'CE') then
+    !collection.clearScope()
+    !collection.scope(!!ce)
+    !collection.type(!!ce.type)
+    !results = !collection.results()
+    !collectedElements  = !results.evaluate(object BLOCK('!results[!evalIndex].flnm'))
+
+  elseif(!collectFrom eq 'CEMEM') then
+    if (!!ce.type eq 'ASMBLY') then
+      !results = !!ce.sMembers
+    else
+      !results = !!ce.members
+    endif
+    !collectedElements  = !results.evaluate(object BLOCK('!results[!evalIndex].flnm'))
+
+  elseif(!collectFrom eq 'NAME') then
+    !results = ARRAY()
+    !element = !this.textName.val.dbref()
+    handle ANY
+      !!alert.error('The specified element does not exist.')
+      return
+    endhandle
+    if (!element.badref()) then
+      return
+    endif
+    if (!element.type eq 'WORL') then
+        !!alert.error('An element of type World is not allowed.')
+        return
+    endif
+    !results[1] = !element
+    !collectedElements  = !results.evaluate(object BLOCK('!results[!evalIndex].flnm'))
+
+  endif
+
+  -- The elements member may be empty or already have members
+  -- So we always must add them
+  !collectedElements.appendArray(!this.elementsArray)
+
+  --Make the collection unique
+  !collectedElements.unique()
+
+  -- remove if owner is present in the list
+  !removeIndices = object ARRAY()
+  do !n indices !collectedElements
+     !ownerList = !collectedElements[!n].dbref().ownlst
+     handle ANY
+       !removeIndices.append(!n)
+       skip
+     endhandle
+     !ownerNames = !ownerList.evaluate(object BLOCK('!ownerList[!evalIndex].flnm'))
+     do !owner values !ownerNames
+       if(!collectedElements.findFirst(!owner).set()) then
+        !removeIndices.append(!n)
+        break
+        endif
+     enddo
+  enddo
+
+  !removeIndices  = !removeIndices.invert()
+  do !indx values !removeIndices
+     !collectedElements.remove(!indx)
+  enddo
+
+  -- Make sure indexing is correct
+  !this.elementsArray = !collectedElements.compress()
+
+  -- Highlight collected Element
+  !this.enhanceColour()
+
+  !this.loadItems('MAIN')
+
+endmethod
+-- End of method definition .collectElements()
+------------------------------------------------------------------------
+--
+-- Method:      enhanceColour
+--
+-- Description: Enhance the colour for collected elements
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .enhanceColour()
+
+  -- Highlight collected Element
+  do !n indices !this.elementsArray
+    enhance ALL SCTN FOR $!this.elementsArray[$!n] col $!!gphColOpt.highlight.code
+  enddo
+
+endmethod
+-- End of method definition .enhanceColour()
+--------------------------------------------------------------------------
+--
+-- Method:      unenhance()
+--
+-- Description: Unenhance the elements
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .unenhance(!elements is ARRAY)
+
+  do !n indices !elements
+    unenhance $!elements[$!n]
+    handle ANY
+      -- In case that elements have been deleted from under our feet
+    endhandle
+  enddo
+
+  -- Remove the Axes
+  if(!this.aidNumber.set()) then
+     !!aidNumbers.hide(!this.aidNumber)
+  endif
+
+endmethod
+-- End of method definition
+------------------------------------------------------------------------
+
+-- Method:      close()
+--
+-- Description: Close the form
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .close()
+
+  -- Unenhance all
+  !this.unenhance(!this.elementsArray)
+
+  !this.elementsArray   = object ARRAY()
+  !this.hide()
+
+endmethod
+-- End of method definition
+------------------------------------------------------------------------
+--
+-- Method:  netPopupMainCallback
+--
+-- Description: Popup callback
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .netPopupMainCallback(!a is ARRAY)
+
+  !this.activateSelectedElementsContextMenu(!this.dataGrid.getRows().size() gt 0)
+
+  !this.netFrame.popup = !this.popmenumain
+  !this.netFrame.showPopup(!a[0], !a[1])
+
+endmethod
+--End of method definition
+
+define method .activateSelectedElementsContextMenu(!active is BOOLEAN)
+  !this.popmenumain.setFieldProperty('REM', 'active', !active )
+  !this.popmenumain.setFieldProperty('REMALL', 'active', !active )
+  !this.popmenumain.setFieldProperty('HIGHALL', 'active', !active )
+  !this.popmenumain.setFieldProperty('UNHIGHALL', 'active', !active )
+  !this.popmenumain.setFieldProperty('NAVIGATE', 'active', !active )
+  !this.popmenumain.setFieldProperty('EXCEL', 'active', !active )
+  !this.popmenumain.setFieldProperty('PRINT', 'active', !active )
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:  netMainCallback
+--
+-- Description: main grid callback
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .netMainCallback(!a is ARRAY)
+
+  !selectedRowNumber = !this.dataGrid.getSelectedRowTags()[1].real()
+  handle ANY
+    return
+  endhandle
+  !row = !this.dataGrid.getSelectedRows()
+  !element = !this.elementsArray[!selectedRowNumber].dbref()
+  handle ANY
+    return
+  endhandle
+  --Navigate if flagged
+  !test = !this.netFrame.popup.selected('Navigate To')
+  handle ANY
+  elsehandle NONE
+    if (!test.set() and !test) then
+      !!ce = !element
+    endif
+  endhandle
+
+  -- Tag the selected element with its Name
+  !aidNumber = !this.aidNumber
+  !text = !row[1][2]
+  aid clear text $!aidNumber
+  handle ANY
+  endhandle
+  !unusedTestVolume = WVOL of $!element
+  handle ANY
+  elsehandle NONE
+    !localVolume = object VOLUME(!element)
+    handle ANY
+    elsehandle NONE
+      !position = !localVolume.box().position
+      handle ANY
+      elsehandle NONE
+        aid text number $!aidNumber '$!text' at $!position
+        handle ANY
+        endhandle
+      endhandle
+    endhandle
+  endhandle
+
+  UNENHANCE ALL
+  do !i indices !row
+    ENHANCE ALL SCTN FOR $!row[$!i][2] COLOUR $!!gphColOpt.highlight.code
+    handle ANY
+      ENHANCE $!row[$!i][2] COLOUR $!!gphColOpt.highlight.code
+      handle ANY
+      endhandle
+    endhandle
+  enddo
+
+endmethod
+--End of method definition .netMainCallback()
+---------------------------------------------------------------------------
+--
+-- Method:      clearRow
+--
+-- Description: Clear row selection
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .clearRow()
+  !rowArray = !this.dataGrid.getRows()
+  !selectedRow = !this.dataGrid.getSelectedRowTags()
+  do !j indices !selectedRow
+    unenhance $!this.elementsArray[$!selectedRow[$!j]]
+    handle ANY
+      -- In case that elements have been deleted from under our feet
+    endhandle
+    !this.elementsArray.deleteFrom(!selectedRow[!j].real(), 1)
+  enddo
+  --Reindex the elements Array
+  !this.elementsArray.compress()
+
+  -- need to sort rows selected and delete from bottom up
+  -- must sort array as real NOT string, so convert first
+  !gIndex = ARRAY()
+  do !i indices !selectedRow
+    !gIndex.append(!selectedRow[!i].real())
+  enddo
+
+  !gIndex.sort().invert()
+
+  -- finally delete the selected rows
+  do !i indices !gIndex
+    !rowArray.remove(!gIndex[!i])
+  enddo
+
+--  !this.clearGrid()
+
+  using namespace  'Aveva.Core.Presentation'
+  !this.dataGrid.allgridevents(FALSE)
+
+  !this.dataGrid.clearGridData()
+
+  !netDataSource = object NETDATASOURCE(!this.gridName, !this.headings, !rowArray)
+  !this.dataGrid.bindToDataSource(!netDataSource)
+
+  !this.dataGrid.allgridevents(TRUE)
+
+  -- Remove the Axes
+  if(!this.aidNumber.set()) then
+    !!aidNumbers.hide(!this.aidNumber)
+  endif
+
+  !this.setColumnWidths()
+
+  !this.summaryPanel.val = object ARRAY()
+
+endmethod
+--End of method definition .clearRow()
+---------------------------------------------------------------------------
+--
+-- Method:      exportToExcel
+--
+-- Description: Saves the main grid
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .exportToExcel()
+
+ !fileName = !this.fileName()
+ !!exportToExcel(!this.dataGrid, !fileName, |Save Listed Data As|)
+
+ endmethod
+--End of method definition
+---------------------------------------------------------------------------
+--
+-- Method:      fileName
+--
+-- Description: Gets the file name
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .fileName() is STRING
+
+ !avevaUser = !!evarSplit('AVEVA_DESIGN_USER')
+ !clock = object DATETIME()
+ !time = !clock.string()
+ !time = !time.replace(':','-')
+ !fileName = !avevaUser[1] & |\| & |ConvertedSprefs-| & !time & |.xls|
+ return !fileName
+
+endmethod
+--End of method definition
+---------------------------------------------------------------------------
+--
+-- Method:      logFileName
+--
+-- Description: Gets the log file name
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .logFileName() is STRING
+
+ !avevaUser = !!evarSplit('AVEVA_DESIGN_USER')
+ !fileName = |%AVEVA_DESIGN_USER%\LogConvertedSprefs.txt|
+ return !fileName
+
+endmethod
+--End of method definition
+---------------------------------------------------------------------------
+--
+-- Method:      setNewLogFileName
+--
+-- Description: Sets the log file name
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+--  1    R      FILE       New file
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setNewLogFileName(!file is FILE)
+
+  !this.logFile.val      = !file.name()
+  !this.logFileRecorded  = !file
+
+endmethod
+--End of method definition
+---------------------------------------------------------------------------
+--
+-- Method:      fileBrowser
+--
+-- Description: Show File browser for Log File
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .fileBrowser()
+
+!directory = !this.logFileRecorded.path()[1].name()
+!seedFile  = !this.logFileRecorded.entry()
+!formTitle = 'Log File for Convert SCTN to GENSEC Process'
+!needToExist = false
+!callback = '!!convertProfileSpref.setNewLogFileName(!!fileBrowser.file)'
+!!fileBrowser(!directory, !seedFile, !formTitle, !needToExist, !callback)
+
+endmethod
+--End of method definition
+
+---------------------------------------------------------------------------
+--
+-- Method:      mappingFileName
+--
+-- Description: Gets the mapping file name
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+-- Return:
+-- [Data Type] [Description]
+--  STRING      Mapping file name
+--
+------------------------------------------------------------------------
+define method .mappingFileName() is STRING
+
+ !avevaUser = !!evarSplit('AVEVA_DESIGN_DFLTS')
+ !fileName = |%AVEVA_DESIGN_DFLTS%\profilelist.pmldat|
+ return !fileName
+
+endmethod
+--End of method definition
+---------------------------------------------------------------------------
+--
+-- Method:      setNewMappingFileName
+--
+-- Description: Sets the mapping file name
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+--  1    R      FILE       New file
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setNewMappingFileName(!file is FILE)
+
+  !this.mappingFile.val      = !file.name()
+  !this.mappingFileRecorded  = !file
+
+endmethod
+--End of method definition
+---------------------------------------------------------------------------
+--
+-- Method:      mappingFileBrowser
+--
+-- Description: Show File browser for mapping File
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mappingFileBrowser()
+
+!directory = !this.mappingFileRecorded.path()[1].name()
+!seedFile  = !this.mappingFileRecorded.entry()
+!formTitle = 'Mapping File'
+!needToExist = true
+!callback = '!!convertProfileSpref.setNewMappingFileName(!!fileBrowser.file)'
+!!fileBrowser(!directory, !seedFile, !formTitle, !needToExist, !callback)
+
+endmethod
+--End of method definition
+---------------------------------------------------------------------------
+--
+-- Method:      getValues
+--
+-- Description: Gets the grid values
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getValues(!elementsArray is ARRAY) is ARRAY
+
+  -- Initialise Variables
+  !return           = object ARRAY()
+
+  --Get all  collected element for calculation
+  if(!elementsArray.unset()) then
+     return !return
+  endif
+
+   -- Loop through all elements and get their data from the relevant setting
+  do !i indices !elementsArray
+    !element[!i] = !elementsArray[!i].dbref()
+  enddo
+
+  !unique   = !element.unique()
+
+  do !i indices !unique
+    -- Write all these values to an Array
+    !return[!i][1] = !unique[!i].type
+    if (!unique[!i].isnamed) then
+      !return[!i][2] = !unique[!i].name
+    else
+      !return[!i][2] = !unique[!i].parnam
+      handle ANY
+        !return[!i][2] = !unique[!i].name
+      elsehandle NONE
+        if (!unique[!i].parnam.eq('')) then
+          !return[!i][2] = !unique[!i].name
+        endif
+      endhandle
+    endif
+    !return[!i][3] = '---'
+    !return[!i][4] = '---'
+  enddo
+
+  !this.summaryPanel.val = object ARRAY()
+
+  return !return
+
+endmethod
+--End of method definition
+---------------------------------------------------------------------------
+--
+-- Method:      convert
+--
+-- Description: Converts the Sections
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .convert(!grid is STRING)
+
+  !ce = !!ce
+  !this.dataGrid.allgridevents(FALSE)
+    -- Remove the Aid Text
+  if(!this.aidNumber.set()) then
+     !!aidNumbers.hide(!this.aidNumber)
+  endif
+
+  using namespace  'Aveva.Core.Presentation'
+  -- create instance of .Net control
+  if !grid.eq('MAIN') then
+
+    if(!this.elementsArray.unset()) then
+      !!alert.error('There are no elements in the list to convert.')
+      return
+    endif
+
+    !row = !this.dataGrid.getRows().size()
+
+    !type = !this.dataGrid.getcolumn(1)
+    !name = !this.dataGrid.getcolumn(2)
+
+    -- test if we can attempt conversion of each line of the grid
+    do !i from 1 to !row
+      !element = !name[!i]
+      var !sctnRefs COLLECT all (SCTN GENSEC) for $!element
+      -- Reset the object
+      !this.struSCTNtoGENSEC = object STRSCTNGENSEC()
+      do !j indices !sctnRefs
+        !testProceed = !this.struSCTNtoGENSEC.checkConvert(!sctnRefs[!j].dbref())
+        if (!testProceed.not()) then
+          !!alert.error('We cannot proceed because ' & !name[!i] & ' contains SCTN/GENSECs that we do not have all rights to modify')
+          return
+        endif
+      enddo
+    enddo
+
+    !testAnswer = !!alert.confirm('Warning - Fixings using Attached/Owner Parameters or old PLINE refs will need a new SPREF.
+This will be done automatically if you have already translated the Catalogue Specs...  Continue?')
+    if (!testAnswer.boolean().not()) then
+      return
+    endif
+
+    !listArray     = object ARRAY()
+    !resultsArray  = object ARRAY()
+    !resultElement = object ARRAY()
+    !resultSCTN    = object ARRAY()
+    !resultGENSEC  = object ARRAY()
+    !resultSummary = object ARRAY()
+    !mappingFile = !this.mappingFile.val
+    !file = !this.logFile.val
+    !logFile = true
+    ALPHA LOG END
+    handle ANY
+    endhandle
+    ALPHA LOG "$!file" OVER
+    handle ANY
+      !!alert.warning('Unable to write a log file ' & !file)
+      !logFile = false
+    endhandle
+    -- Combine Summary Array into 1 big array for gadget
+    !project = current project
+    !projDescription = !project.description()
+    if (!projDescription.unset()) then
+      !projDescription = 'Unset'
+    endif
+    !projID = !project.id()
+    if (!projID.unset()) then
+      !projID = 'Unset'
+    endif
+    !projCode = !project.code()
+    if (!projCode.unset()) then
+      !projCode = 'Unset'
+    endif
+    !projNumber = !project.number()
+    if (!projNumber.unset()) then
+      !projNumber = 'Unset'
+    endif
+    !clock = object DATETIME()
+    !time = !clock.string()
+    write '*********************************************************************'
+    write 'Convert Profile Sprefs  Date: $!time'
+    write ''
+    write 'Project:     $!projCode'
+    write 'Description: $!projDescription'
+    write 'Number:      $!projNumber'
+    write 'ID:          $!projID'
+    write '*********************************************************************'
+    write ''
+    !this.struProfileSpref = object SPCSTEELWORKPROFILETRANSLATE(!mappingFile)
+    do !i from 1 to !row
+      !progress = (!i / !row) * 100
+      !!fmsys.setProgress(!progress)
+      -- Reset the object
+      !unusedErrorsArray = !this.struProfileSpref.translateSections(!name[!i].dbref())
+      !resultsArray = !this.struProfileSpref.mReturn
+      -- Entry 1 will be a array of results
+      !resultElement[!i] = !resultsArray[1][1]
+      !resultSCTN[!i]    = !resultsArray[1][2]
+      handle ANY
+        !resultSCTN[!i]    = '---'
+      endhandle
+      !resultGENSEC[!i]  = !resultsArray[1][3]
+      handle ANY
+        !resultGENSEC[!i]    = '---'
+      endhandle
+
+      !listArray[!i][1] = !type[!i]
+      !listArray[!i][2] = !name[!i]
+      !listArray[!i][3] = !resultSCTN[!i]
+      !listArray[!i][4] = !resultGENSEC[!i]
+
+      -- Entry 2 will be an array of the summary strings
+      !resultSummary[!i] = object ARRAY()
+      do !j indices !resultsArray[2]
+        !resultSummary[!i][!j] = !resultsArray[2][!j]
+      enddo
+    enddo
+    !!fmsys.setProgress(0)
+
+    !bigArray = ARRAY()
+    !bigArray.append('*********************************************************************')
+    !bigArray.append('Convert Profile Sprefs  Date: ' & !time)
+    !bigArray.append('')
+    !bigArray.append('Project:     ' & !projCode)
+    !bigArray.append('Description: ' & !projDescription)
+    !bigArray.append('Number:      ' & !projNumber)
+    !bigArray.append('ID:          ' & !projID)
+    !bigArray.append('*********************************************************************')
+    !bigArray.append('')
+    do !i indices !resultSummary
+      !bigArray.appendArray(!resultSummary[!i])
+    enddo
+    !this.summaryPanel.val = !bigArray
+
+    !this.dataGrid.clearGridData()
+
+    !netDataSource = object NETDATASOURCE(!this.gridName, !this.headings, !listArray)
+    !this.dataGrid.bindToDataSource(!netDataSource)
+  endif
+
+  if (!logFile) then
+    ALPHA LOG END
+  endif
+
+  !!ce = !ce
+  !this.dataGrid.allgridevents(TRUE)
+
+  !this.setColumnWidths()
+
+endmethod
+--End of method definition
+---------------------------------------------------------------------------
+--
+-- Method:      setColumnWidths
+--
+-- Description: Sets Columns Widths
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setColumnWidths()
+
+  !this.dataGrid.setColumnWidth(1, 50)
+  !this.dataGrid.setColumnWidth(2, 180)
+  !this.dataGrid.setColumnWidth(3, 100)
+  !this.dataGrid.setColumnWidth(4, 100)
+
+endmethod
+--End of method definition
+---------------------------------------------------------------------------
+--
+-- Method:      undoRedoAction
+--
+-- Description: Run by Undo and Redo
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .undoRedoAction()
+
+  if (!this.shown()) then
+    !this.loadItems('MAIN')
+  endif
+  UNENHANCE ALL
+
+endmethod
+--End of method definition
+
+---------------------------------------------------------------------------
+--
+-- Method:      translateOldToNew
+--
+-- Description: Translate Old profiles To New profiles
+--
+-- Method Type: Procedure
+-- [#] [R/RW] [Data Type] [Description]
+-- Return:
+-- [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .translateOldToNew(!element is DBREF) is ARRAY
+
+  !object = object SPCSTEELWORKPROFILETRANSLATE('%AVEVA_DESIGN_DFLTS%\profilelist.pmldat')
+  !errors = !object.translateSections(!element)
+--  q var !errors
+  return !errors
+
+endmethod
+--End of method definition

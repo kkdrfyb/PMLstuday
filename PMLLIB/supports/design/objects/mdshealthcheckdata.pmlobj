@@ -1,0 +1,562 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdshealthcheckdata.pmlobj
+--  Type:            Object Definition
+--  Group:           Multi Discipline Supports Application
+--  Keyword:         MDS
+--  Module:          DESIGN
+--  Author:          Jaehun Choi(Daniel)
+--  Created:         18 November 2013
+--
+--  Description:     Object for Executing MDS Health Check
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkFunctionResult(STRING,REAL,ARRAY,ARRAY) -                   check function result
+--  evaluateSupportData(DBREF)       -                   evaluate support data
+--  isValidSupportRef(ARRAY)         BOOLEAN             is valid support ref
+--  loadCheckFunctions()             ARRAY               load check functions
+--  loadSupports()                   -                   load supports
+--  loadSupports(ARRAY,ARRAY,ARRAY)  -                   load supports
+--  mdsHealthCheckData()             -                   constructor
+--  runCheck(ARRAY)                  -                   run check
+--  runCheck(ARRAY,ARRAY)            -                   run check
+--
+------------------------------------------------------------------------
+
+define object MDSHEALTHCHECKDATA
+  member .supportList     is ARRAY
+  member .errorMessages   is ARRAY
+  member .warningMessages is ARRAY
+  member .checkResults    is ARRAY
+  member .inValidNameList is ARRAY
+  member .isForNewVersion is BOOLEAN
+  member .supportType     is STRING
+  member .ancillaryType   is STRING
+  member .checkFunctions  is ARRAY
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsHealthCheckData
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsHealthCheckData()
+  !this.inValidNameList = split('.,/MARKUP,/NOTE1,/NOTE2,/NOTE3,/NOTE4',',')
+
+  !this.isForNewVersion = !!module().product.upCase().occurs('EVERYTHING3D') gt 0
+
+  if (!this.isForNewVersion) then
+    !this.supportType   = 'SUPPO'
+    !this.ancillaryType = 'ANCI'
+  else
+    !this.supportType   = 'STRU'
+    !this.ancillaryType = 'ATTA'
+  endif
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      loadSupports
+-- Description: load supports
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .loadSupports()
+  !this.supportList.clear()
+  !!mdssilent = TRUE
+
+  !collect = object COLLECTION()
+  !collect.scope(!!ce)
+  !collect.type(!this.supportType)
+
+  !tempResults = object ARRAY()
+
+  !limitForCollect = !!mdsidsval.split(',')
+  do !limit values !limitForCollect
+    !collect.filter(object EXPRESSION(|$!!<mdsidsatt> of ZONE EQ '$!<limit>' AND isNamed|))
+    !result = !collect.results()
+    !tempResults.appendArray(!result)
+  enddo
+
+  if (!tempResults.unset()) then
+    !collect.type(!this.ancillaryType)
+    !collect.filter(object EXPRESSION(|match(PURP OF SPEC OF SPREF,'MDS') NE 0|))
+    !tempResults.appendArray(!collect.results())
+  endif
+
+  if (!tempResults.unset()) then
+    !tempResults[1] = !!ce
+  endif
+
+  !maxProgress = !tempResults.size()
+
+  do !i index !tempResults
+    !elementRef  = !tempResults[!i]
+    !!displayProgress(!i, !maxProgress)
+
+    !supportName = !!mdsgetsuppname(!elementRef)
+
+    skip if (!supportName eq 'ABORT')
+
+    !this.evaluateSupportData(!supportName.dbRef())
+  enddo
+
+  if (!this.supportList.unset()) then
+    !!alert.message('Cannot find Support')
+  endif
+
+  if (defined(!!mdssilent)) then
+    !!mdssilent.delete()
+  endif
+
+  !this.supportList.compress()
+  !this.supportList = !this.supportList.sortunique()
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      loadSupports
+-- Description: load supports
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       picked elements
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .loadSupports(!supportNames is ARRAY, !supportList is ARRAY, !pickedElements is ARRAY)
+  !this.supportList = !supportList
+
+  !existSupportNames = !supportNames
+
+  do !pickedRef values !pickedElements
+    skip if (!existSupportNames.findFirst(!pickedRef.name).set())
+
+    !this.evaluateSupportData(!pickedRef)
+  enddo
+
+  !this.supportList.compress()
+  !this.supportList = !this.supportList.sortunique()
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateSupportData
+-- Description: evaluate support data
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       support ref
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .evaluateSupportData(!supportRef is DBREF)
+
+  -- name check
+  do !inValidName values !this.inValidNameList
+    if (!supportRef.name.occurs(!inValidName) gt 0) then
+      if (defined(!!mdsSupportEditor) and (!supportRef.namn.eq(!!mdsSupportEditor.name.val))) then
+        !inValidNameString = |'| & !inValidName & |'|
+        prompt dismiss
+        !!alert.error(|Support name cannot contain the $!inValidNameString character|)
+        return error 1 || noalert
+      endif
+    endif
+  enddo
+
+  !supportType = !!mdsAbaType(!supportRef)
+  !healthCheckEntry = object MDSHEALTHCHECKENTRY(!supportRef, !supportType)
+
+  !table = object ARRAY()
+  !table.append(!healthCheckEntry.supportRef.name)
+  !table.append(!healthCheckEntry.supportType)
+  !table.append('(unset)')
+  !table.append(!healthCheckEntry.supportDesc)
+  !this.supportList.append(!table)
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      loadCheckFunctions
+-- Description: load check functions
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY       return to check functions
+--
+------------------------------------------------------------------------
+define method .loadCheckFunctions() is ARRAY
+
+
+  if (undefined(!!chkStoreView)) then
+    pml load form !!chkStoreView
+  endif
+
+  !checks = !!chkstore.checks
+  !this.checkFunctions.clear()
+
+  do !check values !checks
+    if (!check.class.upCase().eq('SUPPORTS')) then
+      !this.checkFunctions.append(!check)
+    endif
+  enddo
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      runCheck
+-- Description: run check
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       support list
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .runCheck(!supportList is ARRAY)
+  !this.errorMessages.clear()
+  !this.warningMessages.clear()
+  !this.checkResults.clear()
+
+  -- cleaning/setting !!mdsHealthCheckErrorMessages to manage health errors and messages
+  if (undefined(!!mdsHealthCheckErrorMessages)) then
+    !!mdsHealthCheckErrorMessages = ARRAY()
+  else
+    !!mdsHealthCheckErrorMessages.clear()
+  endif
+  -- cleaning/setting !!mdsHealthCheckWarningMessages to manage health errors and messages
+  if (undefined(!!mdsHealthCheckWarningMessages)) then
+    !!mdsHealthCheckWarningMessages = ARRAY()
+  else
+    !!mdsHealthCheckWarningMessages.clear()
+  endif
+
+  if (!this.checkFunctions.unset()) then
+    !this.loadCheckFunctions()
+  endif
+
+  !errorKeyList   = object ARRAY()
+  !warningKeyList = object ARRAY()
+
+  !!mdsHealthCheckRunning = true
+
+  !maxProgress = !supportList.size()
+  do !i index !supportList
+    !!displayProgress(!i, !maxProgress)
+
+    !errorCode   = 0
+    !supportData = !supportList[!i]
+    !supportType = !supportData[2]
+
+
+    skip if (!this.isValidSupportRef(!supportData).not())
+    !supportRef  = !supportData[1].dbRef()
+
+    do !check values !this.checkFunctions
+
+      if (!check.group.upCase().match(!supportType).eq(0)) then
+        if (!check.group.upCase().match('INTEGRITY').eq(0)) then
+          skip
+        endif
+      endif
+
+      !rule = !check.function
+      !pmlFunction = !rule & '(' & !supportRef & ', object CHKDEFINITION())'
+      $!<pmlFunction>
+      handle any
+        !checkResult = object MDSHEALTHCHECKRESULT(!supportRef, 'PML Func.')
+        !checkResult.title('Failed to execute PML function')
+        !checkResult.details('PML Function name: ' & !pmlFunction)
+        !checkResult.details('Messages: ' & !!error.text)
+        !!mdsHealthCheckErrorMessages.append(!checkResult)
+        !this.checkFunctionResult(!supportData[1], !errorCode, !errorKeyList, !warningKeyList)
+        skip
+      endhandle
+
+      !this.checkFunctionResult(!supportData[1], !errorCode, !errorKeyList, !warningKeyList)
+    enddo
+
+    if (!errorCode eq 0) then
+      !supportData[3] = 'Valid'
+    elseif (!errorCode eq 1) then
+      !supportData[3] = 'Error'
+    elseif (!errorCode eq 2) then
+      !supportData[3] = 'Warning'
+    endif
+
+    !this.checkResults.append(!supportData)
+  enddo
+
+  !!mdsHealthCheckRunning.delete()
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      runCheck
+-- Description: run check
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       all support list
+--    2    R     ARRAY       selected row indices
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .runCheck(!allSupportList is ARRAY, !selectedRowIndices is ARRAY)
+  !this.errorMessages.clear()
+  !this.warningMessages.clear()
+  !this.checkResults.clear()
+
+  -- cleaning/setting !!mdsHealthCheckErrorMessages to manage health errors and messages
+  if (undefined(!!mdsHealthCheckErrorMessages)) then
+    !!mdsHealthCheckErrorMessages = ARRAY()
+  else
+    !!mdsHealthCheckErrorMessages.clear()
+  endif
+  -- cleaning/setting !!mdsHealthCheckWarningMessages to manage health errors and messages
+  if (undefined(!!mdsHealthCheckWarningMessages)) then
+    !!mdsHealthCheckWarningMessages = ARRAY()
+  else
+    !!mdsHealthCheckWarningMessages.clear()
+  endif
+
+  if (!this.checkFunctions.unset()) then
+    !this.loadCheckFunctions()
+  endif
+
+  !errorKeyList   = object ARRAY()
+  !warningKeyList = object ARRAY()
+
+  !!mdsHealthCheckRunning = true
+
+  !maxProgress = !selectedRowIndices.size()
+  do !i index !allSupportList
+    !!displayProgress(!i, !maxProgress)
+
+    !supportData = !allSupportList[!i]
+    !supportType = !supportData[2]
+
+    if (!selectedRowIndices.findFirst(!i.string()).unset()) then
+      !this.checkResults.append(!supportData)
+      skip
+    endif
+
+    !errorCode   = 0
+
+    !supportRef  = !allSupportList[!i][1].dbRef()
+    skip if (!this.isValidSupportRef(!supportData).not())
+
+    do !check values !this.checkFunctions
+
+      if (!check.group.upCase().match(!supportType).eq(0)) then
+        if (!check.group.upCase().match('INTEGRITY').eq(0)) then
+          skip
+        endif
+      endif
+
+      !rule = !check.function
+      !pmlFunction = !rule & '(' & !supportRef & ', object CHKDEFINITION())'
+      $!<pmlFunction>
+      handle any
+        !checkResult = object MDSHEALTHCHECKRESULT(!supportRef, 'PML Func.')
+        !checkResult.title('Failed to execute PML function')
+        !checkResult.details('PML Function name: ' & !pmlFunction)
+        !checkResult.details('Messages: ' & !!error.text)
+        !!mdsHealthCheckErrorMessages.append(!checkResult)
+        !this.checkFunctionResult(!supportData[1], !errorCode, !errorKeyList, !warningKeyList)
+        skip
+      endhandle
+
+      !this.checkFunctionResult(!supportData[1], !errorCode, !errorKeyList, !warningKeyList)
+    enddo
+
+    if (!errorCode eq 0) then
+      !supportData[3] = 'Valid'
+    elseif (!errorCode eq 1) then
+      !supportData[3] = 'Error'
+    elseif (!errorCode eq 2) then
+      !supportData[3] = 'Warning'
+    endif
+
+    !this.checkResults.append(!supportData)
+  enddo
+
+  !!mdsHealthCheckRunning.delete()
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      isValidSupportRef
+-- Description: is valid support ref
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       support data
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     return to check results
+--
+------------------------------------------------------------------------
+define method .isValidSupportRef(!supportData is ARRAY) is BOOLEAN
+  !supportRef  = !supportData[1].dbRef()
+  handle (2,109)
+    !supportRef = object DBREF()
+  endhandle
+
+  if (!supportRef.badRef().not()) then
+    return true
+  endif
+
+  !table = object ARRAY()
+  !table[1] = !supportData[1]
+  !table[2] = 'Bad Ref'
+  !table[3] = 'Unknown reference'
+
+  !this.errorMessages.append(!table)
+
+  !supportData[3] = 'Error'
+  !this.checkResults.append(!supportData)
+
+  return false
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      checkFunctionResult
+-- Description: check function result
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      support name
+--    2    R     REAL        error code
+--    3    R     ARRAY       error key list
+--    4    R     ARRAY       warning key list
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkFunctionResult(!supportName is STRING, !errorCode is REAL, !errorKeyList is ARRAY, !warningKeyList is ARRAY)
+  if (defined(!!mdsHealthCheckErrorMessages) and !!mdsHealthCheckErrorMessages.set()) then
+    do !result values !!mdsHealthCheckErrorMessages
+      !table = object ARRAY()
+      !table.append(!supportName)
+      !table.append(!result.messageType)
+
+      if (!result.refElementRef.badRef()) then
+        !refElementInfo = '(unset)'
+      else
+        !refElementInfo = !result.refElementRef.name
+      endif
+
+      !table.append(!refElementInfo)
+      !table.append('Error')
+      !table.append(!result.titleMessage)
+
+      !detailMessage = ''
+      do !message values !result.detailMessage
+        if (!detailMessage.empty()) then
+          !detailMessage = !message
+        else
+          !detailMessage = !detailMessage & ', ' & !message
+        endif
+      enddo
+
+      !table.append(!detailMessage)
+      !table.append(!result)
+
+      !primaryKeyValue = !supportName & '@' & !result.messageType & '@' & !result.titleMessage & '@' & !refElementInfo
+      if (!errorKeyList.findFirst(!primaryKeyValue).unset()) then
+        !this.errorMessages.append(!table)
+        !errorKeyList.append(!primaryKeyValue)
+      endif
+    enddo
+
+    !!mdsHealthCheckErrorMessages.clear()
+    !errorCode = 1
+
+  endif
+
+  if (defined(!!mdsHealthCheckWarningMessages) and !!mdsHealthCheckWarningMessages.set()) then
+    do !result values !!mdsHealthCheckWarningMessages
+      !table = object ARRAY()
+      !table.append(!supportName)
+      !table.append(!result.messageType)
+
+      if (!result.refElementRef.badRef()) then
+        !refElementInfo = '(unset)'
+      else
+        !refElementInfo = !result.refElementRef.name
+      endif
+
+      !table.append(!refElementInfo)
+      !table.append('Warning')
+      !table.append(!result.titleMessage)
+
+      !detailMessage = ''
+      do !message values !result.detailMessage
+        if (!detailMessage.empty()) then
+          !detailMessage = !message
+        else
+          !detailMessage = !detailMessage & ', ' & !message
+        endif
+      enddo
+
+      !table.append(!detailMessage)
+      !table.append(!result)
+
+      !primaryKeyValue = !supportName & '@' & !result.messageType & '@' & !result.titleMessage & '@' & !refElementInfo
+      if (!warningKeyList.findFirst(!primaryKeyValue).unset()) then
+        !this.warningMessages.append(!table)
+        !warningKeyList.append(!primaryKeyValue)
+      endif
+    enddo
+
+    !!mdsHealthCheckWarningMessages.clear()
+
+    if (!errorCode ne 1) then
+      !errorCode = 2
+    endif
+  endif
+endmethod

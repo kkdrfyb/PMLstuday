@@ -1,0 +1,148 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            catstructuraltranslate.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Stephen Hudson
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Copy Joints and Fittings Catalogue
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  catStructuralTranslate(STRING)   -
+--  copy(DBREF)                      DBREF
+--  copyHierarchy(DBREF)             DBREF
+--  copyOrUse(DBREF,BOOLEAN)         DBREF
+--
+define object CATSTRUCTURALTRANSLATE
+
+  member .mOldElements is ARRAY
+  member .mNewElements is ARRAY
+  member .mPrefix is STRING
+
+endobject
+--------------------------------------------------
+define method .catStructuralTranslate(!aPrefix is STRING)
+  -- Constructor
+  !this.mPrefix = !aPrefix
+
+endmethod
+--------------------------------------------------
+define method .copy(!aOldComponent is DBREF) is DBREF
+  -- Copy element
+	!this.copyHierarchy(!aOldComponent )
+	if (!aOldComponent.type eq 'TMPL') then
+  	!newComponent = !this.copyOrUse(!aOldComponent, true)
+  else
+  	!newComponent = !this.copyOrUse(!aOldComponent, false)
+  endif
+-- copy any elements such as point sets that this component references
+	!vAttributes = !newComponent.attributes()
+	!test = object DBREF()
+	do !vAttribute values !vAttributes
+		skip if (!vAttribute eq 'Owner')
+		!test.delete()
+		!test = !newComponent.attribute(!vAttribute)
+		skip if (!test.objectType() ne 'DBREF')
+		if (not !test.badref()) then
+-- Copy the reference and its hierarchy
+			!vOldReference = !newComponent.attribute(!vAttribute)
+			!this.copyHierarchy(!vOldReference )
+			!vNewReference = !this.copyOrUse(!vOldReference, true)
+			!newComponent.attribute(!vAttribute) = !vNewReference
+		endif
+	enddo
+
+return !newComponent
+
+endmethod
+--------------------------------------------------
+define method .copyHierarchy(!aOldElement is DBREF) is DBREF
+  -- Copy hierarchy of component
+  -- private method
+	!newElement = WORLD
+	!owners = !aOldElement.ownlst
+	do !owner values !owners
+		!newElement = !this.copyOrUse(!owner, false)
+	enddo
+	
+return !newElement
+
+endmethod
+--------------------------------------------------
+define method .copyOrUse(!aOldElement is DBREF, !aWithMembers is BOOLEAN) is DBREF
+  -- Copy element or use existing from list
+  -- private method
+	!vOldIndex = !this.mOldElements.findfirst(!aOldElement)
+	!vNewIndex = !this.mNewElements.findfirst(!aOldElement)
+	if(!vOldIndex.set() ) then	
+		return !this.mNewElements[!vOldIndex]
+	elseif(!vNewIndex.set() ) then	
+		return !this.mNewElements[!vNewIndex]
+	else
+		!vIndex = !this.mOldElements.findfirst(!aOldElement.owner)
+    if (!vIndex.set() ) then
+  		!!ce = !this.mNewElements[!vIndex]
+    else
+      !!ce = WORLD
+    endif
+		!type = !aOldElement.type
+		if (!aWithMembers) then
+			if (!aOldElement.isnamed) then
+				!oldName = !aOldElement.name
+				!newName = '/' & !this.mPrefix & !oldName
+        !test = !newName.dbref()
+        handle (2,109)
+  -- Undefined name so create it
+				  if (!!ce.type eq 'WORL' or !!ce.mcount lt 1) then
+					  new $!type $!newName copy $!aOldElement rename $!oldName $!newName
+				  else
+					  new $!type $!newName after last member copy $!aOldElement rename $!oldName $!newName
+				  endif
+        endhandle
+			else
+				if (!!ce.type eq 'WORL' or !!ce.mcount lt 1) then
+					new $!type copy $!aOldElement
+				else
+					new $!type after last member copy $!aOldElement
+				endif				
+			endif
+		else
+			if (!aOldElement.isnamed) then
+				!newName = '/' & !this.mPrefix & !aOldElement.name
+        !test = !newName.dbref()
+        handle (2,109)
+  -- Undefined name so create it
+				  if (!!ce.type eq 'WORL' or !!ce.mcount lt 1) then
+					  new $!type $!newName copy attributes of $!aOldElement
+				  else
+					  new $!type $!newName after last member copy attributes of $!aOldElement
+				  endif
+        endhandle
+			else
+				if (!!ce.type eq 'WORL' or !!ce.mcount lt 1) then
+					new $!type copy attributes of $!aOldElement
+				else
+					new $!type after last member copy attributes of $!aOldElement
+				endif
+			endif
+		endif
+		!newElement = !!ce
+		!this.mOldElements.append(!aOldElement)
+		!this.mNewElements.append(!newElement)
+		return !newElement
+	endif
+
+	return object DBREF()
+
+endmethod

@@ -1,0 +1,386 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            pfPartNo.pmlobj
+--    Type:          Object Definition
+--    Group:         Pipe Fabrication
+--      Keyword:     PF
+--    Module:        Design
+--  Author:          Jaehun Choi(Daniel)
+--  Created:         11 January 2013
+--
+--  Description:     object for managing part number
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkPartNo(DBREF)               BOOLEAN             check part no
+--  createPartNo(DBREF)              -                   create part no
+--  markShipPositionOnComponent(DBREF) -                   mark ship position on component
+--  pfPartNo()                       -                   constructor
+--  updatePartNo(DBREF)              -                   update part no
+--  updatePartNumberForSlantedPipe(ARRAY) -                   update part number for slanted pipe
+--
+------------------------------------------------------------------------
+-- Define object
+define object PFPARTNO
+  member .pipeSpoolManager is PFPIPESPOOLMANAGER
+  member .checkDBWrite     is COMCHECKDBWRITE
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      pfPartNo
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .pfPartNo()
+  !this.checkDBWrite.showAlert = false
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      createPartNo
+-- Description: create part no
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       pipe ref
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createPartNo(!pipeRef is DBREF)
+  if defined(!!pfContext) then
+    !!pfContext.delete()
+  endif
+
+  !context = object PFCONTEXT()
+  !context.globalInstance()
+
+  var !device device
+  if (!device.upCase() eq 'GRAPHICS') then
+    !isGraphicalMode = true
+  else
+    !isGraphicalMode = false
+  endif
+
+  if (!isGraphicalMode and !!pfContext.disablePartumberMsg) then
+    -- hide messages on the command window
+    !!cadcSYS.hide()
+    !!cadcSYS.cadcCOM.channel = 'RQUEST'
+  endif
+
+  PARTNO CREATE $!pipeRef
+  handle any
+    if (!isGraphicalMode and !!pfContext.disablePartumberMsg) then
+      !!cadcBTH.cadcCOM.channel = 'RQUEST'
+    endif
+    return
+  endhandle
+
+  -- update part no for slanted pipe
+  --!fTubeList = !!collectAllFor('FTUB', |matchw(dtxr, '*END CUT*')|, !pipeRef)
+  !fTubeList = !!collectAllFor('FTUB', |compType eq 'SEND'|, !pipeRef)
+  if (!fTubeList.set()) then
+    !this.updatePartNumberForSlantedPipe(!fTubeList)
+  else
+    -- update part no for mto list including assembly table
+    !pipeSpools = !!collectAllFor('PSPOOL', '', !pipeRef)
+    do !pipeSpoolRef values !pipeSpools
+      !this.updatePartNo(!pipeSpoolRef)
+    enddo
+  endif
+
+    if (!isGraphicalMode and !!pfContext.disablePartumberMsg) then
+      !!cadcBTH.cadcCOM.channel = 'RQUEST'
+    endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      updatePartNumberForSlantedPipe
+-- Description: update part number for slanted pipe
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       f tube list
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .updatePartNumberForSlantedPipe(!fTubeList is ARRAY)
+  do !fTubeRef values !fTubeList
+    !sourceComp = next of $!fTubeRef
+    handle (2,113)
+      !sourceComp = prev of $!fTubeRef
+      handle (2,113)
+        skip
+      endhandle
+    endhandle
+
+    !tubeNumber = !sourceComp.ptnt
+
+    if (!tubeNumber eq 0) then
+      !tubeNumber = 1
+    endif
+
+    !fTubeRef.ptNo = !tubeNumber
+    !fTubeRef.ptnt = !tubeNumber
+    !fTubeRef.partnu = !tubeNumber
+    handle (2,791)
+    endhandle
+    !fTubeRef.mToc = 'on'
+
+    if (!fTubeRef.tGeom) then
+      !tubeRef = il tube of $!fTubeRef
+      !tubeRef.partnu = !tubeNumber
+      handle (2,791)
+      endhandle
+    endif
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      updatePartNo
+-- Description: update part no
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       spool ref
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .updatePartNo(!spoolRef is DBREF)
+  !mtoElements  = !spoolRef.melrfa
+  if (!mtoElements.unset()) then
+    return
+  endif
+
+  -- Capture the Assembly tables
+  !activityTable = !this.pipeSpoolManager.getActivityTables(!spoolRef)
+
+  !activityElements = object ARRAY()
+  !activityPosFlag  = object ARRAY()
+
+  do !table values !activityTable
+    !activityElements.append(!table.component)
+
+    !referenceComp = !table.referencePlaneComponent
+    if (!referenceComp.badRef()) then
+      !activityPosFlag.append(false)
+    else
+      !activityPosFlag.append(true)
+    endif
+  enddo
+
+  !table = object ARRAY()
+
+  !pieceCount = 1
+  !index = 1
+
+  !partNoForTube = 1
+  do !entry values !mtoElements
+    if (!this.checkDBWrite.checkDBWrite(!entry).not()) then
+      skip
+    endif
+
+    !detailText = !entry.dtxr
+    handle any
+      !detailText = !entry.catref.namn
+    endhandle
+
+    if (!entry.type eq 'PPIECE') then
+
+      !boundaryElements = !entry.cmprfa
+      !skipFlag = false
+      do !subEntry values !boundaryElements
+        skip if (!subEntry.hardType ne 'BEND')
+
+        !skipFlag = !subEntry.actNcuts gt 0
+        break if (!skipFlag)
+      enddo
+
+      skip if (!skipFlag)
+
+      !key = !entry.type & ' ' & !detailText & ' '& !pieceCount
+      !pieceCount = !pieceCount + 1
+    else
+      !key = !entry.type & ' ' & !detailText & ' ' & !entry.abor.string()
+    endif
+
+    -- check posno for activity table
+    -- if there is reference plane component, the position number should be unique
+    !activityIndex = !activityElements.findFirst(!entry)
+    !uniquePosNoFlag = false
+    if (!activityIndex.set()) then
+      !uniquePosNoFlag = !activityPosFlag[!activityIndex]
+    endif
+
+    -- check index as type
+    if (!key.part(1) eq 'ATTA') then
+      !index = !table.size()
+    else
+      !index = !table.findFirst(!key)
+
+      if (!index.unset() or !uniquePosNoFlag) then
+        !table.append(!key)
+        !index = !table.size()
+      endif
+    endif
+
+    -- update part no
+    if (!key.part(1) eq 'PPIECE') then
+      !boundaryComponents = !entry.aelrfa
+      if (!boundaryComponents[1].hardType eq 'BRAN' and !entry.cmprfa.set()) then
+        !boundaryComponents[1] = !entry.cmprfa[1]
+      endif
+
+      do !compRef values !boundaryComponents
+        if (!compRef.hardType eq 'BRAN') then
+          !compRef.ptnh = !index
+          handle any
+          endhandle
+        else
+          !compRef.ptnTube = !index
+          handle any
+            skip
+          endhandle
+        endif
+      enddo
+    else
+      !entry.ptNo = !index
+      handle any
+        skip
+      elsehandle none
+        if (!entry.sequ eq 1 and !entry.owner.tGeom) then
+          !entry.owner.ptnh = 1
+        endif
+
+        if (!entry.tGeom) then
+          -- check LOFF flag
+          !loff = !entry.loff
+          handle (2,201)
+            !loff = true
+          endhandle
+          if (!loff.not()) then
+            !partNoForTube = !partNoForTube + 1
+          endif
+          !entry.ptnt = !partNoForTube
+        endif
+--        !entry.ptnt = 1
+--        handle any
+--          !entry.ptnh = 1
+--        endhandle
+      endhandle
+      VAR !projectType PROJECT TYPE
+      if(!projectType eq 'Marine') then
+        !this.markShipPositionOnComponent(!entry)
+      endif
+    endif
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      markShipPositionOnComponent
+--
+-- Description: mark ship position on component
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .markShipPositionOnComponent(!component is DBREF)
+  !shipPositions = !!comTranslateShipPosition(!component.pos.wrt( /* ))
+  if (!shipPositions.unset()) then
+    return
+  endif
+
+  !shipPos = 'X:' & !shipPositions[1] & $
+             ' $Y:' & !shipPositions[2] & $
+             ' $Z:' & !shipPositions[3]
+  handle any
+    return
+  endhandle
+  !shipPos = !shipPos.replace('mm','')
+  !component.:isoShipCoord = '$!shipPos'
+  handle any
+  endhandle
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      checkPartNo
+-- Description: check part no
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       spool ref
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN
+--
+------------------------------------------------------------------------
+define method .checkPartNo(!spoolRef is DBREF) is BOOLEAN
+  !mtoElements  = !spoolRef.melrfa
+  if (!mtoElements.unset()) then
+    return true
+  endif
+
+  !isValidPosNo = true
+  do !entry values !mtoElements
+    if (!entry.hardType eq 'PPIECE') then
+      !boundaryComponents = !entry.aelrfa
+      if (!boundaryComponents[1].hardType eq 'BRAN' and !entry.cmprfa.set()) then
+        !boundaryComponents[1] = !entry.cmprfa[1]
+      endif
+
+      do !compRef values !boundaryElements
+        skip if (!compRef.hardType eq 'BRAN')
+        !posNo = !compRef.ptnTube
+
+        skip if (!posNo ne 0)
+        !isValidPosNo = false
+        break
+      enddo
+    else
+      skip
+      !posNo = !entry.ptNo
+    endif
+
+    break if (!isValidPosNo.not())
+
+    skip if (!posNo ne 0)
+
+    !isValidPosNo = false
+    break
+  enddo
+
+  return !isValidPosNo
+endmethod
+-- End of method

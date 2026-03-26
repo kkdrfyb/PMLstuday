@@ -1,0 +1,322 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            boltHoleRotation.pmlobj
+--   Type:          Object Definition
+--   Group:         Database Element
+--     Keyword:     ROT
+--   Module:        Design
+--   Replaces:
+--
+-- Author:          Richard Martin
+-- Created:         25/05/2012
+--
+--
+-- Description:
+--    object to allow identification of flanged components that may require restriction of rotation due to bolt spacing
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  boltHoleRotation(DBREF)          -                   constructor
+--  findConnectedComponents()        -                   builds an array of upstream components and an array of downstream components that are connected to
+--  getConnectedComponents()         ARRAY               return the array stored in !this.connectedComponents
+--  isCurrentBolted()                BOOLEAN             checks to see if the !this.currentComponent element is a bolted component
+--
+
+define object BOLTHOLEROTATION
+
+  --component data
+  member .currentComponent      is DBREF
+  member .connectedComponents   is ARRAY
+  member .numberOfBolts         is REAL
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      boltHoleRotation
+--
+-- Description: constructor
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       dbref of the current element being checked
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .boltHoleRotation(!current is DBREF)
+  !this.currentComponent = !current
+  !this.connectedComponents = object ARRAY()
+  !this.numberOfBolts = 0
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      isCurrentBolted
+--
+-- Description: checks to see if the !this.currentComponent element is a bolted component
+--              also runs the !this.findConnectedComponents() method to get upstream and downstream
+--              component lists
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     true if the !this.currentComponent element is bolted
+------------------------------------------------------------------------
+define method .isCurrentBolted() is BOOLEAN
+
+  --am i a flanged component?
+  !arrive = !this.currentComponent.arrive
+  !leave = !this.currentComponent.leave
+  !arriveConnType = !this.currentComponent.ppconnection[!arrive]
+  !leaveConnType = !this.currentComponent.ppconnection[!leave]
+  if !leaveConnType.substring(1,1) inset ('G', 'F', 'W') or !arriveConnType.substring(1,1) inset ('G', 'F', 'W') then
+    --yes i am a flanged component - first find connected components
+    !this.findConnectedComponents()
+
+    !upStreamComps = !this.getConnectedComponents()[1]
+    !downStreamComps = !this.getConnectedComponents()[2]
+
+    !flangeBolts = 0
+
+    if !upStreamComps.set().not() and !downStreamComps.set().not() then
+      --!this.currentComponent is the only component so we must only free rotate
+      !this.numberOfBolts = 0
+      !bolted = FALSE
+    else
+
+      if !upStreamComps.set().not() then
+        !upStreamLastMem = !this.currentComponent
+      else
+        !upStreamLastMem = !upStreamComps[!upStreamComps.size()]
+      endif
+
+      if !downStreamComps.set().not() then
+        !downStreamLastMem = !this.currentComponent
+      else
+        !downStreamLastMem = !downStreamComps[!downStreamComps.size()]
+      endif
+
+      if !upStreamLastMem.type.neq('FLAN') or !downStreamLastMem.type.neq('FLAN') then
+
+        --we need to be able to constrain bolt hole rotations to bolted assemblies where there is only one
+        --flange. (i.e. end of a branch or at a nozzle) in order to do this one of the upstream or downstream last members must be a flange
+        --we then get the bolts for this flange and use them to constrain bolt holes.
+        if !upStreamLastMem.type.eq('FLAN') then
+          !flan = !upStreamLastMem
+        else
+          !flan = !downStreamLastMem
+        endif
+
+        --now get the number of bolts for the defined flange
+        if !flan.catref.blrfarr.set() then
+          !numOfBlrfElements = !flan.catref.blrfarr.size()
+          !noffNum = !flan.catref.blrfarr[1].noff
+
+          if !numOfBlrfElements.neq(1) then
+            !flangeBolts = 0
+          else
+            !ref = !flan.catref.blrfarr[1]
+            var !boltPoints collect all bltp where btyp neq('JACK') for $!ref
+            !flangeBolts = !boltPoints.size() + !noffNum
+          endif
+        else
+          !flangeBolts = 0
+        endif
+
+        if !flangeBolts.neq(0) then
+          --we can constrain bolt hole rotation for this component and assembly
+          !this.numberOfBolts = !flangeBolts
+          !bolted = TRUE
+        else
+          !this.numberOfBolts = 0
+          !bolted = FALSE
+        endif
+
+      else
+        --now get the number of bolts for each flange set
+        --first the upstream bolts
+        if !upStreamLastMem.catref.blrfarr.set() then
+          !numOfBlrfElements = !upStreamLastMem.catref.blrfarr.size()
+          !noffNum = !upStreamLastMem.catref.blrfarr[1].noff
+
+          if !numOfBlrfElements.neq(1) then
+            !upstreamFlangeBolts = 0
+          else
+            !ref = !upStreamLastMem.catref.blrfarr[1]
+            var !boltPoints collect all bltp where btyp neq('JACK') for $!ref
+            !upstreamFlangeBolts = !boltPoints.size() + !noffNum
+
+          endif
+        else
+          !upstreamFlangeBolts = 0
+        endif
+
+        --now the downstream bolts
+        if !downStreamLastMem.catref.blrfarr.set() then
+          !numOfBlrfElements = !downStreamLastMem.catref.blrfarr.size()
+          !noffNum = !downStreamLastMem.catref.blrfarr[1].noff
+
+          if !numOfBlrfElements.neq(1) then
+            !downstreamFlangeBolts = 0
+          else
+            --the number of bolts calculation is:-
+            --Number of Bolts = NOFF + Number of BLTP Members where attribute BTYP != 'JACK'
+            !ref = !upStreamLastMem.catref.blrfarr[1]
+            var !boltPoints collect all bltp where btyp neq('JACK') for $!ref
+            !downstreamFlangeBolts = !boltPoints.size() + !noffNum
+
+          endif
+        else
+          !downstreamFlangeBolts = 0
+        endif
+
+        if !upstreamFlangeBolts.eq(!downstreamFlangeBolts) and !upstreamFlangeBolts.neq(0) then
+          --we can constrain bolt hole rotation for this component and assembly
+          !this.numberOfBolts = !upstreamFlangeBolts
+          !bolted = TRUE
+        else
+          !this.numberOfBolts = 0
+          !bolted = FALSE
+        endif
+      endif
+
+    endif
+  else
+    --no i am not a flanged component
+    !this.numberOfBolts = 0
+    !bolted = FALSE
+  endif
+
+  return !bolted
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      findConnectedComponents
+--
+-- Description: builds an array of upstream components and an array of downstream components that are connected to
+--              the !this.currentComponent element and are also bolted (the idea of this is that if the !this.currentComponent element
+--              is rotated at an angle that is different to the current bolt hole allowable rotations then they can also be rotated to match
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+------------------------------------------------------------------------
+define method .findConnectedComponents()
+
+  --find an array of components to the current bolted component and store it in the connectedComponents member
+  !upStreamComponents = object ARRAY()
+  !downstreamComponents = object ARRAY()
+
+  --first travel up the line and check if there are any more flanged components connected to the current one
+  !currentSequence = !this.currentComponent.sequence
+  !branchMemCount =  !this.currentComponent.owner.mcount
+
+  do !i from !currentSequence to 1 by -1
+
+    --handle case where current component is first mem
+    if !this.currentComponent.owner.mem[!i].eq(!this.currentComponent) then
+      skip
+    endif
+
+    !component = !this.currentComponent.owner.mem[!i]
+    !leave = !component.leave
+    !leaveConnType = !component.ppconnection[!leave]
+
+    if !leaveConnType.substring(1,1) inset ('G', 'F', 'W') or !component.type.eq('GASK') then
+
+      --as a final check ensure that the arrive and leave of this component and the previous downstream component are coincident
+      if !upStreamComponents.size().eq(0) then
+        !nextComponent = !this.currentComponent
+      else
+        !nextIndex = !i + 1
+        !nextComponent = !this.currentComponent.owner.mem[!nextIndex]
+      endif
+
+      !nextCompArrive = !nextComponent.arrive
+      !currCompLeave = !component.leave
+
+      var !tolerance tol offset
+
+      if !nextComponent.ppos[!nextCompArrive].distance(!component.ppos[!currCompLeave]).gt(!tolerance.real()) then
+        break
+      endif
+
+      !upStreamComponents.append(!component)
+    else
+      --the adjacent upstream component has no boltrefarray so it and any subsequent components upstream are not associated with the current component
+      break
+    endif
+
+  enddo
+
+  do !i from !currentSequence to !branchMemCount
+
+    --handle case where current component is last mem
+    if !this.currentComponent.owner.mem[!i].eq(!this.currentComponent) then
+      skip
+    endif
+
+    !component = !this.currentComponent.owner.mem[!i]
+    !arriveConnType = !component.ppconnection[!component.arrive]
+
+    if !arriveConnType.substring(1,1) inset ('G', 'F', 'W') or !component.type.eq('GASK') then
+      --as a final check ensure that the arrive and leave of this component and the previous downstream component are coincident
+      if !downstreamComponents.size().eq(0) then
+        !prevComponent = !this.currentComponent
+      else
+        !prevIndex = !i - 1
+        !prevComponent = !this.currentComponent.owner.mem[!prevIndex]
+      endif
+
+      !prevCompLeave = !prevComponent.leave
+      !currCompArrive = !component.arrive
+
+      var !tolerance tol offset
+      if !prevComponent.ppos[!prevCompLeave].distance(!component.ppos[!currCompArrive]).gt(!tolerance.real()) then
+        break
+      endif
+
+      !downstreamComponents.append(!component)
+    else
+      --the adjacent upstream component has no boltrefarray so it and any subsequent components upstream are not associated with the current component
+      break
+    endif
+
+  enddo
+
+  !tempArray = object ARRAY()
+  !tempArray.append(!upStreamComponents)
+  !tempArray.append(!downstreamComponents)
+  !this.connectedComponents = !tempArray
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getConnectedComponents
+--
+-- Description: return the array stored in !this.connectedComponents
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY       returns a [2][n] array of dbrefs [1][n] represent upstream connected bolted components and [2][n] represent downstream
+------------------------------------------------------------------------
+define method .getConnectedComponents() is ARRAY
+
+  --return the current connectedComponents array
+  return !this.connectedComponents
+
+endmethod

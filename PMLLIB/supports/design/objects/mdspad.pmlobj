@@ -1,0 +1,863 @@
+--
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            mdspad.pmlobj
+--   Type:          Object Definition
+--   Group:
+--
+--   Keyword:       MDS
+--   Module:        design
+--   Replaces:
+--
+-- Author:
+-- Created:
+--
+--
+-- Description:
+--    MDS pad object
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  add()                            -                   Add a pad
+--  addCE(BOOLEAN)                   -                   Add new pad to the CE element at given end
+--  addExecute(EDGPICKDATA)          -                   Add new pad to the picked element
+--  del()                            -                   Remove a pad
+--  delExecute(EDGPICKDATA)          -                   Remove a pad from the picked element
+--  edgCallback()                    -                   Callback method from EDG
+--  edgStart(STRING)                 -                   Start picking with EDG
+--  getJoint(EDGPICKDATA,DBREF,STRING) DBREF               Get the joint from ce or picked section
+--  mdspad()                         -                   Constructor
+--  mdspad(DBREF)                    -                   Constructor for modifications
+--  mod()                            -                   Modify a pad
+--  modExecute(EDGPICKDATA)          -                   Modify a pad at the picked element
+--  modificationsApply()             -                   Modify the current dbelement
+--
+
+------------------------------------------------------------------------
+
+define object MDSPAD
+
+  ---------- Element Attributes
+  -- DB Element referenced
+  member .dbElement       is DBREF
+
+  -- number of despars
+  member .numDespars is REAL
+  -- Despar values
+  member .despVal is ARRAY
+  -- Despar descriptions
+  member .despDesc is ARRAY
+
+endobject
+
+
+------------------------------------------------------------------------
+--
+-- Method:      mdspad
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .mdspad()
+
+  -- Initialise Variables
+  !this.dbElement         = object DBREF()
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      mdspad
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--
+------------------------------------------------------------------------
+
+define method .mdspad(!dbElement is DBREF)
+
+  -- Load defaults
+  !this.mdspad()
+
+  -- Set db element
+  !this.dbElement         = !dbElement
+
+  !this.numDespars = !dbElement.desp.size()
+
+  !collection       = object COLLECTION()
+  !collection.scope(!dbElement.dtref)
+  !collection.type('DATA')
+
+  -- Get attributes of the element
+
+  do !num from 1 to !this.numDespars
+
+    !expression   = object EXPRESSION('number eq ' & !num )
+    !collection.filter(!expression)
+
+    !dataArray     = !collection.results()
+    !data = !dataArray[1]
+    --collect DATA for despar with number !num
+
+    !this.despVal[!num] = !dbElement.desp[!num]
+
+    !this.despDesc[!num] = !data.dtitle
+
+  enddo
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      add
+--
+-- Description: Add new pad
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .add()
+
+  !!findSupportsSection = object MDSFINDSUPPORTSSECTION()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !edgCallbackObject[2] = 'ADD'
+  !!findSupportsSection.find(true, 'MODIFY', !edgCallbackObject, true, true, false, 'Identify the end of section to add the pad to.')
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      addExecute
+--
+-- Description: Add new pad to the picked element
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+--    1    R     EDGPICKDATA   Pick data
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addExecute(!pickData is EDGPICKDATA)
+
+  !vector = !pickData.pickline
+  !idGensec = !!findSupportsSection.selectedSections[1]
+
+  !suppstype = ''
+  !supportMembers = object MDSSUPPORTMEMBERS(!idGensec)
+
+  if (!supportMembers.unset()) then
+    !!alert.error('Identified steelwork member does not belong to a support.')
+    return
+  endif
+
+  if (!supportMembers.stru.set() and !supportMembers.stru.size().gt(0)) then
+    !suppstype = !supportMembers.stru[1].:mdssupptype
+  endif
+
+  !templateSite = !!mdsOptions.templates.val
+  !template = !templateSite + !suppstype
+  -- Check if standard can be modified by this icon
+  !editable = :MDSEdit of $!template
+  handle ANY
+    !editable = :MDSEdit of $!<template>H
+    handle ANY
+      !editable = TRUE
+    endhandle
+  endhandle
+
+  if (!editable.not()) then
+    !!alert.error('This standard may not be modified')
+    return
+  endif
+
+  -- create a line along the length of the idGensec
+  !pidGensec = object LINE()
+  !pidGensec.startPosition = !idGensec.poss.wrt(/* )
+  !pidGensec.endposition   = !idGensec.pose.wrt(/* )
+  -- find the intersection point of the vector and the idGensec
+  !intersection = !vector.intersection(!pidGensec)
+  -- get the position of the intersection on the idGensec
+  !prop = !pidGensec.near(!intersection)
+  -- calculate the distance of the intersection from the poss of the idGensec
+  !startDist = !pidGensec.startPosition.distance(!prop)
+  -- if the distance from the start of the idGensec is gt half the length its the end
+  if (!startDist.gt(0.5 * !pidGensec.length())) then
+    !atEnd = true
+  else
+    !atEnd = false
+  endif
+
+  !!ce = !idGensec
+  !this.addCE(!atEnd)
+  unenhance $!<idGensec>
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      addCE
+--
+-- Description: Add new pad to the CE element at given end
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+--    1    R     BOOLEAN       TRUE if adding at the end, FALSE if adding at the start
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addCE(!atEnd is BOOLEAN)
+
+  if (!atEnd) then
+    !end = 'END'
+    !endPos = 'POSE'
+    !endDir = 'DRNE'
+  else
+    !end = 'START'
+    !endPos = 'POSS'
+    !endDir = 'DRNS'
+  endif
+
+  !size = !!ce.para[1]
+  !para2 = !!ce.para[2]
+  !para3 = !!ce.para[3]
+  !unusedPara4 = !!ce.para[4]
+  !para5 = !!ce.para[5]
+
+
+  -- Check whether the new or old steelwork catalogue is being used
+  var !unusedTest prop DPTH
+  handle ANY
+    !root = '/MDS-Internal_Joints-Spec/'
+  elsehandle NONE
+    !root = '/E3D/SUPP-'
+  endhandle
+
+  -- from !!mdsaddpad version:
+  !sctnType = !!ce.catr.gtyp
+  -- if 'GENSEC'
+  !sectionType = !!ce.type
+
+  -- choose the spref of the pad (i.e. shape for different section types)
+  -- and choose design parameters
+  if (!!ce.catr.gtyp inset('ANG','ANGL')) then
+    --use generic ANG spref (with despars)
+    !sprefName = !root + 'End_Pad_for_Angle'
+    !spref = $!sprefName
+
+    if (!size.leq(30)) then
+      !desp1 = 50
+      !desp2 = 8
+      !desp3 = 11
+    elseif (  !size.leq(40)) then
+      !desp1 = 60
+      !desp2 = 8
+      !desp3 = 10
+    elseif (  !size.leq(50)) then
+      !desp1 = 70
+      !desp2 = 8
+      !desp3 = 10
+    elseif (  !size.leq(65)) then
+      !desp1 = 90
+      !desp2 = 8
+      !desp3 = 12.5
+    elseif (  !size.leq(75)) then
+      !desp1 = 100
+      !desp2 = 10
+      !desp3 = 12.5
+    elseif (  !size.leq(90)) then
+      !desp1 = 120
+      !desp2 = 10
+      !desp3 = 15
+    elseif (  !size.leq(100)) then
+      !desp1 = 130
+      !desp2 = 10
+      !desp3 = 15
+    elseif (  !size.leq(130)) then
+      !desp1 = 160
+      !desp2 = 10
+      !desp3 = 15
+    elseif (  !size.leq(150)) then
+      !desp1 = 180
+      !desp2 = 10
+      !desp3 = 15
+    elseif (  !size.leq(200)) then
+      !desp1 = 230
+      !desp2 = 15
+      !desp3 = 20
+    else
+      return
+    endif
+
+    !despString = !desp1 & ' ' & !desp2 & ' ' & !desp3
+
+  elseif (!!ce.catr.gtyp inset('DINU','BSC')) then
+    -- !!mdsaddpad version of parameters
+    if (!endDir.eq('DRNS')) then
+      !sprefName = !root + 'End_Pad_for_Channel'
+      !spref = $!sprefName
+      !desp1 = !para2 + 40
+      !desp2 = !size + 40
+      !desp3 = 15
+      !desp4 = !para3
+
+    else
+      !sprefName = !root + 'End_Pad_for_Channel_D'
+      !spref = $!sprefName
+      !desp1 = !para2 + 40
+      !desp2 = !size + 40
+      !desp3 = 15
+      !desp4 = !para3
+    endif
+
+    !despString = !desp1 & ' ' & !desp2 & ' ' & !desp3 & ' ' & !desp4
+
+  elseif (!!ce.catr.gtyp inset('TFC') or !!ce.catr.gtyp inset('PFC')) then
+
+    -- !!mdsaddpad version of parameters
+    if (!endDir.eq('DRNS')) then
+      !sprefName = !root + 'End_Pad_for_Channel'
+      !spref = $!sprefName
+      !desp1 = !para2 + 40
+      !desp2 = !size + 40
+      !desp3 = 15
+      !desp4 = !para5
+
+    else
+      !sprefName = !root + 'End_Pad_for_Channel_D'
+      !spref = $!sprefName
+      !desp1 = !para2 + 40
+      !desp2 = !size + 40
+      !desp3 = 15
+      !desp4 = !para5
+    endif
+
+    !despString = !desp1 & ' ' & !desp2 & ' ' & !desp3 & ' ' & !desp4
+
+  elseif (!!ce.catr.gtyp.eq('FBAR')) then
+    !sprefName = !root + 'End_Pad_for_Flatbar'
+    !spref = $!sprefName
+    -- 17/10/2014 Param 1 and 2 switched after tests for FT14H and FT07
+    !desp1 = !para2 * 6
+    !desp2 = !size + 50
+    !desp3 = 25
+    !desp4 = !para2
+
+    !despString = !desp1 & ' ' & !desp2 & ' ' & !desp3 & ' ' & !desp4
+
+  elseif (!!ce.catr.gtyp inset('BEAM')) then
+
+    !sprefName = !root + 'End_Pad_for_Flatbar'
+    !spref = $!sprefName
+    -- !!mdsaddpad version of parameters
+    !desp1 = !size + 20
+    !desp2 = !para2 + 20
+    !desp3 = 15
+    !desp4 = !para3
+
+    !despString = !desp1 & ' ' & !desp2 & ' ' & !desp3 & ' ' & !desp4
+
+  elseif (!!ce.catr.gtyp inset('PFI')) then
+
+    !sprefName = !root + 'End_Pad_for_Flatbar'
+    !spref = $!sprefName
+    -- !!mdsaddpad version of parameters
+    !desp1 = !size + 20
+    !desp2 = !para2 + 20
+    !desp3 = 15
+    !desp4 = !para5
+
+    !despString = !desp1 & ' ' & !desp2 & ' ' & !desp3 & ' ' & !desp4
+
+  elseif (!!ce.catr.gtyp inset('TUBE')) then
+
+    !sprefName = !root + 'End_Pad_for_Tube'
+    !spref = $!sprefName
+    -- !!mdsaddpad version of parameters
+    !desp1 = !size + 20
+    !desp2 = !para2
+    !desp3 = 15
+
+    !despString = !desp1 & ' ' & !desp2 & ' ' & !desp3
+
+  elseif (!!ce.catr.gtyp inset('CTUB')) then
+
+    !sprefName = !root + 'End_Pad_for_Tube'
+    !spref = $!sprefName
+    -- !!mdsaddpad version of parameters
+    !desp1 = !size + 20
+    !desp2 = !para5
+    !desp3 = 15
+
+    !despString = !desp1 & ' ' & !desp2 & ' ' & !desp3
+
+  else
+
+    !sprefName = !root + 'End_Pad_for_Flatbar'
+    !spref = $!sprefName
+    -- !!mdsaddpad version of parameters
+    !desp1 = !size + 20
+    !desp2 = !size + 20
+    !desp3 = 15
+
+    !mdsSteelWorkUtils = object MDSSTEELWORKUTILS(!!ce)
+    !spec = !mdsSteelWorkUtils.specVersion()
+    if (!spec eq 2) then
+      !desp4 = !para5
+    else
+      !desp4 = !para3
+    endif
+
+    !despString = !desp1 & ' ' & !desp2 & ' ' & !desp3 & ' ' & !desp4
+
+  endif
+
+  !gensecName = !!ce.name
+  !ce = !!ce
+  var !fittColl coll all FIXING with gtyp eq 'APAD' for stru
+  do !ii values !fittColl
+    $!ii
+    end
+    if (!ii.dbref().cref.eq(!gensecName.dbref()) and !ii.dbref().eq(!gensecName.dbref().joi$!end)) then
+      if (!!alert.confirm('Identified ' & !sectionType & ' $!end already has a PAD, Do you want it to be recreated?').eq('YES')) then
+        $!ii
+        end
+        rule delete all on all for ce
+        delete ENDATU
+        !!ce = !ce
+      else
+        return
+      endif
+    endif
+  enddo
+
+  !!ce = !ce
+  new ENDATU
+  handle ANY
+  elsehandle NONE
+    posline NA
+    ownref $!gensecName
+
+    new FIXING
+    spref $!spref
+    gtype APAD
+    jlin na
+    cref  $!gensecName $!end
+
+    var !cutpDir $!endDir of cref wrt /*
+    cutp $!cutpDir wrt /*
+    if (!sctnType inset('ANG','TUBE','ANGL','CTUB')) then
+      !!ce.cutb = !desp2
+    else
+      !!ce.cutb = !desp4
+    endif
+
+    rule set cutplane dynamic $!endDir of cref wrt owner
+
+    -- set orientation of joint
+    !!mdsSetJoinBang(ce)
+
+    -- set despars
+    desp $!despString
+    reconn recalc
+
+    ENDATU
+
+  endhandle
+
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      del
+--
+-- Description: Delete the pad being the current dbelement or indicated
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .del()
+
+  !this.edgStart('DEL')
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      delExecute
+--
+-- Description: Delete the indicated pad
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .delExecute(!pickData is EDGPICKDATA)
+
+  !idGensec = !!findSupportsSection.selectedSections[1]
+
+  if (!!findSupportsSection.padEnds.size().gt(0)) then
+    !padEnd = !!findSupportsSection.padEnds[1]
+  else
+    !padEnd = ''
+  endif
+
+  !join = !this.getJoint(!pickData, !idGensec, !padEnd)
+
+  if (!join.unset()) then
+    unenhance $!<idGensec>
+    return
+  endif
+
+  if (!!alert.confirm('OK to delete PAD?').boolean()) then
+    !!ce = !join.owner
+    rule delete all on all for ce
+    delete $!!ce.type
+  endif
+
+  unenhance $!<idGensec>
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: Callback method from EDG pick used in add/del/mod methods
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .edgCallback()
+
+  if (!!findSupportsSection.selectedSections.size().gt(0)) then
+    !mode = !!findSupportsSection.edgCallbackObject[2]
+    !pickData = object EDGPICKDATA()
+    if (!!findSupportsSection.pickData.size().gt(0)) then
+      !pickData = !!findSupportsSection.pickData[1]
+    endif
+
+    !!findSupportsSection.resetAcceptFlags()
+
+    if (!mode.eq('DEL')) then
+      !this.delExecute(!pickData)
+    elseif (!mode.eq('MOD')) then
+      !this.modExecute(!pickData)
+    else
+      !this.addExecute(!pickData)
+    endif
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      edgStart
+--
+-- Description: Initiate EDG pick in del/mod methods
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .edgStart(!mode is STRING)
+
+  !!findSupportsSection = object MDSFINDSUPPORTSSECTION()
+  !!findSupportsSection.acceptPad = true
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !edgCallbackObject[2] = !mode
+
+  !messagePrompt = 'Pick the section end where the pad is connected to'
+  !!findSupportsSection.find(true, 'MODIFY', !edgCallbackObject, true, false, false, !messagePrompt)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getJoint
+--
+-- Description: Method to get joint from section ref in picked data or from ce
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+--    1   R      EDGPICKDATA   Pick data. It can be unset if CE used.
+--    2   R      DBREF         Identified section to get joint from.
+--    3   R      STRING        Pad end if identified ('START' or 'END' or empty string)
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------------------
+define method .getJoint(!pickData is EDGPICKDATA, !section is DBREF, !padEnd is STRING) is DBREF
+
+  !join = object DBREF()
+  !gtyp = 'APAD'
+
+  if (!padEnd.empty().not()) then
+    if (!padEnd.eq('START')) then
+      !join = !section.jois
+    else
+      !join = !section.joie
+    endif
+  elseif (!pickData.set()) then
+    !pickedVector = !pickData.pickline
+    !sctnCl = object LINE(!section.poss.wrt(worl),!section.pose.wrt(worl))
+    !halfLeng = !sctnCl.length() * 0.5
+    !intersection = !sctnCl.near(!pickedVector.intersection(!sctnCl))
+
+    if (!sctnCl.startPosition.distance(!intersection).lt(!halfLeng)) then
+      !join = !section.jois
+    else
+      !join = !section.joie
+    endif
+  else
+
+    -- CE is set to section, but end is not determined.
+    -- Need to test both ends for connections
+    !numPadsFound = 0
+    if (!section.jois.badref().not() and !section.joie.badref().not()) then
+      if (!section.jois.gtyp.eq(!gtyp) and !section.joie.gtyp.eq(!gtyp)) then
+        !numPadsFound = 2
+      elseif (!section.jois.gtyp.eq(!gtyp)) then
+        !join = !section.jois
+        !numPadsFound = 1
+      elseif (!section.joie.gtyp.eq(!gtyp)) then
+        !join = !section.joie
+        !numPadsFound = 1
+      endif
+    elseif (!section.jois.badref().not() and !section.jois.gtyp.eq(!gtyp)) then
+      !join = !section.jois
+      !numPadsFound = 1
+    elseif (!section.joie.badref().not() and !section.joie.gtyp.eq(!gtyp)) then
+      !join = !section.joie
+      !numPadsFound = 1
+    endif
+
+    if (!numPadsFound.eq(0)) then
+      !!alert.error('No pad connected to the section')
+    elseif (!numPadsFound.eq(2)) then
+      !!alert.error('Two pads detected. Select the pad explicitly.')
+    endif
+
+    -- No need to do additional tests here as all is checked above.
+    return !join
+
+  endif
+
+  if (!join.badref()) then
+    !!alert.error('No pad connected to the picked end of section')
+    return !join
+  endif
+
+  if (!join.gtyp.neq(!gtyp)) then
+    !!alert.error('This joint is not a PAD')
+    !join = object DBREF()
+  endif
+
+  return !join
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      mod
+--
+-- Description: Modify the pad being the current dbelement or indicated
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mod()
+
+  !this.edgStart('MOD')
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      modExecute
+--
+-- Description: Modify the indicated pad
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .modExecute(!pickData is EDGPICKDATA)
+
+  !idGensec = !!findSupportsSection.selectedSections[1]
+  unenhance $!<idGensec>
+
+  if (!!findSupportsSection.padEnds.size().gt(0)) then
+    !padEnd = !!findSupportsSection.padEnds[1]
+  else
+    !padEnd = ''
+  endif
+
+  !join = !this.getJoint(!pickData, !idGensec, !padEnd)
+
+  if (!join.unset()) then
+    return
+  endif
+
+  show !!mdsModPad
+  !!mdsModPad.init(!join)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      modificationsApply
+--
+-- Description: Modify the current dbelement
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .modificationsApply()
+
+  -- Set despars
+  do !num from 1 to !this.numDespars
+    if(!this.despVal[!num].set()) then
+      !this.dbElement.desp[!num] = !this.despVal[!num]
+    endif
+  enddo
+
+  --delete old pad and regenerate
+
+  !join = !this.dbElement
+  !spref = !this.dbElement.spref
+
+  -- see which distance is greater, npos to sctn.endPos or sctn.startPos
+
+  if (!join.cend.eq('END')) then
+    !endPos = 'POSE'
+    !endDir = 'DRNE'
+  else
+    !endPos = 'POSS'
+    !endDir = 'DRNS'
+  endif
+
+  !sctn = !join.cref
+  !end = !join.cend
+  !!ce = !join.owner
+  rule delete all on all for ce
+  delete $!!ce.type
+  !sectionType = !sctn.catr.gtyp
+  !gensecName = !!ce.name
+
+  new ENDATU
+  handle ANY
+  elsehandle NONE
+    posline NA
+    ownref $!gensecName
+
+    new FIXING
+    !this.dbElement = !!ce
+
+    spref $!spref
+    gtype APAD
+    jlin na
+    cref  $!gensecName $!end
+
+    !ref = !!ce
+    !!ce = !this.dbElement
+
+    var !cutpDir $!endDir of cref wrt /*
+    cutp $!cutpDir wrt /*
+
+    if (!sectionType inset ('ANG','TUBE','ANGL','CTUB')) then
+      !!ce.cutb = !this.despVal[2]
+    else
+      !!ce.cutb = !this.despVal[4]
+    endif
+    rule set cutplane dynamic $!endDir of cref wrt owner
+
+    -- set orientation of join
+    !!mdsSetJoinBang(ce)
+
+    -- set despars
+    do !num from 1 to !this.numDespars
+      if(!this.despVal[!num].set()) then
+        !this.dbElement.desp[!num] = !this.despVal[!num]
+      endif
+    enddo
+
+    reconn recalc
+    endatu
+
+    !!ce = !ref
+
+  endhandle
+
+endmethod

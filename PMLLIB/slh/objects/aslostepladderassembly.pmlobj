@@ -1,0 +1,365 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslostepladderassembly.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslostepladderassembly()         -
+--  create(DBREF,BOOLEAN)            REAL
+--  getPoints(DBREF)                 ARRAY
+--  getSpine(DBREF)                  DBREF
+--  getValues(DBREF,ARRAY)           ARRAY
+--  topOfLadder()                    REAL
+--
+define object ASLOSTEPLADDERASSEMBLY
+
+member .mStringers is ARRAY
+member .mTreads is ARRAY
+member .mTopRails is ARRAY
+member .mOtherRails is ARRAY
+member .mPosts is ARRAY
+member .mTopTerminations is ARRAY
+member .mBottomTerminations is ARRAY
+member .mNoRules is BOOLEAN
+
+endobject
+--------------------------------------------------
+define method .aslostepladderassembly()
+-- Constructor
+
+    !this.mStringers = object ARRAY()
+    !this.mTreads = object ARRAY()
+    !this.mTopRails = object ARRAY()
+    !this.mOtherRails = object ARRAY()
+    !this.mTopTerminations = object ARRAY()
+    !this.mBottomTerminations = object ARRAY()
+
+endmethod
+--------------------------------------------------
+define method .topOfLadder() is REAL
+-- Set value from element
+
+    !rTopOfLadder = object REAL()
+    do !vDbref values !this.mRungs
+        if (!rTopOfLadder.unset() or !vDbref.poss.wrt(WORLD).up gt !rTopOfLadder ) then
+            !rTopOfLadder = !vDbref.poss.wrt(WORLD).up
+        endif
+    enddo
+    do !vDbref values !this.mStringers
+        if (!vDbref.poss.wrt(WORLD).up gt !rTopOfLadder ) then
+            !rTopOfLadder = !vDbref.poss.wrt(WORLD).up
+        endif
+        if (!vDbref.pose.wrt(WORLD).up gt !rTopOfLadder ) then
+            !rTopOfLadder = !vDbref.pose.wrt(WORLD).up
+        endif
+    enddo
+
+return !rTopOfLadder
+
+endmethod
+--------------------------------------------------
+define method .create(!aElement is DBREF, !aNoRules is BOOLEAN) is REAL
+-- Copy elements into SLADDR structure and set rules if possible
+    !this.mNoRules = !aNoRules
+    !vTwidth = 0
+    !vTop = object REAL()
+    !vRise = object REAL()
+-- Treads
+    NEW  TREADS
+    do !vDbref values !this.mTreads
+        NEW TREAD
+        NEW TMPL
+        !vCopyObject = object ASLOCOPY(!vDbref)
+        !vGensec = !vCopyObject.create(!!ce)
+-- Width
+        if (!vGensec.length gt !vTwidth ) then
+            !vTwidth = !vGensec.length
+        endif
+        if (!vTop.unset() ) then
+            !vTop = !vGensec.position.wrt(WORLD).up
+            !vLast = !vTop
+            !vBottom = !vTop
+        else
+-- Rise
+            !vLevel = !vGensec.position.wrt(WORLD).up
+            !vStep = !vLevel - !vLast
+            !vStep = !vStep.abs()
+            if (!vRise.unset() or !vStep gt !vRise) then
+                !vRise = !vStep
+            endif
+            !vLast = !vLevel
+-- Height
+            if (!vLevel lt !vBottom) then
+                !vBottom = !vLevel
+            elseif(!vLevel gt !vTop) then
+                !vTop = !vLevel
+            endif
+        endif
+    enddo
+-- Stringers (Longest)
+    NEW STRSTR
+    !vFirstStringer = !!ce
+    NEW STRSTR
+    !vSecondStringer = !!ce
+    !vOdd = true
+    !vFirstGensec = object DBREF()
+    !vSecondGensec = object DBREF()
+    do !vDbref values !this.mStringers
+        if (!vOdd) then
+            !!ce = !vFirstStringer
+             !vOdd = false
+         else
+            !!ce = !vSecondStringer
+             !vOdd = true
+         endif
+         !vCopyObject = object ASLOCOPY(!vDbref)
+         if (!vFirstGensec.badref() ) then
+             !vFirstGensec = !vCopyObject.create(!!ce)
+            !vGensec = !vFirstGensec
+         elseif (!vSecondGensec.badref() ) then
+             !vSecondGensec = !vCopyObject.create(!!ce)
+            !vGensec = !vSecondGensec
+         else
+             !vGensec = !vCopyObject.create(!!ce)
+         endif
+         !vNext = !vGensec.poss.wrt(WORLD).up
+         if (!vBottom.set() and !vNext lt !vBottom) then
+             !vBottom = !vNext
+         else
+             !vNext = !vGensec.pose.wrt(WORLD).up
+            if (!vNext lt !vBottom) then
+                !vBottom = !vNext
+            endif
+        endif
+    enddo
+
+-- Handrailing
+
+    NEW HANDRA
+    !vHandrail = !!ce
+    !vRailValues = object ARRAY()
+    !vPostSpacing = object REAL()
+
+-- Rpath
+-------------
+    !!ce = !vHandrail
+    !vRpath = object ASLORPATH()
+-- Use stringer as rpath
+    if (not !vFirstGensec.badref() ) then
+        !vRpath.append(!vFirstGensec.poss)
+        !vRpath.append(!vFirstGensec.pose)
+    else
+        !vRpath.append(!vSource.position)
+    endif
+    !!ce = !vHandrail
+    NEW RPATH
+    !vRpathElement = !!ce
+    !vRpath.create(!vRpathElement)
+    !vRpathProfile = !vRpath.profile( !vRpath.mPositions[1].up)
+-- Posts
+-------------
+    if (!this.mPosts.size() gt 0) then
+        NEW POSTSE
+        !vPostSet = !!ce
+        !vLastPost = object DBREF()
+        do !vDbref values !this.mPosts
+            NEW HRPOST
+            !vHrpost = !!ce
+            NEW TMPL
+            !vCopyObject = object ASLOCOPY(!vDbref)
+            !vPost = !vCopyObject.createatorigin(!!ce)
+            !vHrpost.length = !vPost.cutlength
+-- Link Post to rpath
+            if (!vRpathProfile.numberedges() gt 0) then
+                !vEdgeIndex = !vRpathProfile.nearedges(!vDbref.position)[1]
+                !vEdge = !vRpathProfile.edge(!vEdgeIndex)
+                !vPostPosition = !vRpathProfile.near(!vEdgeIndex, !vDbref.position )
+                if (!vEdge.objecttype() eq 'LINE' ) then
+                    !vZdistance =!vEdge.startposition.distance(!vPostPosition)
+                else
+    -- Must be an arc
+                    !vArcAngle = !vEdge.near(!vPostPosition) - !vEdge.startangle
+                    !vZdistance = !vArcAngle * !vEdge.radius * pi /180
+                endif
+                !vHrpost.posref = !vRpathElement.members[!vEdgeIndex]
+                !vHrpost.zdistance = !vZdistance
+                !vEdge.delete()
+            else
+                !vHrpost.zdistance = 0
+            endif
+-- Calculate Post Spacing
+            if (not !vLastPost.badref() ) then
+                !vLastSpacing = !vDbref.position.distance(!vLastPost.position)
+                if (!vPostSpacing.unset() or !vLastSpacing gt !vPostSpacing ) then
+                    !vPostSpacing = !vLastSpacing
+                endif
+            endif
+            !vLastPost = !vDbref
+        enddo
+    endif
+-- Rails including top rail
+-----------------------------
+    if (!this.mOtherRails.size() gt 0 or !this.mTopRails.size() gt 0) then
+        !vBottomLevel = !vRpath.mPositions[1].up
+        !!ce = !vHandrail
+        NEW RAILSE
+        !vRailSet = !!ce
+        !vSprefs = object ARRAY()
+        !vHandRails = object ARRAY()
+        !vHandLevel = object REAL()
+        do !vDbref values !this.mTopRails
+            skip if (!vDbref.attributes().findfirst('Spref').unset() )
+-- Look for lowest point on handrail
+            if (!vDbref.type eq 'SCTN' or !vDbref.type eq 'GENSEC' ) then
+                if (!vHandLevel.unset() or !vDbref.poss.wrt(WORLD).up lt !vHandLevel ) then
+                    !vHandLevel = !vDbref.poss.wrt(WORLD).up
+                endif
+                if (!vDbref.pose.wrt(WORLD).up lt !vHandLevel ) then
+                    !vHandLevel = !vDbref.pose.wrt(WORLD).up
+                endif
+            endif
+-- Look for different spref
+            if (!vSprefs.findfirst(!vDbref.spref).unset() ) then
+                !vSprefs.append(!vDbref.spref)
+                !vHandRails.append(!vDbref)
+            endif
+        enddo
+        if (!vHandLevel.set() ) then
+            !vRailValues.append(!vHandLevel - !vBottomLevel)
+        endif
+-- Create a rail for each different spref
+        do !vDbref values !vHandRails
+            !vCopy = object ASLOCOPY(!vDbref )
+            !vRail = !vCopy.createrail(!vRailSet, !vRpathElement, !vHandLevel - !vBottomLevel )
+            !vRail.function = 'HAND'
+        enddo
+        !vSprefs = object ARRAY()
+        !vOtherRails = object ARRAY()
+        !vOtherLevels = object ARRAY()
+        do !vDbref values !this.mOtherRails
+            skip if (!vDbref.attributes().findfirst('Spref').unset() )
+            if (!vDbref.type eq 'SCTN' or !vDbref.type eq 'GENSEC' ) then
+                !vIndex = !vSprefs.findfirst(!vDbref.spref)
+                if (!vIndex.unset() ) then
+-- Spref has not been used
+                    !vSprefs.append(!vDbref.spref)
+                    !vOtherRails.append(!vDbref)
+                    !vOtherLevel = !vDbref.poss.wrt(WORLD).up
+                    if (!vDbref.pose.wrt(WORLD).up lt !vOtherLevel ) then
+                        !vOtherLevels.append( !vDbref.pose.wrt(WORLD).up )
+                    else
+                        !vOtherLevels.append( !vOtherLevel )
+                    endif
+                else
+-- If same spref but different level add new rail
+                    !vOtherLevel = !vDbref.poss.wrt(WORLD).up
+                    if (!vDbref.pose.wrt(WORLD).up lt !vOtherLevel ) then
+                        !vOtherLevel = !vDbref.pose.wrt(WORLD).up
+                    endif
+                    !vLevelFound = false
+                    do !vExistingLevel values !vOtherLevels
+                        !vDifference = !vExistingLevel - !vOtherLevel
+                        if (!vDifference.abs() lt 10mm) then
+                            !vLevelFound = true
+                            break
+                        endif
+                    enddo
+                    if (not !vLevelFound ) then
+                        !vSprefs.append(!vDbref.spref)
+                        !vOtherRails.append(!vDbref)
+                        !vOtherLevels.append( !vOtherLevel )
+                    endif
+                endif
+            endif
+        enddo
+-- Save levels
+        if (!vOtherLevels.size() gt 0 ) then
+            do !vLevel values !vOtherLevels
+                !vRailValues.append(!vLevel - !vBottomLevel)
+            enddo
+        endif
+-- Create Rails
+        do !vIndex indices !vOtherRails
+            !vDbref = !vOtherRails[!vIndex]
+            !vCopy = object ASLOCOPY(!vDbref )
+            !vRail = !vCopy.createrail(!vRailSet, !vRpathElement, !vOtherLevels[!vIndex] - !vBottomLevel )
+        enddo
+    endif
+
+    NEW HANDRA
+    !vRpath = object ASLORPATH()
+-- Use stringer as rpath
+    if (not !vSecondGensec.badref() ) then
+        !vRpath.append(!vSecondGensec.poss)
+        !vRpath.append(!vSecondGensec.pose)
+    else
+        !vRpath.append(!vSource.position)
+    endif
+    NEW RPATH
+    !vRpathElement = !!ce
+    !vRpath.create(!vRpathElement)
+    !vRpathProfile = !vRpath.profile( !vRpath.mPositions[1].up)
+    NEW POSTSE copy $!vPostSet
+    NEW RAILSE copy $!vRailSet
+    -- Set attributes of assembly
+    !aElement.twidth = !vTwidth
+    !aElement.rise = !vRise
+    !aElement.lrise = !vTop - !vBottom
+
+endmethod
+---------------------------------------------
+define method .getSpine(!aGensec is DBREF) is DBREF
+-- Find first spine under a GENSEC
+    !rSpine = object DBREF()
+    do !vSpine values !aGensec.members
+        if (!vSpine.type eq 'SPINE' ) then
+            !rSpine = !vSpine
+        endif
+    enddo
+    return !rSpine
+
+endmethod
+---------------------------------------------
+define method .getPoints(!aGensec is DBREF) is ARRAY
+-- return an array of points corresponding to spine members
+!vSpine = !this.getSpine(!aGensec)
+!rPoints= object ARRAY()
+if (not !vSpine.badref()) then
+    !rPoints = !vSpine.members
+endif
+return !rPoints
+
+endmethod
+---------------------------------------------
+define method .getValues( !aStringer is DBREF, !aDkeys is ARRAY) is ARRAY
+-- Find possible parameter values
+!rValues = object ARRAY()
+do !vDkey values !aDkeys
+    !vValue = !aStringer.rpro.$!vDkey
+    !vType = !vValue.dimension().string()
+    if (!vType eq 'Length' or !vType eq 'NONE' and !vValue gt 0) then
+        !rValues.append(!vValue)
+    else
+        !rValues.append(object REAL() )
+    endif
+    !vValue.delete()
+enddo
+
+return !rValues
+
+endmethod

@@ -1,0 +1,368 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:      mdscheckname.pmlfnc
+-- Type:      Function Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    Model
+-- Replaces:
+--
+-- Author:    Wan Oh (Alex)
+-- Created:   Wed Dec 04 2013
+--
+--
+-- Description: Checking and change support name with its members
+--
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R          FORM        Form holding pipe support data
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+define function !!mdsCheckName(!form is FORM)
+
+  !type = !form.support.type
+  !isBedPlateType = !type.eq('FT22')
+
+  !isFT48 = !type.eq(|FT48|)
+
+  --- added to manage Special Support rename
+  !isExisting = !type.eq('FROMEXIST') or !type.eq('SPECIAL')
+
+  if (!isBedPlateType OR !isFT48 or !isExisting) then
+    !supportMembers = object MDSSUPPORTMEMBERS(!form.support.stru.owner)
+    !supportRef = !form.support.stru.owner
+    !isTrunnion = FALSE
+  else
+    !supportMembers = object MDSSUPPORTMEMBERS(!form.support.datum)
+    !supportRef = !supportMembers.supp.first()
+    !isTrunnion = !supportMembers.trunni.empty().not()
+  endif
+
+  !supportRefName = !supportRef.flnn
+  !supportName = !form.name.val.trim()
+
+  -- Global function 'CALLIB NAMECHK' gives 'unset' when user types invalid support name.
+  -- In this case, this function make support name reverts the previous valid name.
+  if (!supportName.upCase().eq(|UNSET|)) then
+    !form.name.val = !supportRef.flnn
+    return
+
+  else
+    -- The name of datum should be changed.
+    !datumRef = object DBREF(!supportName & |.1|)
+    handle any
+    elsehandle none
+      !form.name.val = !supportRef.flnn
+      !datumName = !datumRef.name
+      !!alert.error(|Name ($!<datumName>) already exists.|)
+      return
+
+    endhandle
+  endif
+
+  !allMembers = !supportMembers.all
+  if (!isBedPlateType) then
+    !allMembers.append(!form.support.stru.members[1])
+  endif
+
+  -- Can only modify support members if we can write to it
+  !changeName = true
+
+  do !i indices !allMembers
+    --DAC/Lock check
+    !dacCheck = object MDSDAC(!allMembers[!i], |DACMOD|, |NAME|)
+    if (!dacCheck.result.not()) then
+      !changeName = false
+      break
+    endif
+  enddo
+
+  if (!changeName.not()) then
+    !!alert.error(|Unable to modify the name as write access is not available to the support members|)
+    !form.name.val = !supportRef.flnn
+    return
+
+  endif
+
+  !mdshealthCheckData = object MDSHEALTHCHECKDATA()
+  !mdshealthCheckData.mdsHealthCheckData()
+  do !inValidName values !mdshealthCheckData.inValidNameList
+    if (!supportName.occurs(!inValidName) gt 0) then
+      !inValidNameString = |'| & !inValidName & |'|
+      !!alert.error(|Support name cannot contain the $!inValidNameString character|)
+      !form.name.val = !supportRef.flnn
+      return
+    endif
+  enddo
+
+  if (!supportName.subString(1, 1).eq(|/|)) then
+    !supportName = !supportName.after(|/|)
+  endif
+
+  !form.name.val = !supportName
+
+  !collection = object COLLECTION()
+  !collection.scope(!supportRef)
+
+  if (!isBedPlateType.not() and !isExisting.not()) then
+    !form.support.datum.name = |/| & !supportName & |.1|
+    if (!supportMembers.datum.set()) then
+      !datumIndex = !allMembers.findFirst(!form.support.datum)
+      if (!datumIndex.set()) then
+        !allMembers.remove(!datumIndex)
+      endif
+    endif
+    if (!isTrunnion) then
+      !!mdsTransport(!form.support.datum.mem[1], !supportName)
+    else
+      !!mdsTransport(!form.support.datum, !supportName)
+    endif
+  endif
+
+  do !i indices !allMembers
+    !type = !allMembers[!i].type
+
+    -- Change name of SUPPORT
+    if (!type.eq(|SUPPO|)) then
+
+      !allMembers[!i].name = |/| & !supportName
+
+      -- Change name of STRU
+    elseif (!type.eq(|STRU|)) then
+
+      !allMembers[!i].name = |/| & !supportName & |/STRU|
+      handle any
+        !count = 1
+
+        do
+          !allMembers[!i].name = |/| & !supportName & |/STRU-| & !count
+          handle any
+            !count = !count + 1
+
+          elsehandle none
+            break
+
+          endhandle
+        enddo
+      endhandle
+
+      -- Change name of FRMW
+    elseif (!type.eq(|FRMW|)) then
+
+      !allMembers[!i].name = |/| & !supportName & |/STRU/MAIN|
+      handle any
+        !count = 1
+
+        do
+          !allMembers[!i].name = |/| & !supportName & |/STRU/MAIN-| & !count
+          handle any
+            !count = !count + 1
+
+          elsehandle none
+            break
+
+          endhandle
+        enddo
+      endhandle
+
+      -- Change name of GENSEC
+    elseif (!type.eq(|GENSEC|)) then
+
+      !replace = true
+
+      if (!allMembers[!i].name.match(!supportRefName).gt(0)) then
+        !beforeName = !allMembers[!i].name.before(|/STRU|)
+
+        if (!beforeName.eq(!allMembers[!i].name)) then
+          !replace = false
+
+        endif
+
+      else
+        !replace = false
+
+      endif
+
+      if (!replace) then
+        !allMembers[!i].name = !allMembers[!i].name.replace(!beforeName.after(|/|), !supportName)
+
+      else
+        !collection.type(|GENSEC|)
+        !gensecList = !collection.results()
+        !filteredGensecList = object ARRAY()
+
+        if (!allMembers[!i].:MdsAttaRef.set()) then
+          !prefix = |-BAR-|
+
+          do !j indices !gensecList
+            if (!gensecList[!j].:MdsAttaRef.set()) then
+              !filteredGensecList.append(!gensecList[!j])
+
+            endif
+          enddo
+
+        else
+          !prefix = |-V|
+
+          do !j indices !gensecList
+            if (!gensecList[!j].:MdsAttaRef.unset()) then
+              !filteredGensecList.append(!gensecList[!j])
+
+            endif
+          enddo
+        endif
+
+        !index = !filteredGensecList.findFirst(!allMembers[!i])
+        !allMembers[!i].name = |/| & !supportName & |/STRU| & !prefix & !index
+        handle any
+          !count = 1
+
+          do
+            !allMembers[!i].name = |/| & !supportName & |/STRU| & !prefix & !count
+            handle any
+              !count = !count + 1
+
+            elsehandle none
+              break
+
+            endhandle
+          enddo
+        endhandle
+      endif
+
+      -- Change name of HANG
+    elseif (!type.eq(|HANG|) or !type.eq(|SUPC|)) then
+
+      !replace = true
+
+      if (!allMembers[!i].name.match(!supportRefName).gt(0)) then
+        !beforeName = !allMembers[!i].name.before(|/B|)
+
+        if (!beforeName.eq(!allMembers[!i].name)) then
+          !replace = false
+
+        endif
+
+      else
+        !replace = false
+
+      endif
+
+      if (!replace) then
+        !allMembers[!i].name = !allMembers[!i].name.replace(!beforeName.after(|/|), !supportName)
+
+      else
+        if (!type.eq(|SUPC|)) then
+          !collection.type(|SUPC|)
+        else
+          !collection.type(|HANG|)
+        endif
+        !hangList = !collection.results()
+
+        !index = !hangList.findFirst(!allMembers[!i])
+        !allMembers[!i].name = |/| & !supportName & |/B| & !index
+        handle any
+          !count = 1
+
+          do
+            !allMembers[!i].name = |/| & !supportName & |/B| & !count
+            handle any
+              !count = !count + 1
+
+            elsehandle none
+              break
+
+            endhandle
+          enddo
+        endhandle
+      endif
+
+      -- Change name of ANCI except datum ANCI
+    elseif (!type inset (|ANCI|,|TRANCI|,|LUANCI|)) then
+
+      !currentSupportRef = support of $!<allMembers[$!<i>]>
+
+      skip if (!currentSupportRef.neq(!supportRef))
+
+      !replace = true
+
+      if (!allMembers[!i].name.match(!supportRefName).gt(0)) then
+        !beforeName = !allMembers[!i].name.before(|.|)
+
+        if (!beforeName.eq(!allMembers[!i].name)) then
+          !replace = false
+
+        endif
+
+      else
+        !replace = false
+
+      endif
+
+      if (!replace) then
+        !allMembers[!i].name = !allMembers[!i].name.replace(!beforeName.after(|/|), !supportName)
+      else
+        !collection.type(|SUPPO|)
+        !suppList = !collection.results()
+
+        !index = !suppList.findFirst(!allMembers[!i])
+        !allMembers[!i].name = |/| & !supportName & |.| & !index
+        handle any
+          !count = 1
+
+          do
+            !allMembers[!i].name = |/| & !supportName & |.| & !count
+            handle any
+              !count = !count + 1
+
+            elsehandle none
+              break
+            endhandle
+          enddo
+        endhandle
+      endif
+
+      -- Update the STEXT for isometrics if it is not a trunnion
+      if (!isTrunnion.not()) then
+        !!mdsTransport(!allMembers[!i], !supportName)
+      endif
+
+      --- Change name of SUBS from bed plate
+    elseif (!type.eq(|SUBS|)) then
+      !beforeName = !allMembers[!i].name.before(|/STRU|)
+      !allMembers[!i].name = !allMembers[!i].name.replace(!beforeName.after(|/|), !supportName)
+    endif
+  enddo
+
+  !collection = object COLLECTION()
+  !collection.scope(!supportRef)
+  !collection.filter(object EXPRESSION(|not(type inset('SUPPO', 'SUPC', 'HANG', 'ANCI', 'STRU', 'FRMW', 'GENSEC', 'SUBS', 'LUANCI'))|))
+  !componentList = !collection.results()
+
+  do !i indices !componentList
+    if (!componentList[!i].name.match(!supportRefName).gt(0)) then
+      !type = !componentList[!i].type
+      -- this is a fix for seemingly random occurrences of il tube in the component list
+      -- the tranci is renamed earlier under the general support renaming
+      skip if (!type inset ('TUBI','TRANCI'))
+
+      !componentList[!i].name = !componentList[!i].name.replace(!supportRefName, !supportName)
+
+    endif
+  enddo
+
+  if (!supportMembers.anci.size().gt(1)) then
+    !!mdsAidText(!!mdsSupportEditor)
+  endif
+
+endfunction

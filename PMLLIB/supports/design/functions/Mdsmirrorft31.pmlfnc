@@ -1,0 +1,257 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdsmirrorft31.pmlfnc
+--   Type:    Function Definition
+--   Group:    Multi Discipline Supports Application
+--     Keyword:    MDS
+--   Module:    design
+--   Replaces:          MMIRPS127
+--
+-- Author:    I.Osborne
+-- Created:    Mon Jun 23
+--
+--
+-- Description:
+-- function to reverse steelwork in support frame
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsMirrorFt31()
+
+  -- Initialise variables
+  !support = !!mdsSupportEditor.support
+  !stru = !support.stru
+  !name = !stru.name
+  !frame = !name & '/MAIN'
+  !origin = !!ce
+
+  !collection = object COLLECTION()
+  !collection.scope(!stru)
+  !collection.type(|GENSEC|)
+  !collection.filter(object EXPRESSION(|((match(name, '-BAR-') gt 0) and (type of owner eq 'FRMW'))|))
+  !bars = !collection.results()
+
+  VAR !supportFrame EXISTS $!<frame>
+
+  -- Check that support structure has been created
+  if (!supportFrame.eq('FALSEA')) then
+    !!alert.message('Support structure has not been created')
+    return
+  endif
+
+  -- Check the template selected can be mirrored
+  if (!stru.:mdsFraMirror.not()) then
+    !!alert.message('The currently selected template cannot be mirrored')
+    return
+  endif
+
+  !!ce = $!<name>-V1
+
+  VAR !drns DRNS WRT WORLD
+  VAR !drne DRNE WRT WORLD
+
+  if (!support.mirror) then
+    !uDir = !!ce.zdir.wrt(World).opposite().string().before('WRT').trim()
+
+  else
+    !uDir = !!ce.zdir.wrt(World).string().before('WRT').trim()
+
+  endif
+
+  if (not(!support.pLDir.neq(U).and(!support.pLDir.neq(D)))) then
+    if (!drns.eq(|U|).or(!drne.eq(|U|))) then
+      !!alert.error('Cannot mirror this arrangement. Rotate atta and rebuild it')
+      return
+
+    endif
+  endif
+
+  -- Cross-Bars
+
+  do !v values !bars
+
+    !!ce = !v
+
+    -- Remove the cut back on the joints so that the section can be flipped correctly
+    if (!!ce.jois.badref().not()) then
+      !joisCutb = !!ce.jois.cutb
+      !!ce.jois.cutb = 0
+      reconn
+    endif
+
+    if (!!ce.joie.badref().not()) then
+      !joieCutb = !!ce.joie.cutb
+      !!ce.joie.cutb = 0
+      reconn
+    endif
+
+    !joie = !!ce.joie
+    !jois = !!ce.jois
+
+    --<K.Pleschner> June 2005
+    -- handle pads of angle profiles
+
+    !!mdsMirrorPads(!v, 'PREPROCESS')
+
+    PIN 9 AT STRU
+    PIN 9 DIR $!<support.p11Dir>
+    VAR !midp DERI MIDP
+    PIN 8 AT $!<midp>
+    PIN 9 PLANE PIN 9 THRO PIN 8
+    PIN 9 DIR $!<uDir> WRT WORLD
+    ROTATE THRO PIN 9 ABOUT $!<uDir> WRT WORLD BY 180
+    JOIS $!<joie>
+    JOIE $!<jois>
+
+    DRNE $!<drns>
+    DRNS $!<drne>
+
+    --<KP>Mar 07 Flip snipes
+    !!mdsMirrorSnipes(!v)
+
+    -- <K.Pleschner>June 2005  PADs of angle profiles
+    !!mdsMirrorPads(!v, 'EXECUTE')
+
+    -- Re-instate the cut back
+    if (defined(!joisCutb)) then
+      !v.joie.cutb = !joisCutb
+      !joisCutb.delete()
+    endif
+    if (defined(!joieCutb)) then
+      !v.jois.cutb = !joieCutb
+      !joieCutb.delete()
+    endif
+
+  enddo
+
+  -- End plates
+  do !count from 1
+
+    !!ce = $!<name>/SUBS$!<count>
+    handle (2,109)
+      break
+    endhandle
+
+    PIN 9 AT STRU
+    PIN 9 DIR $!<support.p11Dir>
+    PIN 8 AT CE
+    PIN 9 PLANE PIN 9 THRO PIN 8
+    PIN 9 DIR $!<uDir> WRT WORLD
+    ROTATE THRO PIN 9 ABOUT $!<uDir> WRT WORLD BY 180
+
+  enddo
+
+  -- Vertical member
+
+  !!ce = $!<name>-V1
+  !v1 = !!ce
+
+  !joie = !v1.joie
+  !jois = !v1.jois
+
+  -- temporarily remove joint ref
+  --<K.Pleschner>June 2005
+  -- handle pads of angle profiles
+
+  !!mdsMirrorPads(!v1, 'PREPROCESS')
+
+  PIN 9 AT STRU
+  PIN 9 DIR $!<support.p11Dir>
+  VAR !midp DERI MIDP
+  PIN 8 AT $!<midp>
+  PIN 9 PLANE PIN 9 THRO PIN 8
+  PIN 9 DIR $!<uDir> WRT WORLD
+
+  !gensecDrne = DRNE
+  !gensecDrns = DRNS
+
+  ROTATE THRO PIN 9 ABOUT $!<uDir> WRT WORLD BY 180
+
+  JOIS $!<jois>
+  JOIE $!<joie>
+
+  -- Remove the cut back on the joints so that the section can be flipped correctly
+  if (!!ce.jois.badref().not()) then
+    !joisCutb2 = !!ce.jois.cutb
+    !!ce.jois.cutb = 0
+    reconn
+  endif
+
+  if (!!ce.joie.badref().not()) then
+    !joieCutb2 = !!ce.joie.cutb
+    !!ce.joie.cutb = 0
+    reconn
+  endif
+
+  !!mdsFrigConns(!v1)
+
+  !gensecObj = object MDSGENSEC(!v1)
+  !gensecObj.flip()
+  --FLIP
+
+  !gensecObj.setDrne(!gensecDrns)
+  !gensecObj.setDrns(!gensecDrne)
+
+  --<KP>Mar07 Flip snipes
+  !!mdsMirrorSnipes(!v1)
+
+  -- <K.Pleschner>June 2005  PADs of angle profiles
+  !!mdsMirrorPads(!v1, 'EXECUTE')
+
+  -- Re-instate the cut back
+  if (defined(!joisCutb2)) then
+    !v1.joie.cutb = !joisCutb2
+  endif
+  if (defined(!joieCutb2)) then
+    !v1.jois.cutb = !joieCutb2
+  endif
+
+  !!ce = !support.stru
+
+  -- Mirror Packing Pieces if any Associated with the Framework
+  call !!mdsMirrorFt25(!!mdsSupportEditor, 'FRAME')
+
+  -- Reset pins
+  Call !!mdsResetPins(7,9)
+
+  !!ce = !origin
+
+  -- Reset Form Gadget
+  if (!support.mirror) then
+    !support.mirror = false
+
+  else
+    !support.mirror = true
+
+  endif
+
+  -- If a joint is being used and it is handed then their will be a alternative spref of the
+  -- opposite hand joint and the bang to set separated by a ,
+
+  !!mdsSwapIntJoi(!support.stru, !support.mirror, !support.softType)
+
+  -- Reconnect all connections for the support
+  do !conn values !support.connections
+    !conn.reconnect()
+  enddo
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !support
+
+  -- Modify weld positions if needed
+  !!mdsWeldPositions(!!mdsSupportEditor,!support.stru,!support.mirror)
+
+endfunction

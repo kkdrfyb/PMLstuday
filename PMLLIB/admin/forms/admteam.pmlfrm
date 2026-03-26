@@ -1,0 +1,977 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            admteam.pmlfrm
+--   Type:          Form Definition
+--   Group:         General Application
+--     Keyword:     GEN
+--   Module:        admin
+--   Replaces:
+--
+-- Author:          E.conba
+-- Created:         Tue May 6 09:05:37 BST 1997
+--
+--
+-- Description:
+-- Form definition to create/modify TEAM elements.
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  admTeam()                        -                   Constructor Method
+--  cbApply()                        -                   to create or modify and TEAM element. The values for the
+--  cbMode()                         -                   to act as callback to the Name gadget in the TEAM Definition
+--  cbName(GADGET)                   -                   to act as callback to the Name gadget in the TEAM Definition
+--  display(STRING)                  -                   Method to display the Team definition form.
+--  init()                           -                   Initialise Method
+--  membAdd()                        -                   to add the selected project users to the current team
+--  membGet()                        ARRAY
+--  membList()                       -                   to update the contents of the team member list gadget on the
+--  membRem()                        -                   to remove the selected users from the current team
+--  membRemAll()                     -                   to remove all users from the current team
+--  membSet()                        -                   to the array of users that are currently members of the TEAM
+--  modeGet()                        STRING
+--  modeSet(STRING)                  -                   to set the mode of the !!admTeam form.
+--  refGet()                         DBREF
+--  refSet(DBREF)                    -                   to set the current DBREF of the  TEAM that is being
+--  refresh()                        -                   to refresh the USER elements listed in the gadgets on the
+--  resetMemberList()                -                   if in create mode remove everything from the member list
+--  setPrjUser()                     -                   to set the form attribute to store an array of project users
+--  update()                         -                   Function to update the displayed TEAM in the TEAM Definition form.
+--  userGet()                        ARRAY
+--  userList()                       -                   to update the contents of the project users list gadget on
+--
+
+--+import 'Aveva.Core.Presentation.DataGrid'
+import 'GridControl'
+handle any
+endhandle
+--+  using namespace 'Aveva.Core.Presentation.DataGrid'
+using namespace 'Aveva.Core.Presentation'
+
+-- Initialise variables
+!dText  = ARRAY()
+!rText  = ARRAY()
+
+-- Define form
+setup form !!admTeam at xr 0.35 yr 0.1 resize
+
+  -- Body of form definition
+
+  -- Team information
+  text .name   anchor top+left+right at xmin ymin |Name| tagwid 9 width 30 scroll 31 NAME
+  text .desc   anchor top+left+right at xmin ymax+.2 |Description| tagwid 9 width 50 scroll 120 STRING
+
+
+  frame .projUsersFrame anchor all at x 0 ymax+.25 'Project Users' width 80 height 10
+    container .projectUsersContainer NOBOX PMLNETControl 'Project Users' dock fill
+  exit
+
+  button .add anchor bottom at x38  ymax+.2  pixmap width 16 height 16
+  button .rem anchor bottom at xmax ymin     pixmap width 16 height 16
+
+  frame .teamMembersFrame anchor bottom+right+left at x0 ymax+.25 'Team Members' width 80 height 10
+    container .teamMembersContainer NOBOX PMLNETControl 'Team Members' dock fill
+  exit
+
+  button .apply   anchor bottom+right  at xmax form-20-size ymax+.25 |Apply|  width 8 APPLY
+  button .reset   anchor bottom+right  at xmax+1            ymin     |Reset|  width 8 RESET
+  button .dismiss anchor bottom+right  at xmax+1            ymin     |Cancel| width 8 CANCEL
+  option .mode anchor top+right at xmax form-size y0.1 width 6
+
+  -- Member definitions
+    -- Team Dbref
+    member .dbRef     is DBREF
+    -- Array of project users
+    member .userArray is ARRAY
+    -- Team members (array of DBREFs)
+    member .members   is ARRAY
+    -- Project Users Control
+    member .projectUsersControl is ADMUSERTABLE
+    -- Team Members Control
+    member .teamMembersControl  is ADMUSERTABLE
+    -- Project Users Grid
+    member .projectUsersGrid    is NETGRIDCONTROL
+    -- Team Members Grid
+    member .teamMembersGrid     is NETGRIDCONTROL
+    member .oldRef              is DBREF
+
+exit
+-- End of form definition for !!admTeam
+------------------------------------------------------------------------
+--
+--Method: .admTeam()
+--
+-- Description:  Constructor Method
+--
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .admTeam()
+
+  !this.formTitle     = 'Team Definition'
+  !this.iconTitle     = 'TEAM'
+  !this.callback      = '!this.init()'
+  !this.formRevision  = ' $Revision: 1.12 $ '
+
+  !this.name.callback  = '!this.cbName(_name)'
+  !this.add.callback   = '!this.membAdd()'
+  !this.rem.callback   = '!this.membRem()'
+  !this.apply.callback = '!this.cbApply()'
+  !this.reset.callback = '!this.resetMemberList()'
+  !this.mode.callback  = '!this.cbMode()'
+
+  --+  using namespace  'Aveva.Core.Presentation.DataGrid'
+  --+  !this.adminListCtrl = object PMLDATAGRIDCONTROL()
+  -- Define NETGRIDCONTROL
+  using namespace  'Aveva.Core.Presentation'
+  !this.projectUsersGrid = object NETGRIDCONTROL()
+  !this.teamMembersGrid  = object NETGRIDCONTROL()
+  !this.projectUsersContainer.control = !this.projectUsersGrid.handle()
+  !this.teamMembersContainer.control  = !this.teamMembersGrid.handle()
+
+  !this.projectUsersControl.initialiseControl(!this, 'ProjectUsersGrid')
+  !this.teamMembersControl.initialiseControl(!this, 'TeamMembersGrid')
+
+  -- set icons
+  !this.add.addPixmap(!!pml.getPathName('downarrow16.png'))
+  !this.rem.addPixmap(!!pml.getPathName('uparrow16.png'))
+
+  -- Assign mode gadget values
+  !dText = ARRAY()
+  !dText.append(|Create|)
+  !dText.append(|Modify|)
+  !this.mode.dText = !dText
+  !dText.clear()
+  !rText = ARRAY()
+  !rText.append(|CREATE|)
+  !rText.append(|MODIFY|)
+  !this.mode.rText = !rText
+  !rText.clear()
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .display(!mode is STRING)
+--
+-- Description:  Method to display the Team definition form.
+--
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .display(!mode is STRING)
+
+   -- Check to see if mode is valid
+  if (!mode.upcase() neq 'CREATE' and !mode.upcase() neq 'MODIFY') then
+
+    -- Invalid mode
+    return error |Invalid mode for form !!admTeam|
+
+  endif
+
+  -- Perform actions dependent on mode
+  if (!mode eq 'CREATE') then
+
+    !this.refSet(object DBREF())
+
+  elseif (!mode eq 'MODIFY') then
+
+    -- Get the current MDB from
+    !dbRef    = !!adminElem.teamGet()
+    if (!dbRef.unset()) then
+      -- No action required
+      return
+    elseif (!dbRef.badRef()) then
+      -- Raise an error
+      !!messageFile.error(141, 054, !dbRef.string())
+      handle (06, 054)
+        !!adminElem.update('TEAM')
+        return
+      endhandle
+    endif
+
+    -- Set the new reference to modify
+    !this.refSet(!dbRef)
+
+  endif
+
+  -- Select the mode
+  !this.modeSet(!mode.upcase())
+
+  -- Show or update the form
+  if (!!admTeam.shown()) then
+
+    -- Re-Initialise the form
+    !this.init()
+
+  else
+
+    -- Show the form
+    show !!admTeam free
+
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .init()
+--
+-- Description:  Initialise Method
+--
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .init()
+
+  -- Initialise variables
+  !mode      = !this.modeGet()
+  !dbRef     = !this.refGet()
+
+  -- Set form gadgets according to mode
+  if (!mode eq 'CREATE') then
+
+    !this.formTitle  = !!messageFile.messageString (141, 854)
+    !this.name.val   = |unset|
+    !this.desc.val   = |unset|
+
+  elseif (!mode eq 'MODIFY') then
+
+    if (!dbRef.unset()) then
+    	!dbRef = !this.oldRef
+    endif
+
+    !this.formTitle  = !!messageFile.messageString (141, 853)+ $
+       !dbRef.name.substring(3)
+    !this.name.val   = !dbRef.name.substring(3)
+    if (!dbRef.description.empty()) then
+      !this.desc.val   = |unset|
+    else
+      !this.desc.val   = !dbRef.description
+    endif
+
+    !this.refSet(!dbRef)
+    !this.oldRef = !dbRef
+  endif
+
+  -- Display a message
+  !!messageFile.prompt(141, 004, !this.formTitle, 'USER')
+
+  -- Gather the user information
+  !this.setPrjUser()
+  !this.membSet()
+
+  -- Update the project users list
+  !this.userList()
+
+  -- Update the team members list
+  !this.membList()
+
+  -- Dismiss the prompt
+  call !!prompt(0)
+
+  -- Set the focus to the name gadget
+  !this.name.setFocus()
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .refSet(!dbRef is DBREF)
+--
+-- Description:  to set the current DBREF of the  TEAM that is being
+-- created or modified
+--
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .refSet(!dbRef is DBREF)
+
+   -- Set the DBREF
+  !this.dbRef  = !dbRef
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .refGet() is DBREF
+--
+-- Description:  to return the current TEAM DBREF for the element being
+-- edited
+--
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .refGet() is DBREF
+
+  -- Return the value
+  return !this.dbRef
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .modeSet(!mode is STRING)
+--
+-- Description:  to set the mode of the !!admTeam form.
+--
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .modeSet(!mode is STRING)
+
+  -- Set the mode gadget
+  !this.mode.select('rtext',!mode.upcase())
+  handle any
+    -- Dummy handle (should not happen)
+  endhandle
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .modeGet() is STRING
+--
+-- Description:  to return the current mode of the TEAM definition form.
+--
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .modeGet() is STRING
+
+  -- Return the mode
+  return !this.mode.selection('rtext')
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .setPrjUser()
+--
+-- Description:  to set the form attribute to store an array of project users
+-- in the TEAM Definition form
+--
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setPrjUser()
+
+  -- Assign the array to its store
+  !this.userArray  = !this.projectUsersControl.getAllUsers()
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .membSet()
+--
+-- Description:  to the array of users that are currently members of the TEAM
+-- that is current in the TEAM Definition form
+--
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .membSet()
+
+  -- Initialise variables
+  !dbRef          = !this.refGet()
+
+  -- Get the membership from the team
+  if (!dbRef.badRef()) then
+
+    -- Dbref is unset
+    !members        = ARRAY()
+
+  else
+
+    -- Get the membership
+    !members        = !dbRef.userLs
+
+  endif
+
+  -- Store the values
+  !this.members = !members
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .userList()
+--
+-- Description:  to update the contents of the project users list gadget on
+-- the TEAM Definition form
+--
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .userList()
+
+  !this.projectUsersGrid.resetColumnFilters()
+
+  -- Initialise variables
+  !projUsers          = !this.userGet()
+  !teamMembers        = !this.membGet()
+
+  -- Determine user to be displayed
+  -- User not in team only
+  !userList           = !projUsers.difference(!teamMembers)
+
+  -- Sort User List
+  !userNames       = !userList.evaluate(object BLOCK(|!userList[!evalIndex].namn|))
+  !sortedIndices   = !userNames.sortedIndices()
+  !sortedUsers     = ARRAY()
+  do !index values !sortedIndices
+    !sortedUsers.append(!userList[!index])
+  enddo
+
+  -- Display the list of users
+  !this.projectUsersControl.populateGrid(!sortedUsers)
+  !this.projectUsersGrid.autoFitColumns()
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .membList()
+--
+-- Description:  to update the contents of the team member list gadget on the
+-- TEAM Definition form
+--
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .membList()
+
+  !this.teamMembersGrid.resetColumnFilters()
+
+  -- Initialise variables
+  !teamMembers    = !this.membGet()
+
+  -- Sort the list by name
+  !teamNames       = !teamMembers.evaluate(object BLOCK(|!teamMembers[!evalIndex].namn|))
+  !sortedIndices   = !teamNames.sortedIndices()
+  !sortedTeams     = ARRAY()
+  do !index values !sortedIndices
+    !sortedTeams.append(!teamMembers[!index])
+  enddo
+
+  !this.teamMembersGrid.clearGrid()
+  -- Display a list of team members
+  !this.teamMembersControl.populateGrid(!sortedTeams)
+  !this.teamMembersGrid.autoFitColumns()
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .userGet() is ARRAY
+--
+-- Description:  to return the stored array of project users
+--
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .userGet() is ARRAY
+
+  -- Return the array
+  return !this.userArray
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .membGet() is ARRAY
+--
+-- Description:  to return store members of the current team in the TEAM
+-- Definition form
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .membGet() is ARRAY
+
+  -- Return the value
+  return !this.members
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .membRemAll()
+--
+-- Description:  to remove all users from the current team
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .membRemAll()
+
+  -- Get the selected members
+  !rows = !this.teamMembersGrid.getRows()
+  !rowTags = ARRAY()
+  do !index to !rows.size()
+    !rowTags.append(!this.teamMembersGrid.getRowTag(!index))
+  enddo
+  !membSel    = !rowTags
+
+  -- Return if no values
+  if (!membSel.size() eq 0) then
+    return
+  endif
+
+  -- Process the selection list
+  do !x values !membSel
+
+    -- Convert the value
+    !dbRef      = !x.dbRef()
+    handle any
+      -- Bad reference
+      skip
+    endhandle
+
+    -- Find the element in the member array
+    !pos        = !this.members.findFirst(!dbRef)
+    if (!pos.set()) then
+      !this.members.remove(!pos)
+    endif
+
+  enddo
+
+  -- Update the list gadgets
+  !this.userList()
+  !this.membList()
+  !this.membSet()
+
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .membAdd()
+--
+-- Description:  to add the selected project users to the current team
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .membAdd()
+
+  -- Get the current selections
+  !userSel    = !this.projectUsersGrid.getSelectedRowTags()
+
+  -- Return if not values
+  if (!userSel.size() eq 0) then
+    return
+  endif
+
+  -- Process the selection list
+  do !i values !userSel
+
+    -- Convert the value
+    !dbRef      = !i.dbRef()
+    handle any
+      -- Bad reference
+      skip
+    endhandle
+
+    -- Add the value to the team members store
+    !this.members.append(!dbRef)
+
+  enddo
+
+  -- Update the list gadgets
+  !this.userList()
+  !this.membList()
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .membRem()
+--
+-- Description:  to remove the selected users from the current team
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .membRem()
+
+  -- Get the selected members
+  !membSel    = !this.teamMembersGrid.getSelectedRowTags()
+
+  -- Return if not values
+  if (!membSel.size() eq 0) then
+    return
+  endif
+
+  -- Process the selection list
+  do !index values !membSel
+
+    -- Convert the value
+    !dbRef      = !index.dbRef()
+    handle any
+      -- Bad reference
+      skip
+    endhandle
+
+    -- Find the element in the member array
+    !pos        = !this.members.findFirst(!dbRef)
+    if (!pos.set()) then
+      !this.members.remove(!pos)
+    endif
+
+  enddo
+
+  -- Update the list gadgets
+  !this.userList()
+  !this.membList()
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .cbApply()
+--
+-- Description:  to create or modify and TEAM element. The values for the
+-- element are taken from the TEAM Definition form.
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .cbApply()
+
+  -- Initialise variables
+  !dbRef         = !this.refGet()
+  !mode          = !this.modeGet()
+  !updateFlag    = false
+
+  !this.projectUsersGrid.resetColumnFilters()
+  !this.teamMembersGrid.resetColumnFilters()
+
+  -- Check that team name is not unset
+  if (_name.val eq 'unset') then
+
+    -- Reset name if modify mode
+    if (!mode eq 'Modify') then
+      _name.val    = !dbRef.name.substring(3)
+    endif
+
+    -- Raise error
+    _name.setFocus()
+    !!messageFile.error(141, 051, !mode.lowcase())
+
+  endif
+
+  -- Action attributes depending on mode
+  if (!mode eq 'CREATE') then
+
+    -- Navigate to team world
+    !teamName      = |/*| + _name.val
+    !description   = _desc.val
+
+    -- Create new TEAM element
+    !!ce           = !!dbrAdminGetWorld('TEAM')
+    -- *** OLD PML SYNTAX
+    call !!admCommand(|NEW TEAM $!teamName|)
+    handle (41,12)
+
+      -- Team already exists
+       call !!admCommand(|DELETE TEAM|)
+      !!messageFile.error(141, 052, _name.val)
+      _name.val      = |unset|
+
+    endhandle
+
+    -- Set the new element description
+    if (!description neq 'unset') then
+      !!ce.description = !description
+    endif
+
+    -- Set the update flag
+    !updateFlag    = true
+    !dbRef         = !!ce
+    !!adminElem.teamSet(!!ce)
+
+  elseif (!mode eq 'MODIFY') then
+
+    -- Generate new attributes
+    !newName       = |/*|+ _name.val
+    !description   = _desc.val
+
+    -- Navigate to the TEAM
+    !!ce           = !dbRef
+
+    -- Check for element being already claimed
+
+    if (not !!dbRefUpdate (!dbRef)) then
+      !!alert.error (!!error.text)
+      return
+    endif
+
+    -- Change the name
+    if (!dbRef.name neq !newName) then
+
+      -- Modify the name
+      -- OLD PML SYNTAX
+      call !!admCommand(|NAME $!newName|)
+      handle (41,12)
+
+       -- Team already exists
+        !!messageFile.error(141, 052, _name.val)
+        _name.val    = !dbRef.name.substring(3)
+
+      endhandle
+
+      -- Set the update flag
+      !updateFlag      = true
+      !this.formTitle = !!messageFile.messageString(141, 853) + !dbRef.name.substring(3)
+
+    endif
+
+    -- Change the description
+    if (!dbRef.description neq !description) then
+      !!ce.description = !description
+      !updateFlag      = true
+    endif
+
+  endif
+
+  -- Update forms if required
+  if (!updateFlag) then
+    !!adminElem.update('TEAM')
+  endif
+
+  -- Get the membership details
+  !teamMembers       = !this.membGet()
+  !addRefs           = !teamMembers.difference(!dbRef.userLs)
+  !remRefs           = !dbRef.userLs.difference(!teamMembers)
+  !teamName          = !dbRef.name.substring(3)
+
+  -- Make the team current
+  call !!admCommand(|SET TEAM $!teamName|)
+
+  -- Add new users to the team
+  do !userRef values !addRefs
+    !userName          = !userRef.name.substring(2)
+    call !!admCommand('TADD |$!userName|')
+  enddo
+
+  -- Remove users from the team
+  do !userRef values !remRefs
+    !userName          = !userRef.name.substring(2)
+    call !!admCommand('TREM |$!userName|')
+  enddo
+
+  -- Reset the form if create mode
+  if (!mode eq 'CREATE') then
+    !this.init()
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .cbName(!gadget is GADGET)
+--
+-- Description:  to act as callback to the Name gadget in the TEAM Definition
+-- form.
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .cbName(!gadget is GADGET)
+
+  -- Initialise variables
+  !dbRef    = !this.refGet()
+
+  -- Call the TEAM Name check routine
+  if( !!admChkTeamName(!gadget, !dbRef) ) then
+    -- Name was good move focus on
+    !this.desc.setFocus()
+  else
+    -- Name was bad keep focus here
+    !this.name.setFocus()
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .cbMode
+--
+-- Description:  to act as callback to the Name gadget in the TEAM Definition
+-- form.
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .cbMode()
+
+  -- Read the mode value
+  !mode    = !this.modeGet()
+
+  -- Call the display method to reset the form
+  !this.display(!mode)
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .refresh()
+--
+-- Description:  to refresh the USER elements listed in the gadgets on the
+-- TEAM Definition form
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .refresh()
+
+  -- Return if the form is not shown
+  if (!!admTeam.shown().not()) then
+    return
+  endif
+
+  -- Display a message
+  !!messageFile.prompt(141, 4, !this.formTitle, 'USER')
+
+  -- Rebuild the project user array
+  !this.setPrjUser()
+
+  -- Update the project user list
+  !this.userList()
+
+  -- Update the Team Members list
+  !this.membList()
+
+  -- Dismiss the prompt
+  call !!prompt(0)
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .update()
+--
+-- Description:  Function to update the displayed TEAM in the TEAM Definition form.
+-- The form must be displayed and in MODIFY mode
+-- method Type:   method/Procedure
+	-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .update()
+
+  -- Return if the form is not shown
+  if (!!admTeam.shown().not()) then
+    return
+  endif
+
+  -- Initialise variables
+  !mode    = !this.modeGet()
+  !selTeam = !!adminElem.teamGet()
+  !curTeam = !this.refGet()
+
+  -- Return if not modify mode
+  if (!mode neq 'MODIFY') then
+    return
+  endif
+
+  -- Return if the same reference
+  if (!selTeam eq !curTeam) then
+    return
+  endif
+
+  -- Reinitialise the form
+  !this.refSet(!selTeam)
+  !this.init()
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .resetMemberList()
+--
+-- Description:
+-- if in create mode remove everything from the member list
+-- if in modify mode reset back to initial settings
+--
+-- Method Type: Function/ Procedure
+-- Arguments: none
+--  [#] [R/RW] [Data Type] [Description]
+-- Return: None
+--  [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .resetMemberList()
+
+   !mode = !this.modeGet()
+
+   if ( !mode.upcase() eq 'CREATE') then
+      -- Clear all Team Members
+      !this.membRemAll()
+      !this.formTitle = 'Create Team'
+   else
+    	  -- reset to initial state
+    	!this.init()
+    endif
+
+endmethod

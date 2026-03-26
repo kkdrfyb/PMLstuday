@@ -1,0 +1,111 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:  mdsaddpad.pmlfnc
+--   Type:  Function
+--   Group:  Multi Discipline Supports Application
+--     Keyword:  MDS
+--   Module:  Design
+--   Replaces:
+--
+-- Author:  Michael Board
+-- Created:  Friday 11th December 2009
+--
+--
+-- Description:
+-- Function to automatically add pads to vertical members of the support.
+-- Pads are added only to the farthest end of each section ( measured from the datum ).
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1      R      MDSSUPPORT     Support object with filled .mdssctns array (by !!mdsSupportSctns call)
+--     2      R      STRING         Which verticals to add pads to ('ALL', 'V1' or 'V2')
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+-----------------------------------------------------------------------------------------------------
+define function !!mdsaddpad(!support is MDSSUPPORT, !whichVerticals is STRING)
+
+  --pass support object and string of which verticals to add pads to ('ALL', 'V1', or 'V2')
+
+  --check if !!mdsoptions.addpad is true of false before running the function
+
+  --collect vertical members
+
+  --loop through, adding pads to CORRECT END
+
+  --choose spec based on type (e.g. GTYP eg ANG)
+
+  --then use design parameters
+
+  !sctns = !support.mdssctns
+
+  !verticalMembers = ARRAY()
+
+  do !i values !sctns
+    -- For some frameworks (for ex. FT05) references may need refreshing
+    !sctnRef = !i.sctn
+    if (!sctnRef.badref()) then
+      !sctnRef = object DBREF(!i.name)
+    endif
+    skip if (!sctnRef.badref())
+
+    --revisit TFS145122 The conditions are not good for some types, as bar can be vertical for ex with fT50
+    if ((!i.name.matchwild('*BAR*').not() AND !i.name.matchwild('*-PP-*').not()) AND !whichVerticals.eq('ALL')) then
+      !verticalMembers.append(!sctnRef)
+    elseif (!whichVerticals.eq('V2') AND !i.name.matchwild('*-V2')) then
+      !verticalMembers.append(!sctnRef)
+    elseif (!whichVerticals.eq('V1') AND !i.name.matchwild('*-V1')) then
+      !verticalMembers.append(!sctnRef)
+    elseif (!support.type.eq('FT07')) then
+      !verticalMembers.append(!sctnRef)
+    endif
+  enddo
+
+  !datumAtta = !support.datum
+
+  do !j values !verticalMembers
+    --<RM> amended the original code that relied upon p9 direction and named standards to determine which end the pad was applied to
+    --the new code chooses the furthest end of the steelwork v1, v2 member away from p9 of the datum atta
+    !pvP9 = object POINTVECTOR(!datumAtta.ppos[9], !datumAtta.pdir[9].wrt( /* ))
+    !pv1 = !pvP9
+    !pv2 = !pvP9
+    !pv2.direction = !pvP9.direction.opposite()
+    !pinStart = !j.posstart.wrt( /* )
+    !pinEnd = !j.posend.wrt( /* )
+    !pv1 = !pv1.through(!pinStart)
+    !pv2 = !pv2.through(!pinEnd)
+    !dist1 = !pvP9.position.distance(!pv1.position)
+    !dist2 = !pvP9.position.distance(!pv2.position)
+
+    --for each vert member, determine which end to use
+    if (!dist1.real().gt(!dist2.real())) then
+      !isEnd = false
+    elseif (!dist1.real().eq(!dist2.real())) then
+      -- If p9 direction is perpendicular to the section direction, the plane distance may be equal.
+      -- Then check simple distance from the atta pos.
+      !dist1 = !pvP9.position.distance(!pinStart)
+      !dist2 = !pvP9.position.distance(!pinEnd)
+      if (!dist1.real().geq(!dist2.real())) then
+        !isEnd = false
+      else
+        !isEnd = true
+      endif
+    else
+      !isEnd = true
+    endif
+
+    !!ce = !j
+
+    !mdspadObj = object MDSPAD()
+    !mdspadObj.addCE( !isEnd )
+
+  enddo
+
+endfunction

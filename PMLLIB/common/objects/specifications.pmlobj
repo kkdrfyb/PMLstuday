@@ -1,0 +1,595 @@
+--
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            specifications.pmlobj
+--   Type:          Object Definition
+--   Group:         Specification
+--     Keyword:     Specification
+--   Module:        Design
+--   Replaces:
+--
+-- Author:          neil.holmes
+-- Created:         Mon Jan 19 11:00:00 GMT 2004
+--
+--
+-- Description:
+--    Object for extracting and holding available specifications within
+--    the system.
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  activeSpec()                     SPECIFICATION       returns a pointer to the current active spec
+--  answers(STRING,DBREF)            ARRAY               proxy for running the answers method on the current spec
+--  cabl()                           BOOLEAN
+--  changeTypes(STRING)              ARRAY               proxy for running the changetypes method on the current spec
+--  componentData(STRING,STRING,ARRAY,ARRAY) ARRAY               proxy for running the componentData method on the current spec
+--  cwma()                           BOOLEAN
+--  cwpa()                           BOOLEAN
+--  elco()                           BOOLEAN
+--  epen()                           BOOLEAN
+--  getAvailableComponents(DBREF,STRING,ARRAY,ARRAY) ARRAY
+--  getAvailableComponents(STRING,ARRAY,ARRAY) ARRAY
+--  insulation()                     BOOLEAN             Loads the object with all the tracing specifications
+--  isItAPipe(DBREF)                 BOOLEAN             Set passed specification data
+--  loadTable(STRING)                BOOLEAN             proxy for running the loadTable method on the current spec
+--  piping()                         BOOLEAN             Loads the object with all the piping specifications
+--  purposeOrStext(STRING,STRING)    BOOLEAN             Loads the object with all the specifications of passed
+--  questions(STRING)                ARRAY               proxy for running the questions method on the current spec
+--  setActiveSpecification(DBREF)    -                   Sets the current spec pointers to the passed spec. If the
+--  setData(STRING,ARRAY)            -                   Set passed specification data
+--  sortSpecs(BOOLEAN)               -
+--  specIndex(DBREF)                 REAL                Returns the specification index for the passed specification
+--  specifications(STRING)           -                   Loads the available list of specs for the passed type
+--  subTypes(STRING,REAL,BORE)       ARRAY               proxy for running the subTypes method on the current spec
+--  tracing()                        BOOLEAN             Loads the object with all the tracing specifications
+--
+
+define object SPECIFICATIONS
+
+  -- Specification information
+  member .names           is ARRAY
+  member .references      is ARRAY
+  member .refStrings      is ARRAY
+  member .descriptions    is ARRAY
+  member .activeSpecification  is DBREF
+  member .specifications       is ARRAY
+  member .activeSpecIndex      is REAL
+  member .activeSpecList       is ARRAY
+  member .currentspec          is specification
+
+  -- Specification Type
+  member .type            is STRING
+
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      specifications
+--
+-- Description: Loads the available list of specs for the passed type
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING       Specification type PIPE TRACE or INSU
+--
+------------------------------------------------------------------------
+define method .specifications(!spectype is STRING)
+
+if !spectype.upcase().eq('PIPE') then
+   !this.piping()
+elseif !spectype.upcase().eq('TRACE') then
+   !this.tracing()
+elseif !spectype.upcase().eq('INSU') then
+   !this.insulation()
+else
+   !!alert.error('Invalid option in Specification Search')
+   return
+endif
+
+endmethod
+------------------------------------------------------------------------
+
+
+------------------------------------------------------------------------
+--
+-- Method:      specIndex
+--
+-- Description: Returns the specification index for the passed specification
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Specification
+-- Return:
+--   [Data Type] [Description]
+--    REAL        Index in list of spec
+--
+------------------------------------------------------------------------
+
+define method .specIndex(!spec is DBREF) is REAL
+  return !this.references.findfirst(!spec)
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      piping
+--
+-- Description: Loads the object with all the piping specifications
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     True if pipe specifications have been found
+--
+------------------------------------------------------------------------
+
+define method .piping() is BOOLEAN
+
+  -- Initialise Variables
+  return !this.purposeOrStext('Piping', 'PIP')
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      tracing
+--
+-- Description: Loads the object with all the tracing specifications
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     True if tracing specifications have been found
+--
+------------------------------------------------------------------------
+
+define method .tracing() is BOOLEAN
+
+  -- Initialise Variables
+  return !this.purposeOrStext('Tracing', 'TRAC')
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      insulation
+--
+-- Description: Loads the object with all the tracing specifications
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     True if insulation specifications have been found
+--
+------------------------------------------------------------------------
+
+define method .insulation() is BOOLEAN
+
+  -- Initialise Variables
+  return !this.purposeOrStext('Insulation', 'INSU')
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      purposeOrStext
+--
+-- Description: Loads the object with all the specifications of passed
+--              purpose or STEXT of TEXT 1
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     True if pipe specifications have been found
+--
+------------------------------------------------------------------------
+
+define method .purposeOrStext(!key is STRING, !checkString is STRING) is BOOLEAN
+
+  -- Initialise Variables
+  !testString = !checkString.upcase()
+
+  -- Get All Specs with either PURP eq 'PIPI' and/or the STEXT of TEXT eq 'PIPING'
+  -- Defect 10250 'gt 0' added before the last ')'
+  -- Do not want HVAC Specs
+  var !specList  collect all SPEC with ((NOT(PURP eq 'HVAC' or PURP OF OWNER eq 'HVAC')) and (match(upcase(PURPOSE), !testString)gt 0 or match(upcase(STEXT of TEXT 1 ), !testString)gt 0))
+
+  -- No piping specifications found
+  if(!specList.empty()) then
+    return false
+  endif
+
+  -- Convert all spec in to DBREFs
+  do !i indices !specList
+    !specs[!i] = !specList[!i].dbref()
+  enddo
+
+  -- Set current specifications
+  !this.setData(!key, !specs)
+
+  -- Return
+  return true
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      setData
+--
+-- Description: Set passed specification data
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Specification Type
+--    2   R      ARRAY       List of specifications to get data from
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .setData(!type is STRING, !specs is ARRAY)
+
+  -- Initialise Variables
+  !this.names.clear()
+  !this.references.clear()
+  !this.descriptions.clear()
+
+  -- Set Data
+  !this.type          = !type
+  !this.references    = !specs
+
+  -- Extract Info
+  do !i indices !this.references
+    !spec                     = !this.references[!i]
+    !this.names[!i]           = !spec.flnn
+    !this.refStrings[!i]      = !spec.refe.string()
+    if(!spec.description.unset()) then
+      !this.descriptions[!i]  = !this.names[!i] & ' - ' & !spec.description
+    else
+      !this.descriptions[!i]  = !this.names[!i]
+    endif
+
+  enddo
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      isItAPipe
+--
+-- Description: Set passed specification data
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      component to be checked
+-- Return:
+--   [Data Type] [Description]
+--   BOOLEAN     TRUE if the component is in the current spec type FALSE if not
+--
+------------------------------------------------------------------------
+
+define method .isItAPipe(!comp is DBREF)is BOOLEAN
+
+if !comp.owner.type.eq('BRAN') then
+   !ans = !this.references.findfirst(!comp.lstu.spown)
+   handle any
+     !ans = !this.references.findfirst(!comp.spown)
+     handle any
+     endhandle
+   endhandle
+elseif !comp.type.eq('BRAN') then
+   !ans = !this.references.findfirst(!comp.pspec)
+else
+   return FALSE
+endif
+
+if !ans.set() then
+   return TRUE
+else
+   return FALSE
+endif
+
+endmethod
+-- End of method definition
+------------------------------------------------------------------------
+--
+-- Method:      CWPA
+--
+-- Description: Loads the object with all the cableway path specifications
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     True if cableway path specifications have been found
+--
+------------------------------------------------------------------------
+
+define method .cwpa() is BOOLEAN
+
+  -- Initialise Variables
+  return !this.purposeOrStext('CWPA', 'CWPA')
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      CWMA
+--
+-- Description: Loads the object with all the cableway material specifications
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     True if cableway material specifications have been found
+--
+------------------------------------------------------------------------
+
+define method .cwma() is BOOLEAN
+
+  -- Initialise Variables
+  return !this.purposeOrStext('CWMA', 'CWMA')
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      CABL
+--
+-- Description: Loads the object with all the piping specifications
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     True if pipe specifications have been found
+--
+------------------------------------------------------------------------
+
+define method .cabl() is BOOLEAN
+
+  -- Initialise Variables
+  return !this.purposeOrStext('CABL', 'CABL')
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      ELCO
+--
+-- Description: Loads the object with all the elcon specifications
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     True if elcon specifications have been found
+--
+------------------------------------------------------------------------
+
+define method .elco() is BOOLEAN
+
+  -- Initialise Variables
+  return !this.purposeOrStext('ELCO', 'ELCO')
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      EPEN
+--
+-- Description: Electrical penetration specification
+--
+-- Method Type: Procedure
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     True if penetration specifications have been found
+--
+------------------------------------------------------------------------
+
+define method .epen() is BOOLEAN
+
+  -- Initialise Variables
+  return !this.purposeOrStext('EPEN', 'EPEN')
+
+endmethod
+-- End of method definition
+------------------------------------------------------------------------
+--
+-- Method:      setActiveSpecification
+--
+-- Description: Sets the current spec pointers to the passed spec. If the
+-- passed spec is not in the current array, it creates a new specification object
+--
+--
+------------------------------------------------------------------------
+define method .setActiveSpecification(!spec is DBREF)
+
+  -- define a pointer to a spec
+  -- searches the spec list for the passed spec and returns the order in the list
+  !this.activeSpecIndex  = !this.specIndex(!spec)
+  -- if the spec has not yet been defined in the activespec list then define a new one
+  if (undefined(!this.activeSpecList[!this.activeSpecIndex])) then
+    !this.activeSpecList[!this.activeSpecIndex]   = object SPECIFICATION(!spec)
+    !this.activeSpecList[!this.activeSpecIndex].deriveChangeTypes()
+  endif
+  !this.activeSpecification = !spec
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:     .getAvailableComponents
+-- Parameters: (!spec is DBREF,!type is STRING,!one is ARRAY, !two is ARRAY )is ARRAY
+--
+-- Description: calls the components method of the current specification object
+-- to return a list of available specoms. also set the active spec
+-- input parameters = spec, component type eg 'ELBO' and 2 arrays of questions
+--
+------------------------------------------------------------------------
+define method .getAvailableComponents(!spec is DBREF,!type is STRING,!one is ARRAY, !two is ARRAY )is ARRAY
+
+  -- probably need to test if the current spec is loaded and load it
+  !this.setActiveSpecification(!spec)
+  return  !this.activeSpecList[!this.activeSpecIndex].components(!type,!one,!two )
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:     .getAvailableComponents
+-- parameters: (!type is STRING,!one is ARRAY, !two is ARRAY )is ARRAY
+--
+-- Description: calls the components method of the current specification object
+-- to return a list of available specoms. also set the active spec
+-- input parameters = component type eg 'ELBO' and 2 arrays of questions
+--
+------------------------------------------------------------------------
+define method .getAvailableComponents(!type is STRING,!one is ARRAY, !two is ARRAY )is ARRAY
+
+  return  !this.activeSpecList[!this.activeSpecIndex].components(!type,!one,!two )
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .activeSpec
+--
+-- Description: returns a pointer to the current active spec
+-- CANNOT be used to modify the underlying object but can be used to
+-- run methods which return data from the object
+--
+--
+------------------------------------------------------------------------
+define method .activeSpec()is SPECIFICATION
+
+   return  !this.activeSpecList[!this.activeSpecIndex]
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .questions
+--
+-- Description: proxy for running the questions method on the current spec
+--
+--
+------------------------------------------------------------------------
+define method .questions(!type is STRING)is ARRAY
+
+ return !this.activeSpecList[!this.activeSpecIndex].questions(!type)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .answers
+--
+-- Description: proxy for running the answers method on the current spec
+--
+--
+------------------------------------------------------------------------
+define method .answers(!type is STRING, !component is DBREF) is ARRAY
+
+return !this.activeSpecList[!this.activeSpecIndex].answers(!type, !component)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .changeTypes
+--
+-- Description: proxy for running the changetypes method on the current spec
+--
+--
+------------------------------------------------------------------------
+define method .changeTypes(!componentType is STRING)   is ARRAY
+
+  return !this.activeSpecList[!this.activeSpecIndex].changeTypes(!componentType)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .subTypes
+--
+-- Description: proxy for running the subTypes method on the current spec
+--
+--
+------------------------------------------------------------------------
+define method .subTypes(!type is STRING, !arrive is REAL, !nominalBore is BORE) is ARRAY
+
+  return !this.activeSpecList[!this.activeSpecIndex].subTypes(!type, !arrive, !nominalBore)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .componentData
+--
+-- Description: proxy for running the componentData method on the current spec
+--
+--
+------------------------------------------------------------------------
+define method .componentData(!type is STRING, !question is STRING, !questions is ARRAY, !answers is ARRAY) is ARRAY
+
+  return !this.activeSpecList[!this.activeSpecIndex].componentData(!type, !question , !questions , !answers)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .loadTable
+--
+-- Description: proxy for running the loadTable method on the current spec
+-- NOTE this is probably the only proxy method required but it was easier to
+-- add them all than use trial and error
+--
+------------------------------------------------------------------------
+define method .loadTable(!type is STRING) is BOOLEAN
+
+!this.activeSpecList[!this.activeSpecIndex].loadTable(!type)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .sortSpecs
+--
+-- Description: method to sort the speclist alphabetically
+--
+--
+------------------------------------------------------------------------
+define method .sortSpecs(!on is BOOLEAN )
+
+ if !on then
+  !names = !this.names
+  !index = !this.names.sortedindices()
+  !this.names = !this.names.reindex(!index)
+  !this.references = !this.references.reindex(!index)
+  !this.refStrings = !this.refStrings.reindex(!index)
+  !this.descriptions = !this.descriptions.reindex(!index)
+  !this.specifications = !this.specifications.reindex(!index)
+  !this.activeSpecList = !this.activeSpecList.reindex(!index)
+ else
+   !this.piping()
+ endif
+ -- member .activeSpecList       is ARRAY
+
+endmethod
+
+-- End Of code

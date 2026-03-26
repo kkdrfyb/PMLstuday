@@ -1,0 +1,251 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+------------------------------------------------------------------------
+--
+-- File:            MdsAbaMtoSteel.pmlfnc
+--   Type:          Function
+--
+-- Author:          Martin Wright
+-- Created:         14 May 2002
+--
+--
+-- Description:
+-- Basic task function called by abatasks for showing support location in project.
+------------------------------------------------------------------------
+-- Revision 0 14-05-2002 Development Session
+------------------------------------------------------------------------
+define function !!mdsAbaMtoSteel(!params is ARRAY)
+
+  !view = !!ce
+
+  Prec 2 dp
+  !units = object COMUNITS(TRUE)
+
+-- Turn Frame off
+  LFRAME FALSE
+  UNITS MM Bore
+  UNITS MM Distance
+  LOADFORM !!mdsAbaMtoSteel
+
+  !!mdsAbaMtoSteel.units = !units
+
+-- Current element is the DRAFT VIEW where the MTO is to be built
+-- e.g. where -->  !!ce = /MDS-ABA-2-VIEWS(METRIC)-PS7278-FANP09-AREA/S1/V3
+-- Setup Data object ready for use by passing the VIEW <DBREF>.
+  !!mdsAbaMtoSteel.data = object MDSABAMTOSTEEL(!view)
+
+-- Get Sequence Number of view in list.
+  var !views COLL ALL VIEW FOR OWNER
+  var !viewn EVAL NAME FOR ALL FROM !views
+  !vorder = !viewn.findfirst(!!ce.name)
+
+-- Navigate back to Drawing Template
+  DRWG
+  goto linkref
+
+-- Now move to VIEW in Template and get original size and position.
+  var !tmpvie COLL ALL VIEW FOR CE
+  $!tmpvie[$!vorder]
+
+-- Capture View Size from the Template.
+  var !vsize SIZE
+  var !vpos XYPOSITION
+
+-- Go back to view and apply original view size and position.
+  !!ce = !view
+  SIZE $!vsize
+  XYPOS $!vpos
+
+-- Now go get the support detail position.
+
+-- Navigate to SHEE
+  SHEE
+  GOTO DARREF
+  var !supname NAME
+
+-- Determine if the support is a MDS GROUP
+  !supportname = !supname.substring(1,!supname.match(|-AREA|) - 1)
+  $!supportname
+  handle (2,109)
+-- Check if MDS Support is the MASTER STRUCTURE, number [1], of a MDS GROUP, if UNDEFINED NAME error(2,109) occurs
+    !supportname= !supportname + '[1]'
+    !!ce = !supportname.dbref()
+  endhandle
+
+-- Set the OBJECT member .supname
+  !!mdsAbaMtoSteel.data.supname = !supportname
+
+-- Determine the <MDSABASUPPORT> OBJECT for the current MDS GROUP, FRAMEWORK or HANGER
+  !mdsobject = !!mdsabasuppobj(!supportname.dbref())
+
+  -- Check if MDS Support is a MDS GROUP
+  if (!mdsobject.mdsdata.mdsgroup) then
+    -- Load all required data in the MDS GROUP, i.e. --> MDS STRUCTURES and/or MDS HANGERS held with in the MDS GROUP
+    !!mdsAbaMtoSteel.data.loadgroupdata(!params, !mdsobject)
+
+  else
+     -- Load all required data for the MDS FRAMEWORK <STRU> or the MDS HANGER <ATTA> or MDS ANCILLARY
+    !!mdsAbaMtoSteel.data.loaddata(!params, !mdsobject)
+
+  endif
+-- All Elements etc... are stored here in the FORM member "!!mdsAbaMtoSteel.data" which is a <MDSABAMTOSTEEL> OBJECT
+
+  -- Check if MDS Support is a "Stand-Alone" MDS Ancillary. If it is, do nothing
+  if (!mdsobject.mdsdata.supptype.eq('ANCILL')) then
+    -- MDS Support is a "Stand-Alone" MDS Ancillary, therefore nothing more to do here!
+    return
+  endif
+
+-- Run the Table
+  !!ce = !view
+  !maxWidth = !!mdsAbaMtoSteel.getscale(!!mdsAbaMtoSteel.data.taskparams[3])
+
+-- Create temp laye to use for width of text
+  new laye
+  new vnot
+  new texp
+
+  -- Have to switch back to session units to set character height from task parameter
+  !units.restoreSavedBoreDist()
+  chei $!params[7]
+  UNITS MM Bore
+  UNITS MM Distance
+  -- Task parameters are not units aware so an inappropriate units setting can result in unintended very large character size
+  if (!!ce.chei gt 19mm) then
+    CHEI 2
+  endif
+
+-- Determine if the MDS STRUCTURE/HANGER element DESCRIPTIONS stored in:-
+-- **********
+-- (A) "!!mdsAbaMtoSteel.data.elements[3]" -- for "INDIVIDUAL" MDS STRUCTURES and/or MDS HANGERS
+-- *** OR ***
+-- (B) "!!mdsAbaMtoSteel.data.struelements[3]" and/or "!!mdsAbaMtoSteel.data.hangelements[3]"
+-- for ALL "MDS GROUP MEMBERS", i.e. --> MDS STRUCTURES and/or MDS HANGERS held with in the MDS GROUP
+-- **********
+-- are LONGER than the PERMITTED length stored in "!maxWidth", and ADJUST the NUMBER of LINES required in the
+-- MDS ABA DRAWING "MTO" --> "MDSABAMTOSTEEL" table created by this PML function.
+
+  if ((!mdsobject.mdsdata.mdsgroup)) then
+-- NEW CODE used by ALL "MDS GROUP MEMBERS", i.e. --> MDS STRUCTURES and/or MDS HANGERS held with in the MDS GROUP
+-- MDS "GROUP" Support comprises of a MASTER MDS FRAMEWORK STRUCTURE Support plus ONE or MORE MDS HANGER Supports
+
+-- MDS FRAMEWORK STRUCTURE Support
+-- For MDS GROUPS the MDS FRAMEWORK STRUCTURE elements are stored in "!!mdsAbaMtoSteel.data.struelements"
+     !mdselemarray[1] = ARRAY()
+     !mdselemarray[1][1] = !!mdsAbaMtoSteel.data.struelements[1]
+     !mdselemarray[1][2] = !!mdsAbaMtoSteel.data.struelements[2]
+     !mdselemarray[1][3] = !!mdsAbaMtoSteel.data.struelements[3]
+     !mdselemarray[1][4] = !!mdsAbaMtoSteel.data.struelements[4]
+     !mdselemarray[1][5] = '!!mdsAbaMtoSteel.data.struelements'
+
+-- MDS HANGER Supports
+-- For MDS GROUPS the MDS HANGER elements are stored in "!!mdsAbaMtoSteel.data.hangelements"
+     !mdselemarray[2] = ARRAY()
+     !mdselemarray[2][1] = !!mdsAbaMtoSteel.data.hangelements[1]
+     !mdselemarray[2][2] = !!mdsAbaMtoSteel.data.hangelements[2]
+     !mdselemarray[2][3] = !!mdsAbaMtoSteel.data.hangelements[3]
+     !mdselemarray[2][4] = !!mdsAbaMtoSteel.data.hangelements[4]
+     !mdselemarray[2][5] = '!!mdsAbaMtoSteel.data.hangelements'
+
+  else
+-- For "INDIVIDUAL" MDS FRAMEWORK STRUCTURE or MDS HANGER Supports
+-- The MDS SUPPORT elements are stored in "!!mdsAbaMtoSteel.data.elements"
+     !mdselemarray[1] = ARRAY()
+     !mdselemarray[1][1] = !!mdsAbaMtoSteel.data.elements[1]
+     !mdselemarray[1][2] = !!mdsAbaMtoSteel.data.elements[2]
+     !mdselemarray[1][3] = !!mdsAbaMtoSteel.data.elements[3]
+     !mdselemarray[1][4] = !!mdsAbaMtoSteel.data.elements[4]
+     !mdselemarray[1][5] = '!!mdsAbaMtoSteel.data.elements'
+   endif
+
+-- The ARRAY !mdselemarray will now ALWAYS exist for BOTH types of SUPPORT: i.e.
+-- <a> "MDS GROUPS", i.e. Variable !numb = [1] will ALWAYS exist for the MASTER MDS FRAMEWORK STRUCTURE,
+-- and variable !numb = [2] will ONLY exist if ONE or MORE MDS HANGERS are contained within the "MDS GROUP"
+-- *** OR ***
+-- <b> "INDIVIDUAL MDS FRAMEWORK STRUCTURES or MDS HANGERS", i.e. ONLY variable !numb = [1] will exist here.
+   do !numb indices !mdselemarray
+
+-- Re-Initialise the NEW ARRAYS for MDS GROUPS
+     !newOne   = ARRAY()
+     !newTwo   = ARRAY()
+     !newLines = ARRAY()
+     !newFour  = ARRAY()
+
+-- Determine the LENGTH of the MDS SUPPORT element "DESCRIPTIONS and ADJUST ALL the relevant element ARRAYS
+-- to OUTPUT the CORRECT FORMAT of the "MDSABAMTOSTEEL" MTO <used for MDS STRUCTURES and MDS HANGERS>
+     do !index from 1 to !mdselemarray[!numb][3].size()
+       !prevLines = !newLines.size()
+       !lines     = !!mdsabasplitline(!mdselemarray[!numb][3][!index],!maxWidth)
+       !newLines.appendarray(!lines)
+       !linesNow  = !newLines.size()
+
+       if (!linesNow.eq(!prevLines + 1)) then
+-- Only one line added
+         !newOne.append(!mdselemarray[!numb][1][!index])
+         !newTwo.append(!mdselemarray[!numb][2][!index])
+         !newFour.append(!mdselemarray[!numb][4][!index])
+
+       else
+-- Multiple lines added, need to add spaces in others after adding original
+         !add = !linesNow - !prevLines - 1
+         !newOne.append(!mdselemarray[!numb][1][!index])
+         do !addspace from 1 to !add
+           !newOne.append(' ')
+         enddo
+
+         !newTwo.append(!mdselemarray[!numb][2][!index])
+         do !addspace from 1 to !add
+           !newTwo.append(' ')
+         enddo
+
+         !newFour.append(!mdselemarray[!numb][4][!index])
+         do !addspace from 1 to !add
+           !newFour.append(' ')
+        enddo
+
+       endif
+
+     enddo
+
+-- Reset the temporary "!mdselemarray[!numb]" ARRAYS for the MDS STRUCTURE and/or the MDS HANGER Supports
+     !mdselemarray[!numb][1] = !newOne
+     !mdselemarray[!numb][2] = !newTwo
+     !mdselemarray[!numb][3] = !newLines
+     !mdselemarray[!numb][4] = !newFour
+
+-- Reset the "" OBJECT ARRAYS for "!!mdsAbaMtoSteel.data.struelements" and "!!mdsAbaMtoSteel.data.hangelements" for "MDS GROUPS"
+-- *** OR ***
+-- Reset the "MTO" OBJECT ARRAYS for !!mdsAbaMtoSteel.data.elements for "INDIVIDUAL" -- MDS FRAMEWORK STRUCTURES or MDS HANGERS
+     $!mdselemarray[$!numb][5][1] = !mdselemarray[!numb][1]
+     $!mdselemarray[$!numb][5][2] = !mdselemarray[!numb][2]
+     $!mdselemarray[$!numb][5][3] = !mdselemarray[!numb][3]
+     $!mdselemarray[$!numb][5][4] = !mdselemarray[!numb][4]
+
+   enddo
+
+  laye
+  delete laye
+
+-- Build the MDS STRUCTURE / HANGER MTO table and pass the !mdsobject
+!!mdsAbaMtoSteel.maketable(!!mdsAbaMtoSteel.data.elements, !mdsobject)
+
+---------------------------------------------------------------------------------------------------
+--********************** The ARRAY "!!mdsAbaMtoSteel.data.elements" is ALWAYS passed as shown above,
+--*** IMPORTANT NOTE *** but the method !!mdsAbaMtoSteel.maketable(!!mdsAbaMtoSteel.data.elements,!mdsobject)
+--********************** DETERMINES which ARRAYS to use for "MDS GROUPS", i.e. "!!mdsAbaMtoSteel.data.struelements" etc...
+---------------------------------------------------------------------------------------------------
+
+  !!ce = !view
+
+-- Back to view and reset Function avoiding scale use.
+  function 'NotUsed'
+
+  !units.restoreSavedBoreDist()
+  Prec var def
+
+endfunction

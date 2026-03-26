@@ -1,0 +1,828 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:          viewsettings.pmlfrm
+-- Type:          Form Definition
+-- Group:         Next Graphical View
+-- Keyword:       VIEW
+-- Module:        Common
+-- Replaces:
+-- Author:
+-- Created:
+--
+-- Description:     Form for Graphics Settings
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  apply()                          -                   Apply
+--  display3DView()                  -                   updates the 3D View Settings frame with the current settings
+--  eyeMode()                        -                   callback to maintain coupling of walkthrough and rotate settings
+--  initialise()                     -                   initialisation called when form opened
+--  initialise(GADGET)               -                   initialisation for a specified view
+--  initialiseView(GADGET)           -                   initialisation for a specified view
+--  load()                           -                   load the defaults
+--  reset()                          -                   Reset all relevant gadgets to the predefined default values
+--  save()                           -                   save the defaults
+--  serviceSlider(GADGET,STRING)     -                   Operate the slider
+--  serviceTextin(GADGET,STRING)     -
+--  setActive(BOOLEAN)               -                   Set gadgets active status
+--  setBackgroundButtonColour()      -                   Set background colour button
+--  setCapButtonColour()             -                   Set capping button colour
+--  setCapColour()                   -                   Set capping colour of colour settings button
+--  setColour()                      -                   Set colour of colour settings button
+--  setEffects(STRING,BOOLEAN)       -                   Set view effects
+--  setLightEffects(STRING,REAL)     -                   Set light effects settings
+--  setProjection(STRING)            -                   Set the perspective or parallel settings
+--  viewSettings()                   -                   Constructor method
+--
+------------------------------------------------------------------------
+
+layout form !!viewSettings dialog
+
+  !!viewSettingsFormat    = object FORMAT()
+  !!viewSettingsFormat.dp = 2
+
+  frame .viewTitleFrame 'Title' at xmin ymax width 44
+    text .title at x1 width 40 string
+  exit
+
+  -- View type
+  frame .viewTypeFrame 'Projection'    at xmin ymax width.viewTitleFrame
+    rtoggle .parallelToggle    'Parallel' at x1 tagwidth 12
+    rtoggle .perspectiveToggle 'Perspective' at xmax.parallelToggle+3 ymin
+  exit
+
+  -- Rotate
+  frame .rotateFrame 'Rotate' at xmin.viewTypeFrame ymax width.viewTitleFrame
+    rtoggle .aboutModelToggle 'About Model' at x1 tagwidth 12
+    rtoggle .aboutEyeToggle   'About Eye (With Walkthrough)' at xmax.aboutModelToggle+3 ymin
+  exit
+
+  frame .settingsFrame 'Effects' at xmin.rotateFrame ymax width.viewTitleFrame
+    -- Effects
+    toggle .shaded     at x1 'Shaded'            tagwidth 13
+    toggle .edges      at xmax+2 ymin 'Outlines' tagwidth 10
+    toggle .shadows    at xmax+2 ymin 'Shadows'  tagwidth 7
+    toggle .transEdges at xmin.shaded ymax 'Outline Translucent elements'
+  exit
+
+  frame .utilitiesFrame 'Tools' at xmin.settingsFrame ymax width.viewTitleFrame
+    -- World Axes
+    toggle .showPowerCompass at xmin.shaded ymax 'PowerCompass'
+    toggle .showAxes at xmin.edges ymin 'World Axes' tagwidth 12
+
+    --DN 03-06-15
+    --No longer require these on the form as we control them from the Object Snapping/Advanced Drafting Options form
+    --toggle .showGrid at xmin.shaded ymax 'Grid' tagwidth 12
+    --toggle .showRulers at xmin.edges ymin 'Rulers' tagwidth 12
+
+    -- Borders
+--    toggle .borders   at xmax.showAxes+3 ymin.showAxes   'Show Borders'
+  exit
+
+  frame .backgroundFrame 'Background' at xmin.settingsFrame ymax width.viewTitleFrame
+    -- Colours
+    paragraph .bgText      at xmin.shaded  ymin  text 'Colour: '
+    button    .bgColButton at xmax+4       ymin.bgText-0.2 ' ' width 2
+    toggle    .gradient    at xmin.edges   ymin.bgText-0.2 'Graduated'
+  exit
+
+  frame .cappingFrame 'Capping' at xmin.settingsFrame ymax width.viewTitleFrame
+    -- Colours
+    paragraph .capText      at xmin.shaded  ymin  text 'Colour:'
+    button    .capColButton at xmax+4       ymin.capText-0.2 ' ' width 2
+    toggle    .capping      at xmin.edges   ymin.capText-0.2 'Capping'
+  exit
+
+  frame .lightingFrame 'Lighting' at xmin.settingsFrame ymax width.viewTitleFrame
+    -- lighting
+    text   .lightAmbientFactorT    |Brightness:| at x1 ymin     tagwidth 9 width 4 is REAL format !!viewSettingsFormat
+    text   .lightReflectionFactorT |Reflection:| at x1 ymax+0.2 tagwidth 9 width 4 is REAL format !!viewSettingsFormat
+    slider .lightAmbientFactorS    at xmax.lightAmbientFactorT+0.5    ymin.lightAmbientFactorT    range 0 100 value 70 width 27 height 1
+    slider .lightReflectionFactorS at xmax.lightReflectionFactorT+0.5 ymin.lightReflectionFactorT range 0 100 value 80 width 27 height 1
+  exit
+
+  -- Reset all relevant gadgets to defaults
+  button .save 'Save' at xmin ymax+0.5 width 8
+  button .reset 'Reset' at xmax.save+1 width 8
+  button .apply 'Apply' at xmax form-10-size width 8
+  button .cancel 'Cancel' at at xmax form-size width 8 CANCEL
+
+  -- Members
+  member .view           is GADGET
+  member .viewData       is GPHVIEWOPT
+  member .viewDefaults   is GPHVIEWOPT
+  member .initialiseOnly is BOOLEAN
+  member .isDraw         is BOOLEAN
+
+exit
+------------------------------------------------------------------------
+--
+-- Method:      .viewSettings()
+--
+-- Description: Constructor method
+--
+-- Method Type: Constructor
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .viewSettings()
+
+  -- Callbacks
+  !this.initCall                        = '!this.initialise()'
+  !this.parallelToggle.callback         = |!this.setProjection('PARALLEL')|
+  !this.perspectiveToggle.callback      = |!this.setProjection('PERSPECTIVE')|
+  !this.aboutModelToggle.callback       = '!this.eyeMode()'
+  !this.aboutEyeToggle.callback         = '!this.eyeMode()'
+--  !this.borders.callback                = '!this.apply()'
+  !this.edges.callback                  = |!this.setEffects('EDGES',!this.edges.val)|
+  !this.shadows.callback                = |!this.setEffects('SHADOWS',!this.shadows.val)|
+  !this.gradient.callback               = |!this.setEffects('GRADIENT',!this.gradient.val)|
+  !this.transEdges.callback             = |!this.setEffects('TRANSEDGES',!this.transEdges.val)|
+  !this.lightAmbientFactorS.callback    = '!this.serviceSlider('
+  !this.lightReflectionFactorS.callback = '!this.serviceSlider('
+  !this.lightAmbientFactorT.callback    = '!this.serviceTextin('
+  !this.lightReflectionFactorT.callback = '!this.serviceTextin('
+  !this.save.callback                   = '!this.save()'
+  !this.reset.callback                  = '!this.reset()'
+  !this.apply.callback                  = '!this.apply()'
+  -- callback for colour buttons
+  !this.bgColButton.callback  = |!!colourSelectLoad('!!viewSettings.setColour()', '3D View Background Colour', !this.viewData.background.code)|
+  !this.capColButton.callback = |!!colourSelectLoad('!!viewSettings.setCapColour()', '3D View Capping Colour', !this.viewData.clipBoxCapColour.code)|
+
+  -- Tooltips
+  !this.reset.setTooltip('Reset to the Predefined Defaults')
+  !this.save.setTooltip('Save Settings as Defaults')
+  !this.apply.setTooltip('Apply Settings')
+
+  -- Set initialisation
+  !this.initialiseOnly = false
+
+  -- Get defaults
+  !this.viewDefaults.default()
+
+  -- Test if this is the Draw module
+  !this.isDraw = false
+  if (!!module().appName.eq('Draw')) then
+    !this.isDraw = true
+--    -- Borders not available in Draw so make gadget invisible
+--    !this.borders.visible = false
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      initialise
+--
+-- Description:  initialisation called when form shown - for current view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initialise()
+
+  -- Test for Draw module, which has unique 3D view
+  if (!this.isDraw) then
+    -- Draw (nee StarDraft) use the stardra3dview
+    if (defined(!!stardra3dview)) then
+      !this.initialise(!!stardra3dview.view)
+    else
+      !!alert.error('Unable to change 3D view settings: 3D view not defined')
+    endif
+  else
+    !form      = !!fmSys.currentDocument()
+    -- Initialise this form if there is a form to initialise
+    if( !form.set() ) then
+        !this.initialise(!form.view)
+    else
+      !!alert.error('Please create a graphical view for this function to operate on')
+    endif
+  endif
+
+endmethod
+-- End of method definition for .initialise()
+------------------------------------------------------------------------
+--
+-- Method:      initialise(GADGET)
+--
+-- Description:  initialisation for a specified view with error handle
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      GADGET      GM3D type view gadget
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initialise(!view is GADGET)
+
+  -- initialisation must not fail because failure can cause events to
+  -- be fired in a loop that cannot be broken - causing the system to crash
+  -- therefore all errors are handled
+  !this.initialiseView(!view)
+  handle any
+    -- do not add an alert here because any interaction will fire more
+    -- activation events
+  endhandle
+
+endmethod
+-- End of method definition for .initialise()
+
+------------------------------------------------------------------------
+--
+-- Method:      initialiseView(GADGET)
+--
+-- Description:  initialisation for a specified view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      GADGET      GM3D type view gadget
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initialiseView(!view is GADGET)
+
+  -- Get active document form
+  !this.view = !view
+  !form      = !view.owner()
+
+  -- Set title to reflect the current view
+  !this.formTitle = 'View Settings: ' & !form.formTitle
+
+  -- create new instance of graphical view options if none present
+  if(undefined(!!gphViewOpt)) then
+    !gphViewOpt = object GPHVIEWOPT()
+    !gphViewOpt.globalInstance()
+  endif
+
+  -- load current view data into form objects
+  !this.viewData = !!gphViewOpt
+
+  -- If not a standard 3D View do not allow the form title to be modified
+  !this.title.setEditable(!this.viewData.title.eq('3D View').and(!this.isDraw.not()))
+
+  -- Read the current view settings
+  !this.viewData.readView(!this.view)
+
+  -- update display
+  !this.display3DView()
+
+   -- Set reset gadget active status
+  if (!this.viewData.eq(!this.viewDefaults)) then
+    !this.setActive(false)
+  endif
+
+endmethod
+-- End of method definition for .initialise(GADGET)
+------------------------------------------------------------------------
+--
+-- Method:      display3DView
+--
+-- Description:
+--   updates the 3D View Settings frame with the current settings
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .display3DView()
+
+  !this.initialiseOnly = true
+  -- set colours
+  !this.setBackgroundButtonColour()
+  !this.setCapButtonColour()
+
+  -- allow title to be modified (or not)
+  !this.title.val     = !this.viewData.title
+  !this.title.active  = !this.viewData.titleModifiable
+
+  -- set options
+  !this.shaded.val    = !this.viewData.shaded
+  !this.capping.val   = !this.viewData.clipBoxCapping
+--  !this.borders.val   = !this.viewData.borders
+  !this.showAxes.val         = !this.viewData.showAxes
+  !this.showPowerCompass.val = !this.viewData.showPowerCompass
+  --!this.showGrid.val         = !this.viewData.showGrid
+  --!this.showRulers.val       = !this.viewData.showRulers
+
+  -- Set projection mode
+  if (!this.viewData.projection eq 'PARALLEL') then
+    !this.parallelToggle.val = true
+  else
+    !this.perspectiveToggle.val = true
+  endif
+
+  -- Set eye mode
+  if (!this.viewData.rotate) then
+    !this.aboutModelToggle.val = true
+  else
+    !this.aboutEyeToggle.val = true
+  endif
+
+  -- Effects
+  !this.edges.val                  = !this.viewData.edges
+  !this.shadows.val                = !this.viewData.shadows
+  !this.transEdges.val             = !this.viewData.translucentEdges
+
+  -- Background gradient
+  !this.gradient.val               = !this.viewData.gradient
+
+  --initialise light settings
+  !this.lightAmbientFactorT.val    = !this.viewData.brightness
+  !this.lightAmbientFactorS.val    = !this.lightAmbientFactorT.val * 100
+  !this.lightReflectionFactorT.val = !this.viewData.reflection
+  !this.lightReflectionFactorS.val = !this.lightReflectionFactorT.val * 100
+  !this.initialiseOnly = false
+
+endmethod
+-- End of method definition for .display3DView()
+------------------------------------------------------------------------
+--
+-- Method:      .eyeMode()
+--
+-- Description: callback to maintain coupling of walkthrough and rotate settings
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .eyeMode()
+
+  !this.viewData.rotate      = !this.aboutModelToggle.val
+  !this.viewData.walkThrough = !this.viewData.rotate.not()
+
+  !this.apply()
+
+endmethod
+-- End of method definition for .eyeMode()
+
+------------------------------------------------------------------------
+--
+-- Method:      setCapColour
+--
+-- Description: Set capping colour
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setCapColour()
+
+  !colCode = !!colourSelectGet()
+  !this.viewData.clipBoxCapColour.colour(!colCode)
+  !this.setCapButtonColour()
+
+  !this.apply()
+
+endmethod
+-- End of method definition for .setCapColour()
+
+------------------------------------------------------------------------
+--
+-- Method:      setCapButtonColour
+--
+-- Description: Set capping button colour
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setCapButtonColour()
+
+  !capColour    = !this.viewData.clipBoxCapColour
+  !this.capColButton.background   = !capColour.code
+  handle any
+    !capColour  = !this.viewDefaults.clipBoxCapColour
+    !this.viewData.clipBoxCapColour = !this.viewDefaults.clipBoxCapColour
+    !this.capColButton.background   = !capColour.code
+  endhandle
+  !this.capColButton.setTooltip(!capColour.name)
+
+endmethod
+-- End of method definition for .setCapColour()
+------------------------------------------------------------------------
+--
+-- Method:      setColour
+--
+-- Description: Set background colour
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setColour()
+
+  !colCode = !!colourSelectGet()
+  !this.viewData.background.colour(!colCode)
+  !this.setBackgroundButtonColour()
+
+  !this.apply()
+
+endmethod
+-- End of method definition for .setColour()
+------------------------------------------------------------------------
+--
+-- Method:      setBackgroundButtonColour
+--
+-- Description: Set background colour button
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setBackgroundButtonColour()
+
+  !backColour   = !this.viewData.background
+  !this.bgColButton.background    = !backColour.code
+  handle any
+    !backColour = !this.viewDefaults.background
+    !this.viewData.background     = !this.viewDefaults.background
+    !this.bgColButton.background  = !backColour.code
+  endhandle
+  !this.bgColButton.setTooltip(!backColour.name)
+
+endmethod
+-- End of method definition for .setColour()
+------------------------------------------------------------------------
+--
+-- Method:      setEffects
+--
+-- Description: Set view effects
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      effect description
+--    2   R      BOOLEAN     effect on or off
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setEffects(!effect is STRING, !on is BOOLEAN)
+
+  -- Currently, the effects are global using these trace flags
+  -- But will ultimately be controllable by view
+  if (!effect.eq('SHADED')) then
+    !this.shaded.val = !on
+  elseif (!effect.eq('EDGES')) then
+    !this.viewData.setEdges(!on)
+  elseif (!effect.eq('SHADOWS')) then
+    !this.viewData.setShadows(!on)
+  elseif (!effect.eq('GRADIENT')) then
+    !this.viewData.setBackgroundGradient(!on)
+  elseif (!effect.eq('TRANSEDGES')) then
+    !this.viewData.setTranslucentEdges(!on)
+  endif
+
+  !this.apply()
+
+endmethod
+-- End of method definition for .setEffects(STRING,BOOLEAN)
+
+------------------------------------------------------------------------
+--
+-- Method:      setProjection
+--
+-- Description: Set the perspective or parallel settings
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Value either PARALLEL or PERSPECTIVE
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setProjection(!string is STRING)
+
+  !this.viewData.projection = !string
+
+  !this.apply()
+
+endmethod
+-- End of method definition for .setProjection()
+
+------------------------------------------------------------------------
+--
+-- Method:      setActive(BOOLEAN)
+--
+-- Description: Set gadgets active status
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      BOOLEAN     Active status
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setActive(!active is BOOLEAN)
+
+  -- Set the reset gadget active
+  !this.reset.active = !active
+
+endmethod
+-- End of method definition for .setActive(BOOLEAN)
+
+------------------------------------------------------------------------
+--
+-- Method:      .apply()
+--
+-- Description: Apply
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      BOOLEAN     Save to file or not
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .apply()
+
+  -- stop actions from being executed when just initialising gadgets
+  if( !this.initialiseOnly ) then
+    return
+  endif
+
+  -- Remember these settings (Needed to refresh core clipping)
+  !clipPlanesAllOff = !this.view.clipPlanesAllOff
+  !clipping         = !this.view.clipping
+
+  -- Store the form settings in the view options object
+  !this.viewData.title              = !this.title.val
+  !this.viewData.clipBoxCapping     = !this.capping.val
+  !this.viewData.shaded             = !this.shaded.val
+--  !this.viewData.borders            = !this.borders.val
+  !this.viewData.showAxes           = !this.showAxes.val
+  !this.viewData.showPowerCompass   = !this.showPowerCompass.val
+  --!this.viewData.showGrid           = !this.showGrid.val
+  --!this.viewData.showRulers         = !this.showRulers.val
+  !this.viewData.edges              = !this.edges.val
+  !this.viewData.shadows            = !this.shadows.val
+  !this.viewData.translucentEdges   = !this.transEdges.val
+  !this.viewData.gradient           = !this.gradient.val
+
+  -- copy data to global instance for use when creating another new view
+  if (!!gphViewOpt ne !this.viewData) then
+    !!gphViewOpt = !this.viewData
+  endif
+
+  -- Set the current view
+  !!gphViewOpt.setView(!this.view, true)
+  -- Set the gadgets active
+  !this.setActive(true)
+
+  -- Use these settings (Need to refresh core clipping)
+  --if (!clipPlanesAllOff.not() and !clipping) then
+    !this.view.clipPlanesAllOff = !clipPlanesAllOff
+    !this.view.clipping         = !clipping
+  --endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .load()
+--
+-- Description: load the defaults
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      BOOLEAN
+--    2   R      BOOLEAN
+--    3   R      BOOLEAN
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .load()
+
+  -- load the data and set gadgets to correct values
+  !this.viewData.load()
+  !this.display3DView()
+
+  !!gphViewOpt = !this.viewData
+  !!gphViewOpt.setView(!this.view, true)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .save()
+--
+-- Description: save the defaults
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      BOOLEAN
+--    2   R      BOOLEAN
+--    3   R      BOOLEAN
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .save()
+
+  -- save all the data
+  !this.apply()
+  !this.viewData.save()
+
+endmethod
+
+-----------------------------------------------------------------------
+--
+-- Method:      .serviceTextin(GADGET,STRING)
+--
+-- Description: Action when text value entered
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------
+define method .serviceTextin(!textInGadget is GADGET, !action is STRING )
+
+  if (!action.neq('SELECT')) then
+    return
+  endif
+
+  if (!textInGadget.name().eq('LIGHTAMBIENTFACTORT')) then
+
+    !sliderGadget     = !this.lightAmbientFactorS
+    !sliderGadget.val = !textInGadget.val * 100
+    !sliderGadget.refresh()
+    !this.setLightEffects('LAF',!textInGadget.val)
+
+  elseif (!textInGadget.name().eq('LIGHTREFLECTIONFACTORT')) then
+
+    !sliderGadget     = !this.lightReflectionFactorS
+    !sliderGadget.val = !textInGadget.val * 100
+    !sliderGadget.refresh()
+    !this.setLightEffects('LRF',!textInGadget.val)
+
+  endif
+
+  -- Set the gadgets active
+  !this.setActive(true)
+
+endmethod
+-- End of method .serviceTextin(GADGET,STRING)
+
+-----------------------------------------------------------------------
+--
+-- Method:      .serviceSlider(GADGET,STRING)
+--
+-- Description: Operate the slider
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------
+define method .serviceSlider(!gadget is GADGET, !action is STRING)
+
+  if (!action.eq('MOVE')) then
+
+    if (!gadget.name().eq('LIGHTAMBIENTFACTORS')) then
+
+      !textInGadget     = !this.lightAmbientFactorT
+      !textInGadget.val = !gadget.val / 100
+      !textInGadget.refresh()
+      !this.setLightEffects('LAF',!textInGadget.val)
+
+    elseif (!gadget.name().eq('LIGHTREFLECTIONFACTORS')) then
+
+      !textInGadget     = !this.lightReflectionFactorT
+      !textInGadget.val = !gadget.val / 100
+      !textInGadget.refresh()
+      !this.setLightEffects('LRF',!textInGadget.val)
+
+    endif
+
+  endif
+
+  -- Set the gadgets active
+  !this.setActive(true)
+
+endmethod
+-- End of method .serviceSlider(GADGET,STRING )
+
+-----------------------------------------------------------------------
+--
+-- Method:      .reset()
+--
+-- Description: Reset all relevant gadgets to the predefined default values
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------
+define method .reset()
+
+  -- Reset the options to the defaults
+  !this.viewData = !this.viewDefaults
+
+  -- Set the global instance
+  !!gphViewOpt = !this.viewData
+
+  -- Update the form gadgets
+  !this.display3DView()
+
+  -- Reset the view
+  !!gphViewOpt.setView(!this.view, true)
+
+  -- Set gadgets inactive
+  !this.setActive(false)
+
+endmethod
+-- End of method .reset()
+
+-----------------------------------------------------------------------
+--
+-- Method:      .setLightEffects(STRING,REAL)
+--
+-- Description: Set light effects settings
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------
+define method .setLightEffects(!effect is STRING, !value is REAL)
+
+  if (!effect.eq('LAF')) then
+
+    !effectDesc = 'Scene Ambient Factor'
+    !this.viewData.setBrightness(!value)
+    !this.viewData.setView(!this.view,'BRIGHTNESS')
+
+  elseif (!effect.eq('LRF')) then
+
+    !effectDesc = 'Scene Reflection Factor'
+    !this.viewData.setReflection(!value)
+    !this.viewData.setView(!this.view,'REFLECTION')
+
+  endif
+
+  -- We will not use this method because we wish to maintain slider gadget performance
+  -- so we will avoid setting any other view effects when setting these two
+  -- !this.viewData.setView(!this.view,false)
+
+  !unusedText = 'Setting Lighting Effect ' & !effectDesc & ' to ' & !value
+--  write '$!unusedText'
+
+endmethod
+-- End of method .setLightEffects(STRING,REAL)

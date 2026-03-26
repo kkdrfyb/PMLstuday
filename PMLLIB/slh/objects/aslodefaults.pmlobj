@@ -1,0 +1,195 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--    Type:          Object Definition
+--  File:            aslodefaults.pmlobj
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          stephen.hudson
+--  Created:         Tue Jul 13 12:12:31 2010
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  areDefaultsAvailable()           BOOLEAN
+--  asloDefaults()                   -
+--  asloDefaults(STRING)             -
+--  getAssemblies(DBREF)             ARRAY
+--  getDefaultArrays()               ARRAY
+--  getDefaultDescriptions()         ARRAY
+--  getDefaultReferences()           ARRAY
+--  loadAssemblies()                 ARRAY
+--  loadDefaults()                   ARRAY
+--
+
+define object ASLODEFAULTS
+
+  member .mType is STRING
+  member .mDefaults is ARRAY
+  member .mAppldws is ARRAY
+  member .mAssemblies is ARRAY
+  member .mIsAdmin is BOOLEAN
+
+endobject
+------------------------------------------------------------------------
+define method .asloDefaults()
+-- Constructor
+-- Force loading of defaults
+  !this.mIsAdmin = true
+  !this.loadDefaults()
+
+  !this.mIsAdmin = !!aslmIsAdmin()
+
+endmethod
+------------------------------------------------------------------------
+define method .asloDefaults(!aType is STRING)
+-- Constructor with type of element
+
+  !this.mType = !aType
+  -- Force loading of defaults
+  !this.mIsAdmin = true
+
+  -- Load defaults for future reference
+  !this.loadDefaults()
+
+  -- Load assemblies for future reference
+  !this.loadAssemblies()
+
+  !this.mIsAdmin = !!aslmIsAdmin()
+
+endmethod
+-------------------------------------------------------------------------
+define method .loadDefaults() is ARRAY
+-- Find all defaults for this type
+-- Only do first time in user mode as defaults will not have changed
+if (!this.mIsAdmin ) then
+    !vAppldas = object ARRAY()
+    var !vAppldws collect all APPLDW with purpose eq 'SLH'
+    !this.mAppldws = object ARRAY()
+
+    do !vAppldw values !vAppldws
+    -- Find defaults
+        !vDbref = !vAppldw.dbref()
+        !this.mAppldws.append(!vDbref)
+        !vCollection = object COLLECTION()
+        !vCollection.scope(!vDbref)
+        !vCollection.type('APPLDA')
+        !vCollection.filter( object EXPRESSION( 'Purpose eq |DFLT| and Function ne |UNAVAILABLE| ' ) )
+        !vAppldas.appendarray(!vCollection.results() )
+
+    enddo
+    -- Check that defaults has a DDSE of the right type
+    !vDefaults= object ARRAY()
+    do !vDefault values !vAppldas
+        do !vMember values !vDefault.members
+            skip if (!vMember.type ne 'DDSE' )
+            if (!this.mType.unset() or !vMember.function eq !this.mType) then
+                !vDefaults.append(!vDefault)
+                break
+            endif
+        enddo
+    enddo
+    !this.mDefaults = !vDefaults
+endif
+
+return !this.mDefaults
+
+endmethod
+-------------------------------------------------------------------------
+define method .loadAssemblies() is ARRAY
+-- Find all assemblies for this type
+-- No filtering is done for this set of defaults
+-- Only do first time in user mode as assemblies will not have changed
+if (!this.mIsAdmin ) then
+    !vAssemblies = object ARRAY()
+
+    do !vDbref values !this.mAppldws
+    -- Find all possible assemblies
+        !vCollection = object COLLECTION()
+        !vCollection.scope(!vDbref)
+        !vCollection.type(!this.mType)
+        !vCollection.filter( object EXPRESSION( 'True' ) )
+        !vAssemblies.appendarray(!vCollection.results() )
+
+    enddo
+    !this.mAssemblies = !vAssemblies
+endif
+
+return !this.mAssemblies
+
+endmethod
+---------------------------------------------------------
+define method .getDefaultArrays() is ARRAY
+-- Return descriptions
+  !results = object ARRAY()
+  do !vDefault values !this.mDefaults
+    !vRow = object ARRAY()
+    if (!vDefault.description.empty() ) then
+        !vRow[1] = !vDefault.flnn
+    else
+        !vRow[1] = !vDefault.description
+    endif
+    !results.append(!vRow)
+  enddo
+
+  return !results
+endmethod
+---------------------------------------------------------
+define method .getDefaultDescriptions() is ARRAY
+-- Return descriptions
+  !results = object ARRAY()
+  do !vDefault values !this.mDefaults
+    if (!vDefault.description.empty() ) then
+        !results.append(!vDefault.flnn)
+    else
+        !results.append(!vDefault.description)
+    endif
+  enddo
+
+  return !results
+endmethod
+----------------------------------------------------------
+define method .getDefaultReferences() is ARRAY
+-- return string references
+  !results = object ARRAY()
+  do !vDefault values !this.mDefaults
+    !results.append(!vDefault.string() )
+  enddo
+
+  return !results
+endmethod
+----------------------------------------------------------
+define method .getAssemblies(!aDefaults is DBREF ) is ARRAY
+-- return assemblies allowed for this element
+
+  !results = object ARRAY()
+
+  !vDDSE = object ASLODDSEFILTER(!aDefaults,  !this.mType )
+
+  do !vAssembly values !this.mAssemblies
+    if ( !vDDSE.isIncluded(!vAssembly) ) then
+        !results.append(!vAssembly)
+    endif
+  enddo
+
+  return !results
+
+endmethod
+----------------------------------------------------------
+define method .areDefaultsAvailable() is BOOLEAN
+-- are there any suitable defaults
+  !result = false
+  if (!this.mDefaults.size() gt 0 ) then
+      !result = true
+  endif
+  return !result
+
+endmethod

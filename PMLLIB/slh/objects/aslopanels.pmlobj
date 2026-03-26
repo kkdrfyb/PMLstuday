@@ -1,0 +1,165 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslopanels.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslopanels(DBREF,DBREF,REAL,REAL,REAL) -
+--  createPanel(ARRAY,REAL,DBREF,REAL) REAL
+--  getAvailablePointr()             ARRAY
+--  save(ARRAY)                      ARRAY
+--
+define object ASLOPANELS
+
+member .mPanelSet is DBREF
+member .mRpath is ASLORPATH
+member .mAvailablePointr is ARRAY
+member .mLength is REAL
+member .mLevel is REAL
+member .mIndex is REAL
+member .mAvailableTemplates is ARRAY
+member .mXOffset is REAL
+member .mZOffset is REAL
+
+endobject
+--------------------------------------------------
+define method .aslopanels(!aPanelSet is DBREF, !aRpath is DBREF, !aLevel is REAL, !aXOffset is REAL, !aZOffset is REAL)
+-- Constructor
+!this.mPanelSet = !aPanelSet
+!this.mRpath = object ASLORPATH(!aRpath )
+do !vRpathMember values !aRpath.members
+    if (!vRpathMember.type eq 'POINTR' ) then
+        !this.mAvailablePointr.append(!vRpathMember)
+    endif
+enddo
+!this.mLevel = !aLevel
+!this.mXOffset = !aXOffset
+!this.mZOffset = !aZOffset
+
+endmethod
+--------------------------------------------------
+define method .save(!aPanels is ARRAY) is ARRAY
+-- Save elements
+!vReference = !!ce
+-- Find first panel template
+!this.mAvailableTemplates = !aPanels
+!this.mIndex = 1
+!this.mLength = !this.mAvailableTemplates[!this.mIndex].readAttribute( 'LENG' )
+!vAvailablePanels = object ARRAY()
+!rToBeDeleted = object ARRAY()
+do !vPanelSetMember values !this.mPanelSet.members
+    if (!vPanelSetMember.type eq 'HRPANE' ) then
+        !vAvailablePanels.append(!vPanelSetMember)
+    else
+        !rToBeDeleted.append(!vPanelSetMember)
+    endif
+enddo
+!vPanelCount = 1
+!vPointrCount = 0
+!vSize = !vAvailablePanels.size()
+!vRpathProfile = !this.mRpath.profile( !this.mLevel )
+!vEdges = !vRpathProfile.edges()
+!vNumberOfEdges = !vEdges.size()
+-- For each segment
+if (!vNumberOfEdges gt 0) then
+    !!ce = !this.mPanelSet
+    do !vIndex from 1 to !vNumberOfEdges
+        !vEdge = !vEdges[!vIndex]
+        if (!vEdge.objecttype() eq 'LINE' ) then
+            !vLength = !vEdge.length()
+        else
+            !vLength = !vEdge.angle() * !vEdge.radius * pi / 180
+        endif
+        !vDistance = 0
+-- First Panel in first segment
+        !vAvailableLength = !vLength
+        if (!vAvailableLength gt !this.mLength ) then
+            if (!vEdge.objecttype() eq 'LINE' ) then
+                !vPointrCount = !vPointrCount + 1
+            endif
+            !vPointr = !this.mAvailablePointr[!vPointrCount]
+            !vPanelCount = !this.createPanel(!vAvailablePanels, !vPanelCount, !vPointr, !vDistance)
+            !vAvailableLength = !vAvailableLength - !this.mLength
+            do !vCount
+                break if (!vAvailableLength lt !this.mLength )
+                !vDistance = !vDistance + !this.mLength
+                !this.mLength = !this.mAvailableTemplates[!this.mIndex].readAttribute( 'LENG' )
+                !vPanelCount = !this.createPanel(!vAvailablePanels, !vPanelCount, !vPointr, !vDistance)
+                !vAvailableLength = !vAvailableLength - !this.mLength
+                if (!vCount gt 100) then
+                    !!alert.warning( 'Problem with calculating panels' )
+                    break
+                endif
+            enddo
+        endif
+-- Last Panel in last segment
+        !vEdge.delete()
+    enddo
+endif
+if (!vPanelCount lt !vSize) then
+    do !vIndex from !vPanelCount to !vSize
+        !rToBeDeleted.append(!vAvailablePanels[!vIndex] )
+    enddo
+endif
+
+!!ce = !vReference
+handle (2,822)
+-- Cannot set current element to an unset reference
+endhandle
+
+return !rToBeDeleted
+
+endmethod
+---------------------------------------------
+define method .getAvailablePointr() is ARRAY
+-- return available pointr
+!rPointr = !this.mAvailablePointr
+
+return !rPointr
+
+endmethod
+---------------------------------------------
+define method .createPanel(!vAvailablePanels is ARRAY, !vPanelCount is REAL, !vPointr is DBREF, !vDistance is REAL) is REAL
+-- private method
+-- Create or reuse HRPANE
+!vSize = !vAvailablePanels.size()
+!rCount = !vPanelCount
+if (!vPanelCount gt !vSize) then
+    NEW HRPANE
+    !vPanel = !!ce
+else
+    !vPanel = !vAvailablePanels[!rCount]
+    !rCount = !rCount + 1
+endif
+!this.mAvailableTemplates[!this.mIndex].save( !vPanel )
+!vPanelSize[1] =  !this.mLength
+!vPanelSize[2] = !this.mAvailableTemplates[!this.mIndex].readAttribute( 'HEIG' )
+!vPanel.panesize = !vPanelSize
+!vPanel.posref = !vPointr
+!vPanel.zdistance = !vDistance
+!vPanel.xoffset = !this.mXOffset
+!vPanel.zoffset = !this.mZOffset
+!vPanel.hrjusline = 'LEFT'
+!this.mIndex = !this.mIndex + 1
+if (!this.mIndex gt !this.mAvailableTemplates.size() ) then
+    !this.mIndex = 1
+endif
+
+return !rCount
+
+endmethod

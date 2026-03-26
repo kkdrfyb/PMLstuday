@@ -1,0 +1,201 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:  mdsloadstddefs.pmlobj
+--
+-- Author:    Wayne Dodwell
+-- Created:   Thursday 02 March 2006
+--
+--
+--------------------------------------------------------------------------------
+-- Type:     Object Definition
+-- Group:    Multi Discipline Supports Application
+-- Keyword:  MDS
+-- Module:   DESIGN
+--
+--------------------------------------------------------------------------------
+-- Description:
+--
+-- PML Object to determine the MDS Design Data etc... for the available MDS STANDARDS in the
+-- current PDMS Project. Derived from the MDS12 DEFAULTS PARAGON CATALOGUE Database
+-- CONVERTED from the latest MDS11.6* version of the MDS DEFAULTS FILE "%MDSDFLTS%/DES-SUPP-DEFS"
+-- from the MASTER PDMS Project "MDS"
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  mdsloadstddefs(FORM,ARRAY)       -
+--
+define object MDSLOADSTDDEFS
+endobject
+--
+-------------------------------------------------------------------------------
+-- Constructor Method .mdsloadstddefs(!form is FORM, !mdstypes is ARRAY)
+-- Arguments:
+--
+-- Return:
+--
+-------------------------------------------------------------------------------
+-- Constructor Method
+--
+define method .mdsloadstddefs(!form is FORM, !tempMdstypes is ARRAY)
+
+  !mdsTypesArray = object ARRAY()
+
+  !hangerType = !form.fullName().lowcase().eq('!!mdsfhanger')
+  !weldType = !form.fullName().lowcase().eq('!!mdsframewelds').or(!form.fullName().lowcase().eq('!!mdsancilwelds'))
+
+  if (!hangerType) then
+    !mdsTypesArray.appendArray(!tempMdstypes)
+  else
+    !mdsTypesArray.append(!tempMdstypes)
+  endif
+
+  --now loop through the mdsTypesArray and get and set dflts in the appropriate places
+  --for hangers there will be two array elements, other types will have one
+  !index = 1
+  do !mdstypes values !mdsTypesArray
+
+    !bracingForm = FALSE
+    if (!form.fullName().lowcase().eq('!!mdsaddbracing')) then
+      !bracingForm = TRUE
+    endif
+
+    -- ABORT MDS Application and FORM list gadget LOADING if the ARRAY !mdstypes is EMPTY
+    if (!mdstypes.empty()) then
+      skip
+    endif
+
+    -- Initialise variables
+    !dtxt = ARRAY()
+    !rtxt = ARRAY()
+    !description = ARRAY()
+
+    -- Loop through the ACTIVE MDS STANDARDS found in the PARAGON MDS DEFAULTS Catalogue passed
+    -- in the ARRAY of DBREFS !mdstypes and Populate the !dtxt, !description and !rtxt arrays accordingly
+    do !std values !mdstypes
+      -- Typical MDS STD SECTION element Names -- /MDS/ATTA/DEFAULTS/AT01, /MDS/STRUCTURE/DEFAULTS/FT09 etc...
+      !snam = !std.flnm
+      !code = !std.description
+      -- Typical "CCOD" DATA element Names -- /MDS/ATTA/DEFAULTS/AT01/GEN/CCOD, /MDS/STRUCTURE/DEFAULTS/FT09/GEN/CCOD etc...
+      !cnam = !snam & '/GEN/CCOD'
+      !cdat = !cnam.dbref()
+      handle ANY
+        skip
+      elsehandle NONE
+        !cstr = attrib pprop of $!<cdat>
+        !ccod = $!<cstr>
+        -- Typical "DESC" DATA element Name -- /MDS/ATTA/DEFAULTS/AT01/GEN/DESC, /MDS/STRUCTURE/DEFAULTS/FT09/GEN/DESC etc...
+        !dnam = !snam & '/GEN/DESC'
+        !ddat = !dnam.dbref()
+        handle ANY
+          skip
+        elsehandle NONE
+          !dstr = attrib pprop of $!<ddat>
+          !desc = $!<dstr>
+          -- Populate the !dtxt and !rtxt ARRAYS
+          -- Add the text ' - ' in between the !code and the !desc variables for the MAIN FORMS
+          --ccod pprop display only for type on bracing form>
+          if (!bracingForm) then
+            !dtxt.append(!ccod)
+          else
+            --added additional code to handle AC types with A and B suffix
+            if (!code inset('AC18A','AC19A')) then
+              !code = !code.substring(1, 4)
+              if (!ccod inset('XAC18A','XAC19A')) then
+                !ccod = !ccod.substring(1, 5)
+              endif
+            elseif (!code inset('AC18B','AC19B')) then
+              skip
+            endif
+            if (!weldType) then
+              !dtxt.append(!ccod & ' - ' & !desc)
+            else
+              !dtxt.append(!ccod)
+              !description.append(!desc)
+            endif
+          endif
+          !rtxt.append(!code)
+        endhandle
+      endhandle
+
+    enddo
+
+    if !hangerType then
+      --revisit, need to figure out what to do about errors on the mdsfhanger form
+      !form.error = FALSE
+    else
+      -- Test that !dtxt and !rtxt are NOT empty and that they are the SAME SIZE ARRAY
+      if (!dtxt.empty()) then
+        -- ABORT MDS Loading as NO Ancillaries available- Default ERROR and Message set in loading of the FORM !!mdsALLANCILL
+        return
+      else
+        if (!dtxt.size().neq(!rtxt.size()) AND !description.size().neq(!rtxt.size())) then
+          -- ABORT MDS Loading as NO Ancillaries available- Set ERROR and Message for the FORM !!mdsALLANCILL
+          !form.error = TRUE
+          !form.emess = 'Some of the PARAGON DEFAULT ANCILLARY DATA elements e.g. /MDS/ATTA/DEFAULTS/AT01/GEN/CODE, .../CCOD and .../DESC etc..  are INCOMPLETE.'
+          return
+        else
+          -- MDS ANCILLARIES have loaded OK
+          !form.error = FALSE
+          !form.emess = ''
+        endif
+      endif
+    endif
+
+    -- SORT both ARRAYS into ALPHABETICAL and NUMBER order
+    !sind = !dtxt.sortedindices()
+    !dtxt.reindex(!sind)
+    !rtxt.reindex(!sind)
+    !description.reindex(!sind)
+
+    -- LOAD the DTEXT and RTEXT for the passed !form.standard list gadget
+    if (!bracingForm) then
+      !form.selecta.dtext = !dtxt
+      handle ANY
+        --      The FORM !form and/or the !form.standard list gadget does NOT exist
+      elsehandle NONE
+        !form.selecta.rtext = !rtxt
+      endhandle
+    else
+      if !hangerType then
+
+        --populate members of the mdsAllHangerTypes global object for the dtext and rtexts of the available hangers. This allows the mdshangertype object to have direct access to unfiltered hanger lists at all times so that we
+        --can use the in-build filter methods of the mdshangertype object directly when providing filtered lists for the mdsfhanger form.
+
+        --fixed items are index 1
+        if !index.eq(1) then
+          --fixed items are index 1
+          !!mdsAllHangerTypes.allFixedHangerTypesDtext = !dtxt
+          !!mdsAllHangerTypes.allFixedHangerTypesRtext = !rtxt
+          !!mdsAllHangerTypes.allFixedHangerTypesDescription = !description
+        else
+          --variable items are index 2
+          !!mdsAllHangerTypes.allVariableHangerTypesDtext = !dtxt
+          !!mdsAllHangerTypes.allVariableHangerTypesRtext = !rtxt
+          !!mdsAllHangerTypes.allVariableHangerTypesDescription = !description
+        endif
+      else
+        !form.standard.dtext = !dtxt
+        handle ANY
+          --The FORM !form and/or the !form.standard list gadget does NOT exist
+        elsehandle NONE
+          !form.standard.rtext = !rtxt
+          if (!weldType.not()) then
+            !form.description = !description
+          endif
+        endhandle
+      endif
+    endif
+
+    !index = !index + 1
+
+  enddo
+
+endmethod

@@ -1,0 +1,516 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           mdscreategtzerofive.pmlobj
+--  Type:           Object Definition
+--  Group:
+--  Keyword:
+--  Module:
+--  Replaces:
+--  Author:         Robert Tymcio
+--  Last Modify:
+--  Created:        19/01/2015
+--
+--  Description:    Object to create GT05 support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createGt05(STRING)               BOOLEAN             Create GT05 guide framework support
+--  mdscreategtzerofive()            -                   Constructor
+--  rotateBy90()                     -                   Rotate datum by 90 degree
+--
+
+
+define object MDSCREATEGTZEROFIVE
+
+  member .softType is STRING
+  member .support is MDSSUPPORT
+  member .overlap is REAL
+  member .clearance is REAL
+  member .selection is STRING
+  member .datum is DBREF
+  member .stru is DBREF
+  member .name is STRING
+  member .currentUnits is COMUNITS
+  member .datumDflts is MDSANCGEOMDFLTS
+
+endobject
+
+
+------------------------------------------------------------------------
+--
+-- Method:      mdscreategtzerofive
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .mdscreategtzerofive()
+
+  --constructor
+
+  !this.softType = STRING()
+  !this.support = object MDSSUPPORT()
+  !this.overlap = REAL()
+  !this.selection = STRING()
+  !this.datum = object DBREF()
+  !this.stru = object DBREF()
+  !this.name = object STRING()
+  !this.clearance = REAL()
+  !this.currentUnits = object COMUNITS()
+
+endmethod
+
+
+-- Method:      .createGt05
+--
+-- Description: Create GT05 guide framework support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createGt05(!method is STRING) is BOOLEAN
+
+  -- Find current units and set the distance unit to metric
+  !this.currentUnits = !!kGetSetUnits()
+
+  -- Initialise variables
+  call !!mdsResetPins(1,9)
+
+  !idType = 4
+  -- Initialise variables
+  !this.overlap = !!mdsOptions.overlap.val
+  !this.support = !!mdsSupportEditor.support
+  !this.datum = !this.support.datum
+  !this.datumDflts = object MDSANCGEOMDFLTS(!this.datum)
+  !this.clearance  = !this.datumDflts.cend
+  !this.stru = !this.support.stru
+  !this.name = !this.stru.name
+  !this.name = !this.support.stru.name
+  !this.selection = !!mdsSupportEditor.selectB.val.string()
+
+  if (!this.selection.eq('0')) then
+    !this.selection = '1'
+  endif
+
+  --Find an appropriate template which is valid for the dimensions of the support and bore of the pipe
+  !continue = !!mdsSelectTemplate(!this.selection, !this.currentUnits)
+  if (!continue[3] eq FALSE) then
+    --If a template could not be found, display the error message and return
+    !!alert.error(!continue[2])
+    return FALSE
+  endif
+  --Set the same template if it is valid, or set the new template if a new valid template was found.
+  !this.selection = !continue[1]
+
+  --<wd>jun2007<mds12>
+  -- Initialise the MDS Associations Data Creation Object MDSASSOC
+  !mdsassoc = object MDSASSOC()
+  -- Ensure !method is always 'CLEARANCE' for Creating the Associations ONLY
+  !mdsassoc.mode = 'CLEARANCE'
+  --<wd>jun2007<mds12>
+
+  -- This guide can only be built if the p9 of the atta is in one the
+  -- six orthogonal directions
+  !checkDir = !!kSnapOrth(!this.support.p9Dir)
+
+  if (!checkDir.string().substring(1,1).eq('-')) then
+    !checkDirString = !checkDir.string().after('-')
+  else
+    !checkDirString = !checkDir.string()
+  endif
+
+  if (!checkDirString.length().real() neq 8) then
+    !!alert.error('Orientation of the support atta is not suitable for this guide. The P9 direction must be in one the six orthogonal directions')
+    !!kRestoreUnits(!this.currentUnits)
+    return
+  endif
+
+  -- GET SUPPO REFERENCE
+  !tmpCe = !!ce
+  SUPPO
+  !suppoRef = !!ce
+  !!ce = !tmpCe
+
+  -- Generate pin positions for each creation type
+  if (!method eq |CURSOR|)then
+
+    do
+      !!mdsIdPick = object MDSIDPICK()
+      !picked = !!mdsIdPick.pick(!idType, 'Identify element to support from')
+      if (unset(!picked)) then
+        !!ce = !this.stru
+        !!kRestoreUnits(!this.currentUnits)
+        call !!mdsResetPins(1,9)
+        return false
+      endif
+
+      !picked = !!ce
+
+      SUPPO
+      handle ANY
+        !pickedSuppoRef = object DBREF()
+      elsehandle NONE
+        !pickedSuppoRef = !!ce
+        !!ce = !picked
+      endhandle
+
+      if(!pickedSuppoRef.eq(!suppoRef)) then
+        !!alert.warning('Unable to build framework by cursor from given GENSEC.')
+      else
+        -- Check if identified element is suitable to support from
+        !testCe = !!mdsRelToDatum(!this.datum, !picked, !this.support.p9Dir, !this.clearance.real())
+        if(!picked.hardtype.eq('PANE')) then
+          !zDirSame = !this.support.p9Dir.eq(!testCe[4])
+          if(not !zDirSame) then
+            !zDirSame = !this.support.p9Dir.opposite().eq(!testCe[4])
+          endif
+        else
+          !zDirSame = true
+        endif
+
+        if (!testCe[1].upcase() eq 'ABOVE' and !zDirSame) then
+          break
+        else
+          !loop = 1
+          do !loop to 4
+            !this.rotateBy90()
+            !testCe = !!mdsRelToDatum(!this.datum, !picked, !this.support.p9Dir, !this.clearance.real())
+            if(!picked.hardtype.eq('PANE')) then
+              !zDirSame = !this.support.p9Dir.eq(!testCe[4])
+              if(not !zDirSame) then
+                !zDirSame = !this.support.p9Dir.opposite().eq(!testCe[4])
+              endif
+            else
+              !zDirSame = true
+            endif
+            break if (!testCe[1].upcase() eq 'ABOVE' and !zDirSame)
+          enddo
+        endif
+
+        if (!testCe[1].upcase() neq 'ABOVE' or not !zDirSame) then
+          !!alert.error('Unable to build guide with the open end direction as set')
+        else
+          break
+        endif
+      endif
+    enddo
+
+
+    --<wd>jun2007<mds12>
+    -- Save !picked for Associations
+    !mdsassoc.pick3 = !picked
+    --<wd>jun2007<mds12>
+  endif
+
+  !p10DirSnap = !this.support.p10Dir
+  !p11DirSnap = !this.support.p11Dir
+
+  -- Set initial orientation
+  !pUdir = !this.support.p9Dir
+  !udir = !!kSnapOrth(!pUdir)
+  VAR !p3P9Dir CONST DIR P3 OF $!this.datum TO P9 OF $!this.datum
+  !pDdir = !p3P9Dir.direction()
+  !dDir = !!kSnapOrth(!pDdir)
+
+  -- Store section name and matref for each member
+  -- for resetting later
+  !storeMat = ARRAY()
+  !storeMat = !!mdsStoreMat(!this.name)
+
+
+  !!ce = !this.stru
+  DELETE STRU MEM
+  handle (41,66) (2,113) (2,113)
+  endhandle
+
+  !templatesName = !!mdsOptions.templates.val
+  !tempRef = !templatesName & '/GT05/$!this.selection'
+
+  AT $!this.datum
+
+  NEW FRMW $!this.name/MAIN
+  !frmwSupport = !!ce
+
+  -- Copy required template/s
+  !!ce = !tempRef.dbref()
+
+  !subs = !!kCollectAllFor('SUBS', '', !!ce)
+  !frmw = !!kCollectAllFor('FRMW', '', !!ce)
+  !frameFormat = before(!frmw[1].name, '-FRMW')
+
+  -- Navigate back to support and create template elements
+  !!ce = !frmwSupport
+
+  COPY ATTRIB OF $!frmw[1]
+  COPY MEM OF $!frmw[1] RENAME $!frameFormat $!this.name
+  do !i indices !subs
+    NEW SUBS $!this.name/SUBS$!i COPY ATTRIB OF $!subs[$!i]
+    COPY MEM OF $!subs[$!i] RENAME $!frameFormat $!this.name
+  enddo
+
+  !!ce = !this.datum
+  var !dirp3p9 const dir p3 to p9
+
+  if (!this.datum.compref.badref().not()) then
+    !!ce = !this.datum.compref
+  endif
+
+  var !insu insu
+
+  !!ce = !this.stru
+
+  MOVE $!dDir THRO P9 OF $!this.datum
+
+  -- Move the STRU to the Offset Position relative to the setting in the UDA
+  -- :MdsNudgeDist of the DATUM ATTA only.
+  !nudgeDist = !this.datum.:MDSNudgeDist
+  if (!nudgeDist.neq(0)) then
+    if (!nudgeDist.string().match('-').eq(1)) then
+      !nudgeDist = !nudgeDist.abs()
+    else
+      !nudgeDist = -!nudgeDist
+    endif
+    move $!this.support.plDir dist $!nudgeDist
+  endif
+
+  -- Ori x is the p11 dir of the atta and z is the opposite of p9
+  -- both snapped to the orth direction
+
+  !orix = !!kSnapOrth(!this.support.p11Dir)
+  !oriz = !!kSnapOrth(!dirp3p9.direction())
+
+  ORI X IS $!orix AND Z IS $!oriz
+
+  -- Set up arrays for holding gensecs to connect, and elements to connect to
+  !connectionGensecs = ARRAY()
+  !connect = ARRAY()
+
+  -- Extend and move steelwork
+  !!ce = $!<this.name>-BAR-1
+
+  !dirString = !dDir.string().before('WRT')
+  var !halfDiameter RPRO PLOD OF $!this.datum / 2
+  !halfDiameterReal = !halfDiameter.real()
+
+  if (!dirString.substring(1,1).eq('-')) then
+    !dirString = !dirString.after('-')
+    !halfDiameterReal = !halfDiameterReal * -1
+    !halfDiameter = !halfDiameterReal.string()
+  endif
+
+  !behindPos = $!dirString $!halfDiameter  from pos of $!this.datum
+  pin 9 at $!behindPos
+  pin 9 dir $!dDir
+  pin 9 dist 25mm
+  pin 9 dist $!insu
+  Move $!udir clear 0 inf pin 9
+
+  !!ce = $!<this.name>-V2
+  !dirString = !p10DirSnap.string().before('WRT')
+  var !halfDiameter RPRO PLOD OF $!this.datum / 2
+  !halfDiameterReal = !halfDiameter.real()
+
+  if (!dirString.substring(1,1).eq('-')) then
+    !dirString = !dirString.after('-')
+    !halfDiameterReal = !halfDiameterReal * -1
+    !halfDiameter = !halfDiameterReal.string()
+  endif
+
+  !behindPos = $!dirString $!halfDiameter  from pos of $!this.datum
+  pin 9 at $!behindPos
+  pin 9 dir $!p10DirSnap
+  if (!this.datum.styp.eq('AC10')) then
+    pin 9 clear 2mm BEH $!this.datum
+  else
+    pin 9 dist 2mm
+  endif
+  Move $!p11DirSnap clear 0 inf pin 9
+
+  !!ce = $!<this.name>-V1
+  !dirString = !p11DirSnap.string().before('WRT')
+  var !halfDiameter RPRO PLOD OF $!this.datum / 2
+  !halfDiameterReal = !halfDiameter.real()
+
+  if (!dirString.substring(1,1).eq('-')) then
+    !dirString = !dirString.after('-')
+    !halfDiameterReal = !halfDiameterReal * -1
+    !halfDiameter = !halfDiameterReal.string()
+  endif
+  !behindPos = $!dirString $!halfDiameter  from pos of $!this.datum
+  pin 9 at $!behindPos
+  pin 9 dir $!p11DirSnap
+  if (!this.datum.styp.eq('AC10')) then
+    pin 9 clear 2mm BEH $!this.datum
+  else
+    pin 9 dist 2mm
+  endif
+  Move $!p10DirSnap clear 0 inf pin 9
+
+  !!ce = $!<this.name>-BAR-1
+  pin 9 at ce
+  pin 9 dir $!p10DirSnap
+  pin 9 clear -$!this.overlap beh $!<this.name>-V2
+  --extend start thro pin 9
+  !gensec = object MDSGENSEC(!!ce)
+  !gensec.extend(|START|, |PIN|, 9)
+  pin 9 dir $!p11DirSnap
+  pin 9 clear -$!this.overlap beh $!<this.name>-V1
+  --extend end thro pin 9
+  !gensec = object MDSGENSEC(!!ce)
+  !gensec.extend(|END|, |PIN|, 9)
+  pin 9 dir $!oriz
+  pin 9 plane pin 9 thro $!this.datum
+
+  if (!method.upcase() eq 'CURSOR') then
+    pin 9 plane pin 9 clear 0 inf $!picked
+  else
+    !dist = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+    pin 9 dist $!dist
+  endif
+
+  !!ce = $!<this.name>-V1
+  --extend end thro pin 9
+  !gensec = object MDSGENSEC(!!ce)
+  !gensec.extend(|END|, |PIN|, 9)
+  if (!method eq 'CURSOR') then
+    !connect.append(!picked)
+  else
+    !connect.append(object DBREF())
+  endif
+  --Set which dimension to disable if a connection takes place
+  !gensec.gensec.:MDSDimNum[1] = 1
+  !connectionGensecs.append(!gensec.gensec)
+
+  !!ce = $!<this.name>-V2
+  --extend end thro pin 9
+  !gensec = object MDSGENSEC(!!ce)
+  !gensec.extend(|END|, |PIN|, 9)
+  if (!method eq 'CURSOR') then
+    !connect.append(!picked)
+  else
+    !connect.append(object DBREF())
+  endif
+  --Set which dimension to disable if a connection takes place
+  !gensec.gensec.:MDSDimNum[1] = 1
+  !connectionGensecs.append(!gensec.gensec)
+
+  pin 8 copy pin 9
+  pin 8 plane pin 8 thro $!this.datum
+
+  -- Grab dimension 1 before moving pin
+  !dim1 = !!kStrReal('const dist pin 9 to pin 8')
+  !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension1', !dim1)
+
+  pin 8 dist -$!this.clearance
+  --extend start thro pin 8
+  !gensec = object MDSGENSEC(!!ce)
+  !gensec.extend(|START|, |PIN|, 8)
+
+  !!ce = $!<this.name>-V1
+  --extend start thro pin 8
+  !gensec = object MDSGENSEC(!!ce)
+  !gensec.extend(|START|, |PIN|, 8)
+
+  !ssrefe = !this.support.datum.members[1]
+  !ssrefeObj = object MDSSSREFE(!ssrefe)
+  !ssrefeObj.selectSpref(!this.selection)
+
+  !!ce = !this.stru
+
+  -- Check to see if support is mirrored
+  if (!this.support.mirror)then
+    call !!mdsMirrorGt05()
+    !this.support.mirror = true
+  endif
+
+  --!!ce = $!<this.name>-BAR-1
+  --:MDSAttaRef $!this.datum
+  --!this.support.barLen[1] = deri length of CE
+  !!ce = !this.stru
+
+  --set the dimensions on the sref
+  !!ce = !this.datum.members[1]
+  !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+  despar $!dim1 $!this.selection
+
+  !!ce = !this.support.stru
+
+  ----------------------***** Connections *****--------------------------
+  -- Create the connections
+  do !i indices !connectionGensecs
+    !this.support = !!mdsCreateFrameworkConnection(!this.support, !connectionGensecs[!i], !connect[!i])
+  enddo
+  --------------------*******************--------------------------
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !this.support
+
+  -- Reset all pins associated with this support
+  call !!mdsResetPins(1,9)
+
+  !!kRestoreUnits(!this.currentUnits)
+
+  !!mdsSupportEditor.support = !this.support
+
+  return true
+
+endmethod
+
+
+
+-- Method:      .rotateBy90
+--
+-- Description: Rotate datum by 90 degree
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+define method .rotateBy90()
+
+  !!ce =  $!this.datum
+  ROTATE THROUGH CE ABOUT PL OF $!this.datum BY 90
+
+  -- Update the STEX to contain the ORIENTATION to be output on the Isometric Drawing
+  !v = $!this.datum
+  !supportMembers = object MDSSUPPORTMEMBERS(!v)
+  !suppName = !supportMembers.supp[1].name
+  !!mdsTransport(!v, !suppName)
+
+  -- Update Support Data
+
+  !!ce = !this.support.datum
+  !this.support.paDir  = Pa Dir wrt world
+  !this.support.plDir  = Pl Dir wrt world
+  !this.support.p9Dir  = P9 Dir wrt world
+  !this.support.p10Dir = P10 Dir wrt world
+  !this.support.p11Dir = P11 Dir wrt world
+
+  !oldDeg = !this.support.rotated
+  !newDeg = !oldDeg + 90
+
+  if (!newDeg geq 360)then
+    !newDeg = !newDeg - 360
+  endif
+
+  !this.support.rotated = !newDeg
+
+endmethod

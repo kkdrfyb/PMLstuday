@@ -1,0 +1,348 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslothick.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:38 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslothick(DBREF)                 -
+--  aslothick(REAL,REAL,REAL)        -
+--  bottom()                         REAL
+--  calcThick(DBREF)                 REAL
+--  calculateHeight(DBREF,REAL)      REAL
+--  saveThick(DBREF)                 -
+--  thick()                          REAL
+--  top()                            REAL
+--
+define object ASLOTHICK
+
+member .mTopValue is REAL
+member .mThickValue is REAL
+member .mBottomValue is REAL
+
+endobject
+--------------------------------------------------
+define method .aslothick(!aHaut is REAL, !aHauteur is REAL, !aBas is REAL)
+-- Constructor
+!this.mThickValue = !aHauteur
+!this.mBottomValue = !aBas
+!this.mTopValue = !aHaut
+
+endmethod
+--------------------------------------------------
+define method .aslothick(!aElement is DBREF)
+-- Constructor
+if (!aElement.hardtype eq 'PANE') then
+-- Find PLOO
+    do !aMember values !aElement.members
+        skip if (!aMember.type ne 'PLOO')
+        !vPloo = !aMember
+        break
+    enddo
+    if (defined(!vPloo) ) then
+-- Calculate thickness
+        !this.mThickValue = !vPloo.height
+-- Calculate levels
+        if (!vPloo.sjust.match('TOP') gt 0 ) then
+            !this.mTopValue = !aElement.position.wrt(WORLD).up
+            !this.mBottomValue = !this.mTopValue - !vPloo.height
+        elseif (!vPloo.sjust.empty() or !vPloo.sjust.match('BOT') gt 0 ) then
+            !this.mBottomValue = !aElement.position.wrt(WORLD).up
+            !this.mTopValue = !this.mBottomValue + !vPloo.height
+        else
+            !this.mBottomValue = !aElement.position.wrt(WORLD).up - !vPloo.height / 2
+            !this.mTopValue = !this.mBottomValue + !vPloo.height
+        endif
+    else
+        !this.mThickValue = 0
+        !this.mBottomValue = !aElement.position.wrt(WORLD).up
+        !this.mTopValue = !aElement.position.wrt(WORLD).up
+    endif
+elseif (!aElement.hardtype eq 'GENSEC' or !aElement.hardtype eq 'SCTN') then
+-- Wall or beam
+    if (!aElement.jusl.matchwild('O?OW') ) then
+        !vTopPline = 'OTOW'
+        !vBottomPline = 'OBOW'
+    elseif (!aElement.jusl.matchwild('I?OW') ) then
+        !vTopPline = 'ITOW'
+        !vBottomPline = 'IBOW'
+    elseif (!aElement.jusl.matchwild('C?OW') ) then
+        !vTopPline = 'CTOW'
+        !vBottomPline = 'CBOW'
+    elseif(!aElement.gtype eq 'FLOO' ) then
+-- Floor slab
+        !vTopPline = 'NA'
+        !vBottomPline = 'CBOW'
+    else
+        !vTopPline = 'OTOW'
+        !vBottomPline = 'NA'
+    endif
+-- Calculate bottom position
+    if ( !aElement.plna.findfirst(!vBottomPline).set() ) then
+        !vBas = !aElement.plst.$!vBottomPline
+        handle (2,220)
+-- Attribute PLST cannot be calculated for element
+            !vBas = !aElement.poss
+        endhandle
+    elseif ( !aElement.plna.findfirst('NA').set() ) then
+        !vBas = !aElement.plst.na
+        handle (2,220)
+-- Attribute PLST cannot be calculated for element
+            !vBas = !aElement.poss
+        endhandle
+    else
+        !vBas = !aElement.poss
+    endif
+    if ( !aElement.plna.findfirst(!vTopPline).set() ) then
+        !vHaut = !aElement.plst.$!vTopPline
+        handle (2,220)
+-- Attribute PLST cannot be calculated for element
+        endhandle
+    endif
+
+-- Calculate height
+    !vHauteur = !aElement.rprop.heig
+    handle (2,207)
+-- Required property not found for element
+        if (defined(!vHaut) ) then
+            !vHauteur = !vHaut.wrt(WORLD).up - !vBas.wrt(WORLD).up
+        endif
+    elsehandle NONE
+        if (undefined(!vHaut) ) then
+            !vHaut = !vBas.offset( U wrt WORLD, !vHauteur)
+        endif
+    endhandle
+    if (defined(!vHauteur) ) then
+        !this.mThickValue = !this.calculateHeight(!vElement, !vHauteur)
+        !this.mBottomValue = !vBas.wrt(WORLD).up
+        !this.mTopValue = !vHaut.wrt(WORLD).up
+    else
+        !this.mThickValue = 0
+        !this.mBottomValue = !vBas.wrt(WORLD).up
+        !this.mTopValue = !vBas.wrt(WORLD).up
+    endif
+elseif (!aElement.type eq 'LADDER' ) then
+-- Calculate thickness
+    !this.mThickValue = !aElement.orise
+-- Calculate levels
+    !this.mBottomValue = !aElement.position.wrt(WORLD).up
+    !this.mTopValue = !this.mBottomValue + !this.mThickValue
+elseif (!aElement.type eq 'BLEVEL' ) then
+-- Calculate thickness
+    !this.mThickValue = !aElement.heidefault
+-- Calculate levels
+    if (!aElement.elevation.set() ) then
+        !this.mTopValue = !aElement.elevation + !this.mThickValue
+        !this.mBottomValue = !aElement.elevation
+    else
+        !this.mBottomValue = !aElement.owner.position.wrt(WORLD).up
+        !this.mTopValue = !this.mBottomValue + !this.mThickValue
+    endif
+elseif (!aElement.type eq 'ROOM') then
+-- Calculate thickness
+    !this.mThickValue = !aElement.heidefault
+-- Calculate levels
+    !this.mBottomValue = !aElement.owner.position.wrt(WORLD).up
+    !this.mTopValue = !this.mBottomValue + !this.mThickValue
+elseif (!aElement.hardtype eq 'EXTR') then
+-- Calculate thickness
+    !this.mThickValue = !aElement.height
+-- Calculate levels
+    !this.mBottomValue = !aElement.position.wrt(WORLD).up
+    !this.mTopValue = !this.mBottomValue + !this.mThickValue
+else
+   !this.mThickValue = 0
+   !this.mBottomValue = !aElement.position.wrt(WORLD).up
+   !this.mTopValue = !this.mBottomValue
+endif
+
+endmethod
+-------------------------------------------------
+define method .top() is REAL
+-- Calculate position that corresponds to gadgets
+return !this.mTopValue
+
+endmethod
+-------------------------------------------------
+define method .thick() is REAL
+-- Calculate position that corresponds to gadgets
+return !this.mThickValue
+
+endmethod
+-------------------------------------------------
+define method .bottom() is REAL
+-- Calculate position that corresponds to gadgets
+return !this.mBottomValue
+
+endmethod
+--------------------------------------------------
+define method .saveThick(!aElement is DBREF)
+-- Modify thickness of element upwards
+
+if (!aElement.hardtype eq 'PANE') then
+-- Landing, Floor, Base, User defined wall or Grating
+-- Find PLOO
+    do !vMember values !aElement.members
+        skip if (!vMember.type ne 'PLOO')
+        !vPloo = !vMember
+        break
+    enddo
+    if (defined(!vPloo) ) then
+-- Calculate thickness
+        !vPloo.height = !this.calcThick(!aElement)
+    endif
+elseif (!aElement.type eq 'WALL' or !aElement.type eq 'STWALL') then
+-- Catalogued wall
+    !vDespNo = 0
+    do !vProp values !aElement.prls
+-- Find  properties
+        if (!aElement.prpu.$!vProp eq 'DESP') then
+            !vDespNo = !vDespNo + 1
+            if (!vDespNo gt 0 and !vProp eq 'HEIG' and !aElement.desp.size() ge !vDespNo and !aElement.rprop.heig eq !aElement.desp[!vDespNo] ) then
+                !vHeigNo = !vDespNo
+            endif
+            if (!vDespNo gt 0 and !vProp eq 'HAUT' and !aElement.desp.size() ge !vDespNo and !aElement.rprop.haut eq !aElement.desp[!vDespNo] ) then
+                !vHautNo = !vDespNo
+            endif
+        endif
+    enddo
+    if (defined(!vHeigNo) and defined(!vHautNo) and !aElement.rprop.heig eq !aElement.rprop.haut ) then
+        !aElement.desp[!vHautNo] = !this.calcThick(!aElement)
+    endif
+    if (defined(!vHeigNo) ) then
+        !aElement.desp[!vHeigNo] = !this.calcThick(!aElement)
+    endif
+
+elseif (!aElement.type eq 'SCTN' or !aElement.type eq 'GENSEC') then
+-- Catalogued floor
+    !vDespNo = 0
+    do !vProp values !aElement.prls
+-- Find  properties
+        if (!aElement.prpu.$!vProp eq 'DESP') then
+            !vDespNo = !vDespNo + 1
+            if (!vDespNo gt 0 and !vProp eq 'HEIG' and !aElement.desp.size() ge !vDespNo and !aElement.rprop.heig eq !aElement.desp[!vDespNo] ) then
+                !vHeigNo = !vDespNo
+            endif
+            if (!vDespNo gt 0 and !vProp eq 'HAUT' and !aElement.desp.size() ge !vDespNo and !aElement.rprop.haut eq !aElement.desp[!vDespNo] ) then
+                !vHautNo = !vDespNo
+            endif
+        endif
+    enddo
+    if (defined(!vHeigNo) and defined(!vHautNo) and !aElement.rprop.heig eq !aElement.rprop.haut ) then
+        !aElement.desp[!vHautNo] = !this.calcThick(!aElement)
+    endif
+    if (defined(!vHeigNo) ) then
+        !aElement.desp[!vHeigNo] = !this.calcThick(!aElement)
+    endif
+elseif (!aElement.type eq 'BLEVEL' or !aElement.type eq 'ROOM') then
+-- Room Level or Room
+   !aElement.heidefault = !this.thick()
+   !aElement.elevation = !this.bottom()
+elseif (!aElement.hardtype eq 'EXTR' ) then
+-- Room Level or Room
+   !aElement.height = !this.thick()
+endif
+
+endmethod
+--------------------------------------------------
+define method .calculateHeight(!aElement is DBREF, !aThick is REAL)  is REAL
+-- Calculate thickness according to orientation for element
+
+!vOri = object ORIENTATION()
+!vOri.origin = /*
+!vOri.alpha = 0
+!vOri.beta = 0
+!vOri.gamma = 0
+if (!aElement.hardtype eq 'PANE') then
+-- Floor / User defined wall
+elseif (!aElement.type eq 'WALL') then
+    !vPlan = object PLANE(!aElement.pos, !vOri)
+    !vDirIncline = !aElement.ori.ydir()
+    !vPos = !aElement.pos.offset(!vDirIncline, 1000)
+    !vDirHoriz = !aElement.pos.direction(!vPlan.near(!vPos) )
+    handle (2,891)
+--   An invalid zero direction has been obtained
+    endhandle
+    if (defined(!vDirHoriz) and !vDirHoriz.set() ) then
+        !vAngle = !vDirIncline.angle(!vDirHoriz)
+        if (!vAngle lt 90) then
+            return !aThick / !vAngle.cosine()
+        endif
+    endif
+
+-- Curved wall
+elseif ( !aElement.type eq 'STWALL') then
+ -- Straight wall
+    !vPlan = object PLANE(!aElement.poss, !vOri)
+    !vDirIncline = !aElement.ori.zdir()
+    !vDirHoriz = !aElement.poss.direction(!vPlan.near(!aElement.pose) )
+    handle (2,891)
+--   An invalid zero direction has been obtained
+    endhandle
+    if (defined(!vDirHoriz) and !vDirHoriz.set() ) then
+        !vAngle = !vDirIncline.angle(!vDirHoriz)
+        if (!vAngle lt 90) then
+            return !aThick / !vAngle.cosine()
+        endif
+    endif
+endif
+
+return !aThick
+
+endmethod
+--------------------------------------------------
+define method .calcThick(!aElement is DBREF)  is REAL
+-- Calculate thickness according to orientation for element
+!vThick = !this.mThickValue
+!vOri = object ORIENTATION()
+!vOri.origin = /*
+!vOri.alpha = 0
+!vOri.beta = 0
+!vOri.gamma = 0
+if (!aElement.hardtype eq 'PANE') then
+-- Floor / User defined wall
+elseif (!aElement.type eq 'WALL') then
+-- Curved wall
+    !vPlan = object PLANE(!aElement.pos, !vOri)
+    !vDirIncline = !aElement.ori.ydir()
+    !vPos = !aElement.pos.offset(!vDirIncline, 1000)
+    !vDirHoriz = !aElement.pos.direction(!vPlan.near(!vPos) )
+    if (!vDirHoriz.set() ) then
+        !vAngle = !vDirIncline.angle(!vDirHoriz)
+        if (!vAngle lt 90) then
+            return !vThick * !vAngle.cosine()
+        endif
+    endif
+
+elseif ( !aElement.type eq 'STWALL') then
+ -- Straight wall
+    !vPlan = object PLANE(!aElement.poss, !vOri)
+    !vDirIncline = !aElement.ori.zdir()
+    if (!aElement.poss.distance(!vPlan.near(!aElement.pose) ) gt 0 ) then
+        !vDirHoriz = !aElement.poss.direction(!vPlan.near(!aElement.pose) )
+        if (!vDirHoriz.set() ) then
+            !vAngle = !vDirIncline.angle(!vDirHoriz)
+            if (!vAngle lt 90) then
+                return !vThick * !vAngle.cosine()
+            endif
+        endif
+    endif
+endif
+
+return !vThick
+
+endmethod

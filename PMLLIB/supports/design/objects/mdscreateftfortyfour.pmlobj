@@ -1,0 +1,756 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:  mdscreateftfortyfour.pmlobj
+--   Type:  Function Definition
+--   Group:  Multi Discipline Supports Application
+--     Keyword:  MDS
+--   Module:  design
+--   Replaces:          MPS147
+--
+-- Author:  I.osborne
+-- Created:  Mon Aug 04
+--
+--
+-- Description:
+-- object to create support frame type FF
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createByCursor()                 BOOLEAN             Create by cursor
+--  createByDimension()              BOOLEAN             Create by dimension
+--  createFt44(STRING)               BOOLEAN             Create FT44 framework support
+--  edgEntry()                       -                   start EDG to pick a target flange
+--  mdsCreateFtFortyFour()           -                   Constructor
+--  pickCursor()                     BOOLEAN             Pick for create by cursor
+--  returnFromEdg(ARRAY)             -                   Get offset distance and flange reference to make support.
+--
+--------------------------------------------------------------------------------
+define object MDSCREATEFTFORTYFOUR
+
+  member .softType        is STRING
+
+  member .pick            is DBREF
+
+  member .support         is MDSSUPPORT
+  member .selection       is STRING
+  member .datum           is DBREF
+  member .stru            is DBREF
+  member .name            is STRING
+
+  member .p10Dir          is DIRECTION
+  member .p11Dir          is DIRECTION
+  member .pLDir           is DIRECTION
+  member .pADir           is DIRECTION
+  member .uDir            is DIRECTION
+  member .dDir            is DIRECTION
+
+  member .idType          is REAL
+
+  member .currentUnits    is COMUNITS
+
+  member .offset          is REAL
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsCreateFtFortyFour
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsCreateFtFortyFour()
+  --constructor
+
+  !this.softType        = object STRING()
+  !this.pick            = object DBREF()
+
+  !this.support         = object MDSSUPPORT()
+
+  !this.selection       = object STRING()
+  !this.datum           = object DBREF()
+  !this.stru            = object DBREF()
+  !this.name            = object STRING()
+  !this.p10Dir          = object DIRECTION()
+  !this.p11Dir          = object DIRECTION()
+  !this.pLDir           = object DIRECTION()
+  !this.pADir           = object DIRECTION()
+  !this.uDir            = object DIRECTION()
+  !this.dDir            = object DIRECTION()
+
+  !this.idType          = object REAL()
+  !this.currentUnits    = object COMUNITS()
+
+  !this.offset          = object REAL()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createFt40
+--
+-- Description: Create FT40 framework support
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      creation method, one of 'DIMENSION', 'CURSOR' & 'CLEARANCE'
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createFt44(!method is STRING) is BOOLEAN
+
+  -- Find current units and set the distance unit to metric
+  !this.currentUnits = !!kGetSetUnits()
+
+  -- Initialise variables
+  !!mdsResetPins(1, 10)
+
+  !this.idType = 4
+  !form = !!mdsSupportEditor
+
+  !this.support   = !form.support
+  !this.softType  = !this.support.softType
+  !this.selection = !!mdsSetSteel.size.selection('Rtext')
+  !this.datum     = !this.support.datum
+  !this.stru      = !this.support.stru
+  !this.name      = !this.stru.name
+  !this.p10Dir    = !this.support.p10Dir
+  !this.p11Dir    = !this.support.p11Dir
+  !this.pLDir     = !this.support.pLDir
+  !this.pADir     = !this.support.pADir
+
+  -------------------------------------------------------------------------------------------------------
+  --Find an appropriate template which is valid for the dimensions of the support and bore of the pipe
+  !continue = !!mdsSelectTemplate(!this.selection, !this.currentUnits)
+  if (!continue[3].eq(false)) then
+    --If a template could not be found, display the error message and return
+    !!alert.error(!continue[2])
+    !!kRestoreUnits(!this.currentUnits)
+    !!mdsSupportEditor.restoreDims()
+    return false
+  endif
+  --Set the same template if it is valid, or set the new template if a new valid template was found.
+  !this.selection = !continue[1]
+  -------------------------------------------------------------------------------------------------------
+
+  !pads = !!kCollectAllFor('FIXING', |GTYP EQ 'APAD'|, !this.stru)
+  !padsExist = !pads.empty().not()
+
+
+  -- Select the correct Template for Bore size
+  !realBore = !this.datum.lbore.real()
+  if (!realBore.eq(50)) then
+    !this.selection = '1'
+  elseif (!realBore.eq(80)) then
+    !this.selection = '2'
+  elseif (!realBore.eq(100)) then
+    !this.selection = '3'
+  elseif (!realBore.eq(150)) then
+    !this.selection = '4'
+  elseif (!realBore.eq(200)) then
+    !this.selection = '5'
+  elseif (!realBore.eq(250)) then
+    !this.selection = '6'
+  elseif (!realBore.eq(300)) then
+    !this.selection = '7'
+  elseif (!realBore.eq(350)) then
+    !this.selection = '8'
+  elseif (!realBore.eq(400)) then
+    !this.selection = '9'
+  elseif (!realBore.eq(450)) then
+    !this.selection = '10'
+  elseif (!realBore.eq(500)) then
+    !this.selection = '11'
+  else
+    !!alert.error('Unable to find template for this bore size')
+!!mdsSupportEditor.restoreDims()
+    return false
+  endif
+
+  -- Check the direction of the flange. The support may need rotating. Rotate it if the ancillary is after
+  !flange = !this.datum.compRef
+  !leave = !flange.leave
+  if (!leave.eq(2)) then
+    -- its the back face of the flange
+    !where = 'after'
+  else
+    -- is leaving at 1 so the ancillary needs to be before the flange
+    !where = 'before'
+  endif
+
+  if (!this.offset.unset()) then
+    -- MODIFY
+    !this.offset = !this.datum.:MDSCp2.after(';').real()
+  endif
+
+  !flanLength = !flange.apos.distance(!flange.lpos)
+  !offset = !flanLength - !this.offset
+
+  !!ce = !this.stru
+
+  -- First check atta pleave orientation is not pointing vertically
+  if (!this.pLDir.eq( U ) or !this.pADir.eq ( U )) then
+  else
+    !!alert.error('Ancillary orientation is incorrect. cannot create horizontal posts.')
+    !!kRestoreUnits(!this.currentUnits)
+!!mdsSupportEditor.restoreDims()
+    return false
+  endif
+
+  -- Set initial orientation
+  !this.dDir = D
+  !this.uDir = U
+
+  -- move datum to end of flange
+  if (!this.datum.compRef.adir.dot( U ).gt(0)) then
+    !this.datum.pos = !this.datum.compRef.lpos
+  else
+    !this.datum.pos = !this.datum.compRef.apos
+  endif
+  !this.datum.owner.hpos = !this.datum.apos
+  !this.datum.owner.tpos = !this.datum.lpos
+
+  -- Store section name and matref for each member
+  -- for resetting later
+  !storeMat = !!mdsStoreMat(!this.name)
+
+  -- Generate pin positions for each creation type
+  if (!method.eq('CURSOR')) then
+    if (!this.pickCursor().not()) then
+      return false
+    endif
+  elseif (!method.eq('DIMENSION')) then
+    if (!this.createByDimension().not()) then
+      !!mdsSupportEditor.restoreDims()
+      return false
+    endif
+  endif
+
+  --Check for Too long
+  !dim1 = !!kStrReal('CONST DIST PIN 8 TO PIN 7')
+  if (!dim1.gt(1400)) then
+    !!mdsResetPins(1, 9)
+    !!alert.error('Dimension 1 is greater than then maximum allowable height of 1400mm')
+    !!kRestoreUnits(!this.currentUnits)
+      !!mdsSupportEditor.restoreDims()
+    return false
+  endif
+
+  !!ce = !this.stru
+  -- add function call to remove pnod and pjoi rules that are causing errors when delete stru mem is run - start
+  !!mdsRemoveAutoPadRules(!this.stru)
+
+  -- Pins now in position create framework
+  DELETE STRU MEM
+  handle (41,66) (2,113) (2,113)
+  endhandle
+
+  !getTemplateZoneName = object MDSFRAMEWORKCHECKER()
+  !templateZoneName = !getTemplateZoneName.getTemplate(!this.softType)
+  !mdsTemp = object DBREF(!templateZoneName & '/' & !this.selection)
+
+  !!ce.:MDSCheck = !mdsTemp.:MDSCheck
+  !!ce.:MDSFraMirror = !mdsTemp.:MDSFraMirror
+
+  if (!this.datum.compRef.adir.dot( U ).gt(0)) then
+    !!ce.pos = !this.datum.pos.offset(!this.datum.compRef.adir, !offset)
+  else
+    !!ce.pos = !this.datum.pos.offset(!this.datum.compRef.ldir, !offset)
+  endif
+
+  NEW FRMW $!<this.name>/MAIN
+  !frmwSupport = !!ce
+
+  -- Copy required template/s
+  -- Framework
+
+  !frmw = !!kCollectAllFor('FRMW', '', !mdsTemp)
+  !frameFormat = before(!frmw[1].name, '-FRMW')
+
+  -- Shoe
+  !subs = !!kCollectAllFor('SUBS', '', !mdsTemp)
+
+  -- Navigate back to support and create template elements
+  !!ce = !frmwSupport
+  COPY ATTRIB OF $!frmw[1]
+  COPY MEM OF $!frmw[1] RENAME $!frameFormat $!<this.name>
+
+  -- Navigate back to support and create template elements
+  !!ce = !this.stru
+  do !i indices !subs
+    NEW SUBS $!<this.name>/SUBS$!i COPY ATTRIB OF $!subs[$!i]
+    COPY MEM OF $!subs[$!i] RENAME $!frameFormat $!<this.name>
+  enddo
+
+  -- Get direction of P9 of datum atta and dist between p9 and p0
+  !!ce = !this.stru
+
+  -- Set stru description for template recognition
+  !this.stru.desc = !mdsTemp.desc
+  !this.stru.:MDSBars = !mdsTemp.:MDSBars
+
+  ORI X IS $!<this.p11Dir> AND Z IS $!<this.uDir>
+
+  -- Rotate if the support is after flange
+  if (!where.eq('after')) then
+    ROTATE ABOUT UP BY 180
+  endif
+
+  --Set the reference to the Flange and the offset value for use when
+  --modifying the support. This is called in the init function
+  !this.datum.:MDSCp2 = '$!where;$!<this.offset>'
+
+  -- Set dimensions
+  if (!method.eq('CURSOR')) then
+
+    -- Dimension 1
+    !dim1 = !!kStrReal('CONST DIST PIN 8 TO PIN 7')
+    !form.dimCont1.setDimensionValueById('dimension1', !dim1)
+  endif
+
+  -- Extend Vertical legs, move bottom plates and move horizontal bars
+  !barDist = 0mm
+  if (!this.datum.lbore.real().lt(201)) then
+    !gensec = object MDSGENSEC(object DBREF(!this.name & '-BAR1'))
+    var !p7pos PIN 7 POS WRT WORLD
+    !pointVector = object POINTVECTOR(!p7pos.position(), !this.uDir)
+    !plane = !pointVector.plane()
+    !nearPos = !plane.near(!gensec.poss)
+    !barDist = !nearPos.distance(!gensec.poss)
+    if (!this.uDir.dot(!gensec.poss.direction(!nearPos)).lt(0)) then
+      !barDist = -!barDist
+    endif
+  endif
+
+  do !i from 1 to 4
+
+    -- Move plates
+    !!ce = object DBREF('BOX' & !i & ' OF ' & !this.name & '/SUBS1')
+    !moveBox = !!ce.zLen / 2
+    MOVE D THRO PIN 7 BY U $!moveBox
+    PIN 9 AT P3
+
+    -- Move Vertical Legs
+    !!ce = object DBREF(!this.name & '-V' & !i)
+    !origLength = DER LEN
+
+    !gensec = object MDSGENSEC(!!ce)
+    !gensec.extend('END', 'PIN', 9)
+    !newLength = DER LEN
+
+    !extend = !newLength - !origLength
+
+    -- Move Horizontal Bars. Only on bore 200 and lower
+    if (!this.datum.lbore.real().lt(201)) then
+      !!ce = object DBREF(!this.name & '-BAR' & !i)
+      !moveBar = 100 - !!ce.para[1].real() / 2
+
+      !gensec = object MDSGENSEC(!!ce)
+      !gensec.move(!this.uDir, !barDist + !moveBar)
+    endif
+
+  enddo
+
+  -- Move the Bracing to new position but only for TYPE B supports (GT than 200 bore)
+  if (!this.datum.lbore.real().gt(201)) then
+    do !i from 5 to 8
+      -- Move Bracing lower pos
+      !gensec = object MDSGENSEC(object DBREF(!this.name & '-V' & !i))
+      !pos = !gensec.pose
+      !pos.up = !pos.up - !extend
+      !gensec.setPose(!pos)
+    enddo
+  endif
+
+  !vertical1 = object DBREF(!this.name & '-V1')
+  !!ce = !vertical1
+
+  !!ce = !this.stru
+
+  -- Rotate support
+  !times = !form.support.rotated / 90
+  do from 1 to !times
+    !!mdsRotateFt44()
+  enddo
+
+  -- Set atta references
+  !suppRefs = object ARRAY()
+  !suppRefs.append(!this.datum)
+  !vertical1.:MdsAttaRef = !suppRefs
+
+  !!ce = !vertical1
+  !this.support.barLen[1] = DERI LENGTH OF CE
+
+  -- Store dimensions in design parameters
+  !dimensions = object ARRAY()
+  !dimensions[1] = !form.dimCont1.getDimensionValueById('dimension1')
+
+  !ssrefe = !this.datum.members[1]
+  !ssrefe.desp = !dimensions
+
+  -- Reset materials of sections
+  !!mdsResetMat(!storeMat)
+
+  !!ce = !this.stru
+
+  -- Reset all pins associated with this support
+  !!mdsResetPins(1, 10)
+
+  -- UPDATE the local !this.support object variable with the latest section data for pads
+  !!mdsSupportSCTNS(!form)
+  !this.support.mdsSCTNS = !form.support.mdsSCTNS
+
+  -- Update support data held in form
+  !form.support = !this.support
+
+
+  -- Show dimensions on graphics if required
+
+  !!ce = !this.support.stru
+
+  ----------------------***** Connections *****--------------------------
+  -- Set up arrays for holding gensecs to connect, and elements to connect to
+  !connectionGensecs = ARRAY()
+  !connect = ARRAY()
+  if (!method neq |DIMENSION|) and (!this.pick.hardType inset('GENSEC','HSTIFF')) then
+    !connect.append(!this.pick)
+  else
+    !connect.append(object DBREF())
+  endif
+
+  !gensec = object MDSGENSEC( $!<this.name>-V1 )
+
+  --Set which dimension to disable if a connection takes place
+  !gensec.gensec.:MDSDimNum[1] = 1
+  !connectionGensecs.append(!gensec.gensec)
+
+  -- Create the connections
+  !this.support = !!mdsCreateFrameworkConnection(!this.support, !connectionGensecs[1], !connect[1])
+  --------------------*******************--------------------------
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !this.support
+
+  -- Add pads if automatic pads option is on and a PANE or HPLATE has been picked
+  if (!!mdsOptions.autopads.selection().eq('ON')) then
+    !whichVerticals = 'ALL'
+    if (!method.eq('CURSOR') or !method.eq('CLEARANCE')) then
+      if (!this.pick.hardType.eq('PANE') or !this.pick.hardType.eq('HPLATE')) then
+        !!mdsAddPad(!this.support, !whichVerticals)
+      endif
+    elseif (!method.eq('DIMENSION') and !padsExist) then
+      !!mdsAddPad(!this.support,! whichVerticals)
+    endif
+  endif
+
+  -- highlight
+  !this.support.enhance(true)
+
+  -- Navigate back to the support stru
+  !!ce = !this.support.stru
+
+  -- Reset Units
+  !!kRestoreUnits(!this.currentUnits)
+
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createByCursor
+--
+-- Description: Create by cursor
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createByCursor() is BOOLEAN
+
+  !testCe = !!mdsRelToDatum(!this.datum, !this.pick, !this.dDir, 0)
+
+  if (!testCe[1].upcase() eq 'UNSET') then
+    !!alert.error('Identified element is unsuitable to support from.')
+    if (!this.pickCursor().not()) then
+      return false
+    endif
+  elseif (!testCe[1].upcase() eq '')then
+    if (!this.pickCursor().not()) then
+      return false
+    endif
+  elseif (!testCe[1].upcase() eq 'EQUAL')then
+    !!alert.error('Identified element is at the same elevation as the datum atta')
+    if (!this.pickCursor().not()) then
+      return false
+    endif
+  elseif (!testCe[1].upcase() eq 'ABOVE')then
+    !!alert.error('Identified element is above the datum atta')
+    if (!this.pickCursor().not()) then
+      return false
+    endif
+  endif
+
+  if (!this.pick.hardType eq 'PANE' or !this.pick.type eq 'BOX' or !this.pick.type eq 'HPLATE') then
+    !plane = !testCe[2]
+    VAR !pDir CONST DIR $!plane
+  endif
+
+
+  -- Position Pins
+
+  !!ce = !this.pick
+
+  if ((!this.pick.type eq 'GENSEC') or (!this.pick.type eq 'HSTIFF')) then
+
+    !start = PLSTART NA WRT WORLD
+    !end   = PLEND NA WRT WORLD
+    var !lineA CONS line JOIN $!start to $!end
+    var !lineB CONS line $!<this.dDir> THRO P0 of $!<this.datum>
+    var !tempInter CONS POS INT $!lineA $!lineB
+    !inter = !tempInter.position()
+
+    if (!inter.unset()) then
+      !!alert.error('Unable to create support from identified section using this method. Use Dimensions')
+      !!kRestoreUnits(!this.currentUnits)
+      return false
+    endif
+    !inter = !!kFlangeOrWeb(!this.pick, !this.datum.pos, !this.dDir)
+  else
+    PIN 1 AT $!<this.pick>
+    PIN 1 DIR $!pDir WRT WORLD
+    Var !tempInter CONST POS INTER PIN 1 $!plane
+    !inter = !tempInter.position()
+  endif
+
+  !flange = !this.datum.compRef
+  !flanLength = !flange.apos.distance(!flange.lpos)
+  !offset = !flanLength - !this.offset
+
+  PIN 9 AT $!inter
+  PIN 9 DIR $!<this.dDir>
+
+  PIN 7 AT P9 OF $!<this.datum>
+  PIN 7 DIR $!<this.uDir>
+  PIN 7 PLANE PIN 7 THRO PIN 9
+  PIN 8 AT P9 OF $!<this.datum>
+  PIN 8 DIR $!<this.dDir>
+  PIN 8 BY U $!offset
+
+  return true
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      createByDimension
+--
+-- Description: Create by dimension
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createByDimension() is BOOLEAN
+
+  -- Initialise variables for dimension check
+  !d1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+  if (!d1.eq(0))then
+    !!alert.error('Dimension 1 has to be set.')
+    !!kRestoreUnits(!this.currentUnits)
+    return false
+  endif
+
+
+  !flange = !this.datum.compRef
+  !flanLength = !flange.apos.distance(!flange.lpos)
+  !offset = !flanLength - !this.offset
+
+  -- Position pins
+  PIN 7 AT P9 OF $!<this.datum>
+  PIN 7 DIR $!<this.dDir>
+  PIN 7 DIST $!d1
+  PIN 7 DIR $!<this.uDir>
+  PIN 8 AT P9 OF $!<this.datum>
+  PIN 8 DIR $!<this.dDir>
+  PIN 8 BY U $!offset
+  PIN 7 BY U $!offset
+
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      pickCursor
+--
+-- Description: First pick for create by cursor
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .pickCursor() is BOOLEAN
+
+  !!mdsIdPick = object MDSIDPICK()
+  !this.pick = !!mdsIdPick.pick(!this.idType, 'Identify first element to support from')
+
+  if (!this.pick.unset()) then
+    !!kRestoreUnits(!this.currentUnits)
+    return false
+  endif
+
+  if (!this.createByCursor().not()) then
+    return false
+  endif
+
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      edgEntry
+--
+-- Description: start EDG to pick a target flange
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .edgEntry()
+
+  prompt 'Identify Underside of Flange To Align Support'
+
+  -- Define event packet
+  !packet = object EDGPACKET()
+  --!packet.elementPick('Identify Underside of Flange To Align Support')
+
+  -- Remember the element when the packet was first place in the event system
+  !packet.initialisation = '!this.input[1] = !!ce'
+
+  -- Move to the element picked
+  !packet.action = '!!mdsCreateFt44.returnFromEdg(!this.return)'
+
+  -- pick again if the picked item is not back surface of a flange
+  !packet.remove = false
+
+  -- add the new pickType to the EDGPACKET currently defined
+  !packet.pickPacket.stdGraphic('Identify Underside of Flange To Align Support')
+  !packet.pickPacket.picks[1].pick.input[6] = 'FACET'
+  !packet.pickPacket.picks[1].pick.modifiable = false
+
+  !packet.priority = 1
+  !packet.description = 'MDS FT44'
+
+  -- Add event packet to the system
+  !!edgCntrl.add(!packet)
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      returnFromEdg
+--
+-- Description: Get offset distance and flange reference to make support.
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .returnFromEdg(!input is ARRAY)
+
+  -- this method is called when the EDG returns from a valid pick
+  -- first of all check to see if the item picked was a flange
+  if (!input.empty()) then
+    return
+  endif
+
+  !data = !input[1]
+  !item = !data.item
+  if (!item.type.neq('FLAN') or !data.tubing.eq('LEAVE')) then
+    !!alert.error('You Must Identify the back surface of a Flange')
+    return
+  endif
+
+  if (!item.pDir[2].dot(object DIRECTION('U WRT WORLD')).gt(0)) then
+    !!alert.error('You Must Identify the downside of a Flange')
+    return
+  endif
+
+  if (!item.pDir[1].wrt( WORLD ).neq(object DIRECTION('U WRT WORLD'))) then
+    !!alert.error('Ancillary orientation is incorrect. cannot create horizontal posts.')
+    return
+  endif
+
+  --DAC/Lock check on the element to support is required
+  !dacCheck = object MDSDAC(!item, 'DACISS', '')
+  if !dacCheck.result.not() then
+    --If element has failed locked/DAC check then return
+    !!alert.error(!dacCheck.errorText)
+    return
+  endif
+
+  !!edgCntrl.remove('MDS FT44')
+
+  -- if it gets here then its found a flange and we need to validate the back surface
+  prompt dismiss
+  !facets = !data.facets
+  !offsetList = object ARRAY()
+
+  !line = object LINE()
+  !line.startPosition = !item.position
+  !line.endPosition = !item.ppos[2]
+  !ppoint = object POINTVECTOR()
+  do !facet values !facets
+    !ppoint.position = !facet
+    !ppoint.direction = !item.pDir[1]
+    !offsetList.append(!line.extendEnd(!ppoint.plane()).length())
+  enddo
+  !offsetList.sortUnique()
+  !offset = !offsetList[!offsetList.size()]
+
+  --Set the values so they can be used when creating the Support
+  !this.offset = !offset
+
+  !!ce = !item
+  !itemArray = object ARRAY()
+  !itemArray.append(!item)
+  !!mdsSelectAncillary('FT44', !itemArray, 'FT44')
+  handle ANY
+    !!alert.error('Failed to create framework!')
+  endhandle
+
+endmethod

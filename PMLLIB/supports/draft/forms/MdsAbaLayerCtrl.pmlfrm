@@ -1,0 +1,474 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-----------------------------------------------------------------------------------------------------------
+--
+-- File:                mdsabalayerctrl.pmlfrm
+--   Type:              Form Definition
+--   Group:             MDS ABA Automatic support fabrication drawings
+--     Keyword:         ABA
+--   Module:            Draft
+--   Replaces:
+--
+-- Author:              Karel Pleschner
+-- Created:             06/04/2005 12:51
+--
+--
+-- Description:
+-- Form Definition for Layer visibility control
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  init()                           -
+--  layerByCursor()                  -
+--  layerMembList()                  -
+--  mdsabalayerctrl()                -
+--  memberByCursor()                 -
+--  onOffAllLayer(BOOLEAN)           -
+--  onOffAllMemb(BOOLEAN)            -
+--  onOffView()                      -
+--  selLayer()                       -
+--  selLayerMemb()                   -
+--  selView()                        -
+--
+---------------------------------------------------------------------------------------------------------
+
+-- Kill existing form definition
+kill !!mdsabalayerctrl
+
+-- Define Form
+setup form  !!mdsabalayerctrl
+
+  option .view 'View ' at x 0.5 y 0.2 callback '!This.SelView()' width 50
+
+  toggle .onOffView '   ' at xmax+1  ymin callback '!This.OnOffView()'
+
+  list  .layer 'Layer' at xmin.view ymax.view+0.2 callback '!This.SelLayer()' height 9 width 65
+
+  list  .layerMemb 'Layer Members' at xmin.view ymax.layer+0.2 callback '!This.SelLayerMemb()' height 9 width 65
+
+  button .dismiss 'Cancel' at xmax form-size ymax+.25 width 8 CANCEL
+
+
+  -- Form members
+  member .nameWidth is ARRAY
+
+exit
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+--
+-- Form Methods Defined Below Here...
+--
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+define method .mdsabalayerctrl()
+
+
+  !this.formtitle = 'Supports Layer Control'
+  !this.initcall = '!This.Init()'
+  !this.newmenu('ShowHideAll')
+  !this.showHideAll.add('callback','Show All','!This.OnOffAllLayer(true)')
+  !this.showHideAll.add('callback','Hide All','!This.OnOffAllLayer(false)')
+  !this.showHideAll.add('toggle','Show/Hide on selection','')
+  !this.showHideAll.add('callback','Hide Layer by Cursor','!This.LayerByCursor()')
+  !this.layer.setPopup(!this.showHideAll)
+
+  !this.newmenu('ShowHideMemb')
+  !this.showHideMemb.add('callback','Show All','!This.OnOffAllMemb(true)')
+  !this.showHideMemb.add('callback','Hide All','!This.OnOffAllMemb(false)')
+  !this.showHideMemb.add('callback','Hide Member by Cursor','!This.MemberByCursor()')
+  !this.layerMemb.setPopup(!this.showHideMemb)
+
+  !this.cancelcall = 'kill !!mdsabalayerctrl'
+
+
+endmethod
+
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+
+define method .init()
+
+
+  !sheet = SHEE
+  handle ANY
+    !sheet = !!fmSys.main().sheet.selection().dbref()
+    handle ANY
+      return error 1 'Cannot access SHEET from this level'
+    endhandle
+    if (!sheet.type.neq('SHEE')) then
+      return error 1 'Cannot access SHEET from this level'
+    endif
+  endhandle
+
+  var !task collect all TASK with upcase(pmlfunc) eq 'MDSABAVIEWTASK' for $!sheet
+
+  if (!task.unset()) then
+    return error 1 'It is not MDS Drawing'
+  endif
+
+  !views = !task.evaluate(object BLOCK('!task[!evalindex].dbref().ownls[5]'))
+
+  var !userView collect all VIEW with sppurp eq 'USER' for $!sheet
+  !views.appendArray(!userView.evaluate(object BLOCK('!UserVIew[!Evalindex].Dbref()')))
+
+  !dtext = ARRAY()
+  !rtext = ARRAY()
+  do !view values !views
+    !dtext.append(!view.name)
+    !rtext.append(!view.string())
+  enddo
+
+  !this.view.dtext = !dtext
+  !this.view.rtext = !rtext
+
+  !this.selView()
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+
+define method .onOffAllLayer(!visible is BOOLEAN)
+
+  !line = !this.layer.val
+
+
+  !layers = !this.layer.rtext
+  do !layer values !layers
+    !layer.dbref().lvis = !visible
+  enddo
+
+  !this.selView()
+  !this.layer.val = !line
+  !this.sellayer()
+
+  !!fmSys.refresh()
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+
+define method .onOffAllMemb(!visible is BOOLEAN)
+
+  !line = !this.layerMemb.val
+
+
+  !layerMemb = !this.layerMemb.rtext
+  do !memb values !layerMemb
+
+    if (!memb.dbref().lock) then
+      !!alert.error('The current element is locked')
+      !!ce = !memb.dbref()
+      return
+    elseif (!memb.dbref().dbwrite.not()) then
+      !!alert.error('The current element is in a read only database')
+      !!ce = !memb.dbref()
+      return
+    endif
+
+    !memb.dbref().lvis = !visible
+    handle ANY
+      return
+    endhandle
+
+  enddo
+
+  !this.layerMembList()
+  !this.layerMemb.val = !line
+
+  !!fmSys.refresh()
+
+endmethod
+
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+
+define method .selView()
+
+
+  !view = !this.view.selection()
+  !viewName = name of $!view
+
+  !this.onOffView.val = !view.dbref().lvis
+  if (!this.onOffView.val) then
+    !tag = 'On'
+  else
+    !tag = 'Off'
+  endif
+  !this.onOffView.tag = !tag
+
+  var !allLayer collect all LAYE for $!view
+
+  !dtext = ARRAY()
+  !rtext = ARRAY()
+  !name = ARRAY()
+  !layrefs = ARRAY()
+
+  do !laye values !allLayer
+    !memb = ARRAY()
+    !memb.appendArray(memb ADIM of $!laye)
+    !memb.appendArray(memb LDIM of $!laye)
+    !memb.appendArray(memb VNOT of $!laye)
+    !memb.appendArray(memb GLAB of $!laye)
+    !memb.appendArray(memb SLAB of $!laye)
+    !memb.appendArray(memb RDIM of $!laye)
+    !memb.appendArray(memb PDIM of $!laye)
+    skip if (!memb.unset())
+
+    !layref = !laye.dbref()
+    !layrefs.append(!layref)
+    !name.append(!layref.name.after(!viewName).substring(2))
+
+    !rtext.append(!laye)
+
+  enddo
+
+  !width = !name.width()
+  !this.nameWidth[1] = !width
+
+  do !c indices !name
+    if (!layrefs[!c].lvis.not()) then
+      var !tmp compose '$!name[$!c]' width $!width '   (Hidden)'
+      !name[!c] = !tmp[1]
+    endif
+
+    !dtext.append(!name[!c])
+
+  enddo
+
+  !this.layer.dtext = !dtext
+  !this.layer.rtext = !rtext
+
+  !this.layerMembList()
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+
+define method .selLayer()
+
+  !layer = !this.layer.selection().dbref()
+  handle ANY
+    return
+  endhandle
+
+
+  if (!this.showHideAll.selected('Show/Hide on selection')) then
+    !line = !this.layer.val
+    !dtext = !this.layer.dtext
+    !rtext = !this.layer.rtext
+    !newText = !dtext[!line].split()[1]
+
+    if (!layer.lvis.not()) then
+      !layer.lvis = true
+    else
+      !layer.lvis = false
+      !width = !this.nameWidth[1]
+      var !tmp compose '$!newText' width $!width '   (Hidden)'
+      !newText = !tmp[1]
+    endif
+
+
+    !dtext[!line] = !newText
+
+    !this.layer.dtext = !dtext
+    !this.layer.rtext = !rtext
+    !this.layer.val = !line
+  endif
+
+  !this.layerMembList()
+
+  !!fmSys.refresh()
+
+endmethod
+
+
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+define method .layerMembList()
+
+  !layer = !this.layer.selection().dbref()
+  handle ANY
+    return
+  endhandle
+
+  !dtext = ARRAY()
+  !rtext = ARRAY()
+  !name = ARRAY()
+  !layerMembRef = ARRAY()
+
+  do !layerMemb values !layer.memb
+    !lvis = !layerMemb.lvis
+    handle ANY
+      skip
+    endhandle
+    !name.append(!layerMemb.namtyp.before(' of '))
+    !rtext.append(!layerMemb.string())
+    !layerMembRef.append(!layerMemb)
+  enddo
+
+  !width = !name.width()
+  !this.nameWidth[2] = !width
+  do !c indices !name
+    if (!layerMembRef[!c].lvis.not()) then
+      var !tmp compose '$!name[$!c]' width $!width '   (Hidden)'
+      !name[!c] = !tmp[1]
+    endif
+
+    !dtext[!c] = !name[!c]
+  enddo
+
+  !this.layerMemb.dtext = !dtext
+  !this.layerMemb.rtext = !rtext
+
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+define method .selLayerMemb()
+
+  !memb = !this.layerMemb.selection().dbref()
+  handle ANY
+  endhandle
+
+  !line  = !this.layerMemb.val
+  !dtext = !this.layerMemb.dtext
+  !rtext = !this.layerMemb.rtext
+  !newText = !memb.namtyp.before(' of ')
+
+  if (!memb.lvis.not()) then
+    !memb.lvis = TRUE
+    handle (2,18)
+      !memb.lock = FALSE
+      !memb.lvis = TRUE
+      !memb.lock = TRUE
+    endhandle
+  else
+    !memb.lvis = FALSE
+    handle (2,18)
+      !memb.lock = FALSE
+      !memb.lvis = FALSE
+      !memb.lock = TRUE
+    endhandle
+    !width = !this.nameWidth[2]
+    var !tmp compose '$!newText' width $!width '   (Hidden)'
+    !newText = !tmp[1]
+  endif
+
+  !dtext[!line] = !newText
+  !this.layerMemb.dtext = !dtext
+  !this.layerMemb.rtext = !rtext
+  !this.layerMemb.val = !line
+
+  !!fmSys.refresh()
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+
+define method .onOffView()
+
+  !view = !this.view.selection().dbref()
+
+  !view.lvis = !this.onOffView.val
+
+  if (!view.lvis) then
+    !tag = 'On'
+  else
+    !tag = 'Off'
+  endif
+
+  !this.onOffView.tag = !tag
+
+  !!fmSys.refresh()
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------------
+define method .layerByCursor()
+
+  id laye @
+  handle ANY
+    return
+  endhandle
+  if (!!ce.owner.name.neq(!this.view.dtext[!!mdsabalayerctrl.view.val])) then
+    !!alert.error('Selected layer is not owned by the currently selected view')
+    return
+  endif
+
+  -- highlight ce
+
+  if (!!ce.lock) then
+    !!alert.error('Selected layer is locked')
+    return
+  elseif (!!ce.dbwrite.not()) then
+    !!alert.error('Selected layer is in a read only database')
+    return
+  endif
+
+  lvis FALSE
+  handle ANY
+    return
+  endhandle
+
+  !this.selview()
+
+endmethod
+
+define method .memberByCursor()
+
+  id GLAB SLAB @
+  handle ANY
+    return
+  endhandle
+  view
+  !viewname = name
+  same
+  if (!viewname.neq(!this.view.dtext[!!mdsabalayerctrl.view.val])) then
+    !!alert.error('Selected member is not owned by the currently selected view')
+    return
+  endif
+
+  !mem = !!ce.name
+  -- highlight ce
+
+  if (!!ce.lock) then
+    !!alert.error('Selected member is locked')
+    return
+  elseif (!!ce.dbwrite.not()) then
+    !!alert.error('Selected member is in a read only database')
+    return
+  endif
+
+  lvis FALSE
+  handle ANY
+    return
+  endhandle
+
+  -- select member in lists
+
+  laye
+  !select = !this.layer.rtext.findfirst(!!ce.ref.string())
+  !this.layer.val = !select.real()
+  !this.sellayer()
+  !this.layerMembList()
+  !select = !this.layermemb.rtext.findfirst(!mem)
+  !this.layermemb.val = !select
+
+
+endmethod

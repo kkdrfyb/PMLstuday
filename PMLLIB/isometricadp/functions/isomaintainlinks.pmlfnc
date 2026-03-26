@@ -1,0 +1,164 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            isoMaintainLinks.pmlfnc
+--   Type:          Function Definition
+--   Group:         ISOADP
+--     Keyword:     Drawing
+--   Module:        Draft
+--   Replaces:
+--
+-- Author:          Steve Wilson
+-- Created:         27 Feb 2015
+--
+--
+-- Description:
+-- Rebuild all document links
+--
+------------------------------------------------------------------------
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      FILE       File location of the generated pdf files
+--    2   R      FILE       File location of the generated mto files
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define function !!isoMaintainLinks(!pdfFolder is FILE, !xlsFolder is FILE)
+
+  -- Initialise variables
+  !desiRefes = ARRAY()
+  !drwgObjs  = ARRAY()
+  !update    = ARRAY()
+
+  -- Try to find any writable Isometric ADP document link world
+  VAR !linkWorld COLL ALL LINKWL WITH FUNCTION EQ 'Isometric ADP' AND DBWRITE EQ TRUE
+
+  if (!linkWorld.empty()) then
+
+    -- Find any link world
+    VAR !linkWorld COLL ALL LINKWL WITH DBWRITE EQ TRUE
+
+    if (!linkWorld.empty()) then
+      !!alert.error('It is not possible to update the Isometric ADP document links since no Link World can be found')
+      return
+
+    else
+      -- Access the link world
+      !!ce = !linkWorld[1].dbref()
+
+    endif
+
+  -- Use the existing link world
+  else
+
+    -- Access the link world
+    !!ce = !linkWorld[1].dbref()
+
+  endif
+
+  -- Try and find an Isometric ADP link folder within the found link world
+  VAR !linkDoc COLL ALL LNFOLD WITH FUNCTION EQ 'Isometric ADP' FOR $!linkWorld[1]
+
+  -- For none found, create one
+  if (!linkWorld.empty()) then
+
+    -- Create a new link folder
+    NEW LNFOLD
+      DESC 'Isometric ADP Document Links'
+      FUNC 'Isometric ADP'
+
+    -- Name the folder if possible
+    NAME /IsometricADP_LinksFolder
+      handle (41,12)
+        -- Name already used
+      endhandle
+
+    else
+      -- Use the existing link folder
+      !!ce = !linkDoc[1].dbref()
+
+  endif
+
+  -- Clear out all current links
+  !linkFoldRefe = !!ce
+  DELETE LNFOLD MEM
+
+  -- Get all pdf files
+  !pdfFiles = !pdfFolder.files()
+
+  -- Get all part lists
+  !xlsFiles = !xlsFolder.files()
+
+  -- Get all isometric ADP drawings
+  VAR !allDrawings SPLIT TSEARCH SPPURP ISOADP DRWG
+
+  do !drawing val !allDrawings
+
+    -- Initialise variables
+    !drwgRefe = !drawing.dbref()
+
+
+    -- Try to get design element from DRWG IDLN
+    if (!drwgRefe.idln.badref().not()) then
+      !mainRefe = !drwgRefe.idln
+
+    -- Try to get design element from IDLI
+    else
+
+      -- Get main view
+      VAR !allView COLL ALL VIEW WITH SPPURPOSE EQ 'MAINVW' FOR SHEE 1 OF $!drwgRefe
+
+      !compRefe = !allView[1].dbref().idln.mem[1].idnm
+      if(!comprefe.type.eq('IDLI')) then
+        !compRefe = !comprefe.mem[1].idnm
+      endif
+
+      !!ce = !compRefe
+
+      -- Get BRAN or CWAY
+      !branRefe = BRAN OF $!compRefe
+        handle(2,111)
+          -- Cannot access element type BRAN
+          !mainRefe  = CWAY OF $!compRefe
+          !type = 'CWAY'
+        elsehandle none
+          !type = 'HVAC'
+          !mainRefe = !branRefe.owne
+        endhandle
+
+    endif
+
+    -- Build the drawing object
+    !drwgObj = object ISODISPLAYDRWG(!drwgRefe)
+
+    -- Get associated pdf files
+    do !pdf val !pdfFiles
+      if (!pdf.name().match(!mainRefe.flnn).neq(0)) then
+        !drwgObj.pdfFiles.append(!pdf)
+      endif
+    enddo
+
+    -- Get associated part lists
+    do !xls val !xlsFiles
+      if (!xls.name().match(!mainRefe.flnn).neq(0)) then
+        !drwgObj.partsList = !xls
+        break
+      endif
+    enddo
+
+    -- Build arrays
+    !desiRefes.append(!mainRefe)
+    !drwgObjs.append(!drwgObj)
+    !update.append(false)
+
+  enddo
+
+  -- Build the links
+  !!ce = !linkFoldRefe
+  !!isoDocLink(!desiRefes, !drwgObjs, !update)
+
+endfunction

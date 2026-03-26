@@ -1,0 +1,411 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-------------------------------------------------------------------------------
+--
+--  File:      mdsgetsuppname.pmlfnc
+--  Type:      Function Definition
+--  Group:     Multi Discipline Supports Application
+--  Keyword:   MDS
+--  Module:    design
+--  Replaces:
+--
+-- Author:    N.morris
+-- Created:   Thur Aug 14
+--
+--
+-- Description:
+-- function to obtain a support name from an ANCI
+--
+-------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--    !suppname     Support name
+-------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsGetSuppName(!passedName is DBREF) is STRING
+
+  !oriRef = !!ce
+  !!ce = !passedName
+
+  -----------------------------***** connexions ****** ------------------------
+
+  if(!passedName.type.eq('SJOI')) then
+    !!ce = !passedName.cref
+    handle ANY
+    endhandle
+  endif
+
+  if(!passedName.type.eq('BEND')) then
+    !!ce = !passedName.owner
+    handle ANY
+    endhandle
+  endif
+
+
+  if(!passedName.type.eq('SNOD')) then
+    if(!!mdsIsNodeSupp(!passedName)) then
+      !sjoi = !!kCollectAllFor('SJOI','',!passedName)
+      do !sj values !sjoi
+        if(!sj.cref.neq(nulref)) then
+          !!ce = !sj.cref
+          break
+        endif
+      enddo
+    endif
+  endif
+
+  if (!!ce.type.eq('WORL')) then
+    !suppname = 'ABORT'
+    !!ce = !oriRef
+    return !suppname
+  endif
+
+  --Add ability to select lighting support from "light" side (via :mdssref) if lighting support are loaded
+  if (defined (!!mdslsuppdefs) and !!mdslsuppdefs.error.unset()) then
+    !lightRef = $!!mdslsuppdefs.idtype
+    handle NONE
+      if (!!mdslsuppdefs.idFilter.evaluate(!lightRef).and(!lightRef.:MdsSref.badref().not())) then
+        !!ce = !lightRef.:MdsSref
+      endif
+    elsehandle ANY
+    endhandle
+  endif
+
+  -----------------------------------------------------------------------------
+  --!refSupportData = !!ce.suprfarray
+  --handle any
+  --elsehandle none
+  --if (!refSupportData.set() and !refSupportData[1].badref().not()) then
+  --!!ce = REST of $!refSupportData[1]
+  --endif
+  --endhandle
+
+  SUPPORT
+  handle(2,111)
+    if (!!ce.type ne 'ANCI' and !!ce.type ne 'PLAT' and !!ce.type ne 'REDU' and !!ce.type ne 'WELD' and !!ce.type ne 'BEND' and !!ce.type ne 'CTSUPP' ) then
+      -- Could be a trunnion branch
+      if (!!ce.type.eq('BRAN') and :MDSTrun) then
+        --test if owner is named to support unnamed pipes
+        if (!!ce.owner.isnamed) then
+          !suppname = !!ce.name.after(!!ce.owner.name)
+        else
+          !suppname = '/' & !!ce.name.after('//')
+          if (!suppname.empty()) then
+            !suppname = !!ce.name
+          endif
+        endif
+        -- check for /1 /2 /3 or /4 trunnion suffix used on VT19
+        if (!suppname.substring(-2,2).eq('/1') or !suppname.substring(-2,2).eq('/2') or!suppname.substring(-2,2).eq('/3') or!suppname.substring(-2,2).eq('/4')) then
+          !suppname = !suppname.substring(1,!suppname.length() - 2)
+        endif
+        !!ce = !oriRef
+        return!suppname
+      elseif (!!ce.type.eq('HANG') or !!ce.owner.type.eq('HANG') or !!ce.type.eq('SUPPO')) then
+
+        if (!!ce.type.eq('HANG') or !!ce.owner.type.eq('HANG')) then
+          if (!!ce.type.eq('HANG')) then
+            !isARest = !!ce.owner.type.eq('REST')
+          else
+            !isARest = !!ce.owner.owner.type.eq('REST')
+          endif
+
+          if (!isARest) then
+            !suppname = 'ABORT'
+            !!ce = !oriRef
+            return !suppname
+          endif
+        endif
+
+        -- Could be a standard rod hanger or spring
+        !ce = !!ce
+        SUPPORT
+        !suppname = !!ce.name.before('/REST')
+
+        !!ce = !ce
+        !!ce = !oriRef
+        return !suppname
+
+        --added to enable a support to be identified by lug olets
+      elseif (!!ce.type.eq('OLET')) then
+
+        -- LUG for SUPPORT for a MDS STRUCTURE SUPPORT or an INDEPENDENT MDS ANCILLARY SUPPORT
+        !mdsname = !!ce.name.before('/LUG').replace('/DATUM','')
+        !mdsdbrf = !mdsname.dbref()
+        handle ANY
+          -- TEST for <SUPPname>.1/LUG1 etc... on a STRU SUPPORT or a SUPPORT SUPPORT only
+          !mdsname  = !mdsname.before('.')
+          !mdsdbrf  = !mdsname.dbref()
+          handle ANY
+            !suppname = 'ABORT'
+            !!ce = !oriRef
+            return !suppname
+
+          elsehandle NONE
+            if ((!mdsdbrf.type.neq('STRU')) or (!mdsdbrf.type.neq('ANCI'))) then
+              !suppname = 'ABORT'
+              !!ce = !oriRef
+              return !suppname
+            endif
+          endhandle
+
+        elsehandle NONE
+          !mdsname  = !mdsname.before('.')
+          !mdsdbrf = !mdsname.dbref()
+          handle ANY
+            !suppname = 'ABORT'
+            !!ce = !oriRef
+            return !suppname
+          elsehandle NONE
+            if ((!mdsdbrf.type.neq('STRU')) and (!mdsdbrf.type.neq('ANCI'))) then
+              !suppname = 'ABORT'
+              !!ce = !oriRef
+              return !suppname
+            endif
+          endhandle
+        endhandle
+
+        if (!mdsdbrf.type.eq('ANCI')) then
+          if (!mdsdbrf.stype.eq('MH01')) then
+            if ((!mdsdbrf.cref.unset()) or (!mdsdbrf.cref.badref())) then
+              -- For an "INVALID" MDS HANGER Manufacturer's "INTERFACE" ANCI
+              !suppname = 'ABORT'
+              !!ce = !oriRef
+              return !suppname
+            endif
+          elseif ((!mdsdbrf.stype.matchwild('FH*')) or (!mdsdbrf.stype.matchwild('VH*'))) then
+            if ((!mdsdbrf.cref.unset()) or (!mdsdbrf.cref.badref())) then
+              -- For an INVALID MDS HANGER Manufacturers HANGER TEMPLATES ANCI
+              !suppname = 'ABORT'
+              !!ce = !oriRef
+              return !suppname
+            endif
+          endif
+        endif
+
+        !suppname = !!ce.name.before('/LUG').replace('/DATUM','')
+        -- OLET belongs to a VALID Support so ensure the correct MDS support name is determined.
+        !suppname = !suppname.before('.')
+        !!ce = !oriRef
+        return !suppname
+
+      else
+        !suppname = 'ABORT'
+        if (undefined(!!mdsSilent)) then
+          !!alert.error('Cannot navigate to support from picked element.')
+        endif
+        !!ce = !oriRef
+        return !suppname
+      endif
+
+    else
+      !spec = (purp of spec of spref)
+      handle (2,115)
+        !suppname = 'ABORT'
+        if (undefined(!!mdsSilent)) then
+          !!alert.error('Cannot navigate to support from picked element. It has an invalid spref.')
+        endif
+        !!ce = !oriRef
+        return !suppname
+      elsehandle none
+        if (!spec neq |MDS|) then
+          if (!!ce.type.eq('WELD')) then
+            !suppname = 'ABORT'
+            !!ce = !oriRef
+            return !suppname
+          else
+            if (undefined(!!mdsSilent)) then
+              !!alert.error('Cannot navigate to support from picked element.')
+            endif
+            !suppname = 'ABORT'
+            !!ce = !oriRef
+            return !suppname
+          endif
+
+        else
+          if (match(!!ce.name,|.1|) gt 0) then
+            -- DATUM ANCI for a MDS STRUCTURE SUPPORT
+            if (!!ce.type.eq('ANCI') OR !!ce.type.eq('CTSUPP')) then
+              !mdsname = !!ce.name.before(|.1|)
+              !mdsname = !mdsname + '/STRU'
+              !mdsdbrf = !mdsname.dbref()
+              handle ANY
+                !suppname = 'ABORT'
+                !!ce = !oriRef
+                return !suppname
+              elsehandle NONE
+                if (!mdsdbrf.type.neq('STRU')) then
+                  !suppname = 'ABORT'
+                  !!ce = !oriRef
+                  return !suppname
+                endif
+              endhandle
+            endif
+
+            !suppname = !!ce.name.before(|.1|)
+            !!ce = !oriRef
+            return !suppname
+
+            --Bracing ANCI for a MDS STRUCTURE SUPPORT
+          elseif (match(!!ce.name,|/BR|) gt 0 and match(!!ce.name,|/BR|) neq 1 and !!ce.name.after('/BR').eq('')) then
+            if (!!ce.type.eq('ANCI')) then
+              !mdsname = !!ce.name.before(|/BR|)
+              !mdsdbrf = !mdsname.dbref()
+              handle ANY
+                !suppname = 'ABORT'
+                !!ce = !oriRef
+                return !suppname
+              elsehandle NONE
+                if (!mdsdbrf.type.neq('STRU')) then
+                  !suppname = 'ABORT'
+                  !!ce = !oriRef
+                  return !suppname
+                endif
+              endhandle
+            endif
+            !suppname = !!ce.name.before(|/BR|)
+            !!ce = !oriRef
+            return !suppname
+            --End of bracing ANCI addition
+          elseif (match(!!ce.name,|/MAKEUP|) gt 0) then
+            !suppname = !!ce.name.before(|/MAKEUP|)
+            !!ce = !oriRef
+            return !suppname
+            -- Added check for ENDPLATE on trunnions: sjr 03/01/2003 15:30
+          elseif (match(!!ce.name,|/ENDPLATE|) gt 0) then
+            !suppname = !!ce.name.before(|/ENDPLATE|)
+            !!ce = !oriRef
+            return !suppname
+          elseif (match(!!ce.name,|/NOTE1|) gt 0) then
+            !suppname = !!ce.name.before(|/NOTE1|)
+            !!ce = !oriRef
+            return !suppname
+          elseif (match(!!ce.name,|/NOTE2|) gt 0) then
+            !suppname = !!ce.name.before(|/NOTE2|)
+            !!ce = !oriRef
+            return !suppname
+          elseif (match(!!ce.name,|/NOTE3|) gt 0) then
+            !suppname = !!ce.name.before(|/NOTE3|)
+            !!ce = !oriRef
+            return !suppname
+          elseif (match(!!ce.name,|/NOTE4|) gt 0) then
+            !suppname = !!ce.name.before(|/NOTE4|)
+            !!ce = !oriRef
+            return !suppname
+          elseif (match(!!ce.name,|/FFW|) gt 0) then
+            !suppname = !!ce.name.before(|/FFW|)
+            !!ce = !oriRef
+            return !suppname
+
+          else
+            -- Check if type is a MDS ANCI that it belongs to a VALID MDS SUPPORT
+            !cetype = !!ce.type
+            if (!cetype.eq('ANCI')) then
+              if (!!ce.name.matchwild('*.*')) then
+                -- Check if ANCI belongs to a MDS TRUNNION, MDS STRUCTURE or an INDEPENDENT MDS ANCI Support
+                !mdsname = !!ce.name
+                !mdsdbrf = !mdsname.dbref()
+                !mdsowne = !mdsdbrf.owner
+                -- Test for a MDS TRUNNION Support
+                if ((!mdsowne.name.match(!mdsname.before('.')).gt(0)) and (!mdsowne.type.eq('BRAN'))) then
+                  if (!mdsowne.:mdstrun.not()) then
+                    !suppname = 'ABORT'
+                    !!ce = !oriRef
+                    return !suppname
+                  endif
+
+                endif
+
+                -- Test for a MDS STRUCTURE Support
+                !mdsname = !mdsname.before('.')
+                !mdsdbrf = !mdsname.dbref()
+                handle ANY
+                  !suppname = 'ABORT'
+                  !!ce = !oriRef
+                  return !suppname
+                elsehandle NONE
+                  -- GE 21/11/05 Added PLAT type as it was not allowing deletion of trunnions i.e. TT40
+                  if (!mdsdbrf.type.neq('STRU') and !mdsdbrf.type.neq('ANCI') and !mdsdbrf.type.neq('PLAT')) then
+                    !suppname = 'ABORT'
+                    !!ce = !oriRef
+                    return !suppname
+                  endif
+                endhandle
+
+              else
+
+                -- Check for a MDS HANGER ANCI
+                !mdsname = !!ce.name
+                !mdsdbrf = !mdsname.dbref()
+                if (!mdsdbrf.stype.eq('MH01')) then
+                  if ((!mdsdbrf.cref.unset()) or (!mdsdbrf.cref.badref())) then
+                    -- For an "INVALID" MDS HANGER Manufacturer's "INTERFACE" ANCI
+                    !suppname = 'ABORT'
+                    !!ce = !oriRef
+                    return !suppname
+                  endif
+                elseif ((!mdsdbrf.stype.matchwild('FH*')) or (!mdsdbrf.stype.matchwild('VH*'))) then
+                  if ((!mdsdbrf.cref.unset()) or (!mdsdbrf.cref.badref())) then
+                    -- For an INVALID MDS HANGER Manufacturers HANGER TEMPLATES ANCI
+                    !suppname = 'ABORT'
+                    !!ce = !oriRef
+                    return !suppname
+                  endif
+
+                endif
+
+              endif
+
+            endif
+
+            !occurs = !!ce.name.occurs('.')
+            !split = !!ce.name.split('.')
+            !suppname = !split[1]
+            do !build from 2 to !occurs
+              !suppname = !suppname & '.' & !split[!build]
+            enddo
+            !!ce = !oriRef
+            return !suppname
+
+          endif
+        endif
+      endhandle
+    endif
+  endhandle
+
+  -- Check type of structure
+  -- The sval may be delimited by a , for multiple support zones identifications
+  !isSupport = FALSE
+  !sVal = !!mdsIdSVal.split(',')
+  !zoneRef = ZONE
+  handle any
+    !zoneRef = object DBREF()
+  endhandle
+  do !testForSupport values !sVal
+    if (!zoneRef.$!!mdsIdSatt eq |$!testForSupport|)then
+      !isSupport = TRUE
+    endif
+  enddo
+
+  if (!isSupport.not()) then
+    !suppname = 'ABORT'
+    if (undefined(!!mdsSilent)) then
+      !!alert.error('Selected element is not a support.')
+    endif
+    !!ce = !oriRef
+    return !suppname
+  endif
+
+  !suppname = !!ce.name
+
+  !!ce = !oriRef
+
+  return !suppname
+
+endfunction

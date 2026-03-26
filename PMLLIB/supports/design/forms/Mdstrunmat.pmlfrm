@@ -1,0 +1,843 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdstrunmat.pmlfrm
+--   Type:    Form Definition
+--   Group:   Multi Discipline Supports Application
+--     Keyword:   MDS
+--   Module:    Design
+--   Replaces:
+--
+-- Author:    Neale Morris
+-- Created:
+--
+--
+-- Description:
+-- Form Definition for selecting trunnion material
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkComponentMaterial(DBREF)    -                   Checks the component material of the TRANCIs to make sure that it is possible to set this material for the component types.
+--  clearGridArrays()                -                   Clears the DText and RText arrays when the support editor is initialised
+--  init(FORM)                       -
+--  mdsTrunMat()                     -
+--  saveCurrSelection(STRING)        -
+--  selectGridRow (STRING,STRING)    -                   This method is called to change the row selection based on the rtext based to it.
+--  selectTube(STRING)               -
+--  set(FORM)                        -
+--  setGrid(ARRAY,ARRAY,ARRAY)       -                   This method is called to populate the grid with the Dtext and Rtext.
+--  setupDataGrids(NETGRIDCONTROL)   -                   setup data grid properties
+--
+
+-- Kill existing form definition
+kill !!mdsTrunMat
+
+import 'GridControl'
+handle ANY
+endhandle
+
+-- Define Form
+setup form  !!mdsTrunMat resizable
+  !!mdsTrunMat.formtitle    = |Select Trunnion Material|
+  !!mdsTrunMat.icontitle    = |TrunMat|
+  !!mdsTrunMat.callback     = ||
+  !!mdsTrunMat.formrevision = | $Revision: 1.1.19.1 $ |
+
+  -- Body of Form
+  frame .netSpecs at x1 y0.5 anchor all width 60 lines 8
+    container .specsFrame NOBOX PMLNetControl 'NET' dock fill height 16.75
+  exit
+
+  path down vdist 0.5
+  -- Bottom Line
+  button .ok     |   OK   | at xmax.netSpecs-21  anchor right + bottom call || ok
+  path right hdist 1
+  button .cancel | Cancel |anchor right + bottom cancel
+
+  member .actions is ARRAY
+  member .selelowtrun is BOOLEAN
+
+  member .arrayMulti is  ARRAY
+  member .arrayStyp is ARRAY
+
+  member .arrayDtext is ARRAY
+  member .arrayRtext is ARRAY
+
+  member .trunnion is MDSTRUNNION
+  member .form is FORM
+  member .originalMat is STRING
+
+  using namespace 'Aveva.Core.Presentation'
+  member .specsDataGrid is NETGRIDCONTROL
+
+exit
+
+define method .mdsTrunMat()
+
+  using namespace 'Aveva.Core.Presentation'
+  !this.specsDataGrid = object NETGRIDCONTROL()
+  !this.setupDataGrids(!this.specsDataGrid)
+  !this.specsFrame.control = !this.specsDataGrid.handle()
+
+endmethod
+
+--------------------------------------------------------------------------------
+define method .init(!form is FORM)
+
+  !currentUnits = !!kGetSetUnits()
+
+  -- Set the Form Title Back to Default
+  !this.formtitle = |Select Trunnion Material|
+
+  !this.form = !form
+
+  -- Save the trunnion object
+  !this.trunnion = !form.support.trunnion
+
+  -- Save db position
+  !origin = !!ce
+  if (!this.arrayDtext.set() AND !this.arrayRtext.set()) then
+
+    !this.setGrid(!this.arrayDtext, !this.arrayRtext, !this.arrayStyp)
+
+  else
+    -- If a specifications exist with a purp of TRUN use these instead of the piping specs
+    !worl  = object DBREF()
+    !tSpecs = !!kcollectAllFor('SPEC','purp eq |TRUN|',!worl)
+    if (!tSpecs.size().eq(0)) then
+      !specs = !!kcollectAllFor('SPEC','purp eq |PIPE|',!worl)
+    else
+      !specs = !tSpecs
+    endif
+
+    !dtext = ARRAY()
+    !rtext = ARRAY()
+
+    -- Go to each spec and find the tube component
+    --!ce = !!ce
+    !atta = !form.support.datum
+    !branSpec = !form.support.datum.compref.owner.owner.pspe
+
+    -- Find out what the SHOP flag of the STANDARD is and only load that TYPE
+    !bore     = pa bore of $!atta
+    !phBore   = ph bore of owner of $!atta
+    !standard = !form.support.type
+
+    ---------------------------------------------------------------------------------------------------
+    --<wd>apr2006<mds12>
+    --!shopFlag = !!mdsPar$!standard[$!phBore].shop
+    --
+    -- Determine the Trunnion DEFAULTS DATA
+    !mdstrunobj  = object MDSREADTRUNDATA()
+    !mdstrundata = !mdstrunobj.mdstrundata(!standard, !phBore.real())
+
+    -- TEMPORARY GLOBAL VARUIABLE used for QUERYING etc...
+    --!!matobj = !mdstrunobj
+
+    -- CHECK if Trunnion DEFAULTS DATA OK in the MDS DEFAULTS PARAGON DATABASE CATA
+    if (!mdstrundata.not()) then
+      -- ERROR with the MDS DEFAULTS in the PARAGON CATALOGUE "SECTION" or "CATEGORY" element
+      if (!mdstrunobj.mdsstd.sactive.not()) then
+        -- ERROR with the MDS DEFAULTS in the PARAGON CATALOGUE "SECTION" element
+        !errormessage = !mdstrunobj.mdsstd.smess
+      elseif (!mdstrunobj.mdsstd.cactive.not()) then
+        -- ERROR with the MDS DEFAULTS in the PARAGON CATALOGUE "CATEGORY" element
+        !errormessage = !mdstrunobj.mdsstd.cmess
+      endif
+      return
+
+    else
+      -- Trunnion DATA is OK, so GET and SET the Trunnion SHOP Flag
+      !unusedshopFlag = !mdstrunobj.shop
+
+    endif
+    --<wd>apr2006<mds12>
+    ---------------------------------------------------------------------------------------------------
+
+    !this.arrayMulti = ARRAY()
+    !this.arrayStyp = ARRAY()
+    do !foundSpecs values !specs
+      !!ce = !foundSpecs
+      !mem = mcount
+      do !count from 1 to !mem
+        $!count
+        if (!!ce.type.eq('SELE')) then
+          if (!!ce.tans.eq('TUBE')) then
+            -- Find all spcoms for the tube selector
+            var !spcoms coll all spcom for ce
+            var !styps eval styp for all from !spcoms
+            if (!styps.sortunique().size().gt(1)) then
+              !multi = TRUE
+            else
+              !multi = FALSE
+            endif
+            -- Loop through spcoms and get the correct bore
+            do !getBore values !spcoms
+              !!ce = !getBore.dbRef()
+              !params = para of catref
+              -- Convert param 1 to nearest bore to take account of bores being set to actual bores
+              -- and not nominal
+              !nearestBore = !params[1].nearestBore()
+              --<dw>mar2009 dun1119 - Ignore spcoms where params unset.
+              handle any
+                skip
+              endhandle
+              --<dw>mar2009 dun1119 - End ignore spcoms.
+              -- if !params[1].string().eq(!bore.string().before('mm')) then
+              if (!nearestBore.string().before('mm').eq(!bore.string().before('mm'))) then
+                !desc = rtext of detref
+                handle (2,102)
+                  --<wd>17apr2003
+                  -- handle (2,102) added for SPCO for TUBE which has NO DETAIL REFERENCE SET in the PIPING SPEC
+                  skip
+                endhandle
+                --<wd>17apr2003
+                !matl = xtex of matxt
+                handle any
+                  !matl = ' '
+                endhandle
+                !this.arrayMulti.append(!multi)
+                !styp = styp
+                !this.arrayStyp.append(!styp)
+                if (!foundSpecs.eq(!branSpec)) then
+                  !dtext.append('(Parent Pipe)' + !foundSpecs.name & ' ' & !desc & ' ' & !matl)
+                  !rtext.append(!foundSpecs.name)
+                else
+                  !dtext.append('             ' + !foundSpecs.name & ' ' & !desc & ' ' & !matl)
+                  !rtext.append(!foundSpecs.name)
+                endif
+              endif
+            enddo
+          endif
+        endif
+        spec
+      enddo
+    enddo
+    -- load the specs into the form
+    !dtextSave = !dtext
+    !rtextSave = !rtext
+    !dtext.unique()
+    !rtext.unique()
+
+    -- Check if the dtext and rtext sizes are the same, if not then there are duplicate spec name in the
+    -- current mdb, therefore reset back before they were made unique
+    if (!dtext.size().neq(!rtext.size())) then
+      !dtext = !dtextSave
+      !rtext = !rtextSave
+    endif
+    !this.arrayDtext = !dtext
+    !this.arrayRtext = !rtext
+    !this.setGrid(!this.arrayDtext, !this.arrayRtext, !this.arrayStyp)
+  endif
+
+  -- set action for form
+  !!kShowForm(!!mdsTrunMat)
+
+  --------------------------------------------------------------------------------
+  --------------------------------------------------------------------------------
+  --<wd>feb2003
+  if (!form.support.trunnion.softType.eq('TT23')) then
+    -- Set the Form Title Back to Suit MDSTT23
+    !this.formtitle = |Select Lower Trunnion Material|
+    -- Get the Spec of the LSTU of the Lower 'CS' Break Out Plate(AC48) and Select it if Possible
+    do !indx indices !form.support.atta
+      if (!form.support.atta[!indx].styp.eq('AC48')) then
+        !lstu = !form.support.atta[!indx].lstu
+        !spec = name of spec of $!lstu
+        !stype = !form.support.atta[!indx].lstu.styp
+        !this.selectGridRow(!spec, !stype)
+        handle any
+        endhandle
+        break
+      endif
+    enddo
+
+    --------------------------------------------------------------------------------
+    --<wd>mar2003
+    --<wd>may2003
+    --elseif (!form inset (!!mdstt06,!!mdstt07,!!mdstt10,!!mdstt11,!!mdstt22)) then
+  elseif (!form.support.trunnion.softType inset ('TT06','TT07','TT08','TT09','TT10','TT11','TT20','TT22','TT28')) then
+    --<wd>may2003
+
+    -- Ensure Variable !this.selelowtrun is set
+    if (!this.selelowtrun.unset()) then
+      !this.selelowtrun = false
+    endif
+
+    if (!this.selelowtrun.not()) then
+      -- Select the Upper Trunnion Material
+
+      -- Set the Form Title Back to Suit MDSTT06, MDSTT07, MDSTT10, MDSTT11, MDSTT22, MDSTT28
+      --<wd>may2003
+      -- Set the Form Title Back to Suit MDSTT08, MDSTT09, MDSTT20
+      --<wd>may2003
+      !this.formtitle = |Select Upper Trunnion Material|
+
+      -- Get the Spec of the HSTU of the Trunnion Branch and Select it if Possible
+      !hstu = !form.support.datum.owner.pspe.name
+      !stype= !form.support.datum.owner.hstu.stype
+      !this.selectGridRow(!hstu, !stype)
+      handle any
+      endhandle
+
+      -- Set LOWER Trunnion Material Selector to FALSE
+      !this.selelowtrun = false
+
+    else
+
+      -- Select the Lower Trunnion Material
+      -- Set the Form Title Back to Suit MDSTT06, MDSTT07, MDSTT10, MDSTT11, MDSTT22, MDSTT28
+      --<wd>may2003
+      -- Set the Form Title Back to Suit MDSTT08, MDSTT09, MDSTT20
+      --<wd>may2003
+      !this.formtitle = |Select Lower Trunnion Material|
+
+      --<wd>may2003
+      if (!form.support.trunnion.softType inset ('TT06','TT07','TT10','TT11','TT22','TT28')) then
+        --<wd>may2003
+        -- Get the Spec of the LSTU of the Collar Plate(AC20) and Select it if Possible
+        do !indx indices !form.support.atta
+          if (!form.support.atta[!indx].styp.eq('AC20')) then
+            !lstu = !form.support.atta[!indx].lstu
+            !spec = name of spec of $!lstu
+            !stype= !form.support.atta[!indx].lstu.stype
+            !this.selectGridRow(!spec, !stype)
+            handle any
+            endhandle
+            break
+          endif
+        enddo
+        --<wd>may2003
+      elseif (!form.support.trunnion.softType inset ('TT08','TT09')) then
+        -- Get the Spec of the LSTU of the Breaking Plate(AC27) and Select it if Possible
+        do !indx indices !form.support.atta
+          if (!form.support.atta[!indx].styp.eq('AC27')) then
+            !lstu = !form.support.atta[!indx].lstu
+            !spec = name of spec of $!lstu
+            !stype = !form.support.atta[!indx].lstu.stype
+            !this.selectGridRow(!spec, !stype)
+            handle any
+            endhandle
+            break
+          endif
+        enddo
+      elseif (!form.support.trunnion.softType inset ('TT20')) then
+        -- Get the Spec of the LSTU of the Breaking Plate(AC32) and Select it if Possible
+        do !indx indices !form.support.atta
+          if (!form.support.atta[!indx].styp.eq('AC32')) then
+            !lstu = !form.support.atta[!indx].lstu
+            !spec = name of spec of $!lstu
+            !stype = !form.support.atta[!indx].lstu.stype
+            !this.selectGridRow(!spec, !stype)
+            handle any
+            endhandle
+            break
+          endif
+        enddo
+      endif
+      --<wd>may2003
+
+      -- Set LOWER Trunnion Material Selector to TRUE
+      !this.selelowtrun = TRUE
+
+    endif
+    --<wd>mar2003
+    --------------------------------------------------------------------------------
+
+  else
+
+    --  Otherwise Get the Spec of the Trunnion branch HSTU and set it if possible
+    !hstu = !form.support.datum.owner.pspe.name
+    !stype= !form.support.datum.owner.hstu.stype
+    !this.selectGridRow(!hstu, !stype)
+    handle any
+    endhandle
+
+  endif
+  --<wd>feb2003
+  --------------------------------------------------------------------------------
+  --------------------------------------------------------------------------------
+
+  -- Modify OK callback to use correct calling form
+  !!mdsTrunMat.ok.callback = '!!mdsTrunMat.set(!!$!form)'
+
+  --------------------------------------------------------------------------------
+  --<wd>mar2003
+  -- Check for Trunnion Types 'TT06','TT07','TT10','TT11','TT22' and 'TT28'
+  --<wd>may2003
+  -- Check for Trunnion Types 'TT08','TT09' and 'TT20'
+  -- Change OK Callback accordingly
+  --if (!form inset (!!mdstt06,!!mdstt07,!!mdstt10,!!mdstt11,!!mdstt22)) then
+  if (!form.support.trunnion.softType inset ('TT06','TT07','TT08','TT09','TT10','TT11','TT20','TT22','TT28')) then
+    --<wd>may2003
+    if (!this.selelowtrun.not()) then
+      -- Modify OK callback to set the Upper Trunnion Material and then re-Show this FORM
+      -- to Select the Lower Trunnion Material
+      !this.actions[1]  = '!!mdsTrunMat.set(!!$!form)'
+      !this.actions[2]  = '!!mdsTrunMat.init(!!$!form)'
+      !this.ok.callback = '!!kactioncommands(!this.actions)'
+
+    else
+      -- Modify OK callback to set the LOWER Trunnion Material and Reset it to the Standard Callback
+      !this.ok.callback = '!!mdsTrunMat.set(!!$!form)'
+
+    endif
+  endif
+  --<wd>mar2003
+  --------------------------------------------------------------------------------
+
+  !!ce = !origin
+
+  !this.originalMat = !this.specsDataGrid.getSelectedRows()[1][1]
+
+  -- Reset units back
+  !!kRestoreUnits(!currentUnits)
+
+endmethod
+
+--------------------------------------------------------------------------------
+define method .set(!form is FORM)
+
+  --------------------------------------------------------------------------------
+  --<wd>feb2003
+  -- Trunnion Type 'TT23' is in TWO PARTS:
+  -- The Upper Trunnion Pipe Material - WELDED to the MAIN Pipe MUST be the SAME MATERIAL as the MAIN PARENT Pipe
+  -- The Upper Trunnion Pipe Material - is FIXED and set AUTOMATICALLY on Creation to the Parent Pipe
+  -- The Lower Trunnion Pipe Material - SHOULD be STD WT. Carbon Steel Pipe, BOLTED via the COLD Isolation Block and Plates(AC46,41,47) to the Upper Trunnion Pipe
+  -- The Lower Trunnion Pipe Material - MUST be SELECTED by the USER from the !!mdsTrunMat form
+  --<wd>feb2003
+  --------------------------------------------------------------------------------
+
+  --------------------------------------------------------------------------------
+  --<wd>mar2003
+  -- Trunnion Types 'TT06','TT07','TT10','TT11','TT22' and 'TT28' are in TWO PARTS:
+  --<wd>may2003
+  -- Trunnion Types 'TT08','TT09' and 'TT20' are in TWO PARTS:
+  --<wd>may2003
+
+  -- The Upper Trunnion Pipe Material - WELDED to the MAIN Pipe and Defaults to the SAME MATERIAL as the MAIN PARENT Pipe
+  -- The Upper Trunnion Pipe Material - Defaults to the MAIN PARENT PIPE Material, but the USER has the Option to RESELECT the Material
+
+  -- Trunnion Types 'TT06','TT07','TT10','TT11','TT22' and 'TT28' are in TWO PARTS:
+  -- The Lower Trunnion Pipe Material - SHOULD be STD WT. Carbon Steel Pipe, WELDED via the COLLAR(AC20) to the Upper Trunnion Pipe
+
+  --<wd>may2003
+  -- Trunnion Types 'TT08' and 'TT09' are in TWO PARTS:
+  -- The Lower Trunnion Pipe Material - Pipe Material, WELDED via the Plate(AC27) to the Upper Trunnion Pipe
+
+  -- Trunnion Type  'TT20' is in TWO PARTS:
+  -- The Lower Trunnion Pipe Material - Pipe Material, WELDED via the Plate(AC32) to the Upper Trunnion Pipe
+  --<wd>may2003
+
+  -- The Lower Trunnion Pipe Material - MUST be SELECTED by the USER from the !!mdsTrunMat form
+  --<wd>mar2003
+  --------------------------------------------------------------------------------
+
+  -- Navigate to branch and set hstu and all elements to set lstu
+  !!ce = !form.support.datum
+  handle ANY
+    return
+  endhandle
+  trunni
+  !selectedGridSpec = !!mdsTrunMat.specsDataGrid.getSelectedRows()[1][2]
+
+  --------------------------------------------------------------------------------
+  -- Trunnion Type TT23 Only - Reset LSTU from Branch Member - ATTA #4 to Last Member
+  if (!form.support.trunnion.softType.eq('TT23')) then
+    !bmc = !!ce.mcount()
+    do !indx from 3 to !bmc
+      trunni
+      $!indx
+      !this.selectTube('lstu')
+    enddo
+
+    var !trancis collect all TRANCI for $!<this.trunnion.trunni>
+
+    if (!trancis.size().gt(1)) then
+      !this.checkComponentMaterial(!trancis.last().dbRef())
+    endif
+
+    -- Set the Form Title Back to Default
+    !this.formtitle = |Select Trunnion Material|
+
+  elseif (!form.support.trunnion.softType inset ('TT06','TT07','TT10','TT11','TT22','TT28')) then
+
+    -- Trunnion Types 'TT06','TT07','TT10','TT11','TT22' and 'TT28' are in TWO PARTS:
+    -- Reset LSTU from Branch Member - #3 to Last Member
+    if (!this.selelowtrun) then
+      !bmc = !!ce.mcount()
+      do !indx from 3 to !bmc
+        trunni
+        $!indx
+        !this.selectTube('lstu')
+      enddo
+
+      var !trancis collect all TRANCI for $!<this.trunnion.trunni>
+
+      if (!trancis.size().gt(1)) then
+        !this.checkComponentMaterial(!trancis.last().dbRef())
+      endif
+
+      -- Set the Form Title Back to Default
+      !this.formtitle = |Select Trunnion Material|
+
+      -- Set LOWER Trunnion Material Selector to FALSE
+      !this.selelowtrun = false
+
+    else
+
+      -- Set the HSTU of the Trunnion Branch and the LSTU of ONLY Branch Members #1 and #2
+      -- for Trunnion Types 'TT06','TT07','TT10','TT11','TT22' and 'TT28' ONLY:
+      pspe $!selectedGridSpec
+      !this.selectTube('hstu')
+      do !indx from 1 to 2
+        trunni
+        $!indx
+        !this.selectTube('lstu')
+      enddo
+
+      !this.checkComponentMaterial(!this.trunnion.tranci)
+
+      -- Set the Form Title Back to Suit MDSTT06, MDSTT07, MDSTT10, MDSTT11, MDSTT22, MDSTT28
+      --!this.formtitle = |Select Lower Trunnion Material - (STD Weight CS Pipe?)|
+      !this.formtitle = |Select Lower Trunnion Material|
+
+      -- Set LOWER Trunnion Material Selector to TRUE
+      !this.selelowtrun = true
+
+    endif
+
+  elseif (!form.support.trunnion.softType inset ('TT08','TT09')) then
+
+    -- Trunnion Types 'TT08' and 'TT09' are in TWO PARTS:
+    -- Reset LSTU from Branch Member - #4 to Last Member
+    if (!this.selelowtrun) then
+      !bmc = !!ce.mcount()
+      do !indx from 3 to !bmc
+        trunni
+        $!indx
+        !this.selectTube('lstu')
+      enddo
+
+      var !trancis collect all TRANCI for $!<this.trunnion.trunni>
+
+      if (!trancis.size().gt(1)) then
+        !this.checkComponentMaterial(!trancis.last().dbRef())
+      endif
+
+      -- Set the Form Title Back to Default
+      !this.formtitle = |Select Trunnion Material|
+
+      -- Set LOWER Trunnion Material Selector to FALSE
+      !this.selelowtrun = false
+
+    else
+
+      -- Set the HSTU of the Trunnion Branch and the LSTU of ONLY Branch Members #1, #2 and #3
+      -- for Trunnion Types 'TT08 'and 'TT09' ONLY:
+      pspe $!selectedGridSpec
+      !this.selectTube('hstu')
+      do !indx from 1 to 2
+        trunni
+        $!indx
+        !this.selectTube('lstu')
+      enddo
+
+      !this.checkComponentMaterial(!this.trunnion.tranci)
+
+      -- Set the Form Title Back to Suit MDSTT08, MDSTT09
+      !this.formtitle = |Select Lower Trunnion Material|
+
+      -- Set LOWER Trunnion Material Selector to TRUE
+      !this.selelowtrun = true
+
+    endif
+
+  elseif (!form.support.trunnion.softType inset ('TT20')) then
+
+    -- Trunnion Typs 'TT20' is in TWO PARTS:
+    -- Reset LSTU from Branch Member - #4 to Last Member
+    if (!this.selelowtrun) then
+      !bmc = !!ce.mcount()
+      do !indx from 3 to !bmc
+        trunni
+        $!indx
+        !this.selectTube('lstu')
+      enddo
+
+      var !trancis collect all TRANCI for $!<this.trunnion.trunni>
+
+      if (!trancis.size().gt(1)) then
+        !this.checkComponentMaterial(!trancis.last().dbRef())
+      endif
+
+      -- Set the Form Title Back to Default
+      !this.formtitle = |Select Trunnion Material|
+
+      -- Set LOWER Trunnion Material Selector to FALSE
+      !this.selelowtrun = false
+
+    else
+
+      -- Set the HSTU of the Trunnion Branch and the LSTU of ONLY Branch Members #1, #2 and #3
+      -- for Trunnion Type 'TT20' ONLY:
+      pspe $!selectedGridSpec
+      !this.selectTube('hstu')
+      do !indx from 1 to 2
+        trunni
+        $!indx
+        !this.selectTube('lstu')
+      enddo
+
+      !this.checkComponentMaterial(!this.trunnion.tranci)
+
+      -- Set the Form Title Back to Suit MDSTT20
+      !this.formtitle = |Select Lower Trunnion Material|
+
+      -- Set LOWER Trunnion Material Selector to TRUE
+      !this.selelowtrun = true
+
+    endif
+
+  else
+
+    --set hstu on trunni and lstu on tranci
+    !this.selectTube('hstu')
+    handle 23
+    elsehandle NONE
+      pspe $!selectedGridSpec
+    endhandle
+    !members = !!ce.members
+    --set lstu on all remaining members
+    do !branIndex from 2 to !members.size()
+      !!ce = !members[!branIndex]
+      !this.selectTube('lstu')
+    enddo
+    !this.checkComponentMaterial(!this.trunnion.tranci)
+
+  endif
+
+endmethod
+
+--------------------------------------------------------------------------------
+define method .selectTube(!type is STRING)
+
+  --!type is hstu or lstu
+
+  -- method to set e.g. sel lstu with spec /A150 styp C
+  -- this method added as specs may have more than one styp
+
+  !selectedGridSpec = !!mdsTrunMat.specsDataGrid.getSelectedRows()[1][2]
+  !gridindex = !!mdsTrunMat.specsDataGrid.getSelectedRows()[1][1].real()
+
+  if (!type.eq('lstu')) then
+    !currentLstu = !!ce.lstu
+    -- check if !this.arrayMulti is true for selected spec
+    -- if true then set styp, if not then no multiple styps and just select spec as previously
+    if (!this.arrayMulti[!gridindex]) then
+      !styp = !this.arrayStyp[!gridindex]
+      sel lstu with spec $!selectedGridSpec styp $!styp
+      handle any
+         !!alert.message(|Selected tube is not available at this bore - tube unchanged|)
+         return error 23
+      endhandle
+    else
+      sel lstu with spec $!selectedGridSpec
+       handle any
+         !!alert.message(|Selected tube is not available at this bore - tube unchanged|)
+         return error 23
+       endhandle
+    endif
+  else
+    1
+    if (!!ce.type.neq('TRANCI')) then
+      !!alert.error('First member of TRUNNI must be TRANCI')
+      return
+    else
+      !currentLstu = !!ce.lstu
+      -- check if !this.arrayMulti is true for selected spec
+      -- if true then set styp, if not then no multiple styps and just select spec as previously
+      if (!this.arrayMulti[!gridindex]) then
+        !styp = !this.arrayStyp[!gridindex]
+        sel lstu with spec $!selectedGridSpec styp $!styp
+        handle any
+          !!alert.message(|Selected tube is not available at this bore - tube unchanged|)
+          return error 23
+        endhandle
+      else
+        sel lstu with spec $!selectedGridSpec
+        handle any
+         !!alert.message(|Selected tube is not available at this bore - tube unchanged|)
+         return error 23
+        endhandle
+      endif
+      !lstu = !!ce.lstu
+      same
+      !!ce.hstu = !lstu
+    endif
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      setupDataGrids
+--
+-- Description: setup data grid properties
+--
+------------------------------------------------------------------------
+define method .setupDataGrids(!grid is NETGRIDCONTROL)
+
+  -- Declare namespace where position control exists
+  using namespace 'Aveva.Core.Presentation'
+
+  !grid.allGridEvents(TRUE)
+
+  -- clear the grid
+  !grid.clearGrid()
+
+  -- clear instance of .Net control
+  !grid.clearGridData()
+  !grid.columnExcelFilter(TRUE )
+  !grid.excelFilterCaseSensitivity(FALSE)
+  !grid.outlookGroupStyle(false)
+  !grid.fixedHeaders(true)
+  !grid.fixedRows(false)
+  !grid.gridHeight(100.0)
+  !grid.singleRowSelection(TRUE)
+  !grid.splitGrid(FALSE)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .setGrid(!dtext is ARRAY, !rtext is ARRAY)
+--
+-- Description: This method is called to populate the grid with the Dtext and Rtext.
+
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R          String     The Dtext of an element
+--     2     R          STRING     The Rtext of an element
+--
+------------------------------------------------------------------------
+
+define method .setGrid(!dtext is ARRAY, !rtext is ARRAY, !stype is ARRAY)
+
+  !headings = 'No/Rtext/Select Material:/Stype'
+
+  !matList= object ARRAY()
+  -- create an array of arrays to suit the grid control
+  do !a index !dtext
+    !temp[1] = !a
+    !temp[2] = !rtext[!a]
+    !temp[3] = !dtext[!a]
+    !temp[4] = !stype[!a]
+    !matList.append( !temp )
+  enddo
+
+  using namespace  'Aveva.Core.Presentation'
+  !gridName = 'Ancils'
+  !netAncilDataSource = object NETDATASOURCE(!gridName, !headings.split('/'),  !matList)
+  !this.specsDataGrid.bindToDataSource(!netAncilDataSource)
+  !this.specsDataGrid.setColumnVisibility(1, FALSE)
+  !this.specsDataGrid.setColumnVisibility(2, FALSE)
+  !this.specsDataGrid.setColumnVisibility(4,FALSE)
+
+  if (!this.specsDataGrid.getRows().size().gt(0)) then
+    !this.specsDataGrid.selectRow(1)
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .selectGridRow (!rtext is STRING)
+--
+-- Description: This method is called to change the row selection based on the rtext based to it.
+
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R          STRING     The Rtext of an element
+------------------------------------------------------------------------
+define method .selectGridRow (!rtext is STRING, !stype is STRING)
+
+  !row = !this.specsDataGrid.getRows()
+  do !a index !row
+    if (!rtext.eq(!row[!a][2]) AND !stype.eq(!row[!a][4])) then
+      !this.specsDataGrid.selectRow(!a)
+    else
+    endif
+    handle ANY
+      !!alert.error('Unable to select Trunnion Material')
+    endhandle
+  enddo
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .selectGridElement(!args is ARRAY)
+--
+-- Description: when the user selects an element in the grid control the Dtext and Rtext is saved to a member of the form
+--
+------------------------------------------------------------------------
+define method .saveCurrSelection(!rtext is STRING)
+
+  !this.specsDataGrid.getSelectedRows()[1][1]
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .clearGridArrays()
+--
+-- Description: Clears the DText and RText arrays when the support editor is initialised
+--
+------------------------------------------------------------------------
+define method .clearGridArrays()
+
+  if (!this.arrayDtext.set() AND !this.arrayRtext.set()) then
+    !this.arrayDtext.clear()
+    !this.arrayRtext.clear()
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .checkComponentMaterial()
+--
+-- Description: Checks the component material of the TRANCIs to make sure that it is possible to set this material for the component types.
+--
+------------------------------------------------------------------------
+define method .checkComponentMaterial(!comp is DBREF)
+  !ce = !!ce
+  !!ce = !comp
+  !mdsattaobj  = object MDSREADPARSDATA()
+  !mdsattadefs = !mdsattaobj.mdsdefsdata(!comp.stype, !comp.lbor.real().value())
+  if (!mdsattadefs.not()) then
+    !!ce = !ce
+    return
+  endif
+  !check = object MDSCHECKSTD(!mdsattaobj)
+
+  !matError = STRING()
+  if (!check.material(!matError).not()) then
+    !this.specsDataGrid.selectRow(!this.originalMat.real())
+    !origCode = !this.specsDataGrid.getSelectedRows()[1][2]
+    !spec = spec of $!<comp.lstu>
+    !pipeMat = !spec.:mdspipemat
+    !errorString = 'The component ' + !comp.name + ' (' + !comp.styp + ') cannot be set to the material ' + !pipeMat + '. Resetting trunnion to its original value, ' + !origCode
+    !!alert.error(!errorString)
+    !this.set(!this.form)
+  endif
+  !!ce = !ce
+endmethod

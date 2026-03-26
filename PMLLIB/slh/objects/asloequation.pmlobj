@@ -1,0 +1,282 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            asloequation.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Stephen Hudson
+--  Created:
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  asloequation(ARRAY,ARRAY,ARRAY)  -
+--  buildDimA(REAL,STRING)           STRING
+--  buildDimB(REAL,STRING)           STRING
+--  buildDimC(STRING)                STRING
+--  buildDimD(REAL,STRING)           STRING
+--  equationCheck(STRING,BOOLEAN,BOOLEAN,STRING,STRING) BOOLEAN
+--  removeBrackets(STRING)           STRING
+--  returnEquation(STRING,REAL,STRING,REAL,STRING,STRING) STRING
+--  solveEquation(STRING)            REAL
+--
+define object ASLOEQUATION
+
+member .mKeywords is ARRAY
+member .mDimensions is ARRAY
+member .mValues is ARRAY
+
+endobject
+--------------------------------------------------
+define method .asloequation(!aKeywords is ARRAY, !aDimensions is ARRAY, !aValues is ARRAY)
+-- Constructor
+!this.mKeywords = !aKeywords
+!this.mDimensions = !aDimensions
+!this.mValues = !aValues
+
+endmethod
+-------------------------------------------------------------------------------------------------------
+define method .equationCheck(!aString is STRING, !aIsAngle is BOOLEAN, !allowKeyword is BOOLEAN, !rString is STRING, !rMessage is STRING) is BOOLEAN
+  -- Check grid cell string for appropriate spacing
+!rString = ''
+-- Check for keywords
+if(!allowKeyword and !this.mKeywords.findFirst(!aString.trim().upcase() ).set() ) then
+    !rString = !aString.trim().upcase()
+    return true
+endif
+!vIndex = 1
+!vIsDistanceOrAngle = true
+do
+    if (!vIndex gt !aString.length() ) then
+        break
+    endif
+    !character = !aString.substring(!vIndex, 1)
+    if (!character eq ' ') then
+-- Spaces are allowed
+        !vIndex = !vIndex + 1
+    elseif !character inset('(', ')', '+', '-', '*', '/') then
+-- Check for arithmetic operators
+          if (!character eq '*' or !character eq '/' ) then
+              !vIsDistanceOrAngle = false
+          endif
+          if (!vIndex eq 1 ) then
+              !vPreviousCharacter = ' '
+          else
+              !vPreviousCharacter = !aString.substring(!vIndex - 1, 1)
+          endif
+          if (!vIndex eq !aString.length() ) then
+              !vNextCharacter = ' '
+          else
+              !vNextCharacter = !aString.substring(!vIndex + 1, 1)
+          endif
+          if !vPreviousCharacter.neq(' ') then
+            !character = ' ' & !character
+          endif
+          if !vNextCharacter.neq(' ')  then
+            !character = !character & ' '
+          endif
+          !vIndex = !vIndex + 1
+-- Check for dimensions
+    elseif (!this.mDimensions.findFirst(!character.upcase() ).set() ) then
+        !character =  !character.upcase()
+        !vIndex = !vIndex + 1
+-- distances
+    elseif( !character inset('0', '1', '2', '3', '4', '5', '6', '7', '8', '9' ) ) then
+        !vStart = !vIndex
+        do
+            !vIndex = !vIndex + 1
+            break if (!vIndex gt !aString.length() or !aString.substring(!vIndex, 1) eq ' ' )
+        enddo
+        if (!aString.substring(!vIndex + 1, 1) eq '*' or !aString.substring(!vIndex + 2, 1) eq '*' ) then
+-- This number might just be a multiplier if followed by *
+            !vIsDistanceOrAngle = false
+        endif
+        !vDistanceString = !aString.substring( !vStart, !vIndex - !vStart )
+        !vDistance = !vDistanceString.real()
+        handle (2,441)
+-- CALCULATOR ERROR: Unable to convert string to a number
+            !rMessage = 'Unrecognised number (' & !vDistanceString & ') found'
+            return false
+        endhandle
+        if (!vIsDistanceOrAngle) then
+            if (!aIsAngle ) then
+                !character = !vDistance.string(!!anglefmt)
+                handle (2,812)
+-- Variable is not of the expected dimension of format object(ANGLE)
+                    !rMessage = 'Must be angle (' & !vDistanceString & ')'
+                    return false
+                endhandle
+                !vIsDistanceOrAngle = false
+            else
+                !character = !vDistance.string(!!distancefmt)
+                handle (2,812)
+-- Variable is not of the expected dimension of format object(DISTANCE)
+                    !rMessage = 'Must be distance (' & !vDistanceString & ')'
+                    return false
+                endhandle
+                !vIsDistanceOrAngle = false
+            endif
+        else
+            !character = !vDistance.string()
+        endif
+    else
+        !rMessage = 'Unrecognised character (' & !character & ') found'
+        return false
+    endif
+    if (!character.length() gt 20 ) then
+       !rMessage = 'String(' & !character & ') too long'
+        return false
+    endif
+    if ( !rString.length() gt 50 ) then
+        !rMessage = 'String(' & !rString & ') too long'
+        return false
+    endif
+    !rString = !rString & !character
+enddo
+
+return true
+
+endmethod
+-------------------------------------------------------------------------------------------------------
+define method .returnEquation(!string is STRING, !aValue is REAL, !aOption is STRING,  !bValue is REAL, !bOption is STRING, !cOption is STRING) is STRING
+  -- Turn simplified equation into proper equation to be used for the rule.
+
+  -- Rebuild dimensions A and B based on currently selected values in gadgets
+  !vIndexA = !this.mDimensions.findFirst('A')
+  if (!vIndexA.set() and !vIndexA gt 0 ) then
+    !this.mValues[!vIndexA] = !this.buildDimA(!aValue, !aOption).string()
+  endif
+  !vIndexB = !this.mDimensions.findFirst('B')
+  if (!vIndexB.set() and !vIndexB gt 0 ) then
+    !this.mValues[!vIndexB] = !this.buildDimB(!bValue, !bOption).string()
+  endif
+  !vIndexC = !this.mDimensions.findFirst('C')
+  if (!vIndexC.set() and !vIndexC gt 0 ) then
+    !this.mValues[!vIndexC] = !this.buildDimC(!cOption).string()
+  endif
+
+  -- Replace letters with values
+  !data = !string.trim().split()
+  !equation = ''
+  do !d index !data
+    if !this.mDimensions.findFirst(!data[!d]).set() then
+      !equation = !equation & ' ' & !this.mValues[!this.mDimensions.findFirst(!data[!d])].string()
+    else
+      !equation = !equation & ' '  & !data[!d]
+    endif
+  enddo
+  return !equation
+endmethod
+-------------------------------------------------------------------------------------------------------
+define method .solveEquation(!string is STRING) is REAL
+  -- Get REAL answer value from simplified equation
+
+  -- Get proper equation
+  !equation = !this.returnEquation(!string)
+  !block = !equation.block()
+
+  -- Evaluate equation and return
+  !answer = !block.evaluate()
+  return !answer
+
+endmethod
+-------------------------------------------------------------------------------------------------------
+define method .buildDimA(!aValue is REAL, !aSelection is STRING) is STRING
+  -- Build the rule for the given dimension from the gadget values
+    !dimA = ''
+    if !aValue.neq(0) then
+      !dimA = !aValue.string()
+    endif
+    if !aSelection.neq('NONE') then
+      !attrib = !this.removeBrackets(!aSelection)
+      if !dimA.neq('') then
+        !dimA = !dimA & ' + RPRO ' & !attrib & ' of GENSEC 1 of LDRSTR 1 of RLADDR'
+      else
+        !dimA = 'RPRO ' & !attrib & ' of GENSEC 1 of LDRSTR 1 of RLADDR'
+      endif
+      !rDimension = '(' & !dimA & ')'
+    else
+      !rDimension = '( 0 )'
+    endif
+
+    return !rDimension
+
+endmethod
+-------------------------------------------------------------------------------------------------------
+define method .buildDimB(!aValue is REAL, !aSelection is STRING) is STRING
+  -- Build the rule for the given dimension from the gadget values
+
+    !dimB = ''
+    if !aValue.neq(0) then
+      !dimB = '- ' & !aValue.string()
+    endif
+    if !aSelection.neq('NONE') then
+      !attrib = !this.removeBrackets(!aSelection)
+      if !dimB.neq('') then
+        !dimB = !dimB & ' + 0.5 * RPRO ' & !attrib & ' of GENSEC 1 of LDRSTR 1 of RLADDR'
+      else
+        !dimB = '0.5 * RPRO ' & !attrib & ' of GENSEC 1 of LDRSTR 1 of RLADDR'
+      endif
+    endif
+    if !dimB.eq('') then
+      !dimB = '0'
+    endif
+    !rDimension = '(' & !dimB & ')'
+
+    return !rDimension
+
+endmethod
+-------------------------------------------------------------------------------------------------------
+define method .buildDimC(!aSelection is STRING) is STRING
+  -- Build the rule for the given dimension from the gadget values (step ladder)
+
+    !dimC = ' 0 '
+    if !aSelection.neq('NONE') then
+      !attrib = !this.removeBrackets(!aSelection)
+      !dimC = 'RPRO ' & !attrib & ' of GENSEC'
+    endif
+    !rDimension =  '(' & !dimC & ')'
+
+    return !rDimension
+
+endmethod
+-------------------------------------------------------------------------------------------------------
+define method .buildDimD(!aValue is REAL, !aSelection is STRING) is STRING
+  -- Build the rule for the given dimension from the gadget values (step ladder)
+
+    !dimD = ' 0 '
+    if !aValue.neq(0) then
+      !dimD = !aValue.string()
+    endif
+    if !aSelection.neq('NONE') then
+      !attrib = !this.removeBrackets(!aSelection)
+      if !dimD.neq('') then
+        !dimD = !dimA & ' + RPRO ' & !attrib & ' of GENSEC 1 of STRSTR 1 of SLADDR'
+      else
+        !dimD = 'RPRO ' & !attrib & ' of GENSEC 1 of STRSTR 1 of SLADDR'
+      endif
+    endif
+    !rDimension =  '(' & !dimD & ')'
+
+    return !rDimension
+
+endmethod
+-------------------------------------------------------------------------------------------------------
+define method .removeBrackets(!string is STRING) is STRING
+  -- Remove brackets from the start and end of passed equation
+  !rString = !string.trim()
+  if !rString.occurs('(').eq(1) then
+    !rString = !rString.substring(2, !rString.length() - 2)
+  endif
+  return !rString
+
+endmethod

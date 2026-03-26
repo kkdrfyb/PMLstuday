@@ -1,0 +1,220 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:                Mdstransport.pmlfnc
+--   Type:              Function Definition
+--   Group:             Multi Discipline Supports Application
+--     Keyword:         MDS
+--   Module:            design
+--   Replaces:
+--
+-- Author:              S.robinson
+-- Created:             Thu 29th Jan
+--
+-- Description:
+-- Function to add transportation text
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         DBREF        SUPPORT at which transportation text will be set
+--     2     R         STRING       Name of support to be checked for transportation prefix
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsTransport(!anci is DBREF, !sName is STRING)
+
+  -- Store the DBREF of the Current Element
+  !ceElement = !!ce
+
+  -- The ability to add/remove the orientation note from the support tag is controlled by the
+  -- variable !!mdsOriNot, check to see if it exists and set the flag
+  if (undefined(!!mdsOriNot)) then
+    !mdsOriNot = TRUE
+  else
+    !mdsOriNot = !!mdsOriNot.boolean()
+  endif
+
+  -- The variable !!mdsOriWrt will contain the element to which the orientation is to
+  -- be set to.
+  if (undefined(!!mdsOriWrt)) then
+    !mdsOriWrt = WORLD
+  else
+    !mdsOriWrt = !!mdsOriWrt
+  endif
+
+  !name = !sName
+
+  --revisit needs changing to use new datum identifier - Is this a full proof way of getting the support name?
+  if (!name.match('.1').gt(0)) then
+    !name = !name.before('.1')
+  endif
+
+
+  -- Get the P9 orientation of the SUPPORT and ADD it to the STEX value for Output onto the ISOMETRIC Drawing
+  !p9dir = !anci.pdir[9].wrt($!mdsOriWrt )
+  handle ANY
+    !ori = ''
+  elsehandle NONE
+    !ori = 'ORI = ' & !p9dir.string().before(' WRT')
+  endhandle
+
+  if (!anci.spref.set()) then
+    if ((!anci.spref.name.matchwild('/MDS-Ancillaries/*LT03*'))) then
+      !p9dir = !anci.pdir[10].wrt($!mdsOriWrt )
+      !ori = 'ORI = ' & !p9dir.string().before(' WRT')
+    endif
+  endif
+
+  if (!anci.styp inset ('GT11','GT12A','GT12B','GT27A','GT27B','ST08')) then
+    !p9dir = !anci.pdir[40].wrt($!mdsOriWrt )
+    !p41dir = !anci.pdir[41].wrt($!mdsOriWrt )
+    !ori = 'FREE TO SLIDE = ' & !p9dir.string().before(' WRT') & '/' & !p41dir.string().before(' WRT')
+    if (!ori.eq('FREE TO SLIDE = S/N')) then
+      !ori = 'FREE TO SLIDE = N/S'
+    elseif (!ori.eq('FREE TO SLIDE = W/E')) then
+      !ori = 'FREE TO SLIDE = E/W'
+    endif
+  elseif (!anci.styp inset ('LT14A','LT14B')) then
+    !p9dir = !anci.pdir[10].wrt($!mdsOriWrt )
+    !ori = 'ORI = ' & !p9dir.string().before(' WRT')
+  endif
+
+  -- BY DEFAULT - Set the UDA :mdsSuppFunc at the NEW SUPPORT to be the same as the
+  -- OWNING 'CATE' element of the SUPPORT 'CATREF<SCOM>' element in the CATALOGUE.
+  -- but not if a hanger
+  if (!anci.spref.unset() or !anci.spref.name.matchwild('/MDS-Ancillaries/*MH01*').not()) then
+    if (!anci.:MDSSuppType.set() and !anci.:MDSSuppType.substring(1,2) eq 'PR') then
+      !defaultPreliminary = /MDS/PRELIMINARY/DEFAULTS/$!anci.:MDSSuppType/GEN/SUPF
+      handle any
+      elsehandle none
+        !supf = !defaultPreliminary.pproperty.after(|( '|).before(|' )|)
+        if (!defaultPreliminary.pproperty.set() and !supf.set() and (!supf neq '')) then
+          !anci.:mdssuppfunc = !supf
+        endif
+      endhandle
+    endif
+  endif
+
+  !suppFunc = ''
+  !templatesName = !!mdsOptions.templates.val
+  !tempDesc = DESC OF $!templatesName
+  if (!tempDesc eq 'Framatome Templates') then
+    !suppFunc = !anci.:MdsSuppFunc
+    !suppFunc = '-' + !suppFunc
+  endif
+
+  -- If suppFunc eq '-', blank it
+  if (!suppFunc.eq('-')) then
+    !suppFunc = ''
+  endif
+
+  !!ce = !anci
+  if ( (!anci.spref.name.matchwild('/MDS-Ancillaries/*REST*')) or (!anci.spref.name.matchwild('/MDS-Ancillaries/*AC*')) $
+    or (!anci.spref.name.matchwild('/MDS-Ancillaries/*FH*')) or (!anci.spref.name.matchwild('/MDS-Ancillaries/*VH*')) $
+    or (!anci.spref.name.matchwild('/MDS-Ancillaries/*AT29*')) or (!anci.spref.name.matchwild('/MDS-Ancillaries/*AT65*')) ) then
+
+    -- Do NOT set the ORI in the STEX for ANY HVAC, TRAY or PIPE REST suppS,
+    -- ANY Fixed or Variable Hanger suppS or ANY Composite MDS Ancillary e.g. with a SPREF of /MDS/AC*
+    ------------------------------------------------------------------------
+
+    -- Check if passed name contains the transportation prefix
+    if (!name.after('/').match(!!mdsOptions.tranPref).eq(1)) then
+      -- add transportation text into SUPPORT STEX
+      !aName = !name.after('/')
+      -- If the support is part of a group if will be suffixed with [?], get rid of the [/]
+      if (!aName.match('[').gt(0)) then
+        !aName = !aName.before('[')
+      endif
+      STEX |$!aName$!suppFunc
+      $!!mdsOptions.pTranText.val|
+    else
+      if (!name.match('/').eq(1)) then
+        !aName = !name.after('/').before('.')
+        -- If the support is part of a group if will be suffixed with [?], get rid of the [/]
+        if (!aName.match('[').gt(0)) then
+          !aName = !aName.before('[')
+        endif
+        STEX |$!aName$!suppFunc|
+      else
+        -- If the support is part of a group if will be suffixed with [?], get rid of the [/]
+        if (!name.match('[').gt(0)) then
+          !name = !name.before('[')
+        endif
+        STEX |$!name$!suppFunc|
+      endif
+    endif
+
+    ------------------------------------------------------------------------
+  else
+    -- Set the ORI in the STEX for the REMAINDER of suppS
+    -- check if passed name contains the transportation prefix
+    if (!name.after('/').match(!!mdsOptions.tranPref).eq(1)) then
+      -- add transportation text into SUPPORT STEX
+      !aName = !name.after('/')
+      -- If the support is part of a group if will be suffixed with [?], get rid of the [/]
+      if (!aName.match('[').gt(0)) then
+        !aName = !aName.before('[')
+      endif
+      if (!mdsOriNot) then
+        STEX |$!aName$!suppFunc
+        $!!mdsOptions.pTranText.val
+        $!ori|
+      else
+        STEX |$!aName$!suppFunc
+        $!!mdsOptions.pTranText.val|
+      endif
+    else
+      if (!name.match('/').eq(1)) then
+        !aName = !name.after('/').before('.')
+        -- If the support is part of a group if will be suffixed with [?], get rid of the [/]
+        if (!aName.match('[').gt(0)) then
+          !aName = !aName.before('[')
+        endif
+        if (!mdsOriNot) then
+          if (!!ce.spref.name.matchwild('*COMMENT*').not()) then
+            STEX |$!aName$!suppFunc
+            $!ori|
+          endif
+        else
+          if ((Desc of /MDS/TEMPLATES ) eq 'Framatome Templates') then
+            if (!!ce.name.match('/SREF').gt(0)) then
+              STEX ||
+            else
+              STEX |$!aName$!suppFunc|
+            endif
+          else
+            STEX |$!aName$!suppFunc|
+          endif
+        endif
+      else
+        -- If the support is part of a group if will be suffixed with [?], get rid of the [/]
+        if (!name.match('[').gt(0)) then
+          !name = !name.before('[')
+        endif
+        if (!mdsOriNot) then
+          STEX |$!name$!suppFunc
+          $!ori|
+        else
+          STEX |$!name$!suppFunc|
+        endif
+      endif
+    endif
+
+  endif
+
+  -- Determine the Pipe and Trunnion Weld Values at the SUPPORT from the Specific MDSSELECTION object
+  !!mdsNWelds(!anci)
+  -- Return to the DBREF of the Current Element at the TOP of this PML function
+  !!ce = !ceElement
+
+
+endfunction

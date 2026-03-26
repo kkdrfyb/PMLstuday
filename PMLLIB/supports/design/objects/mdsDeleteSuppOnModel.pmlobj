@@ -1,0 +1,556 @@
+------------------------------------------------------------------------------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            mdsDeleteSuppOnModel.pmlobj
+--   Type:          Object Definition
+--   Group:         Multi Discipline Supports
+--
+--   Keyword:       MDS
+--   Module:        design
+--   Replaces:
+--
+-- Author:          YoungMan. C
+-- Created:         Mon Dec 03 2013
+--
+--
+-- Description: Delete all supports that are owned by a model.
+--
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkDeletable(DBREF)            BOOLEAN             If ANCI has related STRU information, then check access right.
+--  collectModel(EDGPICKDATA)        -                   Collect the selected model to get support list.
+--  deleteSupport()                  -                   Delete all supports on the selected model.
+--  mdsDeleteSuppOnModel()           -                   Constructor
+--  pickModel()                      -                   Selecte model(BRAN) to delete related supports.
+--  resetMdsSupp(DBREF)              -                   Reset :MdsAttaRef of bar GENSEC after support deletion.
+--  resetStext(DBREF,DBREF)          -                   Reset stext attribute of ancillary after support deletion.
+--
+------------------------------------------------------------------------------------------------------------------------------------------------
+define object MDSDELETESUPPONMODEL
+
+  member .searchScope                   is STRING
+  member .undo                          is UNDOABLE
+  member .passedRestArr                 is ARRAY
+  member .failedRestArr                 is ARRAY
+
+  member .selectedModelArr              is ARRAY
+
+endobject
+
+------------------------------------------------------------------------------------------------------------------------------------------------
+--
+-- Method:      mdsDeleteSuppOnModel
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+--
+-- Return:
+--   [Data Type]   [Description]
+--
+------------------------------------------------------------------------------------------------------------------------------------------------
+define method .mdsDeleteSuppOnModel()
+
+
+endmethod
+
+------------------------------------------------------------------------------------------------------------------------------------------------
+--
+-- Method:      pickModel
+--
+-- Description: Selecte model(BRAN) to delete related supports.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+--
+-- Return:
+--   [Data Type]   [Description]
+--
+------------------------------------------------------------------------------------------------------------------------------------------------
+define method .pickModel()
+
+  !this.selectedModelArr = object ARRAY()
+
+  !!edgCntrl.remove('MDS DELETE ALL ANCI')
+
+
+  !packet = object EDGPACKET()
+--  !packet.elementPick('Identify design model to delete all supports and <ESC> to finish')
+  !packet.elementPick('Identify $!<this.searchScope> to delete all supports and <ESC> to finish')
+  !packet.description = 'MDS DELETE ALL ANCI'
+
+  !packet.action = '!!deleteSuppOnModel.collectModel(!this.return[1])'
+  !packet.close  = '!!deleteSuppOnModel.deleteSupport()'
+  !rule  = '(type of owner of owner eq |PIPE|)'
+  !rule2 = ''
+
+  !packet.pickPacket.picks[1].pick.input[3] = !rule
+  !packet.pickPacket.picks[1].pick.input[5] = !rule2
+  !packet.pickPacket.picks[1].pick.modifiable = false
+  !packet.remove = false
+
+  !!edgCntrl.add(!packet)
+
+
+endmethod
+------------------------------------------------------------------------------------------------------------------------------------------------
+--
+-- Method:      collectModel
+--
+-- Description: Collect the selected model to get support list.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+--    1   R      EDGPICKDATA   EDG picking data.
+--
+-- Return:
+--   [Data Type]   [Description]
+--
+------------------------------------------------------------------------------------------------------------------------------------------------
+define method .collectModel(!pickData is EDGPICKDATA)
+
+  !pickItem = !pickData.item
+
+  --revisit -Cable tray support case should be updated later.(There is no "supAllAncis" attribute on the owner of picked element)
+  if !this.searchScope.eq('BRAN') then
+    !pickedOwnerArr = object ARRAY()
+    !pickedOwnerArr[1] = BRAN of $!pickItem
+
+  elseif !this.searchScope.eq('PIPE') then
+    !collBran = object COLLECTION()
+    !ahlist = !pickItem.ahlist
+
+    if !ahlist.findFirst('PIPE').set() then
+      !pickedOwnerOwner = PIPE of $!pickItem
+    elseif  !ahlist.findFirst('HVAC').set() then
+      !pickedOwnerOwner = HVAC of $!pickItem
+    endif
+
+    !collBran.scope(!pickedOwnerOwner)
+    !collBran.type('BRAN')
+    !pickedOwnerArr = !collBran.results()
+  endif
+
+  do !pickedOwner values !pickedOwnerArr
+    !findIndex = !this.selectedModelArr.findFirst(!pickedOwner)
+
+    if !findIndex.set() then
+      !this.selectedModelArr.remove(!findIndex)
+      UNENHANCE $!pickedOwner
+
+    else
+      !this.selectedModelArr.append(!pickedOwner)
+      ENHANCE $!pickedOwner colour $!!<gphColOpt.highlight.code>
+    endif
+  enddo
+
+endmethod
+
+------------------------------------------------------------------------------------------------------------------------------------------------
+--
+-- Method:      deleteSupport
+--
+-- Description: Delete all supports on the selected model.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+--
+-- Return:
+--   [Data Type]   [Description]
+--
+------------------------------------------------------------------------------------------------------------------------------------------------
+define method .deleteSupport()
+
+  !current = ce
+
+  --check dbwrite, claim, lock
+  --undo
+  --enhance selected model.
+
+
+  !suppAncillArr = object ARRAY()
+
+  do !selectedModel values !this.selectedModelArr
+    !suppAncillArr.appendArray(!selectedModel.supAllAncis)
+  enddo
+
+$(
+  !pickedItem = !data[1].item
+
+  if !this.searchScope.eq('BRAN') then
+    !ownerModelRef = BRAN of $!pickedItem
+  elseif !this.searchScope.eq('OWNER') then
+    !ownerModelRef = PIPE of $!pickedItem
+  endif
+
+  --Highlight the selected model(BRAN).
+  ENHANCE $!ownerModelRef COL 3
+
+  --Get ancillary list from model(BRAN).
+  if !this.searchScope.eq('BRAN') then
+    !suppAncillArr = !ownerModelRef.supAllAncis
+
+  else
+    var !branArr coll all BRAN for $!ownerModelRef
+    !suppAncillArr = object ARRAY()
+
+    do !bran values !branArr
+      !suppAncillArr.appendArray(!bran.dbref().supAllAncis)
+    enddo
+  endif
+$)
+
+  !matchedIndex = REAL()
+
+  do !index indices !suppAncillArr
+    if !!mdsSupportEditor.shown() then
+      if !suppAncillArr[!index].eq(!!mdsSupportEditor.support.datum) then
+        -- Support being edited, show alert and remove from list
+        !supportRef = !!mdsSupportEditor.support.datum.own.own
+        !!alert.error('Support $!supportRef.namn not selected for deletion as it is currently being modified using the Support Editor form, please complete support creation/modification before deleting')
+        !matchedIndex = !index
+      endif
+    endif
+  enddo
+
+  if !matchedIndex.set() then
+    !suppAncillArr.remove(!matchedIndex)
+  endif
+
+  if !suppAncillArr.size().eq(0) then
+    !!alert.error('No supports found on the selected model')
+    UNENHANCE ALL
+    return
+  endif
+
+  --Get support list from ancillary.
+--  !suppRestArr = object ARRAY()
+  !this.passedRestArr = object ARRAY()
+  !this.failedRestArr = object ARRAY()
+
+  !unDeletableSupports = object ARRAY()
+  do !suppAncill values !suppAncillArr
+    --If ANCI is belong to other SUPPORT, then check access right to reset :MdsAttaRef data of span GENSEC.
+    !deletable = !this.checkDeletable(!suppAncill)
+    !suppRestRef = SUPPORT of $!suppAncill
+
+    if !deletable then
+--      ENHANCE $!<suppRestRef> COL 2
+--      !suppRestArr.append(!suppRestRef)
+
+      --Check access right of members.
+      !updatable = true
+      var !suppRestMemArr coll all for $!suppRestRef
+
+      do !suppRestMem values !suppRestMemArr
+        if !!dbRefUpdatable(!suppRestMem.dbref()).not() then
+          !table = object ARRAY()
+          !table.append(!suppRestRef.name)
+          !table.append(!!error.text)
+          !unDeletableSupports.append(!table)
+          !updatable = false
+          break
+        endif
+      enddo
+
+      if !updatable then
+        !suppInfoArr = object ARRAY()
+        !suppInfoArr[1] = !suppAncill
+        !suppInfoArr[2] = !suppRestRef
+
+        !this.passedRestArr.append(!suppInfoArr)
+        ENHANCE $!<suppRestRef> COL $!!<gphColOpt.highlight.code>
+
+      else
+        unenhance $!<suppRestRef>
+--        if !this.failedRestArr.findFirst(!suppRestRef).set().not() then
+--          !this.failedRestArr.append(!suppRestRef)
+--          ENHANCE $!<suppRestRef> COL 7
+--        endif
+      endif
+    else
+      unenhance $!<suppRestRef>
+--      !this.failedRestArr.append(!suppRestRef)
+--      ENHANCE $!<suppRestRef> COL 7
+    endif
+  enddo
+
+  ----------------------------------------------------------------------------------------
+--  !suppRestArr.unique()
+  !answer = 'NO'
+  if !this.passedRestArr.size().gt(0) then
+    !answer = !!alert.confirm('Do you want to delete highlighted supports?')
+--  elseif !this.passedRestArr.size().gt(0) and !this.failedRestArr.size().gt(0) then
+--    !failedNumber = !this.failedRestArr.size()
+--    !answer = !!alert.confirm('Do you want to delete highlighted supports? (Unable to delete $!<failedNumber> support(s))')
+--  elseif !this.passedRestArr.size().eq(0) and !this.failedRestArr.size().gt(0) then
+--    !failedNumber = !this.failedRestArr.size()
+--    !!alert.message('Do you want to delete highlighted supports? (Unable to delete $!<failedNumber> support(s))')
+--    !answer = 'NO'
+  endif
+
+
+  ----------------------------------------------------------------------------------------
+  --Delete the selected support.
+  if !answer.eq('YES') then
+    !undoObj = object UNDOABLE()
+    !undoObj.description('mdsDeleteSupport')
+    !undoObj.add()
+
+    do !passedRest values !this.passedRestArr
+      !suppRef = !passedRest[1]
+      !restRef = !passedRest[2]
+
+      --Reset :MdsAttaRef of bar GENSEC
+      !this.resetMdsSupp(!suppRef)
+
+      --Reset STEXT of ancillary.
+      !this.resetStext(!suppRef, !restRef)
+      handle any
+        !table = object ARRAY()
+        !table.append(!restRef.name)
+        !table.append(!!error.text)
+        !unDeletableSupports.append(!table)
+        !updatable = false
+      endhandle
+
+      --Delete SUPPORT.
+      !!ce = !restRef
+      handle any
+        --SUPPORT was already deleted.
+        skip
+      endhandle
+
+      DELETE SUPPORT
+      handle any
+        !table = object ARRAY()
+        !table.append(!restRef.name)
+        !table.append(!!error.text)
+        !unDeletableSupports.append(!table)
+        !updatable = false
+      endhandle
+    enddo
+  endif
+
+  UNENHANCE ALL
+
+  if (define(!undoObj)) then
+    !undoObj.endUndoable()
+  endif
+
+  !unDeletableSupports.unique()
+  if (!unDeletableSupports.empty().not()) then
+    if (undefined(!!mdsUndeletableSupport)) then
+      pml load form !!mdsUndeletableSupport
+    endif
+    !!mdsUndeletableSupport.populateList(!unDeletableSupports)
+    show !!mdsUndeletableSupport at xr0.5 yr0.3
+  endif
+
+  !!ce = !current
+  handle any
+  endhandle
+
+endmethod
+
+------------------------------------------------------------------------------------------------------------------------------------------------
+--
+-- Method:      resetMdsSupp
+--
+-- Description: Reset :MdsAttaRef of bar GENSEC after support deletion.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+--    1   R      ARRAY         EDG picking data.
+--
+-- Return:
+--   [Data Type]   [Description]
+--
+------------------------------------------------------------------------------------------------------------------------------------------------
+define method .resetMdsSupp(!suppRef is DBREF)
+
+  !getStextArr = !suppRef.stext.split()
+  handle any
+    --ANCI was already deleted.
+    return
+  endhandle
+
+  !suppStruRef = object DBREF('/' & !getStextArr[1])
+  handle any
+    return
+
+  elsehandle none
+    --When there is no members in the STRU.
+    if !suppStruRef.members.empty() then
+      return false
+    endif
+
+    var !barGensecArr coll all GENSEC with match(name,'BAR') gt 0 for $!suppStruRef
+
+    if !barGensecArr.size().gt(0) then
+      --Consider multiple layer support. Find actual bar GENSEC about the ancillary.
+      do !barGensec values !barGensecArr
+        !findIndex = !barGensec.dbref().:MdsAttaRef.findFirst(!suppRef)
+
+        if !findIndex.set() then
+          !barGensecRef = !barGensec.dbref()
+
+          !suppRefArr = !barGensecRef.:MdsAttaRef
+          !suppRefArr.remove(!findIndex)
+          !barGensecRef.:MdsAttaRef = !suppRefArr
+          break
+        endif
+      enddo
+
+    endif
+
+--    if !findBar.size().gt(0) and !!dbRefUpdatable(!findBar[1].dbref()) then
+--      return true
+--    else
+--      ENHANCE $!<suppStruRef> COL 7
+--      return false
+--    endif
+  endhandle
+
+endmethod
+
+------------------------------------------------------------------------------------------------------------------------------------------------
+--
+-- Method:      resetStext
+--
+-- Description: Reset stext attribute of SUPPORT ancillary after support deletion.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+--    1   R      DBREF         ANCI reference.
+--    2   R      DBREF         SUPPORT reference.
+--
+-- Return:
+--   [Data Type]   [Description]
+--
+------------------------------------------------------------------------------------------------------------------------------------------------
+define method .resetStext(!suppRef is DBREF, !restRef is DBREF)
+
+  !barGensecRef = object DBREF()
+  var !barGensecArr coll all GENSEC with match(name,'BAR') gt 0 for $!restRef
+  handle any
+    --SUPPORT was already deleted.
+    return
+  endhandle
+
+  if !barGensecArr.size().gt(0) then
+    --Consider multiple layer support. Find actual bar GENSEC about the ancillary.
+    do !barGensec values !barGensecArr
+      !findIndex = !barGensec.dbref().:MdsAttaRef.findFirst(!suppRef)
+
+      if !findIndex.set() then
+        !barGensecRef = !barGensec.dbref()
+        break
+      endif
+    enddo
+  endif
+
+
+  if !barGensecRef.set().not() then
+    return
+  endif
+
+  --Reset stext of ANCI.
+  !mdsAttaRefArr = !barGensecRef.:MdsAttaRef
+
+  do !mdsAttaRef values !mdsAttaRefArr
+    if !mdsAttaRef.eq(!suppRef) then
+      skip
+    else
+      --Find STRU
+      !ownerRestRef = SUPPORT OF $!mdsAttaRef
+      var !findStru coll all STRU for $!ownerRestRef
+
+      if !findStru.size().eq(0) then
+        !mdsAttaRef.stext = ''
+      endif
+    endif
+  enddo
+
+
+endmethod
+
+------------------------------------------------------------------------------------------------------------------------------------------------
+--
+-- Method:      checkDeletable
+--
+-- Description: If ANCI has related STRU information, then check access right.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]   [Description]
+--    1   R      DBREF         ANCI reference to check.
+--
+-- Return:
+--   [Data Type]   [Description]
+--    BOOLEAN       Checking result.
+--
+------------------------------------------------------------------------------------------------------------------------------------------------
+define method .checkDeletable(!suppRef is DBREF) is BOOLEAN
+
+  !doesDeletable = true
+
+  !restRef = SUPPORT OF $!suppRef
+  var !findStru coll all STRU for $!restRef
+
+  --When there is STRU in the SUPPORT and span GENSEC has association about ANCI reference.
+  if !findStru.size().gt(0) then
+    var !findBar coll all GENSEC with not(unset(:MdsAttaRef)) for $!findStru[1]
+
+    if !findBar.size().eq(0) then
+      return false
+    else
+      if !findBar[1].dbref().:MdsAttaRef.findFirst(!suppRef).gt(0) then
+        return true
+      endif
+    endif
+
+  else
+    !getStextArr = !suppRef.stext.split()
+
+    !suppStruRef = object DBREF('/' & !getStextArr[1])
+    handle any
+      return true
+
+    elsehandle none
+      if (!suppStruRef.hardType ne 'STRU') then
+        return true
+      endif
+
+      --When there is no members in the STRU.
+      if !suppStruRef.members.empty() then
+        return false
+      endif
+
+      var !findBar coll all GENSEC with not(unset(:MdsAttaRef)) for $!suppStruRef
+
+      if !findBar.size().gt(0) and !!dbRefUpdatable(!findBar[1].dbref()) then
+        return true
+      else
+        ENHANCE $!<suppStruRef> COL 7
+        return false
+      endif
+    endhandle
+  endif
+
+  return !doesDeletable
+
+endmethod

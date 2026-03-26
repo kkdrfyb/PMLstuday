@@ -1,0 +1,687 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            admdbcpy.pmlfrm
+--   Type:          Form Definition
+--   Group:         General Application
+--     Keyword:     GEN
+--   Module:        admin
+--   Replaces:
+--
+-- Author:          E.conba
+-- Created:         Tue Jul 22 11:03:20 BST 1997
+--
+--
+-- Description:
+-- Form definition to provide facilities to copy DB elements.
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  admDbCpy()                       -                   Constructor
+--  cbApply()                        -                   method to copy a source database to a new database.
+--  cbName()                         -                   Callback to the Name gadget in the Copy Db form.
+--  init()                           -                   method to initialise the Copy Db form.
+--  prjTGet()                        ARRAY               method to return the array of project teams being used by
+--  prjTList()                       -                   method to update the contents of the project teams list gadget on
+--  prjTSet()                        -                   method to set the form member for the project teams in the Copy DB
+--  refGet()                         DBREF               method to return the source DB DBREF for the element to be copied.
+--  refSet(DBREF)                    -                   method to set the source DB DBREF for the Copy DB form.
+--  refresh()                        -                   method to update the list of project teams displayed in the
+--  teamGet()                        DBREF               method to return the target TEAM for a DB Copy command.
+--  teamSel()                        -                   Callback to Project Team list for user selection.
+--  teamSelection(ARRAY)             -                   after select change event
+--  teamSet(DBREF)                   -                   method to set the form member to store the target TEAM for a
+--
+import 'GridControl'
+handle any
+endhandle
+--+  using namespace 'Aveva.Core.Presentation.DataGrid'
+using namespace 'Aveva.Core.Presentation'
+
+-- Define form
+setup form !!admDbCpy at xr 0.35 yr 0.1
+
+  -- Body of form definition
+  paragraph  .toTx at x 0 y 0 text |To Database |
+  paragraph .to at xmax ymin width 30 line 1
+
+  frame .teamFrame at xmin.toTx ymax+.25 'Owning Team' width 60 height 10
+    container .teamContainer NOBOX PMLNETControl 'Owning Team' dock fill
+  exit
+
+  text .name at xmin ymax+0.25 |Name         |  width 30 scroll 49 NAME
+  text .desc at xmin ymax+0.2  |Description  | width 30 scroll 120 STRING
+  text .area at xmin ymax+0.2  |Area Number  | width 10 INTEGER min 0 max 999
+  button .areaDef at xmax+1 ymin |System|
+
+
+  button .ok     'OK'     at xmax form-10-size ymax+.25 width 8 OK
+  button .cancel 'Cancel' at xmax+1 ymin width 8 CANCEL
+
+  -- Member definitions
+    -- Source database DBREF
+    member .dbRef     is DBREF
+    -- Project Teams
+    member .teamArray is ARRAY
+    -- Target Team
+    member .team      is DBREF
+     -- Define Grid
+    member .teamGrid is NETGRIDCONTROL
+    -- Grid Control
+    member .teamControl is ADMTEAMTABLE
+
+exit
+-- End of form definition for !!admDbCpy
+------------------------------------------------------------------------
+--
+--Method: .admDbCpy()
+--
+-- Description: Constructor
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .admDbCpy()
+
+  -- Form Properties
+  !this.formTitle     = 'admDbCpy Database'
+  !this.iconTitle     = 'COPYDB'
+  !this.callback      = '!this.init()'
+  !this.formRevision  = ' $Revision: 1.13 $ '
+
+  -- Callbacks
+  !this.name.callback    = |!this.cbName()|
+  !this.area.callback    = |!!admChkDbArea(_area.val,_area,_dbRef)|
+  !this.areaDef.callback = |!!admChkDbArea('SYS',_area,_dbRef)|
+  !this.ok.callback      = |!this.cbApply()|
+
+  -- Define Grids
+  using namespace 'Aveva.Core.Presentation'
+  !this.teamGrid = object NETGRIDCONTROL()
+  !this.teamContainer.control = !this.teamGrid.handle()
+  !this.teamControl.initialiseControl(!this, 'teamGrid')
+  !this.teamGrid.addEventHandler('AfterSelectChange', !this, 'teamSelection')
+
+endmethod
+------------------------------------------------------------------------
+--
+--Method: .cbApply()
+--
+-- Description: method to copy a source database to a new database.
+-- The new database will inherit all attributes (and contents)
+-- from the source database.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .cbApply()
+
+  -- Initialise variables
+  !sourceDatabase  = !this.refGet()
+  !sourceArea      = !sourceDatabase.area
+  !targetTeam      = !this.teamGet()
+  !targetTeamName  = !targetTeam.name.substring(3)
+  !targetName      = !this.name.val
+  !fullName        = |/*|+ !targetTeamName +|/|+ !targetName
+  !description     = !this.desc.val
+  if (!this.area.val.lowcase().trim() eq 'system') then
+    !targetArea    = 0
+  else
+    !targetArea    = !this.area.val.real()
+    handle ANY
+      !!alert.error('Invalid input for Area Number')
+      return
+    endhandle
+  endif
+
+  -- Check for unset target name
+  if (!targetName eq 'unset') then
+     !!messageFile.error(141, 164)
+  endif
+
+  -- Create copy command
+  if (!targetArea eq !sourceArea) then
+    !command   = |COPY DB |+ !sourceDatabase.name.substring(3) + $
+                 | TO |+ !targetTeamName +|/|+ !targetName
+  else
+    !command   = |COPY DB |+ !sourceDatabase.name.substring(3) + $
+                 | TO |+ !targetTeamName +|/|+ !targetName +$
+                 | TO AREA |+ !targetArea.string()
+  endif
+
+  -- Execute copy command
+  call !!admCommand(!command)
+  handle (1,4)
+
+    -- Database already exists
+    !!messageFile.error(141, 153, !targetName)
+
+  elsehandle (1,7)
+
+    -- Source database not found
+    !!adminElem.update('DB')
+    !!messageFile.error(141, 160, !sourceDatabase)
+
+  elsehandle (1,15)
+
+    -- Maximum number of databases reached
+    !!messageFile.error(141, 154)
+
+  elsehandle (1,18)
+
+    -- Cannot open database file (Source)
+   !!messageFile.error(141, 166, !sourceDatabase)
+
+  elsehandle (1,20)
+
+    -- Cannot open target database (Disk full?)
+    !!messageFile.error(141, 167)
+
+  elsehandle any
+
+    -- Non specific
+   !!messageFile.error(141, 168, !!error.text)
+
+  endhandle
+
+  -- Get the new DBREF
+  !!ce        = !fullName.dbRef()
+  !!adminElem.dbSet(!!ce)
+
+  -- Copy command was a success so modify the description
+  if (!description.empty() or !description eq 'unset') then
+    !!ce.description = ||
+  else
+    !!ce.description = !description
+  endif
+
+  -- Update forms
+  !!adminElem.update('DB')
+  !!admDb.update()
+
+endmethod
+-- End of method definition for .cbApply()
+
+------------------------------------------------------------------------
+--
+--Method: .init()
+--
+-- Description: method to initialise the Copy Db form.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .init()
+
+  -- Initialise variables
+  !dbRef   = !!adminElem.dbGet()
+  !team    = !dbRef.owner.owner
+
+  -- Store DBREF values
+  !this.refSet(!dbRef)
+  !this.teamSet(!team)
+
+  -- Set form values
+  !this.formTitle  = |Copy Database: |+ !dbRef.name.substring(3)
+  !this.name.val   = |unset|
+  !this.to.val     = !team.name.substring(3) +|/unset|
+
+  -- Set the description
+  if (!dbRef.description.empty()) then
+    !this.desc.val   = |unset|
+  else
+    !this.desc.val   = !dbRef.description
+  endif
+
+  -- Set the database area
+  if (!dbRef.area eq 0) then
+    !this.area.val   = |System|
+  else
+    !this.area.val   = !dbRef.area.string()
+  endif
+
+  -- Display a message
+  !!messageFile.prompt(141, 4, !this.formTitle, $
+            !!messageFile.messageString(141, 803))
+
+  -- Gather the team information
+  !this.prjTSet()
+
+  -- Update the list of teams
+  !this.prjTList()
+
+  -- Dismiss the prompt
+  !!prompt(0)
+
+endmethod
+-- End of method definition for .init()
+
+------------------------------------------------------------------------
+--
+--Method: .cbName()
+--
+-- Description: Callback to the Name gadget in the Copy Db form.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .cbName()
+
+  -- Initialise variables
+  !targetTeam     = !this.teamGet()
+  !targetName     = _name.val
+
+  -- Check that name does not start with a '/'
+  if (!targetName.substring(1,1) eq '/') then
+    !targetName     = !targetName.substring(2)
+    _name.val       = !targetName
+  endif
+
+  -- Check for unset value
+  if (!targetName eq 'unset') then
+    !this.to.val   = !targetTeam.name.substring(3) +|/unset|
+    return
+  endif
+
+  -- Create new name
+  !name           = |/*|+ !targetTeam.name.substring(3) +|/|+ !targetName
+
+  -- Check the name
+  !dbRef          = !name.dbRef()
+  handle (2,109)
+
+    -- Element name not used (good)
+    !this.to.val   = !targetTeam.name.substring(3) +|/|+ !targetName
+    !this.desc.setFocus()
+
+  elsehandle none
+
+    -- Element name already used (not good)
+    -- Reset the value
+    !this.to.val   = !targetTeam.name.substring(3) +|/unset|
+    !this.name.val = |unset|
+
+    -- Raise error
+    !!messageFile.error(141, 153, !name.substring(3), !dbRef.type)
+
+    -- Reset focus to the name
+    !this.name.setFocus()
+
+  endhandle
+
+endmethod
+-- End of method definition for .cbName()
+
+------------------------------------------------------------------------
+--
+--Method: .prjTGet()
+--
+-- Description: method to return the array of project teams being used by
+-- the Copy DB form.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY       Array of project team DBREF's
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .prjTGet() is ARRAY
+
+  -- Return the value
+  return !this.teamArray
+
+endmethod
+-- End of method definition for .prjTGet() ARRAY
+
+------------------------------------------------------------------------
+--
+--Method: .prjTList()
+--
+-- Description: method to update the contents of the project teams list gadget on
+-- Copy DB form.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .prjTList()
+
+  -- Initialise variables
+  !projTeams         = !this.prjTGet()
+  !dbOwner           = !this.teamGet()
+
+  -- Sort List of DBs
+  !teamNames       = !projTeams.evaluate(object BLOCK(|!projTeams[!evalIndex].namn|))
+  !sortedIndices   = !teamNames.sortedIndices()
+  !displayList     = ARRAY()
+  do !index values !sortedIndices
+    !displayList.append(!projTeams[!index])
+  enddo
+
+  -- Check that the DB Owner is displayed
+  !pos               = !displayList.findFirst(!dbOwner)
+  if (!pos.unset()) then
+    !displayList.insert(1,!dbOwner)
+  endif
+
+  -- Display the list of teams
+  !this.teamGrid.clearGrid()
+  !this.teamControl.populateGrid(!displayList)
+
+  !rows = !this.teamGrid.getRows()
+  !stringRefs = ARRAY()
+  do !i indices !rows
+    !stringRefs.append(!this.teamGrid.getRowTag(!i))
+  enddo
+  !row = !stringRefs.findFirst(!dbOwner.string())
+  !this.teamGrid.selectRow(!row)
+
+endmethod
+-- End of method definition for .prjTList()
+
+------------------------------------------------------------------------
+--
+--Method: .prjTSet()
+--
+-- Description: method to set the form member for the project teams in the Copy DB
+-- form.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .prjTSet()
+
+  -- Initialise variables
+  !teams                = ARRAY()
+  !currentPos           = !!ce
+
+  -- Collect the project teams
+  !!ce                  = !!dbrAdminGetWorld('TEAM')
+  !teams                = !!collectAllFor('TEAM','',!!ce)
+
+  -- Assign the array to its store
+  !this.teamArray  = !teams
+
+  -- Return to database position
+  !!ce                  = !currentPos
+
+endmethod
+-- End of method definition for .prjTSet()
+
+------------------------------------------------------------------------
+--
+--Method: .refGet()
+--
+-- Description: method to return the source DB DBREF for the element to be copied.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       DBREF of DB being created or modified
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .refGet() is DBREF
+
+  -- Return the value
+  return !this.dbRef
+
+endmethod
+-- End of method definition for .refGet() DBREF
+
+------------------------------------------------------------------------
+--
+--Method: .refresh()
+--
+--
+-- Description: method to update the list of project teams displayed in the
+-- Copy Db form.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .refresh()
+
+  -- Return if form not shown
+  if (Undefined (!!admDbCpy) or not !!admDbCpy.shown()) then
+    return
+  endif
+
+  -- Display a message
+  !!messageFile.prompt(141, 4, !this.formTitle, $
+           !!messageFile.messageString(141, 803))
+
+  -- Gather the team information
+  !this.prjTSet()
+
+  -- Update the list of teams
+  !this.prjTList()
+
+  -- Dismiss the prompt
+  !!prompt(0)
+
+endmethod
+-- End of method definition for .refresh()
+
+------------------------------------------------------------------------
+--
+--Method: .refSet()
+--
+-- Description: method to set the source DB DBREF for the Copy DB form.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       DBREF  of DB element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .refSet(!dbRef is DBREF)
+
+  -- Set the DBREF
+  !this.dbRef  = !dbRef
+
+endmethod
+-- End of method definition for .refSet(DBREF)
+
+------------------------------------------------------------------------
+--
+--Method: .teamGet()
+--
+--
+-- Description: method to return the target TEAM for a DB Copy command.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       DBREF of target team
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .teamGet() is DBREF
+
+  -- Return the value
+  return !this.team
+
+endmethod
+-- End of method definition for .teamGet() DBREF
+
+
+------------------------------------------------------------------------
+--
+--Method: .teamSel()
+--
+-- Description: Callback to Project Team list for user selection.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      GADGET      List gadget selection was made from.
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .teamSel()
+
+  -- Initialise variables
+  !dbOwner           = !this.teamGet()
+  !selectedTeam      = !this.teamGrid.getSelectedRowTags()[1].dbref()
+  handle (2,107)
+
+    -- Team does not exist in project
+    !!messageFile.error(141, 3, $
+           !!messageFile.messageString(141, 803),$
+           !selectedTeam.name)
+    handle (06, 003)
+      -- Dummy handle
+    endhandle
+
+    !this.refresh()
+    return
+
+  endhandle
+
+  -- Check that the selection is new
+  if (!dbOwner eq !selectedTeam) then
+    return
+  endif
+
+  -- Set the new team
+  !this.teamSet(!selectedTeam)
+
+  -- Reset the paragraph gadget
+  !this.to.val = !selectedTeam.name.substring(3) + |/| + !this.name.val
+
+  -- Check the name combination
+  !this.name()
+
+endmethod
+-- End of method definition for .teamSel(GADGET)
+
+------------------------------------------------------------------------
+--
+--Method: .teamSet()
+--
+-- Description: method to set the form member to store the target TEAM for a
+-- DB Copy command.
+--
+------------------------------------------------------------------------
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       DBREF of target TEAM
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .teamSet(!dbRef is DBREF)
+
+  -- Store the value
+  !this.team   = !dbRef
+
+endmethod
+-- End of method definition for .teamSet(DBREF)
+------------------------------------------------------------------------
+--
+--Method: .teamSelection(!dummyArray is ARRAY)
+--
+-- Description: after select change event
+--
+-- method Type:   method/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .teamSelection(!dummyArray is ARRAY)
+
+  if (!this.teamGrid.getSelectedRows().set()) then
+    !this.teamSel()
+  endif
+
+endmethod

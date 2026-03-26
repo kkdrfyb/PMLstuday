@@ -1,0 +1,234 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            admvirtmdb.pmlobj
+--   Type:          Object Definition
+--   Group:         General Application
+
+--     Keyword:     GEN
+--   Module:        admin
+--   Replaces:
+--
+-- Author:          I.Clark
+-- Created:         Tue Feb 23 9:44:48 GMT 1999
+--
+--
+-- Description:
+-- An object to store virtually (i.e:- without a db open) an MDB
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  goReal()                         -                   Converts a virtual ADMVIRTMDB into a real MDB
+--  goVirtual(DBREF)                 -                   Converts a MDB into an ADMVIRTMDB
+--
+define object ADMVIRTMDB
+  member .name is STRING
+  member .description is STRING
+  member .curDbs is ARRAY
+  member .defDbs is ARRAY
+  member .justCurrDb is ARRAY
+  member .justCurrDbsets is ARRAY
+  member .justDefDb is ARRAY
+  member .justDefDbsets is ARRAY
+  member .dbRef is DBREF
+  member .location is STRING
+endobject
+-- End of object definition for ADMVIRTMDB
+------------------------------------------------------------------------
+--
+-- Method:  .goVirtual()
+--
+-- Description: Converts a MDB into an ADMVIRTMDB
+--
+-- Method Type: Function/ Procedure
+-- arguments:
+--  [#] [R/RW] [Data Type] [Description]
+--   1   R      DBREF        The element to be converted
+-- Return:
+--  [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Introduced check for DBSET within MDB
+-- Need to end up with separate lists of Dbs and Dbsets that are either current or deferred in MDB
+-- Note -  when collecting name, DBSET format is different to DB
+
+define method .goVirtual(!dbRef is DBREF)
+  !this.name = !dbRef.name
+  !this.description = !dbRef.description
+  var !dbschk Collect all DBSET for $!dbRef
+  if ( !dbschk.unset() ) then
+    !arrayOfCurDbs = !dbRef.curDbs
+    !temp = ARRAY()
+    do !i values !arrayOfCurDbs
+      !temp.append(!i.name.substring(3))
+      !this.justCurrDb.append(!i.name.substring(3))
+    enddo
+    !this.curDbs = !temp.invert()
+    !arrayOfAllDbs = !dbRef.mem
+    !temp2 = ARRAY()
+    do !j values !arrayOfAllDbs
+      !temp2.append(!j.name.substring(3))
+    enddo
+    !this.defDbs = !temp2.difference(!this.curDbs).invert()
+    !this.dbRef = !dbRef
+    !this.location = !!adminApplic.getAdmContext().name
+  else
+    !arrayOfCurDbs = !dbRef.curDbs
+    !temp = ARRAY()
+
+    do !i values !arrayOfCurDbs
+      if (!i.type eq 'DB') then
+        !temp.append(!i.name.substring(3))
+        !this.justCurrDb.append(!i.name.substring(3))
+      else
+        !temp.append(!i.name.substring(2))
+        !this.justCurrDbsets.append(!i.name.substring(2))
+      endif
+    enddo
+
+    !this.curDbs = !temp.invert()
+    !arrayOfAllDbs = !dbRef.mem
+    !temp2 = ARRAY()
+
+    do !j values !arrayOfAllDbs
+      if (!j.type eq 'DB') then
+        !temp2.append(!j.name.substring(3))
+      else
+        !temp2.append(!j.name.substring(2))
+      endif
+    enddo
+
+    !this.defDbs = !temp2.difference(!this.curDbs).invert()
+
+    do !ddb values !this.defDbs
+      /*$!ddb
+      handle (2,109)
+        /$!ddb
+        !ddbname = name
+        !this.justDefDbsets.append(!ddbname)
+        golabel /itsadb
+      endhandle
+      !ddbname = name
+      !this.justDefDb.append(!ddbname.substring(3))
+      label /itsadb
+    enddo
+
+    !this.dbRef = !dbRef
+    !this.location = !!adminApplic.getAdmContext().name
+
+  endif
+
+endmethod
+-- End of method definition for .goVirtual(DBREF)
+------------------------------------------------------------------------
+--
+-- Method:  .goReal()
+--
+-- Description: Converts a virtual ADMVIRTMDB into a real MDB
+--
+-- Method Type: Function/ Procedure
+-- arguments:
+--  [#] [R/RW] [Data Type] [Description]
+-- Return:
+--  [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .goReal()
+  -- get the current open system db location name
+  !admLocRef = !!ce.admLoc
+
+  if(!this.location EQ !admLocRef.name)then
+    -- ##
+    !!alert.error(|You can not re-create the same MDB in the same location|)
+    return
+  endif
+  !!ce = !!dbrAdminGetWorld(|MDB|)
+
+  -- Validate the Location and warn about database allocation
+
+  -- Get all dbs at this location
+  !dbsAtLoc = !admLocRef.dbAll
+
+  !txtDbNames = ARRAY()
+  do !h values !dbsAtLoc
+    !txtDbNames.append(!h.name.substring(3) )
+  enddo
+  -- gives elements in curDbs not in the list of all dbs a this loc
+  !curDbsNotThere =  !this.curDbs.difference(!txtDbNames)
+  -- gives elements in defDbs not in the list of all dbs a this loc
+  !defDbsNotThere =  !this.defDbs.difference(!txtDbNames)
+  -- creates an array of a dbs missing from here
+  !curDbsNotThere.appendArray(!defDbsNotThere)
+  if(!curDbsNotThere.size() GT 0)then
+    -- Missing DBs do not prevent the database allocation from succeeding
+    !textString = | - |
+    !separator  = | |
+    do !j values !curDbsNotThere
+      !textString = !textString + !separator + !j
+      !separator = |, |
+    enddo
+    !errorString = |Warning - The MDB contains | + !curDbsNotThere.size().string()
+    !errorString2 = | Databases or DBSETS which have not|
+    !errorString3 = | been allocated or copied to location | + !admLocRef.name
+    !!alert.warning(!errorString + !errorString2 + !errorString3 + !textString)
+    -- ##
+    -- return error 1 '$!errorString'
+    !finaldbtocopy = !this.justCurrDb.difference(!curDbsNotThere)
+  else
+    !finaldbtocopy = !this.justCurrDb
+  endif
+  if(!defDbsNotThere.size() GT 0)then
+    !finaldefdbtocopy = !this.justDefDb.difference(!defDbsNotThere)
+  else
+    !finaldefdbtocopy = !this.justDefDb
+  endif
+
+  !mdbName = !this.name
+  call !!admCommand(|NEW MDB $!mdbName|)
+  handle any
+    !errorString = !!error.text
+    -- MDB already exists
+    call !!admCommand(|DELETE MDB|)
+    -- Revert to original database before abandon processing...
+    call !!admCommand('ADMINISTER SYSTEM LOCAL')
+    return error 1 '$!errorString'
+  endhandle
+  -- Set the attributes *** OLD PML SYNTAX ***
+  !!ce.description = !this.description
+  call !!admCommand(|SET MDB $!this.name|)
+
+  if (!finaldbtocopy.size() gt 0) then
+    do !x values !finaldbtocopy
+      call !!admCommand(|ADD $!x|)
+      call !!admCommand(|CURRENT $!x 1|)
+    enddo
+  endif
+
+  if (!this.justCurrDbsets.size() gt 0) then
+    do !y values !this.justCurrDbsets
+      call !!admCommand(|ADD DBSET /$!y|)
+      call !!admCommand(|CURRENT DBSET /$!y 1|)
+    enddo
+  endif
+
+  if (!finaldefdbtocopy.size() gt 0) then
+    do !x values !finaldefdbtocopy
+      call !!admCommand(|ADD $!x|)
+    enddo
+  endif
+
+  if (!this.justDefDbsets.size() gt 0) then
+    do !y values !this.justDefDbsets
+      call !!admCommand(|ADD DBSET /$!y|)
+    enddo
+  endif
+
+
+endmethod
+-- End of method definition for .goReal()

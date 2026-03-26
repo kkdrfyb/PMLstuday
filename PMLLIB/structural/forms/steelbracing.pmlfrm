@@ -1,0 +1,993 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            steelbracing.pmlfrm
+--    Type:          Form Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Tue May 13 14:06:33 2014
+
+--
+--  Description:     --   Brace Gapping Form for steel--
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  abort()                          -                   Abort Process
+--  apply()                          -                   Apply solution
+--  brace()                          -                   Perform bracing calculations
+--  checkBracing(ANY)                BOOLEAN             Check picked section
+--  checkReferenceSection(ANY)       BOOLEAN             Check picked section
+--  checkSection(ANY)                BOOLEAN             Check picked section
+--  clearBraceConfiguration()        -                   Clear the current brace data ready for a new brace configuration
+--  dimensionWorkingPoints()         -                   dimension working points
+--  dismiss()                        -                   Dismiss form
+--  enhance()                        -                   Enhance sections
+--  findGaps()                       -                   Find existing gaps
+--  gap()                            -                   Calculate gap & working point distance
+--  initialise()                     -                   Initialise when form shown
+--  owningType(DBREF,STRING)         DBREF               Get owner of passed type of element
+--  selectBracingType()              -                   Select bracing configuration
+--  selectSections()                 -                   Select sections for bracing
+--  steelBracing()                   -                   Constructor
+--  undoConfiguration()              -                   Revert to saved configuration
+--  unenhance()                      -                   Unenhance sections
+--
+-- Description:
+--   Brace Gapping Form for steel
+--
+------------------------------------------------------------------------
+--
+
+layout form !!steelBracing
+
+  -- Bracing Types
+  list .gapTypes 'Bracing Types' at x0.5 y0.2 callback '!this.selectBracingType()' width 26 lines 8
+
+  -- Gaps
+  frame .gapframe panel at xmin ymax+0.2
+    path down
+    text .gap1 'na' callback '!this.gap()' tagwidth 8 width 18 is REAL format !!distanceFmt
+    text .gap2 'na' callback '!this.gap()' tagwidth 8 width 18 is REAL format !!distanceFmt
+
+    -- Select
+    button .select 'Reselect' at xmin ymax+0.25 callback '!this.selectSections()' width 8
+    button .undo   'Reset Bracing' at xmin.gapTypes ymin.select callback '!this.undoConfiguration()'
+  exit
+
+  -- Apply
+  button .apply   'Apply'  at xmin.gapTypes  ymax+0.25  callback '!this.apply()' width 8
+  -- Dismiss
+  button .dismiss 'Cancel' at xmax form-size ymin       callback '!this.dismiss()' width 8
+
+  -- Form Members
+  -- Bracing object
+  member .bracing                 is STEELBRACEGAPPING
+
+  -- EDG Description
+  member .edgDescription          is STRING
+
+  -- Aid Number
+  member .aidNumber               is REAL
+
+  -- Reference items on selection
+  member .sections                is ARRAY
+  member .braces                  is ARRAY
+  member .savedBraces             is ARRAY
+  member .pickBracingKey          is STRING
+  member .pickReferenceSectionKey is STRING
+  member .currentPickObjectType   is STRING
+  member .pickCount               is REAL
+  member .configurationComplete   is BOOLEAN
+
+  -- Plane for current brace configuration
+  member .bracePlane              is PLANE
+
+  -- highlight management
+  member .braceHighlight          is COMENHANCE
+  member .referenceHighlight      is COMENHANCE
+  member .connectedHighlight      is COMENHANCE
+
+  --Undoable member
+  member .undoMember          is UNDOABLE
+
+exit
+-- End of form definition
+
+------------------------------------------------------------------------
+--
+-- Method:      steelBracing
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .steelBracing()
+
+  -- Initialise Variables
+  !this.formTitle   = 'Brace Gaps'
+  !this.iconTitle   = 'TubeBracing'
+  !this.callback    = '!this.initialise()'
+  !this.cancelCall  = '!this.dismiss()'
+
+  -- EDG Description
+  !this.edgDescription  = 'Steel Brace Gapping'
+
+  -- Aid Number
+  !this.aidNumber   = !!aidNumbers.add('Bracing Gap')
+
+  -- Bracing Configurations
+  !bracingTypes     = !this.bracing.configurations()
+
+  -- initialise brace plane
+  !this.bracePlane  = object PLANE()
+
+  -- Populate list
+  !this.gapTypes.dtext    = !bracingTypes[1]
+  !this.gapTypes.rtext    = !bracingTypes[2]
+
+  -- Pick types
+  !this.pickBracingKey          = 'BRACING'
+  !this.pickReferenceSectionKey = 'REFERENCE'
+  !this.currentPickObjectType   = !this.pickBracingKey
+  !this.pickCount = 0
+
+  !this.braceHighlight.setColour(object COLOUR('Green'))
+  !this.referenceHighlight.setColour(object COLOUR('Turquoise'))
+  !this.connectedHighlight.setColour(object COLOUR('BrightRed'))
+
+  -- Undoable gadgets
+  !this.undoMember.description('Undo Bracing Changes')
+  !this.apply.setUndoable(!!steelBracing.undoMember)
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      initialise
+--
+-- Description: Initialise when form shown
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .initialise()
+
+  -- set default
+  !this.selectBracingType()
+  !this.configurationComplete = false
+  !this.apply.active = false
+  !this.undo.active  = false
+
+  -- ?? Temporary
+--  !!cmsys.executecommand('AVEVA.Interaction.StarCADDetach')
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      dismiss
+--
+-- Description: Dismiss form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .dismiss()
+
+  -- clear brace data
+  !this.clearBraceConfiguration()
+
+  -- Remove EDG events
+  !!edgCntrl.remove(!this.edgDescription)
+
+  -- Hide form
+  !this.hide()
+
+  -- ?? Temporary
+--  !!cmsys.executecommand('AVEVA.Interaction.StarCADAttach')
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      apply
+--
+-- Description: Apply solution
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .apply()
+
+  -- set flag for new configuration
+  !this.configurationComplete = true
+  !this.undo.active           = true
+
+  !this.brace()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      brace
+--
+-- Description: Perform bracing calculations
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .brace()
+
+  -- Copy selected sections and assign to relevant members in the bracing object
+  !this.bracing.refSections = !this.sections
+  !this.bracing.bracing     = !this.braces
+
+  -- Perform the bracing calculations
+  !this.gap()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      gap
+--
+-- Description: Calculate gap & working point distance
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .gap()
+
+  -- incomplete brace configuration, don't gap until complete configuration
+  if ( !this.configurationComplete.not() ) then
+    return
+  endif
+
+  -- something wrong with brace configuration setup - abort
+  if ( !this.bracing.configuration.gaps.size() eq 0 ) then
+    !!alert.warning('No bracing configuration selected')
+    return
+  endif
+
+  --Get gaps and pass them to the gapping object
+  !gaps = ARRAY()
+
+  do !i from 1 to !this.bracing.configuration.gaps.size()
+    !gap = !this.attribute('GAP' & !i).val
+    if(!gap.unset()) then
+      !this.attribute('GAP' & !i).val = 0
+      !gap = 0
+    endif
+    !gaps.append(!gap)
+  enddo
+
+  -- remove any aids created for previous gaps
+  aid clear all $!<this.aidNumber>
+
+  ---------------------------------------------------------------------------------
+  -- This is where the brace gapping object is used to calculate new working points
+  -- Modify gaps
+  !success = !this.bracing.setGaps(!gaps)
+  if ( !success.not() ) then
+    -- error detected in bracing data - clear brace data
+    !this.clearBraceConfiguration()
+    return
+  endif
+  ---------------------------------------------------------------------------------
+
+  -- Dimension the working points
+  !this.dimensionWorkingPoints()
+
+  -- Set the start and end positions of the brace elements
+  -- this relies on JFREE to be false so joints automatically move when sctn end repositioned
+  !this.bracing.setWorkingPoints()
+
+  -- Get round to re-enhance sections
+  !this.unenhance()
+  -- refresh
+  !this.enhance()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      findGaps
+--
+-- Description: Find existing gaps
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .findGaps()
+
+  -- remove any aids created for previous gaps
+  aid clear all $!<this.aidNumber>
+
+  -- Copy selected sections and assign to relevant members in the bracing object
+  !this.bracing.refSections = !this.sections
+  !this.bracing.bracing     = !this.braces
+
+  ---------------------------------------------------------------------------------
+  -- This is where the brace gapping object is used to find existing working points
+  -- Find gaps
+  if ( !this.bracing.findGaps().not() ) then
+    -- error detected in bracing data - clear brace data
+    !this.clearBraceConfiguration()
+    return
+  endif
+  ---------------------------------------------------------------------------------
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      undoConfiguration
+--
+-- Description: Revert to saved configuration
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .undoConfiguration()
+
+  -- remove any aids created for previous gaps
+  aid clear all $!<this.aidNumber>
+
+  do !savedBrace values !this.savedBraces
+    !savedBrace[1].posStart = !savedBrace[2]
+    !savedBrace[1].posEnd   = !savedBrace[3]
+  enddo
+
+  !this.clearBraceConfiguration()
+  !this.undo.active  = false
+  !this.apply.active = false
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      selectBracingType
+--
+-- Description: Select bracing configuration
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .selectBracingType()
+
+  --Initialise Variables
+  !this.clearBraceConfiguration()
+
+  -- Set current brace configuration
+  if(!this.bracing.configuration(!this.gapTypes.selection())) then
+
+    -- Populate gap input fields
+    do !i from 1 to 2
+      !gadget = !this.attribute('GAP' & !i)
+
+      -- Check for input
+      if(defined(!this.bracing.configuration.gaps[!i])) then
+        !gadget.tag     = !this.bracing.configuration.gaps[!i]
+--        !this.attribute('GAP' & !i).active  = true
+        if(defined(!this.bracing.configuration.gapDefaults[!i])) then
+          !gadget.val   = !this.bracing.configuration.gapDefaults[!i]
+        else
+          !gadget.val   = 0
+        endif
+
+      else
+        -- No gap
+        !gadget.tag     = '  na  '
+        !gadget.active  = false
+      endif
+    enddo
+
+  -- Configuration failed
+  else
+    write('Debug: failed to set brace configuration')
+    return
+
+  endif
+
+  -- start a selection sequence
+  !this.selectSections()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      selectSections
+--
+-- Description: Select sections for bracing
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .selectSections()
+
+  -- Initialise Variables
+
+  -- Define event packet
+  !packet                   = object EDGPACKET()
+  !packet.description       = !this.edgDescription
+  !packet.action            = '!!steelBracing.checkSection(!this.return[1])'
+  !packet.escape            = '!!steelBracing.abort()'
+  !packet.remove            = false
+  !packet.priority          = 1
+
+  -- Define Packet
+  !pickPacket               = object EDGPICKPACKET()
+  !pickPacket.description   = 'Multi pick for section and bracings'
+  !pickPacket.prompt        = 'Pick'
+
+  -- Define basic pick for multiple pick
+  !pickType                 = object EDGPICKTYPE()
+  !pickType.stdElement(!this.gapTypes.selection('Dtext'))
+  !pickType.pick.modifiable = false
+  -- Filter for only sections
+  !pickType.pick.input[3]   = 'HARDTYPE inset(|GENSEC|,|SCTN|,|PANE|)'
+
+  -- Define Pick
+  !pickPacket.picks[1]      = !pickType
+
+  -- Define picks for packet
+  !packet.pickPacket        = !pickPacket
+
+  --initialise brace configuration data
+  !this.clearBraceConfiguration()
+
+  !this.apply.active         = false
+  !this.undo.active          = false
+
+  -- Start EDG Event
+  if(!!edgCntrl.add(!packet)) then
+    !this.unenhance()
+    !this.sections.clear()
+    !this.braces.clear()
+    !this.savedBraces.clear()
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkSection
+--
+-- Description: Check picked section
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ANY         Pick data from EDG system
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     TRUE if successful.   FALSE if error found
+--
+------------------------------------------------------------------------
+
+define method .checkSection(!data is ANY) is BOOLEAN
+
+  -- increment pick number and find number of picks required for this brace configuration
+  !this.pickCount = !this.pickCount + 1
+  !maxPicks       = !this.bracing.configuration.bracing.size() + !this.bracing.configuration.sections.size()
+
+  -- Check that picked element is valid
+  if( !this.currentPickObjectType eq !this.pickBracingKey) then
+
+    -- check selected brace element
+    if ( !this.checkBracing(!data).not() ) then
+      !this.abort()
+      return false
+    endif
+    -- loop through the brace configuration and save data for undo
+    do !braceNumber indices !this.braces
+      !this.savedBraces[!braceNumber][1] = !this.braces[!braceNumber][1]
+      !this.savedBraces[!braceNumber][2] = !this.braces[!braceNumber][1].posStart
+      !this.savedBraces[!braceNumber][3] = !this.braces[!braceNumber][1].posEnd
+    enddo
+
+  else
+
+    -- check selected reference element
+    if ( !this.checkReferenceSection(!data).not() ) then
+      !this.abort()
+      return false
+    endif
+
+  endif
+
+  -- Make the Apply active early to allow final pick to be unset
+  if (!this.pickCount ge !maxPicks - 1) then
+    if (!this.bracing.configuration.key inset('DIAGONAL','CROSS','KNEE','K1')) then
+      !this.apply.active = true
+    endif
+  endif
+
+  if( !this.pickCount ge !maxPicks ) then
+
+    -- Pick sequence is complete
+    -- finished pick sequence
+    !!edgCntrl.remove(!this.edgDescription)
+    !this.apply.active = true
+    -- show existing gaps
+    !this.findGaps()
+
+  else
+
+    -- still picking brace configuration
+    -- set flag for incomplete configuration
+    !this.configurationComplete = false
+    -- if all bracing selected, set up picks for reference sections
+    if( !this.pickCount ge !this.bracing.configuration.bracing.size() ) then
+      -- Set prompt for reference sections
+      !nextPick = !this.pickCount + 1 - !this.bracing.configuration.bracing.size()
+      !!edgCntrl.setPrompt('Pick', 'Reference ' & !nextPick.string())
+      !this.currentPickObjectType = !this.pickReferenceSectionKey
+    else
+      -- set prompt for bracing
+      !nextPick = !this.pickCount + 1
+      !!edgCntrl.setPrompt('Pick', !this.gapTypes.selection('Dtext') & ' ' & !nextPick.string())
+      !this.currentPickObjectType = !this.pickBracingKey
+    endif
+
+  endif
+
+  return true
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkBracing
+--
+-- Description: Check picked section
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ANY         Pick data from EDG system
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     TRUE if successful.   FALSE if error found
+--
+------------------------------------------------------------------------
+
+define method .checkBracing(!data is ANY) is BOOLEAN
+
+  -- Initialise Variables
+  !section    = !data.item
+  !index      = !this.braces.size() + 1
+
+  -- Check section picked is updatable
+  if(!!dbrefUpdatable(!section).not()) then
+    !!alert.warning('Unable to modify picked bracing (' & !!error.text & ')')
+    return false
+  endif
+
+  -- Check if end is connected
+  -- If section is not connected, then give a warning and stop
+  !refTemp = !section.attribute('joiStart')
+  if(badref(!refTemp) or !refTemp.set().not()) then
+    !!alert.warning('Bracing section start is not connected. Bracing must be connected at both ends')
+     return false
+  endif
+  !refTemp = !section.attribute('joiEnd')
+  if(badref(!refTemp) or !refTemp.set().not()) then
+    !!alert.warning('Bracing section end is not connected. Bracing must be connected at both ends')
+    return false
+  endif
+
+  -- Joint information
+  !jointStartConnection = !this.owningType(!section.attribute('joiStart'), !section.type)
+  if(!jointStartConnection.set().not()) then
+    !!alert.warning('Bracing section start is not connected. Bracing must be connected at both ends')
+    return false
+  endif
+
+  !jointEndConnection   = !this.owningType(!section.attribute('joiEnd'), !section.type)
+  if(!jointEndConnection.set().not()) then
+    !!alert.warning('Bracing section start is not connected. Bracing must be connected at both ends')
+    return false
+  endif
+
+  -- Check we can modify sections
+--  if(!!dbrefUpdatable(!jointStartConnection).not()) then
+--    !!alert.warning('Unable to modify section (' & !!error.text & ')')
+--    return false
+--  endif
+--  if(!!dbrefUpdatable(!jointEndConnection).not()) then
+--    !!alert.warning('Unable to modify section (' & !!error.text & ')')
+--    return false
+--  endif
+
+  -- check that brace and its connections lie in the same plane
+  if( !this.bracePlane.unset() ) then
+
+    -- establish brace plane from brace and one of its connections
+    !braceDirection           = !section.zDirection
+    !startConnectionDirection = !jointStartConnection.zDirection
+    if( !braceDirection.isParallel(!startConnectionDirection) ) then
+      -- invalid bracing if brace is parallel to connection
+      !!alert.error( 'Invalid brace configuration: Brace is parallel to one of its connections')
+      return false
+    endif
+    !pvPlane          = object POINTVECTOR(!section.posStart, !braceDirection.orthogonal(!startConnectionDirection))
+    !this.bracePlane  = !pvPlane.plane()
+    !bracePlaneNormal = !pvPlane.direction
+
+  else
+
+    -- check that all bracing and connection elements lie in the brace plane (within tolerance about 0.5degree)
+    -- check that the other connection lies in the same plane
+    !bracePlaneNormal = !this.bracePlane.orientation.zDir()
+    if( !bracePlaneNormal.dot(!section.zDir).abs() gt 0.001 ) then
+      !!alert.error( 'Invalid brace configuration: Brace does not lie in the same plane as the rest of the bracing configuration')
+      return false
+    endif
+    -- Start Connection
+     if( !bracePlaneNormal.dot(!jointStartConnection.zDir).abs() gt 0.001 ) then
+      !!alert.error( 'Invalid brace configuration: Brace start connection does not lie in the same plane as the rest of the bracing configuration')
+      return false
+    endif
+    !pvPlane = object POINTVECTOR(!section.posStart,!bracePlaneNormal)
+
+  endif
+
+  -- check that the end connected section is parallel to the bracing plane (within tolerance about 0.5degree)
+  if( !pvPlane.direction.dot(!jointEndConnection.zDir).abs() gt 0.001 ) then
+    !!alert.error( 'Invalid brace configuration: Brace and one of its connections do not lie in the same plane')
+    return false
+  endif
+
+ -- Enhance the bracing
+  !this.braceHighlight.addItem(!section)
+
+  -- Enhance connected sections
+  !this.connectedHighlight.addItem(!jointStartConnection)
+  !this.connectedHighlight.addItem(!jointEndConnection)
+
+  -- check that no brace items have been selected that are already connection elements
+  do !braceDefn values !this.braces
+    if( !section eq !braceDefn[1] ) then
+      !!alert.error( 'Invalid brace configuration: Brace element has already been selected')
+      return false
+    endif
+    if( !section eq !braceDefn[2] or !section eq !braceDefn[3] ) then
+      !!alert.error( 'Invalid brace configuration: Element selected is already connected to a brace element')
+      return false
+    endif
+  enddo
+
+  -- Define section information
+  !this.braces[!index][1] = !section
+  !this.braces[!index][2] = !jointStartConnection
+  !this.braces[!index][3] = !jointEndConnection
+
+  return true
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkReferenceSection
+--
+-- Description: Check picked section
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ANY         Pick data from EDG system
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     TRUE if successful.   FALSE if error found
+--
+------------------------------------------------------------------------
+
+define method .checkReferenceSection(!data is ANY) is BOOLEAN
+
+  -- Initialise Variables
+  !section    = !data.item
+  !index      = !this.sections.size() + 1
+
+--  -- check that reference element can be projected onto the brace plane
+--  !bracePlaneNormal = !this.bracePlane.orientation.zDir()
+--  if( !bracePlaneNormal.dot(!section.zDir).abs() gt 0.001 ) then
+--    !!alert.error( 'Invalid brace configuration: Reference section does not lie in the same plane as the rest of the bracing configuration')
+--    return false
+--  endif
+--
+--  -- A reference section must not be parallel to a brace
+--  do !brace values !this.braces
+--    -- check reference against brace
+--    if( !brace[1].zDirection.isParallel(!section.zDirection) ) then
+--      !!alert.error( 'Invalid brace configuration: Reference section parallel to brace section')
+--      return false
+--    endif
+--  enddo
+
+  -- Enhance the reference
+  !this.referenceHighlight.addItem(!section)
+
+  -- Define section information
+  !this.sections[!index] = !section
+
+  return true
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      abort
+--
+-- Description: Abort Process
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .abort()
+
+  -- clear brace data
+  !this.clearBraceConfiguration()
+
+  -- finish pick sequence
+  !!edgCntrl.remove(!this.edgDescription)
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      clearBraceConfiguration
+--
+-- Description: Clear the current brace data ready for a new brace configuration
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .clearBraceConfiguration()
+
+  -- Unenhance all
+  !this.unenhance()
+
+  -- clear data
+  !this.sections.clear()
+  !this.braces.clear()
+  !this.savedBraces.clear()
+
+  -- reset pick object type for new pick sequence
+  !this.currentPickObjectType   = !this.pickBracingKey
+  !this.pickCount = 0
+
+  -- Remove aid graphics
+  AID CLEAR ALL $!<this.aidNumber>
+
+  -- set flag for new configuration
+  !this.configurationComplete = false
+
+  -- initialise brace plane
+  !this.bracePlane = object PLANE()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      unenhance
+--
+-- Description: Unenhance sections
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .unenhance()
+
+  !this.braceHighlight.clear()
+  !this.referenceHighlight.clear()
+  !this.connectedHighlight.clear()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      enhance
+--
+-- Description: Enhance sections
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .enhance()
+
+  -- enhance reference sections
+  !this.referenceHighlight.addItems(!this.sections)
+
+  -- enhance brace sections and their connected sections
+  do !section values !this.braces
+    !this.braceHighlight.addItem(!section[1])
+    !this.connectedHighlight.addItem(!section[2])
+    !this.connectedHighlight.addItem(!section[3])
+  enddo
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      dimensionWorkingPoints
+--
+-- Description: dimension working points
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .dimensionWorkingPoints()
+
+  -- Dimension working points
+  do !i indices !this.bracing.dimension
+
+    !dimTextOffset = 250mm
+    -- draw dimension - ignore coincident work points
+    if ( !this.bracing.dimension[!i][1].distance(!this.bracing.dimension[!i][2]) gt 1mm ) then
+      -- draw dimension
+      -- line between working points
+      !line     = !this.bracing.dimension[!i][1].line(!this.bracing.dimension[!i][2])
+      --draw dimension line
+      !line     = !line.offset(!this.bracing.dimension[!i][3], !dimTextOffset)
+      --draw dimension leader lines
+      !pLine    = !this.bracing.dimension[!i][1].line(!line.startPosition)
+      !pLine.draw(!this.aidNumber,1,16)
+      !pLine    = !this.bracing.dimension[!i][2].line(!line.endPosition)
+      !pLine.draw(!this.aidNumber,1,16)
+      -- dimension text position
+      !midPoint = !line.proportion(0.5)
+      !offset   = !line.length().string(!!distanceFmt)
+      AID TEXT NUMBER $!<this.aidNumber> |$!offset| AT $!midPoint
+      -- move dimension line back a bit for better dimension representation
+      !line     = !line.offset(!this.bracing.dimension[!i][3].opposite(), max( 10mm, !dimTextOffset * 0.02) )
+      !line.draw(!this.aidNumber,1,16)
+    endif
+
+  enddo
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      owningType
+--
+-- Description: Get owner of passed type of element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element reference
+--    2   R      STRING      Type of owner
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       Owner of specified type
+--
+------------------------------------------------------------------------
+
+define method .owningType(!element is DBREF, !passedType is STRING) is DBREF
+
+  -- Initialise Variables
+  !return = object DBREF()
+
+  var !nounData NOUNDEF $!<passedType> NAME
+  !type   = !nounData[1]
+
+  -- Owner list
+  !owners = !element.ownLst
+  !owners.invert()
+
+  do !owner values !owners
+    !oType    = !owner.hardType
+    if(!type.match(!oType).boolean()) then
+      !return = !owner
+      break
+    endif
+  enddo
+
+  -- Return
+  return !return
+
+endmethod
+-- End of method

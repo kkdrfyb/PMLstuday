@@ -1,0 +1,2097 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           mdscreateftfifteen.pmlobj
+--  Type:           Object Definition
+--  Group:          Multi Discipline Supports Application
+--  Keyword:        MDS
+--  Module:         Design
+--  Replaces:
+--  Author:         Michael Board
+--  Last Modify:    Wan Oh (Alex)
+--  Created:        09 Thu Jan 2014
+--
+--  Description:     Object to create FT15 support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createByCursor()                 BOOLEAN             Create by cursor
+--  createByDimension()              BOOLEAN             Create by dimension
+--  createFT15(STRING)               BOOLEAN             Create FT15 framework support
+--  mdscreateftfifteen()             -                   Constructor
+--  pick1Cursor()                    BOOLEAN             First pick for create by cursor
+--  pick2Cursor()                    BOOLEAN             Second pick for create by cursor
+--  selectOption()                   BOOLEAN             Select build option
+--
+define object MDSCREATEFTFIFTEEN
+
+  member .softType is STRING
+
+  member .pick1 is DBREF
+  member .pick2 is DBREF
+
+  member .idType is REAL
+  member .testCe1 is ARRAY
+
+  member .support is MDSSUPPORT
+  member .overlap is REAL
+  member .selection is STRING
+  member .datum is DBREF
+  member .stru is DBREF
+  member .name is STRING
+
+  member .p10Dir is DIRECTION
+  member .p11Dir is DIRECTION
+  member .pLDir is DIRECTION
+  member .pADir is DIRECTION
+
+  member .firstDir is DIRECTION
+  member .secondDir is DIRECTION
+  member .downDirection is DIRECTION
+  member .upDirection is DIRECTION
+
+  member .supportMembers is MDSSUPPORTMEMBERS
+
+  member .clearance is REAL
+
+  member .suppArray is ARRAY
+
+  member .currentUnits is COMUNITS
+
+  member .config is REAL
+  member .templateRef is DBREF
+
+  member .first is STRING
+  member .second is STRING
+
+  member .offset is REAL
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      mdscreateftfifteen
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return FALSE:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdscreateftfifteen()
+
+  --constructor
+  !this.softType = object STRING()
+  !this.pick1 = object DBREF()
+
+  !this.idType = object REAL()
+  !this.testCe1 = object ARRAY()
+
+  !this.support = object MDSSUPPORT()
+
+  !this.overlap = object REAL()
+  !this.selection = object STRING()
+  !this.datum = object DBREF()
+  !this.stru = object DBREF()
+  !this.name = object STRING()
+
+  !this.p10Dir = object DIRECTION()
+  !this.p11Dir = object DIRECTION()
+  !this.pLDir = object DIRECTION()
+  !this.pADir = object DIRECTION()
+  !this.downDirection = object DIRECTION(|D|)
+  !this.upDirection = object DIRECTION(|U|)
+
+  !this.supportMembers = object MDSSUPPORTMEMBERS()
+
+  !this.clearance = object REAL()
+
+  !this.suppArray = object ARRAY()
+
+  !this.currentUnits = object COMUNITS()
+
+  !this.config = object REAL()
+
+  !this.first = object STRING()
+  !this.second = object STRING()
+
+  !this.offset = object REAL()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createFT15
+--
+-- Description: Create FT15 framework support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return FALSE:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createFT15(!method is STRING) is BOOLEAN
+
+  -- Find current units and set the distance unit to metric
+  !this.currentUnits = !!kGetSetUnits()
+  -- Initialise variables
+  call !!mdsResetPins(1, 10)
+
+  !this.idType = 2
+  -- idtype 2 is the list og GENSEC compatible picks
+  !this.support = !!mdsSupportEditor.support
+  !this.overlap = !!mdsOptions.overlap.val
+  !this.selection = !!mdsSetSteel.size.selection(|RTEXT|)
+  !this.datum = !this.support.datum
+  !this.stru = !this.support.stru
+  !this.name = !this.stru.name
+  !this.p10Dir = !this.support.p10Dir
+  !this.p11Dir = !this.support.p11Dir
+  !this.pLDir = !this.support.pLDir
+  !this.pADir = !this.support.pADir
+  !this.offset = 0
+
+  !connectionGensecs = ARRAY()
+  !connect           = ARRAY()
+
+  !this.templateRef = !!mdsOptions.templates.val.dbRef()
+  handle any
+    return FALSE
+  endhandle
+
+  if (!this.selectOption().not()) then
+    !!mdsSupportEditor.restoreDims()
+    return FALSE
+  endif
+
+  if (!this.stru.description.match(|Internally Bolted|).gt(0).and(!this.config.neq(4))) then
+    !!mdsSetSteel.size.val = 1
+    !this.selection = !!mdsSetSteel.size.selection(|RTEXT|)
+
+    if (!!mdsSetSteel.shown()) then
+      !!mdsSetSteel.hide()
+    endif
+  endif
+
+  --Find an appropriate template which is valid for the dimensions of the support and bore of the pipe
+  !continue = !!mdsSelectTemplate(!this.selection, !this.currentUnits)
+
+  if (!continue[3].not()) then
+    --If a template could not be found, display the error message and return
+    !!alert.error(!continue[2])
+    !!mdsSupportEditor.restoreDims()
+    return FALSE
+
+  endif
+
+  --Set the same template if it is valid, or set the new template if a new valid template was found.
+  !this.selection = !continue[1]
+
+  !this.supportMembers = object MDSSUPPORTMEMBERS(!this.datum)
+
+  --<K.Pleschner>May 06
+  !datumDflts = object MDSANCGEOMDFLTS(!this.datum)
+  !this.clearance = !datumDflts.cend
+  --<K.Pleschner>May 06
+
+  -- Does the support have attached/Associated supports
+  if (!!mdsGetConnectedSupp(!this.stru)) then
+    !!kRestoreUnits(!this.currentUnits)
+    !!mdsSupportEditor.restoreDims()
+    return FALSE
+
+  endif
+
+  -- Set Description for Beams to Identify for each type of Support Configuration
+  if (!this.config inset(1, 3)) then
+    !this.first = |First|
+    !this.second = |Second|
+
+  elseif (!this.config.eq(2)) then
+    !this.first = |Web Connection|
+    !this.second = |Bottom Flange Connection|
+
+  elseif (!this.config.eq(4)) then
+    !this.first = |Lowest|
+    !this.second = |Highest|
+
+  endif
+
+  !form = !!mdsSupportEditor
+
+  -- Check that datum ANCI has been created
+  if (!this.datum.set().not()) then
+    !!alert.message(|datum ANCI has not been created|)
+    !!kRestoreUnits(!this.currentUnits)
+    return FALSE
+
+  endif
+
+  -- store compensations
+  !compensatingPlates = !!mdsCompplateDflts.compensatingPlates(!form)
+
+  !this.suppArray = !this.support.bars[1]
+
+  -- Store matref for resetting later
+  !storeMat = object ARRAY()
+  !storeMat = !!mdsStoreMat(!this.name)
+
+  -- Get general direction of pleave of datum ANCI
+  -- Plane direction is nearest value to 1
+  !up = !this.pLDir.up.abs()
+  !east = !this.pLDir.east.abs()
+  !north = !this.pLDir.north.abs()
+  !max = !up.max(!east).max(!north)
+
+  if (!max.eq(!up)) then
+    !planeDir = object DIRECTION(|U|)
+
+  elseif (!max.eq(!east)) then
+    !planeDir = object DIRECTION(|E|)
+
+  else
+    !planeDir = object DIRECTION(|N|)
+
+  endif
+
+  -- Determine the general Pleave direction of the datum ANCI
+  PIN 1 COPY PL OF $!<this.datum>
+  PIN 1 PLANE PIN 1 CLEAR 0 BEH $!<this.datum>
+  PIN 1 DIR $!<planeDir>
+  PIN 2 COPY PIN 1
+  PIN 2 PLANE PIN 2 THRO $!<this.datum>
+
+  -- Generate pin positions for each creation type
+
+  if (!method.eq(|CURSOR|)) then
+
+    if (!this.pick1Cursor().not()) then
+      !!mdsResetPins(1, 10)
+      return FALSE
+
+    endif
+
+  elseif (!method.eq(|DIMENSION|)) then
+
+    if (!this.createByDimension().not()) then
+      !!mdsResetPins(1, 10)
+      !!mdsSupportEditor.restoreDims()
+      return FALSE
+
+    endif
+  endif
+
+  -- Create and ARRAY of ANCI with Packing Pieces (PDMS Names ONLY)
+  -- and the Type and Size of the Packing Pieces to Recreate
+  !packers = !!mdsPackers(!this.support)
+
+  -- Navigate to Structure
+  !!ce = !this.stru
+
+  -- Pins now in position create framework
+  DELETE STRU MEM
+  handle (41,66) (2,113) (2,113)
+  endhandle
+
+  --<WD>Oct 2000
+  if (!this.pADir.eq(!this.upDirection).or(!this.pLDir.eq(!this.upDirection))) then
+    !mdsTemplateName = !this.templateRef.name & |/FT15V/| & $!<this.selection>
+  else
+    !mdsTemplateName = !this.templateRef.name & |/FT15H/| & $!<this.selection>
+  endif
+
+  !mdsTemplateRef = object DBREF(!mdsTemplateName)
+
+  !this.stru.:mdsCheck = !mdsTemplateRef.:mdsCheck
+  !this.stru.:mdsFraMirror = !mdsTemplateRef.:mdsFraMirror
+  --<WD>Oct 2000
+
+  --<WD>Feb 2004
+  -- Position the MDS STRU
+  if (!this.datum.sTyp.eq(|AT60|)) then
+    AT P9 OF $!<this.datum>
+  else
+    AT $!<this.datum>
+
+  endif
+  --<WD>Feb 2004
+
+  NEW FRMW $!<this.name>/MAIN
+
+  !frmw = !!kCollectAllFor(|FRMW|, ||, !mdsTemplateRef)
+  !frameFormat = !frmw[1].name.before(|-FRMW|)
+
+  COPY ATTRIB OF $!<frmw[1]>
+  COPY MEM OF $!<frmw[1]> RENAME $!<frameFormat> $!<this.name>
+
+  -- attempt to get dimensions into the supporteditor
+  !ssrefe= !this.datum.member[1]
+  !ssrefe.despar = !mdsTemplateRef.despar
+
+  if (!this.config.neq(4)) then
+    !!ce = $!<this.name>-V1
+    DELETE GENSEC
+
+  endif
+
+  -- Get direction of P9 of datum ANCI and dist between p9 and p0
+  -- Navigate to Structure
+  !!ce = !this.stru
+
+  -- Set stru description for template recognition
+  !this.stru.desc = !mdsTemplateRef.desc
+  !this.stru.:mdsBars = !mdsTemplateRef.:mdsBars
+
+  if (!this.pADir.eq(!this.upDirection).or(!this.pLDir.eq(!this.upDirection))) then
+    !moveDir = !this.support.p9Dir
+    !oriZDirection = !this.support.p9Dir
+    !oriZDirection.up = !this.support.p9Dir.up * -1
+    !oriZDirection.east = !this.support.p9Dir.east * -1
+    !oriZDirection.north = !this.support.p9Dir.north * -1
+
+  else
+    !moveDir = !this.downDirection
+    !oriZDirection = !this.upDirection
+
+  endif
+
+  !oriXDirection = !this.secondDir
+
+  MOVE $!<moveDir> THRO P9 OF $!<this.datum>
+
+  -- Move the STRU to the Offset Position relative to the setting in the UDA
+  -- :MdsNudgeDist of the DATUM ATTA only.
+  !nudgeDist = !this.datum.:MDSNudgeDist
+  if (!nudgeDist.neq(0)) then
+    if (!nudgeDist.string().match('-').eq(1)) then
+      !nudgeDist = !nudgeDist.abs()
+    else
+      !nudgeDist = -!nudgeDist
+    endif
+    move $!this.support.pldir dist $!nudgeDist
+  endif
+
+  ORI X IS $!<oriXDirection> AND Z IS $!<oriZDirection>
+
+  -- Navigate to Cross Bar
+  !!ce = $!<this.name>-BAR-1
+  !barRef = !!ce
+
+  !collection = object COLLECTION()
+  !collection.scope(!barRef)
+  !collection.type(|FIXING|)
+  !boltPlate = !collection.results().first()
+  handle any
+    !boltPlate = object DBREF()
+  endhandle
+
+  !gensec = object MDSGENSEC(!!ce)
+
+  if (!this.offset.neq(0)) then
+    !offsetDir = !moveDir.string().before(|WRT|).trim()
+    BY $!<offsetDir> $!<this.offset>
+  endif
+
+  -- Determine if datum ANCI beyond Pin10, for example, SECOND Beam CentreLine Location
+  var !pin10Dir PIN 10 DIRE WRT WORLD
+  PIN 5 COPY PIN 10
+  PIN 5 PLANE PIN 5 THRO $!<this.datum>
+  var !p10P5Dir CONS DIR PIN 10 TO PIN 5
+
+  -- Extend and move cross bar
+  if (!pin10Dir.eq(!p10P5Dir)) then
+    !gensec.extend(|START|, |PIN|, 4)
+    !gensec.extend(|END|, |PIN|, 9)
+
+  else
+    !gensec.extend(|END|, |PIN|, 4)
+    !gensec.extend(|START|, |PIN|, 9)
+
+  endif
+
+  if (!this.pADir.eq(!this.upDirection).or(!this.pLDir.eq(!this.upDirection))) then
+    if (!this.support.rotateCur) then
+      -- Re-orientate cross bar
+      !midPosition = MIDP OF CE
+      PIN 1 AT $!<this.datum>
+      PIN 1 DIR $!<moveDir>
+      PIN 2 AT $!<midPosition>
+      PIN 2 DIR $!<moveDir>
+      PIN 1 PLANE PIN 1 THRO PIN 2
+      PIN 1 DIR $!<this.secondDir>
+      PIN 1 PLANE PIN 1 THRO PIN 2
+      PIN 1 DIR $!<moveDir>
+      ROTATE THRO PIN 1 ABOUT PIN 1 BY 180
+
+    endif
+  endif
+
+  -- Position CL of ANCI and STRU on BackMark of 'BAR-1' Cross Bar
+  -- to suit BOS of Selected Beam(s) - Vertical Pipes Only
+  if (!this.config.eq(1).and(!method.eq(|CURSOR|))) then
+    if (!this.pADir.eq(!this.upDirection).or(!this.pLDir.eq(!this.upDirection))) then
+      !!ce = !this.datum
+      PLANE $!<this.upDirection> THRO PIN 3
+
+      do !i indices !this.suppArray
+        !!ce = !this.suppArray[!i]
+        THRO PIN 3
+
+      enddo
+
+      -- Move support to new position
+      !!ce = !this.stru
+      MOVE $!<this.upDirection> THRO $!<this.datum>
+
+    endif
+
+    -- Configs '2', '3' and '4'
+  elseif (!this.config.neq(1).and(!method.eq(|CURSOR|))) then
+    if (!this.pADir.eq(!this.upDirection).or(!this.pLDir.eq(!this.upDirection))) then
+      PIN 6 COPY PIN 7
+      PIN 6 PLANE PIN 6 CLEAR 0 INF CE
+      !drop = !!kStrReal(|CONST DIST PIN 6 TO PIN 7|)
+
+      if (!drop.gt(0)) then
+        -- Move to correct position
+        VAR !dir CONS DIR PIN 6 TO PIN 7
+        !dropDir = !dir.direction().wrt(world)
+        !!ce = !this.datum
+
+        MOVE $!<dropDir> DIST $!<drop>
+        PIN 6 PLANE PIN 6 THRO CE
+
+        do !i indices !this.suppArray
+          !!ce = !this.suppArray[!i]
+          THRO PIN 6
+
+        enddo
+
+        -- Move support to new position
+        !!ce = !this.stru
+
+        MOVE $!<dropDir> THRO $!<this.datum>
+
+      endif
+
+    else
+      !clearanceValue = 0
+
+      if (!boltPlate.set()) then
+        !clearanceValue = ($!<boltPlate.para[1]> mm) * -1
+
+      endif
+
+      MOVE $!<this.downDirection> CLEAR $!<clearanceValue> BEH PIN 7
+
+    endif
+  endif
+
+  -- If Config is '4' then Navigate to Vertical Section of the Framework Structure -
+  -- Move and Extend Vertical Section to the Centre and from Bottom of the SECOND Beam
+  if (!this.config.eq(4)) then
+    !!ce = $!<this.name>-V1
+
+    !gensec = object MDSGENSEC(!!ce)
+
+    !value = $!!<ce.para[1]> / 2
+    !dim3 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension3|)
+
+    if (!dim3.eq(0).and(!this.config.eq(4))) then
+      !dim3 = !this.overlap + !value
+      !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension3|, !dim3)
+    endif
+
+    -- Move to the CL of the SECOND Beam - Pin 10 is on the CL of SECOND Beam
+    var !pin10Dir PIN 10 DIRE WRT WORLD
+    MOVE $!<pin10Dir> WRT WORLD THRO PIN 10
+
+    -- Position Pins '1', '2', '3' and '5'
+    PIN 1 COPY PIN 10
+    PIN 1 PLANE PIN 1 CLEAR 0 BEH $!<this.name>-V1
+    PIN 2 COPY PIN 10
+    PIN 2 PLANE PIN 2 CLEAR 0 BEH $!<this.name>-V1
+    PIN 3 COPY PIN 10
+    PIN 3 DIR U WRT WORLD
+    PIN 3 PLANE PIN 3 CLEAR $!<this.overlap> INF $!<this.name>-BAR-1
+
+    PIN 5 COPY PIN 3
+    PIN 5 PLANE PIN 5 CLEAR 0 BEH $!<this.name>-BAR-1
+
+    !hSize = !!kStrReal(|CONST DIST PIN 1 TO PLANE PIN 2|)
+    !p10P2Dist = !!kStrReal(|CONST DIST PIN 10 TO PLANE PIN 2|)
+    var !p10P2Dire CONS DIRE PIN 10 TO PIN 2
+
+    -- Temporarily move pin 2 if direction blank
+    if (!p10P2Dire.trim().empty()) then
+      PIN 2 DIST 10
+      var !p10P2Dire CONS DIRE PIN 10 TO PIN 2
+      PIN 2 DIST -10
+
+    endif
+
+    -- Position Pin '5' at BOS of SECOND Beam Location
+    -- For 'CURSOR' mode
+    if (!method.eq(|CURSOR|)) then
+      PIN 5 PLANE PIN 5 CLEAR 0 INF $!<this.pick2>
+
+    else
+      -- For 'DIMENSION' mode
+      !dim5 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension5|)
+
+      PIN 5 DIST $!<dim5>
+
+    endif
+
+    PIN 2 DIRE $!<p10P2Dire> WRT WORLD
+    !half = !hSize / 2
+    !move = !half - !p10P2Dist
+    PIN 2 AT PIN 10
+    PIN 2 DIST $!<move>
+
+    -- Move CL of Vertical Section to the CL of the SECOND Beam
+    MOVE $!<p10P2Dire> WRT WORLD THRO PIN 2
+
+    -- Extend Vertical Section Clear by 'Overlap' of the bottom of *-BAR-1 'Cross Bar'
+    -- and to the Bottom of the SECOND Picked Beam
+    !gensec.extend(|START|, |PIN|, 3)
+    !gensec.extend(|END|, |PIN|, 5)
+
+    MOVE $!<pin10Dir> WRT WORLD DIST $!<value>
+
+    -- Set Dimension '5' value - BOS of this.pick2 to TOS of Cross Bar '*-BAR-1'
+    PIN 3 PLANE PIN 3 CLEAR 0 BEH $!<this.name>-BAR-1
+    !dim5 = !!kStrReal(|const dist pin 3 to plane pin 5|)
+  endif
+
+  -- Set DIMENSIONS on Form
+  if (!method.eq(|CURSOR|)) then
+    PIN 9 PLANE PIN 9 THRO PPLINE NA OF $!<this.pick1> START
+    PIN 4 PLANE PIN 4 THRO PPLINE NA OF $!<this.pick2> START
+
+    -- Dimension 1
+    -- Distance from FIRST Beam to CL of datum ANCI
+    !dim1 = !!kStrReal(|CONST DIST PIN 9 TO PLANE PIN 8|).string(!!distanceFmt).real()
+    !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension1|, !dim1)
+
+    -- Dimension 2
+    -- Distance from CL of FIRST Beam to CL of SECOND Beam
+    !dim2 = !!kStrReal(|CONST DIST PIN 9 TO PLANE PIN 4|).string(!!distanceFmt).real()
+    !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension2|, !dim2)
+
+    -- Dimension 3
+    if (!this.config.eq(1)) then
+      -- Minimum Distance from TOP of FIRST or TOP of SECOND Beam to TOP of Cross Bar $!<this.name>-BAR-1
+      PIN 1 AT $!<this.datum>
+      PIN 1 DIR $!<this.upDirection>
+      PIN 2 COPY PIN 1
+      PIN 3 COPY PIN 1
+      PIN 1 PLANE PIN 1 CLEAR 0 BEH $!<this.name>-BAR-1
+      PIN 2 PLANE PIN 2 CLEAR 0 BEH $!<this.pick1>
+      PIN 3 PLANE PIN 3 CLEAR BEH $!<this.pick2>
+
+      !pin1Pin2Dist = !!kStrReal(|CONST DIST PIN 1 TO PIN 2|)
+      !pin1Pin3Dist = !!kStrReal(|CONST DIST PIN 1 TO PIN 3|)
+
+      !dim3 = !pin1Pin2Dist.abs().min(!pin1Pin3Dist.abs()).string(!!distanceFmt).real()
+      !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension3|, !dim3)
+
+    else
+      -- configs '2' , '3' and '4'
+      -- Distance from CL of SECOND BEAM to the 'nearest end' of Cross Bar $!<this.name>-BAR-1
+      !!ce = $!<this.name>-BAR-1
+      !gensec = object MDSGENSEC(!!ce)
+
+      PIN 1 AT PPLINE NA START
+      PIN 2 AT PPLINE NA END
+      PIN 1 DIR TO PIN 2
+      PIN 2 DIR TO PIN 1
+      PIN 4 COPY PIN 1
+      PIN 3 COPY PIN 2
+
+      !plst = !this.pick1.plst.na.wrt(World)
+      !plen = !this.pick1.plst.na.wrt(World)
+      !midPoint = !plst.midPoint(!plen)
+
+      PIN 4 PLANE PIN 4 TO $!<midPoint>
+
+      !plst = !this.pick2.plst.na.wrt(World)
+      !plen = !this.pick2.plst.na.wrt(World)
+      !midPoint = !plst.midPoint(!plen)
+
+      PIN 3 PLANE PIN 3 TO $!<midPoint>
+
+      !pin1Pin3Dist = !!kStrReal(|CONST DIST PIN 1 TO PLANE PIN 3|)
+      !pin1Pin4Dist = !!kStrReal(|CONST DIST PIN 1 TO PLANE PIN 4|)
+      !pin3Pin4Dist = !!kStrReal(|CONST DIST PIN 3 TO PLANE PIN 4|)
+
+      -- Dimension 3
+      -- Establish if START or END of Cross Bar $!<this.name>-BAR-1 is nearer to the FIRST BEAM
+
+      -- If config 4 is being created dim 3 may be smaller than using the standard
+      -- overlap. Check and if so modify beam end
+      if (!this.config.eq(4)) then
+        if (!pin1Pin4Dist.geq(!pin3Pin4Dist)) then
+          -- END is nearer to FIRST Beam Identified
+          var !dirBeam DRNE WRT WORLD
+          !poss = !!ce.poss.wrt(World)
+          !pose = !!ce.pose.wrt(World)
+
+          PIN 5 AT $!<poss>
+          PIN 6 AT $!<pose>
+          PIN 5 DIR $!<dirBeam> WRT WORLD
+          PIN 6 DIR $!<dirBeam> WRT WORLD
+          PIN 7 COPY PIN 5
+          PIN 7 PLANE PIN 7 CLEAR $!<this.overlap> BEH $!<this.name>-V1
+
+          !check65 = !!kStrReal(|CONST DIST PIN 6 TO PIN 5|)
+          !check67 = !!kStrReal(|CONST DIST PIN 6 TO PIN 7|)
+
+          if (!check65.lt(!check67)) then
+            !gensec.extend(|START|, |PIN|, 7)
+
+          endif
+
+          if (!pin1Pin4Dist.geq(!pin3Pin4Dist)) then
+            -- END is nearer to FIRST Beam Identified
+            !dim3 = !!kStrReal(|CONST DIST PIN 1 TO PIN 7|).string(!!distanceFmt).real()
+
+          else
+            -- START is nearer to FIRST Beam Identified
+            !dim3 = !!kStrReal(|CONST DIST PIN 2 TO PIN 7|).string(!!distanceFmt).real()
+
+          endif
+
+        else
+          -- START is nearer to FIRST Beam Identified
+          var !dirBeam DRNS WRT WORLD
+          !poss = !!ce.poss.wrt(World)
+          !pose = !!ce.pose.wrt(World)
+
+          PIN 5 AT $!<poss>
+          PIN 6 AT $!<pose>
+          PIN 5 DIR $!<dirBeam> WRT WORLD
+          PIN 6 DIR $!<dirBeam> WRT WORLD
+          PIN 7 COPY PIN 5
+          PIN 7 PLANE PIN 7 CLEAR $!<this.overlap> BEH $!<this.name>-V1
+
+          !check56 = !!kStrReal(|CONST DIST PIN 5 TO PIN 6|)
+          !check57 = !!kStrReal(|CONST DIST PIN 5 TO PIN 7|)
+
+          if (!check56.lt(!check57)) then
+            !gensec.extend(|END|, |PIN|, 7)
+
+          endif
+        endif
+
+        if (!pin1Pin4Dist.geq(!pin3Pin4Dist)) then
+          -- END is nearer to FIRST Beam Identified
+          !dim3 = !!kStrReal(|CONST DIST PIN 1 TO PIN 7|).string(!!distanceFmt).real()
+
+        else
+          -- START is nearer to FIRST Beam Identified
+          !dim3 = !!kStrReal(|CONST DIST PIN 2 TO PIN 7|).string(!!distanceFmt).real()
+
+        endif
+
+      else
+        if (!pin1Pin4Dist.geq(!pin3Pin4Dist)) then
+          -- END is nearer to FIRST Beam Identified
+          !dim3 = !!kStrReal(|CONST DIST PIN 1 TO PIN 3|).string(!!distanceFmt).real()
+
+        else
+          -- START is nearer to FIRST Beam Identified
+          !dim3 = !!kStrReal(|CONST DIST PIN 2 TO PIN 3|).string(!!distanceFmt).real()
+
+        endif
+      endif
+
+      !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension3|, !dim3)
+
+      -- Dimension 4
+      if (!this.config.eq(3)) then
+        !dim4 = !pin1Pin4Dist
+        !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension4|, !dim4)
+
+      elseif (!this.config.eq(4)) then
+        -- Distance from CL of FIRST BEAM to the START of Cross Bar $!<this.name>-BAR-1
+        -- Establish if START or END of Cross Bar $!<this.name>-BAR-1 is nearer to the FIRST BEAM
+
+        if (!pin1Pin4Dist.geq(!pin3Pin4Dist)) then
+          -- END is nearer to FIRST Beam Identified
+          !dim4 = !!kStrReal(|CONST DIST PIN 6 TO PIN 4|).string(!!distanceFmt).real()
+
+        else
+          -- START is nearer to FIRST Beam Identified
+          !dim4 = !!kStrReal(|CONST DIST PIN 5 TO PIN 4|).string(!!distanceFmt).real()
+
+        endif
+
+        !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension4|, !dim4)
+
+      endif
+
+      -- Dimension 5
+      if (!this.config.eq(4)) then
+        !dim5 = !dim5.string(!!distanceFmt).real()
+        !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension5|, !dim5)
+      endif
+    endif
+  endif
+
+  -- Navigate back to Structure
+  !!ce = !this.stru
+
+  -- Set ANCI references to datum cross bar
+  !!ce = $!<this.name>-BAR-1
+  !!ce.:MdsAttaRef = !this.suppArray
+
+  !this.support.barLen[1] = !!ce.length
+
+  -- Adjust for slope on horizontal lines only in CURSOR MODE Only
+  if (!method.eq(|CURSOR|)) then
+    if (!this.pADir.neq(!this.upDirection).and(!this.pLDir.neq(!this.upDirection))) then
+      -- Check to see if the line is sloping
+      !adjust = 0
+
+      do !i indices !this.suppArray
+        !!ce = !this.suppArray[!i]
+
+        skip if (!!ce.:mdsRotDir.east.set())
+
+        !grad = PL GRAD
+
+        if (!grad.neq(0)) then
+          !strucElement = object ARRAY()
+          !gensecRef = $!<this.name>-BAR-1
+          !strucElement.append(!gensecRef)
+          !vHeight = !!mdsAdjustSlope(!strucElement, !this.suppArray[!i])
+
+        else
+          !vHeight = 0
+
+        endif
+
+        if (!vHeight.gt(!adjust)) then
+          !adjust = !vHeight
+
+        endif
+      enddo
+
+      if (!this.config.eq(1)) then
+        -- Configs '2', '3' and '4' are forced to the BOS of FIRST and/or SECOND beam
+        -- Therefore NO ADJUSTMENT is required
+        if (!adjust.neq(0)) then
+          -- Adjust required elements
+          !!ce = $!<this.name>-BAR-1
+          !gensec = object MDSGENSEC(!!ce)
+          !gensec.move(!this.downDirection, !adjust)
+
+          -- Adjust Dimension 3 on Form if Necessary
+          -- Minimum Distance from TOP of FIRST or TOP of SECOND Beam to TOP of Cross Bar $!<this.name>-BAR-1
+          PIN 1 AT $!<this.datum>
+          PIN 1 DIR $!<this.upDirection>
+          PIN 2 COPY PIN 1
+          PIN 3 COPY PIN 1
+          PIN 1 PLANE PIN 1 CLEAR 0 BEH $!<this.name>-BAR-1
+          PIN 2 PLANE PIN 2 CLEAR 0 BEH $!<this.pick1>
+          PIN 3 PLANE PIN 3 CLEAR 0 BEH $!<this.pick2>
+
+          !pin1Pin2Dist = !!kStrReal(|CONST DIST PIN 1 TO PIN 2|)
+          !pin1Pin3Dist = !!kStrReal(|CONST DIST PIN 1 TO PIN 3|)
+
+          !dim3 = !pin1Pin2Dist.abs().min(!pin1Pin3Dist.abs()).string(!!distanceFmt).real()
+          !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension3|, !dim3)
+
+        endif
+      endif
+    endif
+  endif
+
+  !!ce = !this.stru
+
+  !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension1|)
+  !dim2 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension2|)
+  !dim3 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension3|)
+
+  -- Dimension '4' is ONLY used by Configs '3' and '4'
+  if (!this.config inset(3, 4)) then
+    !dim4 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension4|)
+  else
+    !dim4 = 0
+  endif
+
+  -- Dimension '5' is ONLY used by Config '4'
+  if (!this.config.eq(4)) then
+    !dim5 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension5|)
+  else
+    !dim5 = 0
+  endif
+
+  !ssrefe = !this.datum.member[1]
+  !!ce = !ssrefe
+  DESPAR $!<dim1> $!<dim2> $!<dim3> $!<dim4> $!<dim5>
+
+  !!ce = !this.stru
+
+  -- Reset materials of sections
+  if (!this.support.rotateCur) then
+    !rCur = |T|
+
+  else
+    !rCur = |F|
+
+  endif
+
+  if (!this.support.handedCur) then
+    !hCur = |T|
+
+  else
+    !hCur = |F|
+
+  endif
+
+  if (!this.support.mirror) then
+    !mirror = |T|
+
+  else
+    !mirror = |F|
+
+  endif
+
+  !rotated = !this.support.rotated
+
+  !this.support.datum.:MDSCP1 = |$!<this.config>;$!<rCur>;$!<hCur>;$!<rotated>;$!<mirror>|
+
+  !!mdsResetMat(!storeMat)
+
+  -- Navigate to Structure
+  !!ce = !this.stru
+
+  -- Create Required Packing Pieces(sections) at the Necessary SUPPORT
+  call !!mdsCRPacksFt25(!packers, !!mdsSupportEditor)
+  !this.support.packs = !!mdsSupportEditor.support.packs
+
+  -- Navigate to Main Structure of Framework
+  !!ce = !this.stru
+
+  -- Reset all pins associated with this support
+  call !!mdsResetPins(1, 10)
+
+  -- Now that support has been generated.
+  -- Store new configuration into support object
+  !this.support.config = !this.config
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !this.support
+
+  -- Reset distance gadget
+  !!ce = !this.datum
+  call !!mdsDistance(!!mdsSupportEditor)
+
+  -- If a joint is being used and it is handed then their will be a alternative spref of the
+  -- opposite hand joint and the bang to set separated by a ,
+
+  !!mdsSwapIntJoi(!this.support.stru, !this.support.mirror, !this.support.softType)
+
+  -- Check to see if support is mirrored
+  if (!this.support.mirror) then
+    call !!mdsMirrorFt15()
+
+    !form.support.mirror = TRUE
+
+  endif
+
+  !!ce = !this.stru
+
+
+  ----------------------***** Connections *****--------------------------
+  !bar = $!<this.name>-BAR-1
+  !gensec = object MDSGENSEC(!bar)
+  !dims = ARRAY()
+
+  if (!this.config.eq(2)) then
+    !dims.append(3)
+  elseif (!this.config.eq(3)) then
+    !dims.append(3)
+    !dims.append(4)
+  elseif (!this.config.eq(4)) then
+    !dims.append(4)
+    !dims.append(5)
+  endif
+
+  !gensec.gensec.:MDSDimNum = !dims
+  !connectionGensecs.append(!gensec.gensec)
+  if (!this.config.eq(4)) then
+    !v1 = $!<this.name>-V1
+    !connectionGensecs.append(!v1)
+  else
+    !connectionGensecs.append(!bar)
+  endif
+
+  if (!this.support.mirror) then
+    !ends[1] = 'END'
+    !ends[2] = 'START'
+  else
+    !ends[1] = 'START'
+    !ends[2] = 'END'
+  endif
+
+  if (!method.eq('CURSOR')) then
+    !connect.append(!this.pick1)
+    !connect.append(!this.pick2)
+  else
+    !connect.append(object DBREF())
+    !connect.append(object DBREF())
+  endif
+
+  if (!method.eq('DIMENSION')) then
+    --reconnect all connections
+    !newConns = ARRAY()
+    !count = 1
+    do !conn values !this.support.connections
+      -- Re-recreate the connection maintaining all the connection information (create by dimensions)
+      !newConn = object MDSCONNECTION(!connectionGensecs[!count], !conn.connectedElement, !conn.end)
+      !newConn.setYDir(!conn.jointYdir.string().before(' WRT').direction())
+      !newConn.setSpref(!conn.jointSpref,!conn.jointDesp)
+      !newConn.setJline(!conn.jointJline)
+      !newConn.setEndatuPosLine(!conn.jointPosLine)
+      !newConn.setCutback(!conn.jointCutback)
+      !newConns.append(!newConn)
+      !count = !count + 1
+    enddo
+    !this.support.connections = !newConns
+  else
+    !this.support.connections.clear()
+    -- Create the connections
+    do !i indices !connectionGensecs
+      !this.support.connections.append(object MDSCONNECTION(!connectionGensecs[!i], !connect[!i], !ends[!i]))
+    enddo
+  endif
+
+  do !conn values !this.support.connections
+    -- Disable the appropriate dimensions on the support editor if a connection has taken place
+    do !dimNum values !conn.gensec.:MDSDimNum
+      !!mdsSupportEditor.dimCont1.setDimensionActive('dimension$!<dimNum>', FALSE)
+    enddo
+  enddo
+
+  -- Disable or enable connection buttons on the support editor based on the above situations
+  !activeDimensions = !this.support.connections.empty().not()
+  !!mdsSupportEditor.deleteConnections.active = !activeDimensions
+  !enabled = !!mdsSupportEditor.formSetup.config.$!<this.support.softType>.match('modifyConnection').gt(0)
+  !!mdsSupportEditor.modifyConnection.active = !activeDimensions AND !enabled
+  !enabled = !!mdsSupportEditor.formSetup.config.$!<this.support.softType>.match('forceConnect').gt(0)
+  !!mdsSupportEditor.forceConnect.active = !activeDimensions AND !enabled
+  --------------------*******************--------------------------
+
+  !form.support = !this.support
+
+  -- Does the item require bearing plates (Framatome Only)
+
+  !!ce = !this.support.stru
+  !!mdsAddBearing(!this.support.datum)
+  !!ce = !this.support.stru
+
+  -- reset :mdsANCRef attributes if set
+  !this.support.plateconns.restoreconns()
+
+  -- adjust ancillary welds to suit the beams they sit on
+  !!mdsWeldAdjust(!!mdsSupportEditor)
+
+  -- restore compensation
+  !!mdsCompplateDflts.compensatingPlates(!compensatingPlates)
+
+  !this.support = !form.support
+
+  -- Navigate back to the Original Current Element
+  !!ce = !this.support.stru
+
+  -- Enhance elements
+  !this.support.enhance(on)
+
+  -- Reset Units
+  !!kRestoreUnits(!this.currentUnits)
+
+  return TRUE
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createByDimension
+--
+-- Description: Create by dimension
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createByDimension() is BOOLEAN
+  -- Initialise variables for dimension check
+  !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension1|)
+  !dim2 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension2|)
+  !dim3 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension3|)
+
+  -- Dimension '4' is ONLY used by Configs '3' and '4'
+  if (!this.config inset(3, 4)) then
+    !dim4 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension4|)
+    !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension4|, !dim4)
+  endif
+
+  -- Dimension '5' is ONLY used by Config '4'
+  if (!this.config.eq(4)) then
+    !dim5 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension5|)
+    !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension5|, !dim5)
+  endif
+
+  if (!this.config.eq(4)) then
+    if (!dim1.eq(0).or(!dim2.eq(0)).or(!dim5.eq(0))) then
+      !!mdsResetPins(1, 10)
+      !!alert.error(|For this Build Configuration Dimensions:- ''1'', ''2'' and ''5'' may NOT be set to ''0''(zero)|)
+      !!kRestoreUnits(!this.currentUnits)
+      return FALSE
+    endif
+  else
+    -- All Other Configs
+    if (!dim1.eq(0).or(!dim2.eq(0))) then
+      !!mdsResetPins(1, 10)
+      !!alert.error(|For this Build Configuration Dimensions:- ''1'' and ''2'' may NOT be set to ''0''(zero)|)
+      !!kRestoreUnits(!this.currentUnits)
+      return FALSE
+    endif
+  endif
+
+  if (!this.config.eq(1)) then
+    if (!dim1.gt(!dim2)) then
+      !!mdsResetPins(1, 10)
+      !!alert.error(|Cannot create from given dimensions. Dim 1 must be less that Dim 2 for the Selected Build Configuration.|)
+      !!kRestoreUnits(!this.currentUnits)
+
+      return FALSE
+
+    endif
+  endif
+
+
+  -- Get correct orientation
+  if (!this.support.rotateCur) then
+    !this.firstDir = !this.p11Dir
+    !this.secondDir = !this.p10Dir
+
+  else
+    !this.firstDir = !this.p10Dir
+    !this.secondDir = !this.p11Dir
+
+  endif
+
+  -- Position pins
+  !!ce = !this.datum
+  !diff = !dim2 - !dim1
+
+  PIN 9 COPY P9
+  var !pin9Pos PIN 9 POS WRT WORLD
+
+  if (!this.supportMembers.gensec.set()) then
+    !gensecRef = !this.supportMembers.gensec.first()
+
+    PIN 9 PLANE PIN 9 CLEAR 0 INF $!<gensecRef>
+    PIN 8 COPY P9
+
+    !this.offset = !!kStrReal(|CONST DIST PIN 8 TO PLANE PIN 9|)
+
+  endif
+
+  PIN 9 DIR $!<this.firstDir>
+
+  PIN 8 COPY PIN9
+  PIN 8 DIR $!<this.secondDir>
+
+  PIN 9 DIST $!<dim1>
+  PIN 4 COPY PIN 8
+  PIN 4 DIST $!<diff>
+
+  -- Position Pin 10 at where 'SECOND Beam' Location would be
+  PIN 10 COPY PIN 4
+
+  -- Position Pin 4 at 'SECOND Beam' LOCATION if Pin 4 located in between
+  -- where FIRST and SECOND Beams would be -- and Dimension '3' is zero ('0')
+  if (!dim3.eq(0)) then
+    !pin9Pin10Dist = !!kStrReal(|CONST DIST PIN 9 TO PLANE PIN 10|)
+    !pin9Pin4Dist = !!kStrReal(|CONST DIST PIN 9 TO PLANE PIN 4|)
+
+    if (!pin9Pin4Dist.lt(!pin9Pin10Dist)) then
+      PIN 4 PLANE PIN 4 THRO PIN 10
+
+    endif
+
+  else
+    PIN 4 COPY PIN 9
+    PIN 4 DIR TO PIN 8
+
+    if (!this.config.eq(1)) then
+      PIN 4 DIST $!<dim2>
+
+    else
+      !sum = !dim2 + !dim3
+      PIN 4 DIST $!<sum>
+
+    endif
+  endif
+
+  -- Only required on Configs '3' and '4' where Pipes may be supported on the outside
+  -- of ONE or BOTH of the Beams
+  -- pin 8 is at p9 of datum ANCI
+  -- Position Pin 9 for the Cross Bar Length
+  -- Dimension 'Dim 4
+
+  if (!this.config inset(3, 4)) then
+    !sum = !dim1 + !dim4
+    PIN 9 AT P9 OF $!<this.datum>
+    PIN 9 DIST $!<sum>
+
+  endif
+
+  return TRUE
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      pick1Cursor
+--
+-- Description: First pick for create by cursor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .pick1Cursor() is BOOLEAN
+
+  !!mdsIdPick = object MDSIDPICK()
+  !this.pick1 = !!mdsIdPick.pick(!this.idType, |Identify $!<this.first> Beam to support from|)
+
+  if (!this.pick1.unset()) then
+    !!mdsResetPins(1, 10)
+    !!kRestoreUnits(!this.currentUnits)
+    return FALSE
+  endif
+
+  -- Check Location of  the First Beam to the datum ANCI
+  !this.testCe1 = !!mdsRelToDatum(!this.datum, !this.pick1, !this.p10Dir, !this.clearance)
+
+  if (!this.testCe1[1].upCase().eq(|UNSET|)) then
+    !!mdsResetPins(1, 10)
+    !!alert.error(|Identified element is unsuitable to support from.|)
+    return FALSE
+
+  elseif (!this.testCe1[1].trim().empty()) then
+    !!mdsResetPins(1, 10)
+    return FALSE
+
+  elseif (!this.testCe1[1].upCase().eq(|EQUAL|)) then
+    !!mdsResetPins(1, 10)
+    !!alert.error(|Identified element is in line with the datum ANCI|)
+    return FALSE
+
+  elseif (!this.testCe1[1].upCase().eq(|ABOVE|)) then
+    -- Beam is to the Right of the datum ANCI (p11 side)
+    !this.firstDir = !this.p11Dir
+    !this.support.rotateCur = true
+
+  elseif (!this.testCe1[1].upCase().eq(|BELOW|)) then
+    -- Beam is to the Left of the datum ANCI (p10 side)
+    !this.firstDir = !this.p10Dir
+    !this.support.rotateCur = false
+
+  endif
+
+  if (!this.pick2Cursor().not()) then
+    !!mdsResetPins(1, 10)
+    return FALSE
+
+  endif
+
+  return TRUE
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      pick2Cursor
+--
+-- Description: Second pick for create by cursor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .pick2Cursor() is BOOLEAN
+
+  !!mdsIdPick = object MDSIDPICK()
+  !this.pick2 = !!mdsIdPick.pick(!this.idType, |Identify $!<this.second> Beam to support from|)
+
+  if (!this.pick2.unset()) then
+    !!mdsResetPins(1, 10)
+    !!kRestoreUnits(!this.currentUnits)
+    return FALSE
+  endif
+
+  if (!this.createByCursor().not()) then
+    !!mdsResetPins(1, 10)
+    return FALSE
+
+  endif
+
+  return TRUE
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createByCursor
+--
+-- Description: Create by cursor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createByCursor() is BOOLEAN
+
+  if (!this.pick1.eq(!this.pick2)) then
+    !!mdsResetPins(1, 10)
+    !!alert.message(|Cannot Identify the same Section. Select another Section.|)
+    !!kRestoreUnits(!this.currentUnits)
+    return FALSE
+
+  endif
+
+  -- Check Location of the Second Beam to the datum ANCI
+  !testCe2 = !!mdsRelToDatum(!this.datum, !this.pick2, !this.p11Dir, !this.clearance)
+
+  if (!testCe2[1].upCase().eq(|UNSET|)) then
+    !!mdsResetPins(1, 10)
+    !!alert.error(|Identified element is unsuitable to support from.|)
+    return FALSE
+
+  elseif (!testCe2[1].trim().empty()) then
+    !!mdsResetPins(1, 10)
+    return FALSE
+
+  elseif (!testCe2[1].upCase().eq(|EQUAL|)) then
+    !!mdsResetPins(1, 10)
+    !!alert.error(|Identified element is in line with the datum ANCI|)
+    return FALSE
+
+  elseif (!testCe2[1].upCase().eq(|ABOVE|)) then
+    -- Beam is to the Left of the datum ANCI (p10 side)
+    !this.secondDir = !this.p10Dir
+
+  elseif (!testCe2[1].upCase().eq(|BELOW|)) then
+    -- Beam is to the Right of the datum ANCI (p11 side)
+    !this.secondDir = !this.p11Dir
+
+  endif
+
+  -- Check if Location of Beams are suitable for the Selected Configuration
+  if (!this.config.eq(1)) then
+    if (!this.testCe1[1].upCase().neq(!testCe2[1].upCase())) then
+      !!mdsResetPins(1, 10)
+      !!alert.error(|The identified Beams are unsuitable for supporting the datum ANCI with the selected Build Configuration. Please Re-Identify the Beams|)
+      return FALSE
+
+    endif
+  endif
+
+
+  -- Check to see if First picked section is a beam or a column
+  !!ce = !this.pick1
+  !startPosition = !this.pick1.poss.wrt(World)
+  !endPosition = !this.pick1.pose.wrt(World)
+  VAR !dir CONS DIR $!<startPosition> TO $!<endPosition>
+
+  -- Set object definition if startPosition is Lower than endPosition
+  !direction = object KEQUALDIR()
+  !direction.directionA = !dir.direction()
+  !direction.directionB = !this.upDirection
+  !direction.tolerance = 0.05
+
+  if (!!kDirEqualDir(!direction)) then
+    !pickedType1 = |COLUMN|
+
+  endif
+
+  -- Set object definition if startPosition is Higher than endPosition
+  !direction = object KEQUALDIR()
+  !direction.directionA = !dir.direction()
+  !direction.directionB = !this.downDirection
+  !direction.tolerance = 0.05
+
+  if (!!kDirEqualDir(!direction)) then
+    !pickedType1 = |COLUMN|
+
+  endif
+
+  -- Set variable if undefined
+  if (undefined(!pickedType1)) then
+    !pickedType1 = |BEAM|
+
+  endif
+
+  -- Check to see if Second picked section is a beam or a column
+  !!ce = !this.pick2
+  !startPosition = !this.pick2.poss.wrt(World)
+  !endPosition = !this.pick2.pose.wrt(World)
+  VAR !dir CONS DIR $!<startPosition> to $!<endPosition>
+
+  -- Set object definition if startPosition is Lower than endPosition
+  !direction = object KEQUALDIR()
+  !direction.directionA = !dir.direction()
+  !direction.directionB = !this.upDirection
+  !direction.tolerance = 0.05
+
+  if (!!kDirEqualDir(!direction)) then
+    !pickedType2 = |COLUMN|
+
+  endif
+
+  -- Set object definition if startPosition is Higher than endPosition
+  !direction = object KEQUALDIR()
+  !direction.directionA = !dir.direction()
+  !direction.directionB = !this.downDirection
+  !direction.tolerance = 0.05
+
+  if (!!kDirEqualDir(!direction)) then
+    !pickedType2 = |COLUMN|
+
+  endif
+
+  -- Set variable if undefined
+  if (undefined(!pickedType2)) then
+    !pickedType2 = |BEAM|
+
+  endif
+
+  -- Check if Location of Beams are suitable for the Selected Configuration
+  if (!this.config.eq(1)) then
+    if (!this.testCe1[1].upCase().neq(!testCe2[1].upCase())) then
+      !!mdsResetPins(1, 10)
+      !!alert.error(|The identified Beams are unsuitable for supporting the datum ANCI with the selected Build Configuration. Please Re-Identify the Beams|)
+      return FALSE
+
+    endif
+
+  else
+    -- Configs '2' , '3' or '4'
+    -- Check if Sections are of Differing Sizes if both are BEAMS
+    -- Also Check if Beams are the Same size and TOS of FIRST Beam is Higher than BOS of SECOND Beam
+
+    if (!pickedType2.eq(|COLUMN|)) then
+      !!mdsResetPins(1, 10)
+      !!alert.error(|Second Identified Section must be an Horizontal Beam|)
+      return FALSE
+
+    endif
+
+    if (!pickedType1.eq(!pickedType2)) then
+      !!mdsResetPins(1, 10)
+
+      !!ce = !this.pick1
+
+      PIN 1 AT PPLINE NA START
+      PIN 1 DIR U WRT WORLD
+      PIN 2 COPY PIN 1
+      PIN 1 PLANE PIN 1 CLEAR 0 BEH $!<this.pick1>
+      PIN 2 PLANE PIN 2 CLEAR 0 INF $!<this.pick1>
+
+      var !pin1 PIN 1 POS WRT WORLD
+      !pin1Pos = !pin1.position()
+
+      var !pin2 PIN 2 POS WRT WORLD
+      !pin2Pos = !pin2.position()
+
+      !pick1Size = !!kStrReal(|CONST DIST PIN 1 TO PLANE PIN 2|)
+
+      !!ce = !this.pick2
+
+      PIN 3 AT PPLINE NA START
+      PIN 3 DIR U WRT WORLD
+      PIN 4 COPY PIN 3
+      PIN 3 PLANE PIN 3 CLEAR 0 BEH $!<this.pick2>
+      PIN 4 PLANE PIN 4 CLEAR 0 INF $!<this.pick2>
+
+      var !pin4 PIN 4 POS WRT WORLD
+      !pin4Pos = !pin4.position()
+
+      !pick2Size = !!kStrReal(|CONST DIST PIN 3 TO PLANE PIN 4|)
+
+    else
+      !!mdsResetPins(1, 10)
+      !!alert.error(|The identified beams are unsuitable for the selected Build Configuration. Please Re-Identify the Beams|)
+      return FALSE
+
+    endif
+
+    if (!this.config.eq(2)) then
+      -- Check if beams are of the same size and BOS are not level or BOS of beam1 is not Higher than BOS of beam 2
+      if (!pick1Size.eq(!pick2Size)) then
+        if (!pin2Pos.up.geq(!pin4Pos.up)) then
+          !!mdsResetPins(1, 10)
+          !!alert.error(|The Bottom of the Second Beam MUST be Higher than the Bottom of the First Beam. Please Re-Identify the Beams|)
+          return FALSE
+
+        endif
+
+        -- Check if beam 1 is smaller than beam 2 and that BOS of beam 1 is lower than BOS of beam 2
+      elseif (!pick1Size.lt(!pick2Size)) then
+        if (!pin2Pos.up.geq(!pin4Pos.up)) then
+          !!mdsResetPins(1, 10)
+          !!alert.error(|The Bottom of the Second Beam MUST be Higher than the Bottom of the First Beam. Please Re-Identify the Beams|)
+          return FALSE
+
+          -- Check if beam 1 is smaller than beam 2 and that TOS of beam 1 is Higher than BOS of beam 2
+        elseif (!pin1Pos.up.leq(!pin4Pos.up)) then
+          !!mdsResetPins(1, 10)
+          !!alert.error(|The Bottom of the Second Beam MUST be Lower than the Top of the First Beam. Please Re-Identify the Beams|)
+          return FALSE
+
+        endif
+      endif
+
+    elseif (!this.config.eq(3)) then
+      -- Check beams are level at Bottom flange, for example, BOS of beam1 at same elevation as BOS of beam 2
+      if (!pick1Size.eq(!pick2Size)) then
+        if (!pin2Pos.up.neq(!pin4Pos.up)) then
+          !!mdsResetPins(1, 10)
+          !!alert.error(|The Bottom of the Second Beam MUST be the same as the Bottom of the First Beam. Please Re-Identify the Beams|)
+          return FALSE
+
+        endif
+
+      else
+        if (!pin2Pos.up.neq(!pin4Pos.up)) then
+          !!mdsResetPins(1, 10)
+          !!alert.error(|The Bottom of the Second Beam MUST be the same as the Bottom of the First Beam. Please Re-Identify the Beams|)
+          return FALSE
+
+        endif
+      endif
+
+    elseif (!this.config.eq(4)) then
+      -- Check beams are NOT level at Bottom flange, for example, BOS of beam1 to be LOWER than the BOS of beam 2
+      if (!pick1Size.eq(!pick2Size)) then
+        if (!pin2Pos.up.geq(!pin4Pos.up)) then
+          !!mdsResetPins(1, 10)
+          !!alert.error(|The Bottom of the Second Beam MUST be Higher than the Bottom of the First Beam. Please Re-Identify the Beams|)
+          return FALSE
+
+        endif
+
+      else
+        if (!pin2Pos.up.geq(!pin4Pos.up)) then
+          !!mdsResetPins(1, 10)
+          !!alert.error(|The Bottom of the Second Beam MUST be Higher than the Bottom of the First Beam. Please Re-Identify the Beams|)
+          return FALSE
+
+        endif
+      endif
+    endif
+  endif
+
+  -- Check configuration of support against picked type
+  if (!this.config inset(3, 4)) then
+    if (!pickedType1.eq(|COLUMN|).or(!pickedType2.eq(|COLUMN|))) then
+      !!mdsResetPins(1, 10)
+      !!alert.error(|Identified section must be a BEAM for this Build Configuration.|)
+      !!ce = !this.stru
+      !!kRestoreUnits(!this.currentUnits)
+
+      return FALSE
+
+    endif
+  endif
+
+  -- Connection to First Section Picked
+  PIN 8 AT P9 OF $!<this.datum>
+  PIN 8 DIR $!<this.firstDir>
+  var !pin8Pos PIN 8 POS WRT WORLD
+
+  -- See if we are connecting to the web or flange of the section
+  -- Set object definition
+  !inter = !!kFlangeOrWeb(!this.pick1, !pin8Pos.position(), !this.firstDir)
+
+  PIN 9 AT $!<inter>
+  PIN 9 DIR $!<this.firstDir>
+
+  -- Connection to Second Section Picked
+  PIN 8 AT P9 OF $!<this.datum>
+  PIN 8 DIR $!<this.secondDir>
+  VAR !pin8Pos PIN 8 POS WRT WORLD
+
+  -- See if we are connecting to the web or flange of the section
+  -- Set object definition
+  !inter = !!kFlangeOrWeb(!this.pick2, !pin8Pos.position(), !this.secondDir)
+
+  PIN 10 AT $!<inter>
+  PIN 10 DIR $!<this.secondDir>
+
+  if (!this.config.eq(1)) then
+    PIN 4 COPY PIN 10
+    PIN 3 COPY PIN 9
+    PIN 3 AT P9 OF $!<this.datum>
+
+  endif
+
+  if (!this.config.neq(1)) then
+    -- SECOND Beam End Pin Position
+    -- pin 8 is at p9 of datum ANCI
+    -- Position Pin 4 at the SECOND Beam if the Distance from the datum ANCI to Pin 4 is
+    -- less than  Distance from the datum ANCI to the SECOND Beam
+    PIN 8 COPY PIN 9
+    PIN 8 DIR TO PIN 10
+    PIN 8 AT P9 OF $!<this.datum>
+
+    var !pin8Dir PIN 8 DIRE
+    !num2Dir = !pin8Dir.direction()
+
+    PIN 8 DIR $!<num2Dir>
+    PIN 4 COPY PIN 8
+
+    !dim = 0
+
+    --<K.Pleschner>May 06
+    do !i indices !this.suppArray
+      !geometryDefault1 = object MDSANCGEOMDFLTS(!this.suppArray[!i])
+
+      if (!geometryDefault1.clge.eq(|GEOM|)) then
+        -- use this.clearance from geometry
+        PIN 4 PLANE PIN 4 CLEAR $!<geometryDefault1.oend> BEH $!<geometryDefault1>
+
+      else
+        -- use distance from centreline
+        PIN 4 PLANE PIN 4 THR $!<geometryDefault1>
+        PIN 4 PLANE PIN 4 DIST $!<geometryDefault1.oend>
+
+      endif
+      handle (2,109)
+        break
+
+      endhandle
+
+      var !cDIR CONST DIR PIN 8 TO PIN 4
+      !cDim = !!kStrReal(|CONST DIST PIN 8 TO PIN 4|)
+
+      -- Set object definition
+      !direction = object KEQUALDIR()
+      !direction.directionA = !cDIR.direction()
+      !direction.directionB = !num2Dir
+      !direction.tolerance = 0.05
+
+      if (!cDim.gt(!dim).and(!!kDirEqualDir(!direction))) then
+        PIN 4 AT PIN 8
+        PIN 4 DIST $!<cDim>
+        !dim = !cDim
+
+      else
+        PIN 4 AT PIN 8
+        PIN 4 DIST $!<dim>
+
+      endif
+    enddo
+
+    -- pin 8 is at p9 of datum ANCI
+    -- Position Pin 9 for the Cross Bar
+    -- Only required on Configs '3' and '4' where Pipes may be supported on the outside
+    -- of ONE or BOTH of the Identified Beams
+    if (!this.config inset(3, 4)) then
+      PIN 3 COPY PIN 8
+      PIN 3 DIST 100
+      PIN 3 DIR TO PIN 8
+      PIN 3 AT P9 OF $!<this.datum>
+      var !pin3Dir PIN 3 DIRE
+      !num2Dir = !pin3Dir.direction()
+
+      PIN 3 DIR $!<num2Dir>
+      PIN 9 COPY PIN 3
+
+      !dim = 0
+
+      --<K.Pleschner>May 06
+      do !i indices !this.suppArray
+        !geometryDefault2 = object MDSANCGEOMDFLTS(!this.suppArray[!i])
+
+        if (!geometryDefault2.clge.eq(|GEOM|)) then
+          -- use this.clearance from geometry
+          PIN 9 PLANE PIN 9 CLEAR $!<geometryDefault2.oend> BEH $!<geometryDefault2>
+
+        else
+          -- use distance from centreline
+          PIN 9 plane PIN 9 THR $!<geometryDefault2>
+          PIN 9 plane PIN 9 DIST $!<geometryDefault2.oend>
+
+        endif
+        handle (2,109)
+          break
+
+        endhandle
+
+        VAR !cDIR CONST DIR PIN 3 TO PIN 9
+        !cDim = !!kStrReal(|CONST DIST PIN 3 TO PIN 9|)
+
+        -- Set object definition
+        !direction = object KEQUALDIR()
+        !direction.directionA = !cDIR.direction()
+        !direction.directionB = !num2Dir
+        !direction.tolerance = 0.05
+
+        if (!cDim.gt(!dim).and(!!kDirEqualDir(!direction))) then
+          PIN 9 AT PIN 3
+          PIN 9 DIST $!<cDim>
+          !dim = !cDim
+
+        else
+          PIN 9 AT PIN 3
+          PIN 9 DIST $!<dim>
+
+        endif
+      enddo
+    endif
+
+    -- For Configurations '2', '3' and '4'
+    -- Position Pins 6 and 10 at CL of FIRST and SECOND Beams respectively
+    PIN 10 COPY PIN 8
+
+    !plst = !this.pick2.plst.na.wrt(World)
+    !plen = !this.pick2.plen.na.wrt(World)
+    !midPoint = !plst.midPoint(!plen)
+
+    PIN 10 PLANE PIN 10 TO $!<midPoint>
+    PIN 6 COPY PIN 3
+
+    !plst = !this.pick1.plst.na.wrt(World)
+    !plen = !this.pick1.plen.na.wrt(World)
+    !midPoint = !plst.midPoint(!plen)
+
+    PIN 6 PLANE PIN 6 TO $!<midPoint>
+    !pin6Pin10Dist = !!kStrReal(|CONST DIST PIN 6 TO PLANE PIN 10|)
+
+    -- Position Pin 4 at SECOND Beam if Pin 4 located inside FIRST and SECOND Beams
+    !pin6Pin4Dist = !!kStrReal(|CONST DIST PIN 6 TO PLANE PIN 4|)
+    !pin10Pin4Dist = !!kStrReal(|CONST DIST PIN 10 TO PLANE PIN 4|)
+    !pin9Pin4Dist = !!kStrReal(|CONST DIST PIN 9 TO PLANE PIN 4|)
+    !pin9Pin10Dist = !!kStrReal(|CONST DIST PIN 9 TO PLANE PIN 10|)
+
+    !pin8Pin6Dist = !!kStrReal(|CONST DIST PIN 6 TO PLANE PIN 8|)
+    !pin8Pin10Dist = !!kStrReal(|CONST DIST PIN 10 TO PLANE PIN 8|)
+
+    if (!this.config.eq(2)) then
+      if (!pin9Pin4Dist.lt(!pin9Pin10Dist)) then
+        PIN 4 PLANE PIN 4 THRO PIN 10
+
+      endif
+
+    else
+      -- Configs '3' or '4'
+      -- When Only a datum ANCI and the sref ANCI exist on the Support
+      if (!this.suppArray.size().eq(2)) then
+        if (!this.testCe1[1].upCase().eq(|ABOVE|).and(!testCe2[1].upCase().eq(|BELOW|))) then
+          -- Both Beams are to the Right of the datum ANCI
+          -- Determine Which Beam is Closest to the datum ANCI - !this.pick1 or !this.pick2
+          if (!pin8Pin6Dist.gt(!pin8pin10dist)) then
+            -- !this.pick2 is closest to the datum ANCI
+            !plst = !this.pick1.plst.na.wrt(World)
+            !plen = !this.pick1.plen.na.wrt(World)
+            !midPos = !plst.midPoint(!plen)
+
+            PIN 9 PLANE PIN 9 TO $!<midPos>
+
+          else
+            -- !this.pick1 is closest to the datum ANCI
+            !plst = !this.pick2.plst.na.wrt(World)
+            !plen = !this.pick2.plen.na.wrt(World)
+            !midPos = !plst.midPoint(!plen)
+
+            PIN 4 PLANE PIN 4 TO $!<midPos>
+
+          endif
+
+        elseif (!this.testCe1[1].upCase().eq(|BELOW|).and(!testCe2[1].upCase().eq(|ABOVE|))) then
+          -- Both Beams are to the Left of the datum ANCI
+          -- Determine Which Beam is Closest to the datum ANCI - !this.pick1 or !this.pick2
+          if (!pin8Pin6Dist.string(!!distanceFmt).real().gt(!pin8pin10Dist.string(!!distanceFmt).real())) then
+            -- !this.pick2 is closest to the datum ANCI
+            !plst = !this.pick1.plst.na.wrt(World)
+            !plen = !this.pick1.plen.na.wrt(World)
+            !midPos = !plst.midPoint(!plen)
+
+            PIN 9 PLANE PIN 9 TO $!<midPos>
+
+          else
+            -- !this.pick1 is closest to the datum ANCI
+            !plst = !this.pick2.plst.na.wrt(World)
+            !plen = !this.pick2.plen.na.wrt(World)
+            !midPos = !plst.midPoint(!plen)
+
+            PIN 4 PLANE PIN 4 TO $!<midPos>
+
+          endif
+
+        else
+          -- datum ANCI is Located In Between Beams !this.pick1 and !this.pick2
+          !testDim = !pin6Pin4Dist + !pin10Pin4Dist
+
+          if (!pin6Pin10Dist.string(!!distanceFmt).real().geq(!testDim.string(!!distanceFmt).real())) then
+            PIN 4 PLANE PIN 4 THRO PIN 10
+
+          endif
+        endif
+
+      else
+        -- datum ANCI is Located In Between Beams !this.pick1 and !this.pick2
+        !testDim  = !pin6Pin4Dist + !pin10Pin4Dist
+
+        if (!pin6Pin10Dist.string(!!distanceFmt).real().geq(!testDim.string(!!distanceFmt).real())) then
+          PIN 4 PLANE PIN 4 THRO PIN 10
+
+        endif
+      endif
+    endif
+
+    -- When Only a datum ANCI and the sref ANCI exist on the Support
+    -- Position Pin 9 at FIRST Beam if Pin 9 located inside FIRST and SECOND Beams
+    !pin6Pin9Dist = !!kStrReal(|CONST DIST PIN 6 TO PLANE PIN 9|)
+    !pin10Pin9Dist = !!kStrReal(|CONST DIST PIN 10 TO PLANE PIN 9|)
+    !testDim = !pin6Pin9Dist + !pin10Pin9Dist
+
+    if (!pin6Pin10Dist.string(!!distanceFmt).real().geq(!testDim.string(!!distanceFmt).real())) then
+      PIN 9 PLANE PIN 9 THRO PIN 6
+
+    endif
+  endif
+
+  -- Position pins for configurations '2', '3' and '4'
+  if (!this.config.neq(1)) then
+    -- Check that the datum ANCI is above the bottom flange of the SECOND Identified beam
+    !farList1 = !!kFarPline(!this.pick2, !pin8Pos.position(), !this.upDirection)
+    PIN 1 AT $!<farList1[2]>
+
+    !pin1Pos.delete()
+    VAR !pin1Pos PIN 1 POS WRT WORLD
+
+    !farList2 = !!kFarPline(!this.pick2, !pin1Pos.position(), !this.upDirection)
+    PIN 2 AT $!<farList2[2]>
+
+    !pin2Pos.delete()
+    VAR !pin2Pos PIN 2 POS WRT WORLD
+
+    -- Test that the datum ANCI is above bottom of the Identified beam(s)
+    -- Second Picked Beam for config '2' (Bottom of SECOND Beam to be Higher than Bottom of First Beam) and
+    -- Any Beam for config '3' ( Bottom of Beams to be at the SAME Elevation)
+    !lowest = !pin1Pos.position().up.min(!pin2Pos.position().up)
+
+    if (!this.config inset(2, 3)) then
+      --<WD>16 Sep 1998
+      if (!lowest.abs().gt(!pin8Pos.position().up.abs())) then
+        --<WD>16 Sep 1998
+        if (!this.pADir.neq(!this.upDirection).and(!this.pLDir.neq(!this.upDirection))) then
+          -- Reset all pins used so far
+          !!mdsResetPins(1, 10)
+          !distance = object STRING(abs(!lowest.abs() - !pin8Pos.position().up.abs()), !!distanceFmt)
+
+          if (!this.config.eq(2)) then
+            !!alert.error(|Datum ANCI must be above or the same height as the bottom of the second beam. The height of the second beam is $!<distance> higher than Datum ANCI|)
+
+          elseif (!this.config.eq(3)) then
+            !!alert.error(|Datum ANCI must be above or the same height as the bottom of the two beams|)
+
+          endif
+
+          !!kRestoreUnits(!this.currentUnits)
+
+          return FALSE
+
+        endif
+      endif
+    endif
+
+    -- Position pin 7 at lowest point of SECOND beam or FIRST BEAM if config is '4'  -- on Centreline of datum ANCI
+    -- Position pin 9 at mid point of SECOND beam -- on  Connection WEB of FIRST Beam
+    PIN 7 COPY PIN 1
+    PIN 7 DIR $!<this.downDirection>
+
+    if (!this.config.eq(4)) then
+      PIN 7 PLANE PIN 7 CLEAR 0 BEH $!<this.pick1>
+
+    else
+      if (!lowest.eq(!pin2Pos.position().up)) then
+        PIN 7 PLANE PIN 7 THRO PIN 2
+
+      endif
+    endif
+
+    !d21 = !!kStrReal(|CONST DIST PIN 2 TO PIN 1|)
+    !divide = !d21 / 2
+
+    PIN 9 DIR $!<this.downDirection>
+    PIN 9 PLANE PIN 9 THRO PIN 7
+    PIN 9 DIR $!<this.upDirection>
+    PIN 9 DIST $!<d21>
+    PIN 9 DIR $!<this.firstDir>
+
+    -- Check that the datum ANCI is above the bottom flange of the FIRST beam
+    VAR !pin8Pos PIN 8 POS WRT WORLD
+    !farList3 = !!kFarPline(!this.pick1, !pin8Pos.position(), !this.upDirection)
+
+    PIN 1 AT $!<farList3[2]>
+    !pin1Pos.delete()
+    VAR !pin1Pos PIN 1 POS WRT WORLD
+
+    !farList4 = !!kFarPline(!this.pick1, !pin1Pos.position(), !this.upDirection)
+    PIN 2 AT $!<farList4[2]>
+    !pin2Pos.delete()
+    VAR !pin2Pos PIN 2 POS WRT WORLD
+
+    -- Test that the datum ANCI is above the bottom of the FIRST Identified beam
+    -- First Picked Beam for config '4'
+    !lowest = !pin1Pos.position().up.min(!pin2Pos.position().up)
+
+    if (!lowest.gt(!pin8Pos.position().up)) then
+      if (!this.pADir.neq(!this.upDirection).and(!this.pLDir.neq(!this.upDirection))) then
+        -- Reset all pins used so far
+        call !!mdsResetPins(1, 10)
+
+        !!alert.error(|Datum ANCI must be above or the same height as the bottom of the first beam|)
+        !!kRestoreUnits(!this.currentUnits)
+
+        return FALSE
+
+      endif
+    endif
+
+    -- Position Pins 1, 2 and 3 to Check cross bar will locate in WEB of FIRST Beam
+    !closestList1 = !!kClosestPline(!this.pick1, !pin1Pos.position(), !this.upDirection)
+    PIN 1 AT $!<closestList1[4]>
+
+    !closestList2 = !!kClosestPline(!this.pick1, !pin2Pos.position(), !this.upDirection)
+    PIN 2 AT $!<closestList2[4]>
+
+    PIN 1 DIR TO PIN 2
+    PIN 2 DIR TO PIN 1
+    PIN 3 COPY PIN 2
+    PIN 3 PLANE PIN 3 THRO PIN 9
+
+    !d23 = !!kStrReal(|CONST DIST PIN 2 TO PIN 3|)
+    !d21 = !!kStrReal(|CONST DIST PIN 2 TO PIN 1|)
+    !diff = ((!d21 - (!d23 * 2)) / 2)
+
+    PIN 3 PLANE PIN 3 DIST $!<diff>
+    PIN 5 COPY PIN 9
+
+    !plst = !this.pick1.plst.na.wrt(World)
+    !plen = !this.pick1.plen.na.wrt(World)
+    !midPos = !plst.midPoint(!plen)
+
+    PIN 5 PLANE PIN 5 TO $!<midPos>
+    PIN 5 DIR FROM PIN 5 TO PIN 9
+    handle (2,357)
+      PIN 5 DIST -10
+      PIN 5 DIR FROM PIN 5 TO PIN 9
+      PIN 5 DIST 10
+
+    endhandle
+
+    -- Get position on web
+    var !pin5Pos PIN 5 POS WRT WORLD
+
+    !orderPlineList = !!kOrderPlinePos(!this.pick1, !pin5Pos.position(), !this.firstDir)
+
+    do !i from 2 to !orderPlineList.size() by 2
+      PIN 6 AT $!<orderPlineList[$!<i>]>
+      !tempDist = !!kStrReal(|CONST DIST PIN 5 TO PIN 6|)
+
+      skip if (!tempDist.leq(1))
+
+      VAR !testDir CONS DIR $!<orderPlineList[$!<i>]> to $!<pin5Pos>
+
+      -- Test to see if constructed direction equals the direction from the datum
+      -- to the FIRST Beam.
+      -- If they are equal then PIN 6 is on the correct side of the web
+
+      -- Set object definition
+      !direction = object KEQUALDIR()
+      !direction.directionA = !testDir.direction()
+      !direction.directionB = !this.firstDir
+      !direction.tolerance = 0.05
+
+      break if (!!kDirEqualDir(!direction))
+
+    enddo
+
+    PIN 5 PLANE PIN 5 THRO PIN 6
+
+    !dist = !!kStrReal(|CONST DIST PIN 5 TO PIN 9|)
+    !divide = !dist / 2
+
+    PIN 5 DIST $!<divide>
+
+    -- Reposition PIN 9 to correct position
+    if (!this.config.eq(2))then
+      PIN 9 PLANE PIN 9 THRO PIN 6
+
+    elseif (!this.config.eq(1)) then
+      !plst = !this.pick1.plst.na.wrt(World)
+      !plen = !this.pick1.plen.na.wrt(World)
+      !midPos = !plst.midPoint(!plen)
+
+      PIN 9 PLANE PIN 9 TO $!<midPos>
+
+    endif
+  endif
+
+  return TRUE
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      selectOption
+--
+-- Description: Select build option
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .selectOption() is BOOLEAN
+
+  !this.config = !!mdsSupportEditor.selectA.val.real()
+
+  if (!this.config.eq(0)) then
+
+    !this.config = 1
+    !supportImage = |FT15A|
+    !!mdsSupportEditor.support.config = !this.config
+
+    -- this is the initial build so we need some dimensions from the template
+    !structureTemplateRef = object DBREF(!this.templateRef.name & |/FT15H/1|)
+    !dim1 = !structureTemplateRef.desp[1]
+    !dim2 = !structureTemplateRef.desp[2]
+    !dim3 = !structureTemplateRef.desp[3]
+
+    !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension1|, !dim1)
+    !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension2|, !dim2)
+    !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension3|, !dim3)
+    return TRUE
+  endif
+
+  if (!this.support.connections.empty().not() AND (!this.config neq !this.support.config)) then
+    if (!!alert.confirm('Connections exist on the support framework, they will be deleted when the configuration is changed. Do you wish to continue?') eq 'NO') then
+      !!mdsSupportEditor.selectA.val = !this.support.config
+      return FALSE
+    else
+      !!mdsJointSpec.disconnect(FALSE)
+      !this.support.connections.clear()
+    endif
+  endif
+
+  !disableList = object ARRAY()
+  !disableList.append(1)
+  !disableList.append(2)
+
+  if (!this.config inset(0, 1)) then
+    !this.config = 1
+    !supportImage = |FT15A|
+
+    !disableList.append(3)
+
+  elseif (!this.config.eq(2)) then
+    !supportImage = |FT15B|
+
+  elseif (!this.config.eq(3)) then
+    !supportImage = |FT15C|
+
+  elseif (!this.config.eq(4)) then
+    !supportImage = |FT15D|
+
+  endif
+
+  !!mdsSupportEditor.support.config = !this.config
+
+  !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension1|)
+  !dim2 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension2|)
+  !dim3 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension3|)
+
+  !structureTemplateRef = object DBREF(!this.templateRef.name & |/FT15H/1|)
+
+  -- Dimension '4' is ONLY used by Configs '3' and '4'
+  if (!this.config inset(3, 4)) then
+    !dim4 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension4|)
+    handle ANY
+      -- If dimension 4 doesn't exist, get it from the template
+      !dim4 = 0
+    endhandle
+    if (!dim4.eq(0)) then
+      !dim4 = !structureTemplateRef.desp[4]
+    endif
+  endif
+
+  -- Dimension '5' is ONLY used by Config '4'
+  if (!this.config.eq(4)) then
+    !dim5 = !!mdsSupportEditor.dimCont1.getDimensionValueById(|dimension5|)
+    handle ANY
+      -- If dimension 5 doesn't exist, get it from the template
+      !dim5 = 0
+    endhandle
+    if (!dim5.eq(0)) then
+      !dim5 = !structureTemplateRef.desp[5]
+    endif
+  endif
+
+  !!mdsSupportEditor.dimCont1.show(!supportImage)
+
+  do !i indices !disableList
+    !!mdsSupportEditor.dimCont1.setDimensionActive('dimension$!<disableList[$!<i>]>', false)
+  enddo
+
+  !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension1|, !dim1)
+  !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension2|, !dim2)
+  !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension3|, !dim3)
+
+  -- Dimension '4' is ONLY used by Configs '3' and '4'
+  if (!this.config inset(3, 4)) then
+    !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension4|, !dim4)
+  endif
+
+  -- Dimension '5' is ONLY used by Config '4'
+  if (!this.config.eq(4)) then
+    !!mdsSupportEditor.dimCont1.setDimensionValueById(|dimension5|, !dim5)
+  endif
+
+  return TRUE
+endmethod

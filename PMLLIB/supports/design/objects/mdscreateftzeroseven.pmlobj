@@ -1,0 +1,813 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           mdscreateftzeroseven.pmlobj
+--  Type:           Object Definition
+--  Group:          Multi Discipline Supports Application
+--  Keyword:        MDS
+--  Module:         Design
+--  Replaces:
+--  Author:         Michael Board
+--  Last Modify:    Jaehun.Choi(Daniel)
+--  Created:        09/12/2013
+--
+--  Description:     Object to create FT07 support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createByCursor()                 BOOLEAN             Create by cursor
+--  createByDimension()              BOOLEAN             Create by dimension
+--  createft07(STRING)               BOOLEAN             Create FT07 framework support
+--  mdsCreateftZeroSeven()           -
+--  pick1Cursor()                    BOOLEAN             pick for create by cursor
+--
+define object MDSCREATEFTZEROSEVEN
+
+  member .softType is STRING
+
+  member .pick1 is DBREF
+
+  member .support is MDSSUPPORT
+  member .selection is STRING
+  member .datum is DBREF
+  member .stru is DBREF
+  member .name is STRING
+
+  member .p9Dir  is DIRECTION
+
+  member .uDir is DIRECTION
+  member .dDir is DIRECTION
+
+  member .sense is STRING
+
+  member .directions is ARRAY
+
+  member .supportMembers is MDSSUPPORTMEMBERS
+
+  member .idType is REAL
+
+  member .clearance is REAL
+
+  member .suppArray is ARRAY
+
+  member .currentUnits is COMUNITS
+
+  member .saveV1  is MDSSAVEENDS
+
+  member .testCe is ARRAY
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsCreateFtZeroFive
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return FALSE:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsCreateftZeroSeven()
+
+  --constructor
+  !this.softType = STRING()
+  !this.pick1 = object DBREF()
+
+  !this.support = object MDSSUPPORT()
+
+  !this.selection = STRING()
+  !this.datum = object DBREF()
+  !this.stru = object DBREF()
+  !this.name = object STRING()
+
+  !this.uDir = object DIRECTION()
+  !this.dDir = object DIRECTION()
+  !this.sense = object STRING()
+
+  !this.supportMembers = object MDSSUPPORTMEMBERS()
+
+  !this.idType = REAL()
+  !this.clearance = REAL()
+
+  !this.suppArray = ARRAY()
+
+  !this.currentUnits = object COMUNITS()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createft07
+--
+-- Description: Create FT07 framework support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return FALSE:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createft07(!method is STRING) is BOOLEAN
+
+  -- Find current units and set the distance unit to metric
+  !this.currentUnits = !!kGetSetUnits()
+
+  -- Initialise variables
+  call !!mdsResetPins(1,9)
+
+  !this.idType = 8
+  !this.support   = !!mdsSupportEditor.support
+  !this.clearance = !!mdsOptions.clear.val
+  !this.selection = !!mdsSetSteel.size.selection('Rtext')
+  !this.datum     = !this.support.datum
+
+  -------------------------------------------------------------------------------------------------------
+  --Find an appropriate template which is valid for the dimensions of the support and bore of the pipe
+  !continue = !!mdsSelectTemplate(!this.selection, !this.currentUnits)
+  if (!continue[3] eq FALSE) then
+    --If a template could not be found, display the error message and return
+    !!alert.error(!continue[2])
+    !!mdsSupportEditor.restoreDims()
+    return FALSE
+  endif
+  --Set the same template if it is valid, or set the new template if a new valid template was found.
+  !this.selection = !continue[1]
+
+  !this.stru      = !this.support.stru
+  !this.name      = !this.stru.name
+  !this.suppArray = !this.support.bars[1]
+  !this.p9Dir     = !this.support.p9Dir
+  !this.softType     = !this.support.softType
+
+  var !fixingColl coll all FIXING with gtyp eq 'APAD' for $!this.stru
+  if (!fixingColl.size().neq(0)) then
+    !padsExist = TRUE
+  else
+    !padsExist = FALSE
+  endif
+
+  -- Does the support have attached/Associated supports
+  if (!!mdsgetconnectedsupp(!this.stru)) then
+    !!kRestoreUnits(!this.currentUnits)
+    !!mdsSupportEditor.restoreDims()
+    return
+  endif
+
+  --get all SUPPORT objects associated with this support
+  !this.supportMembers = object MDSSUPPORTMEMBERS(!this.datum)
+
+  !form = !!mdsSupportEditor
+
+  -- store compensations
+  !complates = !!mdsCompplateDflts.compensatingPlates(!form)
+
+  ------------------------------------------------------------------------------------------------------
+  --<wd>aug2007<mds12>
+  -- ENSURE ALL the current MDS SNIPES(FITTINGS) that EXIST on the current MDS STRUCTURE GENSEC elements are STORED,
+  -- so "UPDATE" the FORM MDSSUPPORT object member "!form.support.mdssctns" to represent the current MDS STRUCTURE.
+  -- *** IMPORTANT*** The object needs to be UPDATED before CREATION/MODIFICATION of the MDS STRUCTURE commences,
+  -- as ADDITIONAL MDS SNIPES may have been ADDED/MODIFIED/DELETED by the USER since the FORM was initialised,
+  -- via the !!mdsSnipe form utility from the MAIN "MDS DESIGN application" BAR menu option... "Modify>Snipe on Angle..."
+  --
+  -- REGENERATE the DATA stored in the FORM MDSSUPPORT object member "!form.support.mdssctns"
+  -- for ALL of the current MDS Support sectionS and ALL the associated MDS SNIPE(FITTING) members
+
+  !!mdssupportsctns(!form)
+
+  -- UPDATE the local !this.support object variable with the latest MDSSNIPE DATA
+  !this.support.mdssctns      = !form.support.mdssctns
+  !this.support.mdssctnsstore = !form.support.mdssctnsstore
+
+  -- FT07 ONLY -- read the P10 direction for the TRUE !this.dDir of the DATUM ATTA
+  -- on HORIZONTAL and VERTICAL PIPES -- SLOPING PIPES need the TRUE ORTHOGONAL DIRECTIONS!!!!!!!!
+  !this.directions = !!mdsremovegrad(!this.datum)
+  !this.support.datumorthdirs = !this.directions
+  !this.dDir = !this.directions[6]
+  !this.uDir = !this.directions[5]
+  !this.sense = 'ABOVE'
+
+  -- Store section name and matref for each member
+  -- for resetting later
+  !storeMat = ARRAY()
+  !storeMat = !!mdsStoreMat(!this.name)
+
+  -- Store section name and matref for each member
+  -- for resetting later
+  !storeMat = ARRAY()
+  !storeMat = !!mdsStoreMat(!this.name)
+
+  -- Generate pin positions for each creation type
+  if (!method eq |CURSOR|)then
+
+    if (!this.pick1Cursor().not()) then
+      return FALSE
+    endif
+
+  elseif (!method eq |DIMENSION|)then
+    if (!this.createByDimension().not()) then
+      !!mdsSupportEditor.restoreDims()
+      return FALSE
+    endif
+  endif
+
+  PIN 4 DIR FROM PIN 8 TO PIN 7
+
+  !!ce  = !this.stru
+
+  -- Create and ARRAY of Attas with Packing Pieces (PDMS Names ONLY)
+  -- and the Type and Size of the Packing Pieces to Recreate
+  !attapp = !!mdspackers(!this.support)
+
+  !!ce = !this.stru
+  !!mdsRemoveAutoPadRules(!this.stru)
+
+  delete STRU MEM
+  handle (41,66) (2,113) (2,113)
+  endhandle
+
+  !templatesName = !!mdsOptions.templates.val
+  !mdsTemp       = $!templatesName/$!this.softType/$!this.selection
+
+  :mdscheck $!mdsTemp.:mdscheck
+  :mdsframirror $!mdsTemp.:mdsframirror
+
+  AT $!this.datum
+
+  NEW FRMW $!this.name/MAIN
+  !frmwSupport = !!ce
+
+  -- Copy required template/s
+  !!ce = $!mdsTemp
+  !desc = desc of $!mdsTemp
+  !mdsBars = :mdsbars of $!mdsTemp
+
+  !subs = !!kCollectAllFor('SUBS', '', !!ce)
+  !frmw = !!kCollectAllFor('FRMW', '', !!ce)
+  !frameFormat = before(!frmw[1].name, '-FRMW')
+
+  -- Navigate back to support and create template elements
+  !!ce = !frmwSupport
+  COPY ATTRIB OF $!frmw[1]
+  COPY MEM OF $!frmw[1] RENAME $!frameFormat $!this.name
+  do !i indices !subs
+    NEW SUBS $!this.name/SUBS$!i COPY ATTRIB OF $!subs[$!i]
+    COPY MEM OF $!subs[$!i] RENAME $!frameFormat $!this.name
+  enddo
+
+  -- Get direction of P9 of datum atta and dist between p9 and p0
+
+  !!ce = !this.stru
+
+  -- Set stru description for template recognition
+  desc '$!desc'
+  :MdsBars $!mdsBars
+
+  --move the stru to suit the datum
+  !p9Ancill = !!mdsGetBottomAncill(!this.datum)
+  MOVE $!this.p9Dir THRO P9 OF $!this.datum
+  MOVE $!this.p9Dir thro p9 of $!p9Ancill
+
+  -- Move the STRU to the Offset Position relative to the setting in the UDA
+  -- :MdsNudgeDist of the DATUM ATTA only.
+  !nudgeDist = !this.datum.:MDSNudgeDist
+  if (!nudgeDist.neq(0)) then
+    if (!nudgeDist.string().match('-').eq(1)) then
+      !nudgeDist = !nudgeDist.abs()
+    else
+      !nudgeDist = -!nudgeDist
+    endif
+    move $!this.support.pldir dist $!nudgeDist
+  endif
+
+  -- Sloping and True Horizontal Pipes ONLY
+  !orixd = !this.directions[4]
+  if (!this.support.rotatecur) then
+    !orizd = !this.directions[5]
+  else
+    !orizd = !this.directions[6]
+  endif
+
+  ori x is $!orixd and z is $!orizd
+
+  -- Set dimensions
+
+  -- Dimension 1
+  !dim1 = !!kStrReal('CONST DIST PIN 8 TO PIN 7')
+  !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension1',!dim1)
+
+  -- Extend and move bar 1
+  !!ce = $!<this.name>-BAR-1
+  -- if its not mirrored then poss is at the top
+  -- and pose is the end which should have the weld on
+
+  !gensec = object MDSGENSEC(!!ce)
+  !gensec.extend('START','PIN',4)
+  !gensec.extend('END','PIN',7)
+
+  !!ce = !this.stru
+
+  -- Associate attas to bar
+  !list = !this.support.bars[1]
+  !references = ''
+  do !i indices !list
+    !references = !references & ' ' & !list[!i].string()
+  enddo
+
+  -- Set atta references
+  !!ce = $!<this.name>-BAR-1
+  :MdsAttaRef $!references
+  !this.support.barLen[1] = deri length of CE
+
+  -- Set up arrays for holding gensecs to connect, and elements to connect to
+  !connectionGensecs = ARRAY()
+  !connect = ARRAY()
+
+  if (!method.eq('CURSOR')) then
+    !connect.append(!this.pick1)
+  else
+    !connect.append(object DBREF())
+  endif
+
+  --Set which dimension to disable if a connection takes place
+  !dimNum[1] = 1
+
+  !!ce.:MDSDimNum = !dimNum
+  !connectionGensecs.append(!!ce)
+
+  !!ce = !this.stru
+
+  -- Reset materials of sections
+  !!mdsResetMat(!storeMat)
+
+  -- When Mirror is TRUE -- Mirror the support
+  !!ce = !this.stru
+
+  ----------------------------------------------------------------------
+  -- Create Required Packing Pieces(GENSECs) at the Necessary Attas
+  call !!mdscrpacksft25(!attapp, !!mdsSupportEditor)
+  !this.support.packs = !!mdsSupportEditor.support.packs
+
+  -- Navigate to Main Structure of Framework
+  !!ce = !this.stru
+
+  -- When an INTERNAL joint is being used and it is handed then their will be a alternative spref of the
+  -- opposite hand joint and the bang to set separated by a ,
+
+  !!mdsSwapIntJoi(!this.support.stru,!this.support.mirror,!this.support.softType)
+
+  !!ce = !this.stru
+  ----------------------------------------------------------------------
+
+  -- Does the item require bearing plates (Framatome Only)
+  !!ce = !this.support.stru
+  !!mdsAddBearing(!this.support.datum)
+  !!ce = !this.support.stru
+
+  -- Copy weld locally
+  !unusedCopyWelds = object MDSWELDLIST(!!ce,!form)
+
+  -- reset :mdsancref attributes if set
+  !this.support.plateconns.restoreconns()
+  !freend = 'end'
+
+  -- When Mirror is TRUE -- Mirror the support
+
+  !!ce = !this.support.stru
+  if (!this.support.mirror)then
+    call !!mdsMirrorFt07()
+    !this.support.mirror = true
+  endif
+
+  if (!this.support.mirror  ) then
+    !weldpos = 'START'
+  else
+    !weldpos = 'END'
+  endif
+
+  -- Code for sloping decks
+  if (defined(!this.testCe[3])) then
+    !!mdstrimplane($!this.name-BAR-1 ,!this.support.mirror, !this.testCe[2],!freend)
+    -- we have trimmed the length of the vertical section to suit the panel
+    -- now we need to reset the dimension
+    --Check if support is up or down
+    !datPos = !this.datum.position.wrt(worl)
+    !pose = Pose of $!this.name-BAR-1 wrt worl
+    !poss = Poss of $!this.name-BAR-1 wrt worl
+    if (!this.sense eq 'BELOW') then
+      !dim1 = !!mdsgetoverdim($!this.datum , $!this.name-BAR-1 ,3)
+    else
+      !dim1 = !!mdsgetoverdim($!this.datum , $!this.name-BAR-1 ,2)
+    endif
+
+    !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension1',!dim1)
+
+  else
+
+    -- if we are building by dimension and we have a saved plane, we need to adjust the end
+    -- to the correct dimension, parameter 2 of the call is the mdsoverdim method to be used
+    -- to check the dimension is correct
+    if (defined(!saveV1)) then
+      -- $P sense is $!this.sense
+      !datPos = !this.datum.position.wrt(worl)
+      !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+      if (!this.sense neq 'BELOW') then  $* its above
+        -- we are building in the direction of p11
+        --$P its above
+        !saveV1.restoreplane(!dim1,3)
+      else
+        --$P its below
+        !saveV1.restoreplane(!dim1,2)
+      endif
+    endif
+    if (!method eq |CURSOR|)then
+      if (!this.sense eq 'BELOW') then
+        !dim1 = !!mdsgetoverdim($!this.datum , $!this.name-BAR-1 ,3)
+      else
+        !dim1 = !!mdsgetoverdim($!this.datum , $!this.name-BAR-1 ,2)
+      endif
+
+      !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension1',!dim1)
+    endif
+  endif
+
+  -- Navigate to Main Structure of Framework
+  !!ce = !this.stru
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !this.support
+
+  -- We have to set the :MDSOrigin attribute of the stru to START or END, this is
+  -- where the field weld unless it's already set
+  -- because we have introduced the welding functionality get rid of text
+
+  !desc = desc of $!templatesName
+  if (!desc.eq('Framatome Templates')) then
+    !fieldText = ''
+  else
+    !fieldText = 'Field Weld'
+  endif
+
+  :MDSOrigin '$!weldpos'
+  if (!weldpos eq 'START' ) then
+    var !pos ( poss of gensec 1 of frmw 1 of $!this.support.stru wrt world)
+  else
+    var !pos ( pose of gensec 1 of frmw 1 of $!this.support.stru wrt world)
+  endif
+
+  if (!fieldText neq '') then
+    $M/%PMLUI%/DES/CLIB/GAIDTEXT 300 $<$!fieldText$> $<$!pos$>
+  endif
+
+
+  -- Handle snipes
+  !!mdsSnipe(!this.support.stru)
+
+  ---------------------------------------------------------------------------------------------------
+  --<wd>aug2007<mds12>
+  -- Update the MDSsection and MDSFITTING Objects to the latest DATA in the MDSSUPPORT object member .mdssctns,
+  -- i.e. !form.support.mdsctns, where any MDS SNIPES(FITTINGS) exist on the MDS SUPPORT sections where the GTYP of CATREF is 'ANG'
+  -- and the MDS SNIPE/FITTING element PURPOSE attribute is set to 'XGUI'
+  --
+  -- ALL OTHER MDS SNIPES are generated automatically or from the MDS TEMPLATE during the MDS STRUCTURE creation/modification.
+  -- ** NOTE ** The SNIPE UPDATE applies to ALL METHODS(!method) of Creation,
+  -- i.e. 'CREATE by CURSOR/DIMENSION/CLEARANCE and RESIZING of the MDS TEMPLATE
+  !!mdsrestoresnipe(!form, 'DIMENSION')
+
+  -- REGENERATE the DATA stored in the FORM MDSSUPPORT object member "!form.support.mdssctns"
+  -- for ALL of the MDS Support sections and ALL the associated MDS SNIPE(FITTING) members
+  !!mdssupportsctns(!form)
+  --<wd>aug2007<mds12>
+  ---------------------------------------------------------------------------------------------------
+
+  ----------------------***** Connections *****--------------------------
+
+  -- Create the connections
+  do !i indices !connectionGensecs
+    !this.support = !!mdsCreateFrameworkConnection(!this.support, !connectionGensecs[!i], !connect[!i])
+  enddo
+  --------------------*******************--------------------------
+
+  do !conn values !this.support.connections
+    if (!conn.memberID.eq('BAR-1') AND !conn.fixing.spref.set()) then
+      $M/%PMLUI%/DES/CLIB/GAIDTEXT 300
+    endif
+  enddo
+
+  !form.support = !this.support
+
+  !ssrefe = !this.datum.members[1]
+  !!ce = !ssrefe
+
+  !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+  despar $!dim1
+
+  !!ce = !this.support.stru
+
+  if (!!mdsSupportEditor.support.rotatecur) then
+    !rCur = 'T'
+  else
+    !rCur = 'F'
+  endif
+
+  if (!!mdsSupportEditor.support.handedCur) then
+    !hCur = 'T'
+  else
+    !hCur = 'F'
+  endif
+
+  if (!!mdsSupportEditor.support.mirror) then
+    !mirror = 'T'
+  else
+    !mirror = 'F'
+  endif
+
+  !rotated = !!mdsSupportEditor.support.rotated
+  !this.support.datum.:MDSCP1 = '$!<rCur>;$!<hCur>;$!<rotated>;$!<mirror>'
+
+  -- adjust ancillary welds to suit the beams they sit on
+  !!mdsWeldAdjust(!!mdsSupportEditor)
+
+  -- restore compensation
+  !!mdsCompplateDflts.compensatingPlates(!complates)
+
+  !this.support = !!mdsrestorebracing(!this.support)
+  !form.support = !this.support
+  -- Reset all pins associated with this support
+  call !!mdsResetPins(1,9)
+
+  -- Add pads if automatic pads option is on and a PANE or HPLATE has been picked
+  if (!!mdsOptions.autopads.selection().eq('ON')) then
+    !whichVerticals = 'ALL'
+    if (!method.eq('CURSOR') or !method.eq('CLEARANCE')) then
+      if (!this.pick1.hardType.eq('PANE') or !this.pick1.hardType.eq('HPLATE')) then
+        !!mdsaddpad(!this.support,!whichVerticals)
+      endif
+    elseif (!method.eq('DIMENSION') and !padsExist) then
+      !!mdsaddpad(!this.support,!whichVerticals)
+    endif
+  endif
+
+  -- Enhance elements
+  !this.support.enhance(on)
+
+  !!ce = !this.support.stru
+
+  -- Reset Units
+  !!kRestoreUnits(!this.currentUnits)
+
+  return true
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      pick1Cursor
+--
+-- Description: First pick for create by cursor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return FALSE:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .pick1Cursor() is BOOLEAN
+
+  !!mdsIdPick = object MDSIDPICK()
+  !this.pick1 = !!mdsIdPick.pick(!this.idType, 'Identify element to support from')
+
+  if (!this.pick1.unset()) then
+    !!kRestoreUnits(!this.currentUnits)
+    return FALSE
+  endif
+
+  if (!this.createByCursor().not()) then
+    return FALSE
+  endif
+
+  return TRUE
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      createByCursor
+--
+-- Description: Create by cursor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return FALSE:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createByCursor() is BOOLEAN
+  -- Define name of dimension control to be used for dimensions, for the FT it will always be 1
+  !this.testCe = !!mdsRelToDatum(!this.datum, !this.pick1, !this.dDir, !this.clearance.real())
+  if (!this.testCe[1].upcase() eq 'UNSET')then
+    !!alert.error('Identified element is unsuitable to support from.')
+    if (!this.pick1Cursor().not()) then
+      return FALSE
+    endif
+  elseif (!this.testCe[1].upcase() eq '')then
+    if (!this.pick1Cursor().not()) then
+      return FALSE
+    endif
+  elseif (!this.testCe[1].upcase() eq 'EQUAL')then
+    !!alert.error('Identified element is at the same elevation as the datum atta')
+    if (!this.pick1Cursor().not()) then
+      return FALSE
+    endif
+  elseif (!this.testCe[1].upcase() eq 'ABOVE')then
+    !this.sense = 'ABOVE'
+
+    !this.support.rotatecur = FALSE
+    !this.dDir  =  !this.directions[5]
+    !this.uDir  =  !this.directions[6]
+  elseif (!this.testCe[1].upcase() eq 'BELOW')then
+    !this.sense = 'BELOW'
+
+    !this.support.rotatecur = TRUE
+    !this.dDir  =  !this.directions[6]
+    !this.uDir  =  !this.directions[5]
+  endif
+
+  if (!this.pick1.hardType eq 'PANE' or !this.pick1.type eq 'BOX' or !this.pick1.type.eq('SBFI') or !this.pick1.type.eq('HPLATE'))then
+    if (!this.testCe.size() lt 2) then
+      return TRUE
+    endif
+    !plane = !this.testCe[2]
+    var !pDir CONS DIR $!plane
+  endif
+
+
+  -- Position Pins
+  !!ce = !this.pick1
+
+  if ((!!ce.type eq 'GENSEC') or !!ce.type eq ('HSTIFF')) then
+
+    !start = plstart NA wrt world
+    !end   = plend NA wrt world
+
+    var !lineA CONS line JOIN $!start to $!end
+    var !lineB CONS line $!this.dDir THRO P0 of $!this.datum
+    var !tempInter CONS POS INT $!lineA $!lineB
+
+    !inter = !tempInter.position()
+
+    if (!inter.unset())then
+      !!alert.error('Unable to create support from identified section using this method. Use clearance or dimensions')
+      !!kRestoreUnits(!this.currentUnits)
+      return FALSE
+    endif
+
+    !inter = !!kFlangeOrWeb(!this.pick1, !this.datum.pos, !this.dDir)
+  else
+    pin1 at $!this.pick1
+    pin1 dir $!pDir WRT WORLD
+    Var !tempInter CONST POS INTER PIN 1 $!plane
+    !inter = !tempInter.position()
+  endif
+
+  PIN 9 AT $!inter
+  PIN 9 DIR $!this.dDir
+
+  PIN 7 AT P9 of $!this.datum
+  PIN 7 DIR $!this.uDir
+  PIN 7 plane PIN 7 THRO PIN 9
+
+  PIN 8 AT P9 of $!this.datum
+  PIN 8 DIR $!this.dDir
+
+  !dim = 0
+  do !i values !this.suppArray
+    PIN 4 COPY PIN 8
+    PIN 4 AT $!this.datum
+    -- this bit is used by cursor mode
+    PIN 4 plane PIN 4 CLEAR $!this.clearance inf $!i
+    handle (2,109)
+      break
+    endhandle
+
+    --    VAR !cDIR CONST DIR P0 of $!this.datum TO PIN 4
+    --    !cdim = !!kStrReal('CONST DIST P0 of $!this.datum TO PIN 4')
+
+    !dist1 = !!kStrReal('CONST DIST PIN 4 TO PIN 9')
+    !dist2 = !!kStrReal('CONST DIST PIN 8 TO PIN 9')
+
+    if (!dist1 lt !dist2) then
+      PIN 4 plane PIN 4 CLEAR $!this.clearance inf $!this.datum
+    endif
+  enddo
+
+  return TRUE
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      createByDimension
+--
+-- Description: Create by dimension
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return FALSE:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createByDimension() is BOOLEAN
+  !rotated    = !this.support.rotatecur
+
+  if (!rotated) then
+    !this.dDir  =  !this.directions[5]
+    !this.uDir  =  !this.directions[6]
+    !this.sense = 'BELOW'
+  else
+    !this.dDir  =  !this.directions[6]
+    !this.uDir  =  !this.directions[5]
+    !this.sense = 'ABOVE'
+  endif
+
+  -- Initialise variables for dimension check
+  !d1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+
+  if (!d1.eq(0))then
+    !!alert.error('Not all of the dimensions have been completed.')
+    !!kRestoreUnits(!this.currentUnits)
+    return FALSE
+  endif
+
+  !!ce = $!<this.name>-BAR-1
+  handle (2,109)
+  elsehandle none
+    !datPos = !this.datum.position.wrt(worl)
+    !pose = Pose of $!<this.name>-BAR-1 wrt worl
+    !poss = Poss of $!<this.name>-BAR-1 wrt worl
+    -- this assumes that the distance datum to the correct end always greatest
+    if (!this.support.mirror) then
+      !farend = 0
+    else
+      !farend = 1
+    endif
+    -- because we are building by dimension, we need to save the plane of the ends
+    -- mdssaveends stores the end to trim !farend and the method used by mdsoverdim
+    !this.saveV1 = object MDSSAVEENDS(!!ce,!this.datum,!farend)
+  endhandle
+
+
+  -- Position pins
+  PIN 7 AT P9 of $!this.datum
+  PIN 7 DIR $!this.uDir
+  PIN 7 DIST $!d1
+
+  pin 9 copy pin 7
+
+  VAR !p9Pin7Dir CONS DIR P9 OF $!this.datum to PIN 7
+
+  -- Set object definition
+  !direction = object KEQUALDIR()
+  !direction.directionA = !p9Pin7Dir.direction()
+  !direction.directionB = !this.uDir
+  !direction.tolerance  = 0.05
+
+  -- old position
+
+  PIN 8 AT P9 of $!this.datum
+  PIN 8 DIR $!this.dDir
+
+  !dim = 0
+  do !i values !this.suppArray
+    PIN 4 COPY PIN 8
+    PIN 4 AT $!this.datum
+    PIN 4 plane PIN 4 CLEAR $!this.clearance BEH $!i
+    handle (2,109)
+      break
+    endhandle
+    VAR !cDIR CONST DIR P0 of $!this.datum TO PIN 4
+    !cdim = !!kStrReal('CONST DIST P0 of $!this.datum TO PIN 4')
+
+    -- Set object definition
+    !direction = object KEQUALDIR()
+    !direction.directionA = !cDIR.direction()
+    !direction.directionB = !this.dDir
+    !direction.tolerance  = 0.05
+
+    if (!cdim.gt(!dim) and !!kDirEqualDir(!direction)) then
+      PIN 4 AT $!this.datum
+      PIN 4 DIST $!cdim
+      !dim = !cdim
+    else
+      PIN 4 AT $!this.datum
+      PIN 4 DIST $!dim
+    endif
+  enddo
+
+  return true
+endmethod

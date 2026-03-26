@@ -1,0 +1,151 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+----------------------------------------------------------------------
+--
+-- File:      MdsDistanceFromSupport.pmlfnc
+-- Type:      Function Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    design
+-- Replaces:
+--
+-- Author:    Robert Tymcio
+-- Created:   15/04/2015
+--
+--
+-- Description: Functionality for Distance from Support\ Distance from pipe element button on Support Editor form
+--
+--
+
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        FORM          Support form
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+define function !!mdsDistanceFromSupport(!form is FORM)
+
+
+  -- Find current units and set the distance unit to metric
+  !currentunits = !!kGetSetUnits()
+
+  -- Is the distance toggle set to distance or clearance?
+  if (!form.supportDistance.val) then
+    !distanceMode = 'support'
+  else
+    !distanceMode = 'pipe'
+  endif
+
+  !ce = !!ce
+  -- set the distance element to support compref
+  !form.distanceFromElement = !form.support.datum.compref
+  !form.previousSupport = object DBREF()
+
+  if (!distanceMode.eq('support')) then
+
+    -- find supports on component
+    !compRefElement = !form.support.datum.compref
+    !suppPl = PL DIR OF $!form.support.datum WRT /*
+    !linkRefs = !form.support.datum.:mdsLinkRef
+
+    -- get SUPPO element of datum
+    !tmpCe = !!ce
+    !!ce = !form.support.datum
+    SUPPO
+    !datumSuppo = !!ce
+    !!ce = !tmpCe
+
+    do
+      !supports = !compRefElement.suprfArray
+      handle any
+      elsehandle none
+        if ( !supports.size().gt(1) or (!supports.size().eq(1) and !supports[1].neq(!form.support.datum)) ) then
+          !pPointName = 'P0'
+          if(!form.support.datum.compref.type.eq('BRAN')) then
+            !pPointName = 'PH'
+          endif
+
+          !datum = !form.support.datum
+          !currentDatumDistance = !!kStrReal('CONSTRUCT DIST $!pPointName OF $!compRefElement TO P0 OF $!datum')
+          !resElement = object DBREF()
+          !distance = 0
+
+          do !support values !supports
+            if (!support.badref().not() and (!support neq !datum) and (!linkRefs.findfirst(!support).unset()) and (!support.type inset('ANCI','TRANCI','LUANCI'))) then
+              !supportDist = !!kStrReal('CONSTRUCT DIST $!pPointName OF $!compRefElement TO P0 OF $!support')
+              !resDistance = !currentDatumDistance - !supportDist
+              if ((!resDistance geq 0) and (!distance eq 0) or (!resDistance gt 0) and (!resDistance lt !distance)) then
+                !distance = !resDistance
+                !resElement = !support
+              endif
+            endif
+          enddo
+
+          -- get SUPPO of !resElement
+          if(!resElement.badref() eq FALSE) then
+            !tmpCe = !!ce
+            !!ce = !resElement
+            SUPPO
+            !resElementSuppo = !!ce
+            !!ce = !tmpCe
+
+            if (!datumSuppo.neq(!resElementSuppo)) then
+              !form.previousSupport = !resElement
+            endif
+          endif
+        endif
+      endhandle
+
+      if (!form.previousSupport.badref()) then
+        !!ce = !compRefElement
+        previous
+        handle ANY
+          break
+        elsehandle NONE
+          !compRefElement = !!ce
+          if(!compRefElement.type.eq('BRAN')) then
+            !elementPl = PH DIR OF $!compRefElement WRT /*
+          else
+            !elementPl = PL DIR OF $!compRefElement WRT /*
+          endif
+          !angle = !suppPl.angle(!elementPl)
+          if(!angle.neq(0)) then
+            break
+          endif
+        endhandle
+      else
+        break
+      endif
+    enddo
+
+    if (!form.previousSupport.badref()) then
+      !!alert.warning('Can not find previous support.')
+    endif
+  endif
+
+  if (!form.previousSupport.badref()) then
+    !form.formsetup.setCallBack(!!mdsSupportEditor.supportDistance,||)
+    !form.supportDistance.val = false
+    !form.formsetup.setCallBack(!!mdsSupportEditor.supportDistance,|!!mdsDistanceFromSupport(!!mdsSupportEditor)|)
+    !form.distance.active = true
+    !form.supportDistance.setToolTip('Distance from pipe element - Click to use Distance from Support')
+  else
+    !form.distance.active = false
+    !form.supportDistance.setToolTip('Distance from Support - Click to use Distance from pipe element')
+  endif
+
+  !form.findElementFromWhichToDistance()
+  !!mdsdistance(!form)
+  -- reset units
+
+  !!ce = !ce
+  !!kRestoreUnits(!currentunits)
+
+endfunction

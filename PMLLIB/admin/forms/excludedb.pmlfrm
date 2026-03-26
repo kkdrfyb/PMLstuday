@@ -1,0 +1,244 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            excludedb.pmlfrm
+--   Type:          Form Definition
+--   Group:         General Application
+--     Keyword:     GEN
+--   Module:        admin
+--   Replaces:
+--
+-- Author:          E.conba
+-- Created:         Wed Jul 15 12:59:18 GMT 1997
+--
+--
+-- Description:
+-- Form definition to allow foreign databases to be removed from
+-- the project.
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  exclude()                        -                   exclude foreign databases from the current project.
+--  excludeDb()                      -                   Constructor
+--  init()                           -                   initialise Method
+--  populateDBGrid(ARRAY)            -                   populate DB Grid
+--
+import 'GridControl'
+handle any
+endhandle
+--+  using namespace 'Aveva.Core.Presentation.DataGrid'
+using namespace 'Aveva.Core.Presentation'
+
+-- Kill existing form definition
+kill !!excludeDb
+
+-- Define form
+setup form !!excludeDb at xr 0.35 yr 0.1 resize
+
+  -- Body of form definition
+  frame .dbFrame at xmin ymin 'Foreign Databases in Project' anchor all width 60 height 12
+    container .dbContainer NOBOX PMLNETControl 'Foreign Databases in Project' dock fill
+  exit
+
+  button .exclude 'Exclude' at xmax form-10-size ymax+.25 anchor b+r width 8
+  button .dismiss 'Cancel'  at xmax+1 ymin anchor b+r width 8 CANCEL
+
+  -- Member Definitions
+    -- DB Grid
+    member .dbGrid is NETGRIDCONTROL
+
+exit
+-- End of form definition for !!excludeDb
+
+------------------------------------------------------------------------
+--
+-- Method:      excludeDb
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .excludeDb()
+
+  -- Form Properties
+  !this.formTitle     = 'Exclude Foreign Databases'
+  !this.iconTitle     = 'EXCL DB'
+  !this.initCall      = '!this.init()'
+  !this.formRevision  = ' $Revision: 1.6 $ '
+
+  -- Callbacks
+  !this.exclude.callback = '!this.exclude()'
+
+  -- Define Grid
+  using namespace 'Aveva.Core.Presentation'
+  !this.dbGrid = object NETGRIDCONTROL()
+  !this.dbContainer.control = !this.dbGrid.handle()
+
+  -- Grid Properties
+  !this.dbGrid.columnExcelFilter(true)
+  !this.dbGrid.outlookGroupStyle(true)
+  !this.dbGrid.fixedRows(false)
+  !this.dbGrid.columnSummaries(false)
+  !this.dbGrid.singleRowSelection(false)
+  !this.dbGrid.splitGrid(false)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      init()
+--
+-- Description: initialise Method
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .init()
+
+  -- Initialise variables
+  !!ce          = !!dbrAdminGetWorld('TEAM')
+  !forDatabases = !!collectAllFor('DB','( ISDBFR )',!!ce)
+
+  -- Return if no values
+  if (!forDatabases.empty()) then
+    !this.dbGrid.clearGrid()
+    return
+  endif
+
+  !dbNames       = !forDatabases.evaluate(object BLOCK(|!forDatabases[!evalIndex].namn|))
+  !sortedIndices = !dbNames.sortedIndices()
+  !sortedDBs     = ARRAY()
+  do !index values !sortedIndices
+    !sortedDBs.append(!forDatabases[!index])
+  enddo
+
+  !this.populateDBGrid(!sortedDBs)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      populateDBGrid(!data is ARRAY)
+--
+-- Description: populate DB Grid
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .populateDBGrid(!data is ARRAY)
+
+  !headings = ARRAY()
+  !headings.append('DBREF')
+  !headings.append('Name')
+  !headings.append('Type')
+  !headings.append('DB Number')
+  !headings.append('Description')
+
+  !rows = ARRAY()
+  do !x values !data
+    !row[1] = !x.string()
+    !row[2] = !x.namedb
+    !row[3] = !x.typedb
+    !row[4] = !x.numbdb
+    !description = !x.description
+  	if (!description.empty()) then
+  	  !row[5] = 'unset'
+    else
+  	  !row[5] = !description
+  	endif
+  	!rows.append(!row)
+  enddo
+
+  !this.dbGrid.clearGrid()
+  using namespace 'Aveva.Core.Presentation'
+  !nds = object NETDATASOURCE('ForeignDBs', !headings, !rows, false)
+  !this.dbGrid.bindToDataSource(!nds)
+  !this.dbGrid.columnSummaries(false)
+  !this.dbGrid.setColumnVisibility(1,false)
+  !this.dbGrid.autofitColumns()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      exclude()
+--
+-- Description: exclude foreign databases from the current project.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .exclude()
+
+  -- Initialise variables
+  !project    = CURRENT PROJECT
+  !selection  = !this.dbGrid.getSelectedRows()
+  !noOfSel    = !selection.size()
+  !verify     = BOOLEAN()
+
+  -- Return if not elements
+  if (!noOfSel eq 0) then
+    return
+  endif
+
+  -- See if there is more than one selection
+  if (!noOfSel gt 1) then
+    !verify     = !!alert.confirm(!!messageFile.messageString(141, 176, !noOfSel.string())).boolean()
+  else
+    !verify     = true
+  endif
+
+  -- Process the list of selections
+  do !i values !selection
+
+    !database   = !i[1].dbRef()
+    !dbName     = !database.name.substring(3)
+
+    -- Get the user to confirm the exclusion
+    if (!verify.boolean()) then
+
+      !answer     = !!alert.confirm(!!messageFile.messageString(141, 172, !dbName, !project.code()))
+      skip if (!answer.boolean().not())
+
+    endif
+
+    -- Exclude the database
+    EXCLUDE DB $!dbName
+    handle any
+
+      !!messageFile.error(141, 173, !dbName, !!error.text)
+      handle (06, 173)
+        -- Dummy handle to continue
+      endhandle
+
+    endhandle
+
+  enddo
+
+  -- Update the forms
+  !!adminElem.update('DB')
+  !this.init()
+  if (Defined (!!checkDb)) then
+     call !!refreshDependent(!!checkDb)
+  endif
+
+endmethod

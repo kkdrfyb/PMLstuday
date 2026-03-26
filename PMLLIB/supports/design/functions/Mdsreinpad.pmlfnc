@@ -1,0 +1,269 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdsreinpad.pmlfnc
+--   Type:    Function Definition
+--   Group:    Multi Discipline Supports Application
+--     Keyword:    MDS
+--   Module:    design
+--   Replaces:
+--
+-- Author:    Neale Morris
+-- Created:    Wed Jul 02
+--
+--
+-- Description:
+-- function to set the reinforcing pad option for AN06
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsReinPad(!form is FORM)
+
+  --find the active tab
+  do !i from 1 to !form.dimControls
+    if (!form.fdimcont$!<i>.selected) then
+      !currentTabIndex = !i
+      break
+    endif
+  enddo
+
+  --find the ancillary reference
+  !ancill = !!mdssupporteditor.dimContDbref[!currentTabIndex]
+
+  --For listed LT types we create a new reinforcing pad element (AC)
+  --For all other types (ANs) we only change the :MDSPad attribute
+  if !ancill.styp inset('LT04','LT07','LT09') then
+
+    -- Find current units and set the distance unit to metric
+    !currentunits = !!kgetsetunits()
+
+    -- Initialise Variables
+    !alias = 'AC34'
+    !ceOri = !!ce
+    !!ce   = !ancill
+
+    -- Create New REINFORCING PAD ANCI/SUPC - AC34 - if Toggle is TRUE
+    if (!form.reinPad$!<currentTabIndex>.val) then
+      -- Select ancillary
+      if(!!kGetBoreUnits()) then
+        !boreUnits = 'inch bore'
+      else
+        !boreUnits = ''
+      endif
+
+      -- Set Bore Units for Error Message Only
+      $!boreUnits
+      !bore = pl bore
+      handle ANY
+        !bore = ph bore
+      endhandle
+
+      !!ce = !ancill
+      -- Create the required elements
+      !!mdsCreateSuppElement(!alias,!!ce)
+      spkbrk TRUE
+      !choice = SELECT SPEC /MDS-Ancillaries WITH STYP '$!alias'
+      handle ANY
+   --     SUPC
+   --     delete SUPC
+        !projStandard = !form.support.replace
+        !!alert.error('Unable to select ancillary ' & !projStandard & ' at this bore(' & !bore & ')')
+        !!kRestoreUnits(!currentunits)
+        !form.reinPad$!<currentTabIndex>.val = FALSE
+        return
+      endhandle
+      units mm bore
+      spref $!choice[1]
+      !rPadAnci = !!ce
+
+      --Set the Despars
+      !!mdsSetDespars(!!ce)
+
+      --Get the FDEP property from the datum that is the distance between the flanges
+      --and set it as FDEP of the pad
+      !desp1 = (prop FDEP of $!ancill )
+      handle ANY
+        !desp1 = (prop CTHK of $!ancill )
+      endhandle
+      despar n1 $!desp1
+
+      --Check Pipe Insulation Thickness is within the limits of the Selected ancillary Standard
+      --If the MNIN (Minimum Insulation) data property does not exist in the ancillary's dataset
+      --the OBJECT MDSCHECKSTD method .insu() will return 'TRUE' and skip the code shown below
+      !mdsattaobj  = object MDSREADPARSDATA()
+      !mdsattadefs = !mdsattaobj.mdsdefsdata(!!ce.stype,!bore.real())
+      if (!mdsattadefs.not()) then
+        !!alert.error (|ERROR: ABORTING the creation of this MDS ANCILLARY|)
+        !!kRestoreUnits(!currentunits)
+        SUPC
+        delete SUPC
+        !form.reinPad$!<currentTabIndex>.val = FALSE
+        return
+      endif
+      !check = object MDSCHECKSTD(!mdsattaobj)
+      !min = STRING()
+      !max = STRING()
+      !matError = STRING()
+
+      !!ce = !rPadAnci
+      if (!check.material(!matError).not()) then
+        !!alert.error (!matError)
+        !!kRestoreUnits(!currentunits)
+        SUPC
+        delete SUPC
+        !form.reinPad$!<currentTabIndex>.val = FALSE
+        return
+      endif
+
+      !!ce = !rPadAnci
+      if (!check.insu(!alias,!min,!max).not()) then
+        var !insu insu
+        !!kFormatText.text.val  = $!max$n
+        !maxVal = !!kFormatText.text.val.string(!!distanceFmt)
+        !!kFormatText.text.val = $!min$n
+        !minVal = !!kFormatText.text.val.string(!!distanceFmt)
+        !!kFormatText.text.val = $!insu$n
+        !insVal = !!kFormatText.text.val.string(!!distanceFmt)
+        !projStandard = !form.support.replace
+        !!alert.message ('The INSULATION on the identified pipe ($!<insVal>) is not within the MIN ($!<minVal>) and MAX ($!<maxVal>) limits of the Insulation Thickness Values required to create the reinforcing pad $!alias')
+        !!kRestoreUnits(!currentunits)
+        SUPC
+        delete SUPC
+        !form.reinPad$!<currentTabIndex>.val = FALSE
+        return
+      endif
+
+      --Name support
+      !suppo = SUPPO
+      !!mdsSetSupportNames(!suppo, !suppo.name)
+
+      --Temporarily Set the Form Support Type
+      !currentSupportType = !form.support.type
+      !form.support.type  = !alias
+
+      --Set the ANCI material
+      !!ce = !rPadAnci
+      !!mdsSetMatref(!!ce)
+      !!mdsSetIspe()
+      !!mdsSelLstu(!!ce)
+
+      --Check user criteria with AC34
+      !criteria = !check.criteria()
+      if (!criteria.empty().not()) then
+        !!alert.error (!criteria)
+        !!kRestoreUnits(!currentunits)
+        SUPC
+        delete SUPC
+        !form.reinPad$!<currentTabIndex>.val = FALSE
+        !form.support.type = !currentSupportType
+        return
+      endif
+
+      --Add stex for isometrics
+      !sAtta = !!ce
+      !!mdsTransport(!sAtta,!suppo.name)
+
+      --Position RPAD ATTA
+      !!mdsSetSuppPosOri(!rPadAnci,!alias)
+      !rPadAnci.pos = !ancill.pos
+
+      -- Always add ATTA to support object
+      !!ce = !rPadAnci
+      !form.support.atta.append(!!ce)
+      !form.support.paDir  = pa dir wrt world
+      !form.support.plDir  = pl dir wrt world
+      !form.support.p9Dir  = p9 dir wrt world
+
+      --Add the AC34 tab to the Support Editor form
+      !form.addSuppToTab(!rPadAnci,'')
+
+      -- Reset the Form Support Member back to the Owning Support Lug Form Type
+      -- from the temporary type of the RPAD ATTA
+      !form.support.type = !currentSupportType
+
+      -- This is applicable for LT04, LT07 & LT09
+      -- Change desp[9] of LT04 to Y for code
+      !!ce = !ancill
+      despar n9 Y
+
+      -- Reset the Pipe NWeld Values to 0<zero> at the LT04 DATUM Support ATTA after the RPAD ATTA has been CREATED
+      -- The NWELDS Value for the RPAD ATTA is set via the PML function !!mdsTransport.pmlfnc above when the STEX is set for the ISOMETRIC
+      !!ce = !ancill
+      NWELDS 0
+
+    else
+      -- Delete Existing REINFORCING PAD ANCI/SUPC -AC34 - if Toggle is FALSE
+      ------------------------------------------------------------------
+      -- Change desp[9] of LT04 to N for code
+      !!ce = !ancill
+      despar n9 N
+
+      !alias = 'AC34'
+
+      --Find AC then remove it from the Support Editor form and delete it
+      do !i from 0 to (!form.dimContDbref.size() - 1)
+        !j = !form.dimContDbref.size() - !i
+        if !form.dimContDbref[!j].stype.eq(!alias) then
+          !!ce = !form.dimContDbref[!j]
+          !form.remSuppFromTab(!!ce)
+          !form.support.atta.remove(!j)
+          SUPC
+          DELETE SUPC
+          break
+        endif
+      enddo
+
+      -- Reset the Pipe NWeld Values at the LT04 DATUM Support ATTA after the RPAD ATTA has been DELETED
+      !!ce = !ancill
+      !!mdsNWelds(!ancill)
+    endif
+
+    -- Navigate Back to Original Component
+    !!ce = !ceOri
+    handle ANY
+      !!ce = !ancill
+      handle ANY
+        -- Could not find the Original Component
+      endhandle
+    endhandle
+
+    -- Reset the Project Units
+    !!kRestoreUnits(!currentunits)
+
+  else
+    --Ancillary is an anchor such as AN04, AN06, AN10, AN11
+
+    -- The pad option cannot be turned on if the :MDSPipeMat of the pipe spec is not eq SS
+    if (!ancill.compref.type.neq('BRAN')) then
+      !branRef = !ancill.compref.owner
+    else
+      !branRef = !ancill.compref
+    endif
+
+    if (!branRef.pspe.:MDSPipeMat.neq('SS')) then
+      !form.reinPad$!<currentTabIndex>.val = false
+      !!alert.message('Can only select a reinforcing pad if the owning pipe is Stainless Steel (SS)')
+      return
+    endif
+
+    -- Access the atta and change the :MDSPad uda
+    if (!form.reinPad$!<currentTabIndex>.val) then
+      !ancill.:MDSPad = '-PAD'
+    else
+      !ancill.:MDSPad = ''
+    endif
+  endif
+
+endfunction

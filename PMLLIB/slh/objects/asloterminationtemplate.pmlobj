@@ -1,0 +1,301 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            asloterminationtemplate.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aids()                           -
+--  asloterminationtemplate()        -
+--  asloterminationtemplate(DBREF)   -
+--  clearPlateAids(BOOLEAN)          -
+--  clearProfileAids(BOOLEAN)        -
+--  displayPlate(ASLOTEMPLATEPLATE,BOOLEAN) -
+--  displayProfile(ASLOTEMPLATEPROFILE,BOOLEAN) -
+--  save(DBREF,BOOLEAN)              -
+--  setRule(DBREF)                   POSITION
+--  setRule(REAL,DBREF,STRING)       POSITION
+--
+define object ASLOTERMINATIONTEMPLATE
+
+member .mBuilder is ASLOTEMPLATEBUILDER
+member .mPlateAids is REAL
+member .mSelectedPlateAids is REAL
+member .mProfileAids is REAL
+member .mSelectedProfileAids is REAL
+
+endobject
+--------------------------------------------------
+define method .asloterminationtemplate()
+-- Constructor
+!this.mBuilder = object ASLOTEMPLATEBUILDER(20)
+!this.aids()
+
+endmethod
+--------------------------------------------------
+define method .asloterminationtemplate(!aSource is DBREF)
+-- Constructor
+!vDkeys[1] = 'HEIG'
+!vDkeys[2] = 'XOFF'
+!vDkeys[3] = 'LENG'
+!vDkeys[4] = 'HEXT'
+!vDkeys[5] = 'FTHK'
+!vDkeys[6] = 'HUPP'
+!vDkeys[7] = 'HLOW'
+!vDkeys[8] = 'FWID'
+!vDkeys[9] = 'FDEP'
+!this.mBuilder = object ASLOTEMPLATEBUILDER(!aSource, 20, !vDkeys )
+!this.aids()
+
+endmethod
+--------------------------------------------------
+define method .aids()
+-- Initialise aids
+!this.mPlateAids = !!aidNumbers.add('Handrail Gate Template Plates')
+!this.mSelectedPlateAids = !!aidNumbers.add('Handrail Gate Template Selected Plates')
+!this.mProfileAids = !!aidNumbers.add('Handrail Gate Template Profiles')
+!this.mSelectedProfileAids = !!aidNumbers.add('Handrail Gate Template Selected Profiles')
+
+endmethod
+--------------------------------------------------
+define method .save(!aTarget is DBREF, !aAutoName is BOOLEAN)
+-- Save elements
+!vReference = !!ce
+-- Parameters
+!vCount = 0
+do !vParameter values !this.mBuilder.mParameters
+    !vCount = !vParameter.save(!aTarget, !vCount, !aAutoName)
+enddo
+-- Points
+do !vIndex indices !this.mBuilder.mPoints
+    !vTargetPoint = !this.mBuilder.mPoints[!vIndex].save( !aTarget, !aAutoName )
+    if (not !vTargetPoint.badref() ) then
+        !this.mBuilder.mPoints[!vIndex].setPosition( !this.setRule(!vTargetPoint) )
+    endif
+enddo
+-- Profiles
+do !vProfile values !this.mBuilder.mProfiles
+    if (!vProfile.mStartPoint.set() and !vProfile.mStartPoint gt 0 ) then
+        !vProfile.mStartPosition = !this.mBuilder.mPoints[!vProfile.mStartPoint].getPosition()
+    endif
+    if(!vProfile.mEndPoint.set() and !vProfile.mEndPoint gt 0 ) then
+        !vProfile.mEndPosition = !this.mBuilder.mPoints[!vProfile.mEndPoint].getPosition()
+    endif
+    do !vIndex indices !vProfile.mPoints
+        !vPoint = !vProfile.mPoints[!vIndex]
+        if (!vPoint.set() and !vPoint gt 0) then
+            !vProfile.mPositions[!vIndex] = !this.mBuilder.mPoints[!vPoint].getPosition()
+        endif
+    enddo
+    !vProfile.save(!aTarget, !aAutoName)
+enddo
+-- Panels
+do !vPanel values !this.mBuilder.mPlates
+    !vPanel.mPositions = object ARRAY()
+    !vPanel.mThicknessValue = !this.mBuilder.findValue(!vPanel.mThicknessDkey)
+    do !vIndex values !vPanel.mPoints
+        !vPanel.mPositions.append( !this.mBuilder.mPoints[!vIndex].getPosition() )
+    enddo
+    !vPanel.save(!aTarget, !aAutoName)
+enddo
+
+if (not !vReference.badref() ) then
+    !!ce = !vReference
+endif
+
+endmethod
+--------------------------------------------------
+define method .setRule(!aDbref is DBREF) is POSITION
+-- Set rule on a point (parameters must have already been loaded)
+!vRule = object STRING()
+if (not !aDbref.badref() ) then
+    !vNumber =!aDbref.number
+    !rPosition = !this.setRule( !vNumber, !aDbref.owner, !vRule)
+    !vReference = !!ce
+    !!ce = !aDbref
+    rule set pos $!vRule
+
+    !!ce = !vReference
+
+    !aDbref.position = !rPosition
+    !aDbref.lname = '/Point' & !vNumber
+    !aDbref.rseqnumber = 2
+else
+    !rPosition = object POSITION()
+endif
+
+return !rPosition
+
+endmethod
+--------------------------------------------------
+define method .setRule(!aNumber is REAL, !aReference is DBREF, !rRule is STRING) is POSITION
+-- Set rule on a point (parameters must have already been loaded)
+!rRule = object STRING()
+!rPosition = object POSITION()
+if (!aNumber.unset() or !aNumber le 0) then
+    return !rPosition
+endif
+!vRule = '('
+!rPosition = object POSITION()
+!rPosition.origin = !aReference
+-- North
+if (!aNumber le 8) then
+    !vRule = !vRule & 'S ( LDPR XOFF OF TMPL) '
+    !rPosition.north = - !this.mBuilder.findValue('XOFF')
+    !this.mBuilder.useParameter('XOFF', !aNumber)
+elseif (!aNumber eq 9 or !aNumber eq 11 or !aNumber eq 13 or !aNumber eq 15 or !aNumber eq 17 or !aNumber eq 19 ) then
+    !vRule = !vRule & 'S ( LDPR XOFF OF TMPL + LDPR FWID OF TMPL /  2) '
+    !rPosition.north = - !this.mBuilder.findValue('XOFF') - !this.mBuilder.findValue('FWID') /  2
+    !this.mBuilder.useParameter('XOFF', !aNumber)
+    !this.mBuilder.useParameter('FWID', !aNumber)
+else
+    !vRule = !vRule & 'S ( LDPR XOFF OF TMPL - LDPR FWID OF TMPL /  2) '
+    !rPosition.north = - !this.mBuilder.findValue('XOFF') + !this.mBuilder.findValue('FWID') /  2
+    !this.mBuilder.useParameter('XOFF', !aNumber)
+    !this.mBuilder.useParameter('FWID', !aNumber)
+endif
+-- East
+if (!aNumber le 8) then
+    !vHalf = !aNumber / 2
+    if (!vHalf.int() * 2 eq !aNumber ) then
+        !vRule = !vRule & 'E ( 0 ) '
+        !rPosition.east = 0
+    else
+        !vRule = !vRule & 'E (LDPR LENG OF TMPL ) '
+        !rPosition.east =  !this.mBuilder.findValue('LENG')
+        !this.mBuilder.useParameter('LENG', !aNumber)
+    endif
+else
+    !vRule = !vRule & 'E ( LDPR FTHK OF TMPL )  '
+    !rPosition.east = !this.mBuilder.findValue('FTHK')
+    !this.mBuilder.useParameter('FTHK', !aNumber)
+endif
+
+
+-- Up
+if (!aNumber eq 3 or !aNumber eq 4) then
+    !vRule = !vRule & 'U (LDPR HEIG OF TMPL ) )'
+    !rPosition.up = !this.mBuilder.findValue('HEIG')
+    !this.mBuilder.useParameter('HEIG', !aNumber)
+elseif (!aNumber eq 5 or !aNumber eq 6) then
+    !vRule = !vRule & 'U (LDPR HLOW OF TMPL ) )'
+    !rPosition.up = !this.mBuilder.findValue('HLOW')
+    !this.mBuilder.useParameter('HLOW', !aNumber)
+elseif (!aNumber eq 7 or !aNumber eq 8) then
+    !vRule = !vRule & 'U (LDPR HUPP OF TMPL ) )'
+    !rPosition.up = !this.mBuilder.findValue('HUPP')
+    !this.mBuilder.useParameter('HUPP', !aNumber)
+elseif (!aNumber eq 9 or !aNumber eq 10) then
+    !vRule = !vRule & 'U (LDPR HEIG OF TMPL + LDPR FDEP OF TMPL /  2 ) )'
+    !rPosition.up = !this.mBuilder.findValue('HEIG') + !this.mBuilder.findValue('FDEP') / 2
+    !this.mBuilder.useParameter('HEIG', !aNumber)
+    !this.mBuilder.useParameter('FDEP', !aNumber)
+elseif (!aNumber eq 11 or !aNumber eq 12) then
+    !vRule = !vRule & 'U (LDPR HEIG OF TMPL - LDPR FDEP OF TMPL /  2 ) )'
+    !rPosition.up = !this.mBuilder.findValue('HEIG') - !this.mBuilder.findValue('FDEP') / 2
+    !this.mBuilder.useParameter('HEIG', !aNumber)
+    !this.mBuilder.useParameter('FDEP', !aNumber)
+elseif (!aNumber eq 13 or !aNumber eq 14) then
+    !vRule = !vRule & 'U (LDPR HUPP OF TMPL + LDPR FDEP OF TMPL /  2 ) )'
+    !rPosition.up = !this.mBuilder.findValue('HUPP') + !this.mBuilder.findValue('FDEP') / 2
+    !this.mBuilder.useParameter('HUPP', !aNumber)
+    !this.mBuilder.useParameter('FDEP', !aNumber)
+elseif (!aNumber eq 15 or !aNumber eq 16) then
+    !vRule = !vRule & 'U (LDPR HUPP OF TMPL - LDPR FDEP OF TMPL /  2 ) )'
+    !rPosition.up = !this.mBuilder.findValue('HUPP') - !this.mBuilder.findValue('FDEP') / 2
+    !this.mBuilder.useParameter('HUPP', !aNumber)
+    !this.mBuilder.useParameter('FDEP', !aNumber)
+elseif (!aNumber eq 17 or !aNumber eq 18) then
+    !vRule = !vRule & 'U (LDPR HLOW OF TMPL + LDPR FDEP OF TMPL /  2 ) )'
+    !rPosition.up = !this.mBuilder.findValue('HLOW') + !this.mBuilder.findValue('FDEP') / 2
+    !this.mBuilder.useParameter('HLOW', !aNumber)
+    !this.mBuilder.useParameter('FDEP', !aNumber)
+elseif (!aNumber eq 19 or !aNumber eq 20) then
+    !vRule = !vRule & 'U (LDPR HLOW OF TMPL - LDPR FDEP OF TMPL /  2 ) )'
+    !rPosition.up = !this.mBuilder.findValue('HLOW') - !this.mBuilder.findValue('FDEP') / 2
+    !this.mBuilder.useParameter('HLOW', !aNumber)
+    !this.mBuilder.useParameter('FDEP', !aNumber)
+else
+    !vRule = !vRule & 'D (0) )'
+    !rPosition.up = 0
+endif
+
+!rRule = !vRule
+
+return !rPosition
+
+endmethod
+--------------------------------------------------
+define method .clearProfileAids(!aSelected is BOOLEAN)
+-- Clear all profile aids
+if (!aSelected.unset() ) then
+    !!aidNumbers.remove(!this.mSelectedProfileAids)
+    !!aidNumbers.remove(!this.mProfileAids)
+elseif (!aSelected ) then
+    !!aidNumbers.remove(!this.mSelectedProfileAids)
+else
+    !!aidNumbers.remove(!this.mProfileAids)
+endif
+
+endmethod
+--------------------------------------------------
+define method .clearPlateAids(!aSelected is BOOLEAN)
+-- Clear all plate aids
+if (!aSelected.unset() ) then
+    !!aidNumbers.remove(!this.mSelectedPlateAids)
+    !!aidNumbers.remove(!this.mPlateAids)
+elseif (!aSelected ) then
+    !!aidNumbers.remove(!this.mSelectedPlateAids)
+else
+    !!aidNumbers.remove(!this.mPlateAids)
+endif
+
+endmethod
+--------------------------------------------------
+define method .displayProfile(!aProfile is ASLOTEMPLATEPROFILE, !aIsSolid is BOOLEAN)
+-- Draw profile using aids
+!vNumberOfSegments = !aProfile.mPoints.size()
+!dummy = object STRING()
+-- For each segment
+do !vIndex indices !aProfile.mPoints
+    skip if (!vIndex eq !vNumberOfSegments)
+-- Calculate start of segment
+    !vPoint = !aProfile.mPoints[!vIndex]
+    skip if (!vPoint eq 0)
+    !vStartPosition = !this.setRule( !vPoint, WORLD, !dummy )
+-- Calculate end of segment
+    !vPoint = !aProfile.mPoints[!vIndex + 1]
+    skip if (!vPoint eq 0)
+    !vEndPosition = !this.setRule( !vPoint, WORLD, !dummy )
+    !aProfile.display(!this.mSelectedProfileAids, !this.mProfileAids, !aIsSolid, !vStartPosition, !vEndPosition)
+
+enddo
+
+endmethod
+--------------------------------------------------
+define method .displayPlate(!aPlate is ASLOTEMPLATEPLATE, !aIsSolid is BOOLEAN)
+-- Draw plate using aids
+
+!dummy = object STRING()
+-- Calculate points
+!vFirstPosition = !this.setRule( !aPlate.mPoints[1], WORLD, !dummy )
+!vSecondPosition = !this.setRule( !aPlate.mPoints[2], WORLD, !dummy )
+!vThirdPosition = !this.setRule( !aPlate.mPoints[3], WORLD, !dummy )
+!vFourthPosition = !this.setRule( !aPlate.mPoints[4], WORLD, !dummy )
+!aPlate.display(!this.mSelectedPlateAids, !this.mPlateAids, !aIsSolid, !vFirstPosition, !vSecondPosition, !vThirdPosition, !vFourthPosition)
+
+endmethod

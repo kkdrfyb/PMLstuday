@@ -1,0 +1,1321 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            stardra3dview.pmlfrm
+--   Type:          Form Definition
+--   Group:         common
+--     Keyword:     3D
+--   Module:        DRAW (was STARDRAFT)
+--   Replaces:
+--
+-- Author:          R.Burgess (based on dra3dview.pmlfrm)
+-- Created:         Tue Jul 11 10:00:00 "GMT 2011
+--
+--
+-- Description:
+-- 3D View in Draw (Easy View Creation) based on 3D View in Draft
+-- This view is not a true Form. It is designed to be reparented to a control
+-- which will be hosted by a non Forms and Menus window
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  activateGadgets(BOOLEAN,BOOLEAN) -                   method to activate Gadgets or not, based on write-ability of view or sheet
+--  addRemScan(DBREF)                -                   function to find out if the passed ADDE or REME is a valid DESI one
+--  associateView()                  -                   Pick a new view to associate with this 3D view
+--  buildLocalIdList(DBREF)          -                   Get the idList of the selected view
+--  captureAndUpdate()               -                   Get given view content, make it the selected view and update if required
+--  captureDraftView(DBREF,STRING)   -                   Get given view content, and make it the selected view
+--  checkValidState(STRING)          BOOLEAN             Method to check for a valid Sheet and View
+--  close()                          -                   Callback on cancel
+--  draScanIdli(DBREF)               -                   Scan the ID list and add to member
+--  drawViewFrame(REAL)              -                   Draw frame in 3D view representing view boundary
+--  getViewType()                    -                   Get the view type to wireline of hidden line
+--  initialise()                     -                   Determine current view from ce, and make it the selected view
+--  onIdListEditorQuit()             -                   ID List editor X (quit) button pressed and form hidden
+--  onSectionPlanesFormQuit()        -                   Section planes form X (quit) button pressed and form hidden
+--  resetScale()                     -                   Set the scale gadget to current value in database (Used by Undo)
+--  saveIdList()                     -                   Save the current cumulative graphical selection to the DB ID List
+--  scale()                          -                   Set the scale
+--  setScale(BOOLEAN)                -                   Set the 2D view scale
+--  setScaleGadget(REAL)             -                   Select the form scale option
+--  setViewType()                    -                   Set the view type to wireline of hidden line
+--  showIdListEditor()               -                   Show the ID list editor form
+--  showSectionPlanes()              -                   Toggle showing section planes *not operational in Aveva Everything 3D from 2.1 onwards*
+--  stardra3dView()                  -                   Constructor
+--  transfer3Dto2D()                 -                   Update the 2D view with the 3D contents
+--  undoIdListAction()               -                   action to do on undo IDLIST
+--  updateAndRefresh(BOOLEAN)        BOOLEAN             Update design, update anno and refresh
+--  updateIdListEditor()             -                   Update the ID list editor form
+--  updateOption()                   -                   Callback on the updateOption toggle
+--  viewAdd()                        -                   Add element to the 3D view
+--  viewAdd(ARRAY)                   -                   Add array elements to the 3D view
+--  viewAdd(DBREF,STRING,BOOLEAN)    BOOLEAN             Add element to the 3D view
+--  viewAdd(STRING)                  -                   Add any element to the 3D view cache
+--  viewRem()                        -                   Remove element from the 3D view
+--  viewRem(ARRAY)                   -
+--  viewRem(DBREF,IDLIST)            BOOLEAN             Remove element from the 3D view
+--  viewUpdateIdList(IDLIST)         -                   Update the 2D view ID list
+--
+------------------------------------------------------------------------
+
+  import 'Aveva.Pdms.SDInterface'
+  handle any
+  endhandle
+
+  using namespace 'Aveva.Pdms.SDInterface.DesignView'
+
+  -- Create the DesignViewControl .NET counterpart object
+  !!designViewControl = object DESIGNVIEWCONTROL()
+  -- Call the DesignViewControl objects helper method to set
+  -- itself on the DesignViewControlAdapter singleton
+  !!designViewControl.setOnDesignViewControlAdapter()
+
+  !!designViewHandle = !!designViewControl.handle()
+
+  layout form !!stardra3dview resize control $!!designViewHandle NoPadding
+
+  -- view must be inside a frame
+  frame .viewFrame panel at xmin ymin dock fill
+    view .view prompt .prompt GIVolume
+      statusline off
+    exit
+  exit
+
+  -- Form Members
+  member .currentDraftView  is DBREF
+
+  -- Local cached copy of Draft View idList
+  member .idlistCache       is IDLISTSD
+
+  -- Undoable members
+  member .undoScale         is UNDOABLE
+
+  -- When FALSE don't build the ID list from the database again
+  member .localIdListBuilt  is BOOLEAN
+
+  -- Section plane shown
+  member .sectionPlanesShown is BOOLEAN
+  -- ID List Editor shown
+  member .idListEditorShown  is BOOLEAN
+
+  !!appFormCntrl.registerForm(!!stardra3dView)
+
+exit
+------------------------------------------------------------------------
+--
+-- Method:      stardra3dView
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .stardra3dView()
+  -- 101954:E3D 1.1 Fix5: An Error message is displayed on clicking the Apply Button in the Graphic Settings form.
+  -- Only happens if we haven't yet opened a 3dview previously
+  if (not defined(!!gphViews)) then
+    !!gphViews   = object GPHVIEWS()
+  endif
+  !!gphViewOpt = object GPHVIEWOPT()
+
+  !this.cancelCall = '!this.close()'
+
+  desrem all
+
+  -- Set view defaults
+  !this.view.background = 'black'
+  !this.view.shaded = TRUE
+  !this.view.lcsgadget = FALSE
+  !this.view.rulers = FALSE
+  !this.view.mWheel       = true
+  !this.view.cWheel       = false
+  !this.view.lcsAxis      = false
+  -- 16.5.2015 This must be true otherwise CIE edits can only be done once (workaround)
+  !this.view.editMode     = true
+  -- commandLine must be true currently for canvas operation 'down arrow for options' to work
+  !this.view.commandLine  = true
+
+  -- Now we want to register the form with the controlling object
+
+  -- Create a list of the applications we want the form to be visible in.
+  !visibleInApps[1] = 'GEN'
+
+  -- List of applications that must have been loaded in order for this form to
+  -- be shown. Leave empty if no applications are needed.
+  !requiredApps = ARRAY()
+
+  -- Do we want to reshow the form when switching back into an application in which it was
+  -- previously visible?
+  !reshowOnSwitch = FALSE
+
+  -- Do we want to reshow the form when entering PDMS if it was shown when we left?
+  -- Setting to true means the form serialisation mechanism can put the form back where it was before.
+  !reShowOnStartUp = FALSE
+
+  -- Finally, call a method on the !!appFormCntrl object to register the form
+  -- In this case, the form will be visible in the General application
+  -- re-shown when switching between applications and when starting PDMS.
+  !!appFormCntrl.registerForm(!this, !visibleInApps, !requiredApps, !reshowOnSwitch, !reShowOnStartUp)
+
+  !this.localIdListBuilt = FALSE
+
+  !this.sectionPlanesShown = FALSE
+  !this.idListEditorShown = FALSE
+
+endmethod
+-- End of method definition for .stardra3dView()
+------------------------------------------------------------------------
+--
+-- Method:      initialise
+--
+-- Description: Determine current view from ce, and make it the selected view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initialise()
+  -- First check we are in the correct DB
+  if (dbtype neq 'PADD') then
+    switch
+  endif
+
+  !this.formTitle = '3D View - No associated view'
+
+  !this.localIdListBuilt = FALSE
+
+  aid clear all
+  aid transl 50
+
+  desrem all
+
+  !memory = !!ce
+  !viewFound = true
+
+  VIEW
+  handle ANY
+    !viewFound = FALSE
+  elsehandle NONE
+    !view = !!ce
+  endhandle
+
+  if( !viewFound ) then
+    !this.captureDraftView(!view, '')
+  else
+    -- Can not find view - do nothing and
+    !!alert.error('No VIEW element - can not start 3D view')
+  endif
+
+  !!ce = !memory
+
+  -- Test for Format 2D Set View Limits form
+  if (defined(!!draSetViewlimits)) then
+    if (!!draSetViewlimits.shown()) then
+      !!draSetViewlimits.hide()
+    endif
+  endif
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      captureDraftView
+--
+-- Description: Get given view content, and make it the selected view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       View element
+--    2    R     STRING      Key word for generate model COLOUR or ALL or NONE
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .captureDraftView(!view is DBREF, !colour is STRING)
+
+  --if (!view.neq(!this.currentDraftView)) then
+  --    -- changed view...
+  --    !spm = object SECTIONPLANEMANAGER()
+  --    -- ...clear section plane data from old view
+  --    !spm.clear()
+  --endif
+
+  -- set as current selected view
+  !this.currentDraftView = !view
+
+  -- set up 3D view properties
+  !this.formTitle = '3D View - ' & !view.name
+
+  -- Build drawlist
+  !this.buildLocalIdList(!view)
+  if (!this.localIdListBuilt neq TRUE) then
+    return
+  endif
+  !lcColour = !colour.lowcase()
+  if (!lcColour eq 'all' or !lcColour eq '') then
+    !this.updateIdListEditor()
+  endif
+
+  -- Populate 3D graphics
+  if( !this.idlistCache.isempty() ) then
+    !this.view.radius = 10000
+    -- This first bit is just to square it up. We do not want it skewed
+    !temp[1] = 0
+    !temp[2] = 1
+    !temp[3] = 0
+    !this.view.direction = !temp
+    !viewDirection = object DIRECTION(|$!this.currentDraftView.direction|)
+    !temp[1] = !viewDirection.east
+    !temp[2] = !viewDirection.north
+    !temp[3] = !viewDirection.up
+    !this.view.direction = !temp
+-- ?????????? temporary until core view finder done
+    !viewThrough = object POSITION(|$!this.currentDraftView.thposition|)
+    !temp[1] = !viewThrough.east
+    !temp[2] = !viewThrough.north
+    !temp[3] = !viewThrough.up
+    !this.view.through = !temp
+
+    -- Do this even though the cached idlist is empty because Undo calls this method
+    !memory = !!ce
+    !!ce = !view
+    generate model
+    handle any
+    endhandle
+  else
+    if (!lcColour neq 'none') then
+      !memory = !!ce
+      !!ce = !view
+      if (!lcColour eq 'colour') then
+        generate model colour
+        handle any
+        endhandle
+      else
+        generate model
+        handle any
+        endhandle
+        -- This first bit is just to square it up. We do not want it skewed
+        !temp[1] = 0
+        !temp[2] = 1
+        !temp[3] = 0
+        !this.view.direction = !temp
+        -- Why can this not be done in 1 action without temp stuff
+        !viewDirection = object DIRECTION(|$!this.currentDraftView.direction|)
+        !temp[1] = !viewDirection.east
+        !temp[2] = !viewDirection.north
+        !temp[3] = !viewDirection.up
+        !this.view.direction = !temp
+      endif
+        !!ce = !memory
+      endif
+  endif
+
+  ---- draw sections (Only if toggle on form is true)
+  --if (defined(!!dra3dViewSections)) then
+  --  if (!!dra3dViewSections.shown()) then
+  --    !this.showSectionPlanes()
+  --  endif
+  --endif
+
+  -- Set the modified star
+  !!comModifyStar(!this, FALSE)
+
+endmethod
+-- End of method definition for .captureDraftView()
+------------------------------------------------------------------------
+--
+-- Method:      buildLocalIdList
+--
+-- Description: Get the idList of the selected  database view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       View element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .buildLocalIdList(!view is DBREF)
+
+  if (!this.localIdListBuilt neq TRUE) then
+
+    -- Build drawlist
+    !this.currentDraftView = !view
+    !this.formTitle = '3D View - ' & !this.currentDraftView.name
+	
+    -- Get drawlist from the view
+    !locIDLN = !this.currentDraftView.idln
+    if (!locIDLN.unset() or (!locIDLN.set() and !locIDLN.badref())) then
+      !!alert.warning('No idList')
+      return
+    endif
+
+    -- Create the IDLIST object from the database view
+    -- (This object works without the DB until writedb() is called)
+    !this.idlistCache = object IDLISTSD(!this.currentDraftView.idln)
+    handle ANY
+      !!alert.error('View definition unsupported by 3D view')
+      -- If cache creation fails for this view we may end up with the cache from a
+      -- previous use of the 3D view. Clear the cache so that we don't see old data.
+      !this.idlistCache.clear()
+      return
+    endhandle
+
+    !this.localIdListBuilt = TRUE
+
+  endif
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      draScanIdli
+--
+-- Description: Scan the ID list and add to member
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       ID list element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .draScanIdli(!dummyIdliRefe is DBREF)
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method draScanIdli in form stardra3dview'
+  endif
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      drawViewFrame
+--
+-- Description: Draw frame in 3D view representing view boundary
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R      REAL       Scale (Not used now)
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .drawViewFrame(!dummyScale is REAL)
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method drawViewFrame in form stardra3dview'
+  endif
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      viewAdd
+--
+-- Description: Add any element to the 3D view cache
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Element reference
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .viewAdd(!element is STRING)
+
+  -- Add the element to the IDLIST object (this will not update the DB)
+  !this.idlistCache.add(!element.dbref())
+
+  -- Add to the 3D view
+  DESADD $!element
+
+  !this.updateIdListEditor()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      viewAdd
+--
+-- Description: Add array elements to the 3D view cache
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY      Array of DBREFs
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .viewAdd(!elements is ARRAY)
+
+  -- Add the elements to the IDLIST object (this will not update the DB)
+  !this.idlistCache.add(!elements)
+
+  -- Add to the 3D view
+  do !ele values !elements
+    DESADD $!ele
+  enddo
+
+  !this.updateIdListEditor()
+
+endmethod
+-------------------------------------------------------------------------
+--
+-- Method:      viewAdd
+--
+-- Description: Add element to the 3D view and cache
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .viewAdd()
+
+  -- Add elements to the cache and 3D graphics, not to the DB IDLIST yet
+  -- Lets find out if there is a selection selected, if so we will add that.
+  !s = object SELECTION()
+  !s.getCurrent()
+  !sSelection = !s.getSelection()
+  -- Remember how many changed elements before we start
+  if (!sSelection.size() gt 0) then
+    -- Add each element to graphics and store DBREFs with other changes
+    do !ele values !sSelection
+      !element = !ele.string()
+      DESADD $!element
+
+    enddo
+    -- Add the elements to the IDLIST object (this will not update the DB)
+    !this.idlistCache.add(!sSelection)
+  else
+    if (TYPE eq 'WORL' or TYPE eq 'TPWL' ) then
+      !!alert.error('Cannot add world')
+      return
+    endif
+    -- Make sure we are adding the design element
+    if (dbtype neq 'DESI') then
+      switch
+    endif
+    DESADD CE
+    -- Add the elements to the IDLIST object (this will not update the DB)
+    !this.idlistCache.add(!!ce)
+
+  endif
+  -- Clear the selection
+  !s.clear()
+  !s.setCurrent()
+
+  !this.updateIdListEditor()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      viewAdd
+--
+-- Description: Add element to the 3D view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R      DBREF     Element to be added
+--    2    R     STRING      Key word for generate model COLOUR or ALL or NONE
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .viewAdd(!addItem is DBREF, !colour is STRING, !partOfSelection is BOOLEAN) is BOOLEAN
+
+  -- First check we are in the correct DB
+  if (!addItem.dbtype neq 'DESI') then
+    switch
+  endif
+
+  -- Capture the passed dbref or it could be change owing to pass by reference
+  !element = !addItem
+
+  -- first thing to be added?
+  if (!partOfSelection.not()) then
+    !firstAdd = !this.idlistCache.isempty()
+
+    -- Don't add the world
+    if (TYPE  eq 'TPWL' ) then
+      !!alert.error('Cannot add template world to idList')
+      return FALSE
+    endif
+
+    if (!element.type eq 'WORL') then
+      !answer = !!alert.confirm('Are you sure you want to add the world?')
+      if (!answer.boolean().not()) then
+        return FALSE
+      endif
+    endif
+  endif
+
+  -- first test for piping component by climbing to branch
+  !memory = !!ce
+  !!ce = !element
+  BRAN
+  handle any
+  elsehandle NONE
+    if (!partOfSelection.not()) then
+      DESREM CE
+      DESADD CE COLOUR RED
+    endif
+    -- Add the elements to the IDLIST object (this will not update the DB)
+    !this.idlistCache.add(!!ce)
+
+    !!ce = !memory
+    return TRUE
+  endhandle
+
+  -- A typical add
+  if (!partOfSelection.not()) then
+    DESREM $!element
+    DESADD $!element  COLOUR RED
+    handle any
+      !!ce = !memory
+      return FALSE
+    endhandle
+  endif
+  -- Add the elements to the IDLIST object (this will not update the DB)
+  !this.idlistCache.add(!!ce)
+
+  if (!partOfSelection.not()) then
+    -- Set the modified star
+    !!comModifyStar(!this, TRUE)
+
+    if (!firstAdd) then
+      !memory = !!ce
+      !!ce = !this.currentDraftView
+      -- Attempt to put the frame in a central position
+      !vscale = !!ce.vscale
+      -- Try and auto the view
+      !this.scale()
+      if (!vscale neq 1) then
+        -- Set scale back to what it was because it is probably a template setting of 1/50 say.
+        !!ce.vscale = !vscale
+      endif
+      -- Limits the added element
+      if (!partOfSelection.not()) then
+        !!gphViews.limits(!this.view, !element)
+      endif
+      !!ce = !memory
+    endif
+  endif
+
+  !!ce = !memory
+  return TRUE
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      viewRem
+--
+-- Description: Remove array elements from the 3D view cache
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY      Array of DBREFs
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .viewRem(!elements is ARRAY)
+
+  -- Remove the elements from the IDLIST object (this will not update the DB)
+  !this.idlistCache.remove(!elements)
+
+  -- Remove from the 3D view
+  do !ele values !elements
+    DESREMOVE $!ele
+  enddo
+
+  !this.updateIdListEditor()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      viewRem
+--
+-- Description: Remove element from the 3D view and cache
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .viewRem()
+
+    -- Remove elements from the cache and 3D graphics, not from the IDLIST yet
+    -- Lets find out if there is a selection selected, if so we will remove that.
+    !s = object SELECTION()
+    !s.getCurrent()
+    !sSelection = !s.getSelection()
+    if (!sSelection.size() gt 0) then
+      -- Remove each element from the graphics and store DBREFs with other changes
+      do !ele values !sSelection
+        !element = !ele.string()
+        DESREMOVE $!element
+      enddo
+      -- Remove the elements from the IDLIST object (this will not update the DB)
+
+	  -- Issue 121518:Rem CE does not work in Draw
+	  -- List of elements to remove should be given as array of strings
+	  -- with names of elements (e.g. "/E1301"), not as array of DBREF (!sSelection).
+
+      --!this.idlistCache.remove(!sSelection)
+      !toRemoveList = ARRAY()
+      do !idx index !sSelection
+          !toRemoveList[!idx] = !sSelection[!idx].name
+      enddo
+
+      !this.idlistCache.remove(!toRemoveList)
+
+    else
+      -- Make sure we are removing the design element
+      if (dbtype neq 'DESI') then
+        switch
+      endif
+      DESREMOVE CE
+      -- Remove the elements from the IDLIST object (this will not update the DB)
+      !this.idlistCache.remove(!!ce)
+    endif
+    -- Clear the selection
+    !s.clear()
+    !s.setCurrent()
+
+    !this.updateIdListEditor()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      viewRem
+--
+-- Description: Remove element from the 3D view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R      DBREF      Element to be removed
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .viewRem(!remItem is DBREF, !idList is IDLIST) is BOOLEAN
+
+  -- First check we are in the correct DB
+  if (!remItem.dbtype neq 'DESI') then
+    switch
+  endif
+
+  -- Capture the passed dbref or it could be change owing to pass by reference
+  !element = !remItem
+
+  -- Remove the world
+ if (TYPE eq 'WORL') then
+   !answer = !!alert.confirm('Remove all from this Idlist?').boolean()
+   if (!answer) then
+     !idList.clear()
+   endif
+   return !answer
+ endif
+
+  -- first test for piping component by climbing to branch
+  !memory = !!ce
+  !!ce = !element
+  BRAN
+  handle any
+  elsehandle NONE
+    DESREM CE
+    -- Remove the elements from the IDLIST object (this will not update the DB)
+    !this.idlistCache.remove(!!ce)
+    !!ce = !memory
+    return TRUE
+  endhandle
+  !!ce = !memory
+
+  if(!element.signif) then
+    DESREM $!element
+    handle any
+      return FALSE
+    endhandle
+    -- Remove the elements from the IDLIST object (this will not update the DB)
+    !this.idlistCache.remove(!!ce)
+  else
+    if(!element.owner.type eq 'WORL') then
+      return FALSE
+    endif
+    !this.viewRem(!element.owner, !idList)
+    handle any
+    endhandle
+  endif
+
+  !!ce = !memory
+
+  -- Set the modified star
+  !!comModifyStar(!this, TRUE)
+
+  return TRUE
+
+endmethod
+----------------------------------------------------------------------
+--
+-- Method:      transfer3Dto2D
+--
+-- Description: Update the 2D view with the 3D contents
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .transfer3Dto2D()
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method transfer3Dto2D in form stardra3dview'
+  endif
+endmethod
+----------------------------------------------------------------------
+--
+-- Method:      viewUpdateIdList
+--
+-- Description: Update the 2D view ID list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     IDLIST      Idlist that could be copied
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .viewUpdateIdList(!dummyOriginalIdList is IDLIST)
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method viewUpdateIdList in form stardra3dview'
+  endif
+endmethod
+----------------------------------------------------------------------
+--
+-- Method:      showIdListEditor
+--
+-- Description: Show the ID list editor form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .showIdListEditor()
+
+  if( not defined(!!dra3dViewidList)) then
+    pml load form !!dra3dViewidList
+  endif
+  !this.idListEditorShown = !this.idListEditorShown.not()
+  if (!this.idListEditorShown) then
+    if(!!dra3dViewidList.shown().not()) then
+      !!dra3dViewidList.show()
+      !this.updateIdListEditor()
+    endif
+  else
+    !!dra3dViewidList.hide()
+  endif
+
+endmethod
+----------------------------------------------------------------------
+--
+-- Method:      updateIdListEditor
+--
+-- Description: Update the ID list editor form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .updateIdListEditor()
+
+  if( not defined(!!dra3dViewidList)) then
+    return
+  endif
+  if(!!dra3dViewidList.shown().not()) then
+    return
+  endif
+  !!dra3dViewidList.update()
+
+endmethod
+----------------------------------------------------------------------
+--
+-- Method:      resetScale
+--
+-- Description: Set the scale gadget to current value in database (Used by Undo)
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .resetScale()
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method resetScale in form stardra3dview'
+  endif
+endmethod
+----------------------------------------------------------------------
+--
+-- Method:      scale
+--
+-- Description: Set the scale
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .scale()
+
+  !memory = !!ce
+
+  !!ce = !this.currentDraftView
+
+  -- Auto the current view idList to fit the view size
+  auto
+  handle ANY
+    !!alert.error(!!error.text)
+  endhandle
+
+  !!ce = !memory
+
+endmethod
+----------------------------------------------------------------------
+--
+-- Method:      setScale
+--
+-- Description: Set the 2D view scale
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Should we even consider doing and update design
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setScale(!dummyConsiderUpdate is BOOLEAN)
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method setScale in form stardra3dview'
+  endif
+endmethod
+----------------------------------------------------------------------
+--
+-- Method:      setScaleGadget
+--
+-- Description: Select the form scale option
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R      REAL       Scale
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setScaleGadget(!dummyScale is REAL)
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method setScaleGadget in form stardra3dview'
+  endif
+endmethod
+----------------------------------------------------------------------
+--
+-- Method:      associateView
+--
+-- Description: Pick a new view to associate with this 3D view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .associateView()
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method associateView in form stardra3dview'
+  endif
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      checkValidState
+--
+-- Description: Method to check for a valid Sheet and View
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Sheet or view
+-- Return:
+--   [Data Type] [Description]
+--    Boolean     Valid or not
+--
+------------------------------------------------------------------------
+define method .checkValidState(!dummyType is STRING) is BOOLEAN
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method checkValidState in form stardra3dview'
+  endif
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      activateGadgets
+--
+-- Description: method to activate Gadgets or not, based on write-ability of view or sheet
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     Boolean    activate general gadgets
+--    2    R     Boolean    activate idlist gadgets
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .activateGadgets(!dummyActivate is BOOLEAN, !dummyIdList is BOOLEAN)
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method activateGadgets in form stardra3dview'
+  endif
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      addRemScan
+--
+-- Description: function to find out if the passed ADDE or REME is a valid DESI one
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R      DBREF      ADDE or REME element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addRemScan(!element is DBREF)
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method addRemScan in form stardra3dview'
+  endif
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      updateAndRefresh
+--
+-- Description: Update design, update anno and refresh
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Ask for confirmation or not
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .updateAndRefresh(!dummyAsk is BOOLEAN)is BOOLEAN
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method updateAndRefresh in form stardra3dview'
+  endif
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      updateOption
+--
+-- Description: Callback on the updateOption toggle
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .updateOption()
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method updateOption in form stardra3dview'
+  endif
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      showSectionPlanes
+--
+-- Description: Toggle showing section planes
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .showSectionPlanes()
+  write 'Warning: !!stardra3dview.showSectionPlanes is not operational in Aveva Everything 3D from 2.1 onwards'
+  --!this.sectionPlanesShown = !this.sectionPlanesShown.not()
+  --if (!this.sectionPlanesShown) then
+  --  if (!this.shown()) then
+  --    show !!dra3dViewSections
+  --    !!dra3dViewSections.initialise(TRUE)
+  --  endif
+  --else
+  --  if (defined(!!dra3dViewSections)) then
+  --      !!dra3dViewSections.hide()
+  --      !!dra3dViewSections.initialise(FALSE)
+  --      ERASE PLANE IN $!!stardra3dView.currentDraftView
+  --  endif
+  --endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      close
+--
+-- Description: Callback on cancel
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .close()
+
+  if (defined(!!dra3dViewSections)) then
+    !!dra3dViewSections.close()
+  endif
+  if (defined(!!dra3dViewIdlist)) then
+    kill !!dra3dViewIdlist
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      undoIdListAction
+--
+-- Description: action to do on undo IDLIST
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .undoIdListAction()
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method undoIdListAction in form stardra3dview'
+  endif
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      setViewType
+--
+-- Description: Set the view type to wireline of hidden line
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setViewType()
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method setViewType in form stardra3dview'
+  endif
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      getViewType
+--
+-- Description: Get the view type to wireline of hidden line
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getViewType()
+
+  !memory = !!ce
+  !!ce = !this.currentDraftView
+  !actualViewType = !!ce.vtype.part(1).lowcase()
+  !this.viewType.select('rtext', !actualViewType)
+  !!ce = !memory
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      captureAndUpdate
+--
+-- Description: Get given view content, make it the selected view and update if required
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .captureAndUpdate()
+  -- Method not used in Draw (StarDraft), output message
+  -- to message window only if we are in Debug mode
+  var !binStr evar vbin
+  if (!binStr.trim().upcase().match('DEBUG') eq 1) then
+    write 'DEBUG: unexpected call to method captureAndUpdate in form stardra3dview'
+  endif
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      saveIdList
+--
+-- Description: Save the current cumulative graphical selection to the DB ID List
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .saveIdList()
+
+  !memory = !!ce
+
+  -- First check we are in the correct DB
+  if (dbtype neq 'DESI') then
+    switch
+  endif
+
+  -- write 'the contents of the IDLIST object to the database IDLIST element'
+  !this.idlistCache.writedb()
+
+  -- Set the modified star
+  !!comModifyStar(!this, TRUE)
+
+  !this.updateIdListEditor()
+
+  !!ce = !memory
+  handle ANY
+  endhandle
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      onSectionPlanesFormQuit
+--
+-- Description: Section planes form X (quit) button pressed and form hidden:
+--              callback on parent control
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .onSectionPlanesFormQuit()
+
+  -- Make callback on .NET object
+  !!designViewControl.onSectionPlanesEditorQuit()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      onIdListEditorQuit
+--
+-- Description: ID List editor X (quit) button pressed and form hidden:
+--              callback on parent control
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .onIdListEditorQuit()
+
+  -- Make callback on .NET object
+  !!designViewControl.onIdListEditorQuit()
+
+endmethod

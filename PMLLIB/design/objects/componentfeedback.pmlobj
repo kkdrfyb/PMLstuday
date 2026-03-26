@@ -1,0 +1,343 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            componentFeedBack.pmlobj
+--   Type:          Object Definition
+--   Group:         piping
+--     Keyword:     Component Information Feedback
+--   Module:        Design
+--   Replaces:
+--
+-- Author:          tony martin
+-- Created:        29/11/2013 14:27:55
+--
+--
+-- Description:
+--    provides component graphical feedback
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  bore(STRING)                     -                   will be used later to work out the arrow sizes for bigger bores.
+--  checkComponent()                 ARRAY               check the errors associated with the current element
+--  checkOverRide()                  ARRAY               Return all the ppoints which we need to draw
+--  clear()                          -                   clear all aids for this object
+--  componentFeedBack()              -                   Constructor
+--  drawArrow(POSITION,STRING,REAL,STRING) -
+--  drawElementSlope()               -
+--  element(DBREF)                   -                   Assign element, but not the data
+--  getslope(DIRECTION,REAL)         STRING
+--  showPoint(DBREF,REAL)            -
+--
+------------------------------------------------------------------------
+
+define object COMPONENTFEEDBACK
+
+  -- Element
+  member .element         is DBREF
+
+  -- Bore
+  member .bore            is BORE
+
+  member .aidLine is REAL
+
+  member .form is FORM
+
+  member .mode is BOOLEAN
+
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+-- Note setting a global variable !!DebugSlope to true will show the
+-- direction of all ppoints with bores.
+--
+------------------------------------------------------------------------
+--
+-- Method:      componentFeedBack
+--
+-- Description: Constructor
+--
+--
+------------------------------------------------------------------------
+
+define method .componentFeedBack()
+
+  -- Aid graphic numbers
+  !this.aidLine           = !!aidNumbers.add('Component Feedback')
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      element
+--
+-- Description: Assign element, but not the data
+--
+--
+------------------------------------------------------------------------
+
+define method .element(!element is DBREF)
+
+  -- if we are at a world level return
+  if (!element.ddepth.lt(1)) then
+    !this.clear()
+    return
+  endif
+
+  if (!element.owner.type.neq('BRAN')) then
+    !this.clear()
+    return
+  endif
+
+  if (!element.spref.badref()) then
+    !this.clear()
+    return
+  endif
+
+  !this.element = !element
+  -- need to add all sorts of catch error clauses here
+  !this.clear()
+
+  -- new draw method which implements the 1in10 type notation
+  !this.drawElementSlope()
+
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      showpoint(DBREF,REAL)
+--
+-- Description: show a single point on the passed element
+--
+--
+------------------------------------------------------------------------
+define method .showPoint(!element is DBREF, !point is REAL )
+
+  !this.element(!element)
+  !this.clear()
+  !position  = !this.element.ppos[!point]
+  !direction = !this.element.pdir[!point]
+  !slopeText = (!this.getslope(!this.element.pdir[!point],!this.element.pgrad[!point]))
+
+  !height = 350mm
+  !this.drawArrow(!position ,!direction.string(), !height, !slopeText )
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      element
+--
+-- Description: Assign element, but not the data
+--
+--
+------------------------------------------------------------------------
+define method .drawElementSlope()
+
+  if (defined(!!debugSlope) or(!this.mode)) then
+    -- show all points (debug mode)
+    !ppoints = !this.checkOverRide()
+  else
+    !ppoints = !this.checkComponent()
+    handle ANY
+      return
+    endhandle
+  endif
+  !pos = ARRAY()
+  !dir = ARRAY()
+  !slopeText = ARRAY()
+  do !a values !ppoints
+    !pos.append(!this.element.ppos[!a])
+    !dir.append(!this.element.pdir[!a])
+    !slopeText.append(!this.getslope(!this.element.pdir[!a],!this.element.pgrad[!a]))
+  enddo
+
+  !height = 350mm
+  do !a index !pos
+    !this.drawArrow(!pos[!a] ,!dir[!a].string(), !height, !slopeText[!a] )
+  enddo
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:     getslope(!direction is DIRECTION,!gradient is REAL )is STRING
+--
+-- Description: given a direction or gradient returns a suitable string
+--
+--
+------------------------------------------------------------------------
+define method .getslope(!direction is DIRECTION,!gradient is REAL )is STRING
+
+  !gradstring = !this.form.slopelist.getSlopeFromGradient(!gradient.abs())
+  if (!gradstring.eq('None ')) then
+    return !direction.string().before('WRT')
+  else
+    if (!gradient.lt(0)) then
+      return !gradstring & 'D'
+    else
+      return !gradstring & 'U'
+    endif
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .checkComponent()
+--
+-- Description: check the errors associated with the current element
+-- the idea is that we don,t need to draw all the arrows if the current
+-- geometry is valid and the component is hidden by tube
+--
+--
+------------------------------------------------------------------------
+define method .checkComponent()is ARRAY
+
+  !element = !this.element
+  if (!element.name.match('ileave tube').gt(0)) then
+    return ARRAY()
+  endif
+
+  !return = ARRAY()
+  !offset = !element.aqoffset
+  handle ANY
+    -- no aqoffset means that the component before it has issues
+    -- so there will be no tube and we can draw an arrow
+    !return.append(!element.arrive)
+  elsehandle NONE
+    if (!offset.gt(1)) then
+      !return.append(!element.arrive)
+    endif
+  endhandle
+
+  !offset = !element.lqoffset
+  handle ANY
+    -- no lqoffset means that the component after it has issues
+    -- so there will be no tube and we can draw an arrow
+    !return.append(!element.leave)
+  elsehandle NONE
+    if (!offset.gt(1)) then
+      !return.append(!element.leave)
+    endif
+  endhandle
+
+  if (!element.type inset('TEE','OLET','PTAP')) then
+    -- find the spare end
+    !spare = 6 - (!element.arrive + !element.leave)
+    if (!element.cref.set()) then
+      !end = !element.cend
+      if (!end.eq('HEAD')) then
+        if (!element.cref.aqoffset.gt(1).or(!element.pdir[!spare].neq(!element.cref.hdir))) then
+          !return.append(!spare)
+        endif
+      else
+        if (!element.cref.lqoffset.gt(1).or(!element.pdir[!spare].neq(!element.cref.tdir))) then
+          !return.append(!spare)
+        endif
+      endif
+    else
+      !return.append(!spare)
+    endif
+  endif
+
+  return !return
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .checkOverRide(!element is DBREF)
+--
+-- Description: Return all the ppoints which we need to draw
+--
+--
+------------------------------------------------------------------------
+define method .checkOverRide() is ARRAY
+
+  !element = !this.element
+  if (!element.name.match('ileave tube').gt(0)) then
+    return ARRAY()
+  endif
+
+  !start = !element.ppls
+  if (!start.unset()) then
+    return ARRAY()
+  endif
+
+  !return = ARRAY()
+  do !a values !start
+    if (!element.ppbore[!a].set()) then
+      !return.append(!a)
+    endif
+  enddo
+
+  return !return
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      bore
+--
+-- Description: will be used later to work out the arrow sizes for bigger bores.
+--
+--
+------------------------------------------------------------------------
+
+define method .bore(!bore is STRING)
+
+  -- Initialise Variables
+  !this.bore = !bore.bore()
+  handle ANY
+    -- Non standard bore?
+    !this.bore = !bore.real().bore()
+    handle ANY
+    endhandle
+  endhandle
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .drawArrow(POSITION,DIRECTION, !height, !text)
+--
+-- Description: Draw an arrow
+--
+--
+------------------------------------------------------------------------
+
+define method .drawArrow(!arrowPosition is POSITION,!direction is STRING, !height is REAL, !text is STRING  )
+
+  AID ARROW NUMBER $!<this.aidLine> AT $!<arrowPosition> DIRECTION $!<direction> HEIGHT $!<height> PROPORTION 0.2
+  --AID TEXT NUMBER  $!<this.aidLine> '$!Text' AT $!<arrowPosition>
+  if (!text.length().gt(0)) then
+    !directionText = !text
+  else
+    !directionText = !direction.string().before('WRT')
+  endif
+  AID TEXT NUMBER  $!<this.aidLine> '$!directionText' AT $!<arrowPosition>
+
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .clear()
+--
+-- Description: clear all aids for this object
+--
+--
+------------------------------------------------------------------------
+define method .clear()
+
+  AID CLEAR ALL $!<this.aidLine>
+  handle ANY
+  endhandle
+
+endmethod

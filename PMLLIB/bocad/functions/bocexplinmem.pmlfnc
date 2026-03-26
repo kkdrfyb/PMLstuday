@@ -1,0 +1,320 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: bocexplinmem.pmlfnc
+--   Type:          Function Definition
+--   Group:         Integration Services
+--   Keyword: Bocad
+--   Module:        design
+--   Replaces:
+--
+-- Author:          D.Wilson,,,
+-- Created:         Mon Apr 28 14:07:39 1998
+--
+--
+--
+-- Description:
+--   Exports linear member details.
+-- Autoname
+-- Storage Area
+-- Specification
+-- Material
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      REAL        Export object index
+--    2   R      STRING      This item
+--    3   R      FILE        Export file
+--    4   R      FILE        Log file
+--    5   R      STRING      Message Mode [BRIEF|FULL]
+--    6   R      STRING      Mark Mode [INTERNAL|EXTERNAL]
+--
+-- Return:
+--   [Data Type]  [Description]
+--    BOCERROROBJ Error object
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!bocExpLinMem( !objectIndex is REAL, !item is STRING, $
+  !expFile is FILE, !logFile is FILE, !messageMode is STRING, $
+  !markMode is STRING, !userCommands is ARRAY ) is BOCERROROBJ
+
+  -- Save start position and go to object to be output
+  !origin = ( ref )
+  $!item
+
+  -- Initialise Error object
+  !error = object BOCERROROBJ( )
+  !error.severity = !!bocSevOK
+  !error.status   = !!bocErrBadObject
+  !error.query    = !!bocQueNone
+  !result = ARRAY( )
+
+  -- Identification information
+  !unusedPathname       = ( FLNN )
+  !name           = ( FLNM )
+  !catr           = ( $!!bocProfMapRef )
+  !ref            = ( REF )
+
+  -- Basic checks here
+  $!catr
+  handle any
+    !result.append( |(Error) - $!name - Illegal or unset SPRE - Not exported.| )
+    golabel /Finished
+  endhandle
+  !catRef         = ( FLNN )
+  same
+  !length = der length
+  if( !length lt !!bocDistTol )then
+    !result.append( |(Error) - $!name - Zero length Linear Member - Not exported.| )
+    golabel /Finished
+  endif
+
+  -- Specific information
+  !genericType    = ( :FABTYPE )
+  handle ANY
+    !genericType    = ||
+  endhandle
+
+   !grade      = STRING( )
+   !matResults = ARRAY( )
+   !matError = !!bocgetmaterial( !item, !grade, !matResults )
+   if( !matResults.size( ).gt( 0 ) )then
+      !result.appendArray( !matResults )
+   endif
+   if( !matError.eq( true ) )then
+      golabel /Finished
+   endif
+
+  -- Location information
+  !startArray  = ARRAY( )
+  !endArray    = ARRAY( )
+  !orivecArray = ARRAY( )
+  !unusedRotation    = ( BANG )
+
+  !jusl        = ( JUSL )
+
+  -- get cardinal point
+  !cpoint = !!bocgetcpoint( !jusl )
+
+   !isOneSeg = true
+   !start       = ( poss $!!bocWRT )
+   !end         = ( pose $!!bocWRT )
+   if( !!ce.type.eq( |SCTN| ) )then
+      -- Just output Neutral Axis start and end
+    --  !start       = ( pplin NA start $!!bocWRT )
+    --  handle any
+    --    !result.append( |(Error) - $!name - No Cardinal Point $!jusl| )
+    --    golabel /Finished
+    --  endhandle
+      !startArray.append( !start )
+      !endArray.append( !end )
+
+     -- Orientation vector
+     !orivec = !!bocgetorivec( )
+     !orivecArray.append( !orivec )
+
+   else
+      -- split up GENSEC
+      !starts = ARRAY( )
+      !ends   = ARRAY( )
+      !orivecs = ARRAY( )
+      !isOneSeg = !!bocgetgenseclin( !item, !starts, !ends, !orivecs )
+      !startArray.appendArray( !starts )
+      !endArray.appendArray( !ends )
+      !orivecArray.appendArray( !orivecs )
+   endif
+
+  -- Just output Neutral Axis start and end
+--  !end         = ( pplin NA end $!!bocWRT )
+  -- Start and End Offsets
+  -- look for an adjoining node at each end
+  !jois = ( JOIS )
+  !joie = ( JOIE )
+  if( not !jois.badref( ) )then
+    $!jois
+    end
+    pin 1 at $!start
+    var !se pin 1 e $!!bocWRT
+    var !sn pin 1 n $!!bocWRT
+    var !su pin 1 u $!!bocWRT
+    pin 2 at ce
+    var !ne pin 2 e $!!bocWRT
+    var !nn pin 2 n $!!bocWRT
+    var !nu pin 2 u $!!bocWRT
+    $!item
+    -- Calculate offset
+    !de = ( $!ne - $!se )
+    !dn = ( $!nn - $!sn )
+    !du = ( $!nu - $!su )
+     -- Construct Node offset
+    !startNode = |E $!de N $!dn U $!du $!!bocWRT|
+  else
+    !startNode = |E 0 N 0 U 0 $!!bocWRT|
+  endif
+  if( not !joie.badref( ) )then
+    $!joie
+    end
+    pin 1 at $!end
+    var !se pin 1 e $!!bocWRT
+    var !sn pin 1 n $!!bocWRT
+    var !su pin 1 u $!!bocWRT
+    pin 2 at ce
+    var !ne pin 2 e $!!bocWRT
+    var !nn pin 2 n $!!bocWRT
+    var !nu pin 2 u $!!bocWRT
+    $!item
+    -- Calculate offset
+    !de = ( $!ne - $!se )
+    !dn = ( $!nn - $!sn )
+    !du = ( $!nu - $!su )
+     -- Construct Node offset
+    !endNode = |E $!de N $!dn U $!du $!!bocWRT|
+  else
+    !endNode = |E 0 N 0 U 0 $!!bocWRT|
+  endif
+  pin 1 off
+  pin 2 off
+
+  -- Mirroring
+  !rota    = ( 0 )
+  !mirrorX = ( 0 )
+  !mirrorY = ( 0 )
+
+  -- Degrees of Freedom
+  $!item
+
+  -- UDAs
+  !revno     = ( :FABREVNO )
+
+  !pref      = ( :FABPMARK )
+  !shapeCode = ( :FABSHPCOD )
+
+
+   -- Use AVEVA database reference number or External Mark Nr.
+   !!bocsetmarkno( !ref )
+   !expRef = !!bocsetmarknos( !ref,!markMode )
+   !uuid      = !expRef
+
+  --  Now about to output the item, update the relevant UDAs
+--  var !date clock date
+--  var !time clock time
+--  !!bocsetexpdatetime( !ref, !date, !time )
+  !crDate  = STRING( )
+  !crTime  = STRING( )
+  !mdDate  = STRING( )
+  !mdTime  = STRING( )
+  !!bocgetcrmddt( !ref, !crDate, !crTime, !mdDate, !mdTime )
+  !!bocsetcrmddt( !ref, !crDate, !crTime, !mdDate, !mdTime )
+
+  -- Everything should be OK here - output it
+  !error.status   = !!bocErrOK
+
+   if( not !isOneSeg )then
+      -- GENSEC with more than 1 straight segment
+      !tmpRef = !uuid + |.S|
+   endif
+
+  -- DO NOT CHANGE ORDER OF OUTPUT
+  do !index indices !startArray
+
+      if( not !isOneSeg )then
+         -- GENSEC with more than 1 straight segment
+         !uuid = !tmpRef + !index.string( )
+      endif
+
+      !expFile.writeRecord( |SECTION| )
+      !expFile.writeRecord( |  INDEX: $!objectIndex| )
+      !expFile.writeRecord( |  GTYPE: $!genericType| )
+--      !expFile.writeRecord( |  REFNO: $!expRef| )
+      !expFile.writeRecord( |  REVNO: $!revno| )
+      !expFile.writeRecord( |  GRADE: $!grade| )
+      !expFile.writeRecord( |  SPEC: $!catRef| )
+      !expFile.writeRecord( |  ROTA: $!rota| )
+      !expFile.writeRecord( |  MIRROR: $!mirrorX $!mirrorY| )
+      !expFile.writeRecord( |  CPOINT: $!cpoint| )
+      !orivec = !orivecArray[ !index ]
+      !expFile.writeRecord( |  ORIVEC: $!orivec| )
+      !start = !startArray[ !index ]
+      !expFile.writeRecord( |  START: $!start| )
+      !end = !endArray[ !index ]
+      !expFile.writeRecord( |  END: $!end| )
+
+      !expFile.writeRecord( |  CDATE: $!crDate| )
+      !expFile.writeRecord( |  CTIME: $!crTime| )
+      !expFile.writeRecord( |  MDATE: $!mdDate| )
+      !expFile.writeRecord( |  MTIME: $!mdTime| )
+
+      if( !!bocABSIVsnRea.geq( 1.0 ) )then
+         !expFile.writeRecord( |  PMARK: $!pref| )
+         !expFile.writeRecord( |  UUID: | + !uuid )
+         -- for version 1
+         !expFile.writeRecord( |  SHPCOD: $!shapeCode| )
+         !desp = desp
+         if( !desp.unset( ) or !desp.size( ).eq( 0 ) )then
+         -- Try using catalogue parameters instead
+            !desp = !!ce.cpar
+         endif
+         if( !desp.unset( ) or !desp.size( ).eq( 0 ) )then
+            !expFile.writeRecord( |  DESPNO: 0| )
+         else
+            !count= !desp.size( )
+            !expFile.writeRecord( |  DESPNO: $!count| )
+            do !i indices !desp
+               !val = !desp[ !i ]
+               !expFile.writeRecord( |  DESPAR: $!val| )
+            enddo
+         endif
+      endif
+
+      -- DRNS, DRNE
+      !drns = STRING( )
+      !drne = STRING( )
+      !!bocgetdrnsdrne( !drns, !drne )
+      !expFile.writeRecord( |  DRNS: $!drns| )
+      !expFile.writeRecord( |  DRNE: $!drne| )
+
+      -- User data
+      !userData = !!bocgetuserdata( !userCommands )
+      do !data values !userData
+         !expFile.writeRecord( |  | + !data )
+      enddo
+
+      !expFile.writeRecord( |ENDSECTION| )
+
+      -- increment object index
+      !objectIndex = !objectIndex + 1
+
+      -- Object export counts
+      !!bocExp10Cnt = !!bocExp10Cnt + 1
+
+  enddo
+  !objectIndex = !objectIndex - 1
+
+   $!item
+
+  -- Finished
+  label /Finished
+  -- Return to start
+  $!origin
+  -- Output Error messages
+  if( !messageMode eq |FULL| )then
+    do !line values !result
+      !logFile.writeRecord( |$!line| )
+    enddo
+  else
+    if( !result.size( ) gt 0 )then
+      !logFile.writeRecord( |SCTN  $!ref - Problem exporting entity.| )
+    endif
+  endif
+
+  return !error
+
+endfunction
+
+------------------------------------------------------------------------

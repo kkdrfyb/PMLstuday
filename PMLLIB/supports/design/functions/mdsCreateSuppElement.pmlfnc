@@ -1,0 +1,256 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:      mdsCreateSuppElement.pmlfnc
+-- Type:      Function Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    Model
+-- Replaces:
+--
+-- Author:    Neale Morris
+-- Created:   Wed 10 July 2013
+--
+--
+-- Description:
+-- Function to create support component
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R          FORM        Selected element to add support
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsCreateSuppElement(!softType is STRING, !selectedElement is DBREF)
+
+  --is the support type being created a trunnion i.e. 'TT'
+  !isTrunnion = !softType.match('TT').gt(0)
+  handle any
+    !isTrunnion = false
+  endhandle
+
+  !isLug = (!softType inset ('FT30', 'FT49', 'FT53')) or !softType.subString(1,2).eq('LT')
+
+  --if user pick the preliminary SUPPORT, then return
+  if (!selectedElement.type.eq('ANCI') and !selectedElement.spref.badRef().not()) then
+    if (!selectedElement.spref.name.match('/MDP/PR').gt(0)) then
+      --DAC/Locked check on the element to support is required
+      !dacCheck = object MDSDAC(!selectedElement, 'DACISS', '')
+      if (!dacCheck.result.not()) then
+        --If element has failed locked/DAC check then return
+        !!alert.error(!dacCheck.errorText)
+        return error 1 || noalert
+      endif
+      return
+    endif
+  endif
+
+  if (!selectedElement.type inset('ANCI','LUANCI')) then
+    -- Element to reference to supp element
+    !elementToRef = !selectedElement.compref
+  elseif (!selectedElement.type.eq('ATTA')) then
+    -- cannot reference an ATTA so we must get the first component or branch that exists before the ATTA
+    !elementToRef = !!mdsGetATTAcompref(!selectedElement)
+  else
+    -- Element to reference to SUPPORT element
+    !elementToRef = !selectedElement
+  endif
+
+  !!ce = !selectedElement
+
+  if (!elementToRef.type inset('TUBI') and !isTrunnion.not()) then
+    !!alert.error('Cannot create support on TUBI component.')
+    return error 1 || noalert
+  endif
+
+  --if CTRAY then use p1bor and p1dir and p1pos WRT /*
+  if (!selectedElement.type.eq('CTRAY')) then
+
+    if (!selectedElement.owner.badRef().not() and (!selectedElement.owner.type.neq('CTSTRA')))  then
+      !!alert.warning('The rack is not supportable with this type of framework.')
+      return error 1 || noalert
+    endif
+
+    var !boreString p1bor
+    !bore = !boreString.bore()
+    !direction = !!ce.pdir[1].wrt(/* )
+    !position = !!ce.ppos[1].wrt(/* )
+  else
+    -- Get information from selected element
+    !bore = !!ce.lbore
+    handle any
+      !bore = !!ce.hbore
+    endhandle
+    !direction = !!ce.ldir.wrt(/* )
+    handle any
+      !direction = !!ce.hdir.wrt(/* )
+    endhandle
+    !position = !!ce.lpos.wrt(/* )
+    handle any
+      !position = !!ce.hpos.wrt(/* )
+    endhandle
+  endif
+
+  !isAddGuide = !softType.subString(1,2) inset ('GT','BT') and (defined(!!mdsSupportEditor)) and (!!mdsSupportEditor.shown())
+  if ( !isAddGuide.not() ) then
+    -- Check to see if the support editor form has been loaded
+    if (defined(!!mdsSupportEditor)) then
+      !uniqueNames = !!mdsUniqueNames()
+      if (!!mdsSupportEditor.support.datum.badRef() OR !uniqueNames) then
+        !!mdsMoveToZone()
+        new SUPPORT
+      else
+        !!ce = !!mdsSupportEditor.support.atta.last().owner
+        handle any
+          !!mdsMoveToZone()
+          new SUPPORT
+        endhandle
+      endif
+    else
+      !!mdsMoveToZone()
+      new SUPPORT
+    endif
+  endif
+
+  --Standards AT and GT++
+  var !supcArr coll all SUPC for SUPPORT
+  handle any
+    -- not under support
+    !supcArr = ARRAY()
+    if (defined(!!mdsSupportEditor)) then
+      !!ce = SUPPORT of $!!mdsSupportEditor.support.datum
+      handle any
+      elsehandle none
+        var !supcArr coll all SUPC for SUPPORT
+      endhandle
+    endif
+  endhandle
+  if (!supcArr.size().gt(0)) then
+    !!ce = !supcArr.last().dbref()
+  endif
+  --Standards AT and GT--
+
+  --if we are creating a trunnion we need a TRUNNI rather than a SUPC
+  if (!isTrunnion) then
+    new trunni
+  elseif (!isLug) then
+    new lug
+  else
+    new supc
+  endif
+
+  !!ce.hbor = !bore
+  !!ce.tbor = !bore
+  !!ce.hdir = !direction
+  !!ce.tdir = !direction.opposite()
+  !!ce.hpos = !position
+  !!ce.tpos = !position
+  !!ce.hcon = 'ATT'
+  !!ce.tcon = 'ATT'
+
+  --if we are creating a trunnion we need a TRUNNI rather than a SUPC
+  if (!isTrunnion) then
+    new tranci
+  elseif (!isLug) then
+    new luanci
+  else
+    new anci
+  endif
+
+  compref $!elementToRef
+
+  if (!isTrunnion.not()) then
+    -- Store created SUPPORT element in ancillary form
+    !!mdsAncill.suppElement = !!ce
+  endif
+
+  --Position the new ancillary at the pl of its compref
+  if (!!ce.compref.type.eq('BRAN')) then
+    pos at ph of compref
+  elseif (!!ce.compref.type.eq('CTRAY')) then
+    pos at p1 of compref
+  else
+    pos at pl of compref
+  endif
+
+  !structureRef = object DBREF()
+  if (!softType.subString(1,2).eq('FT') or !softType inset ('SPECIAL')) then
+    if (defined(!!mdsSupportEditor)) then
+      if (!!mdsSupportEditor.support.stru.badRef()) then
+        new stru
+        !structureRef = !!ce
+        same
+      endif
+    else
+      new stru
+      !structureRef = !!ce
+      same
+    endif
+  endif
+
+  if (!softType eq 'SPECIAL' and !structureRef.badRef().not()) then
+    !structureRef.:MDSFraMirror = FALSE
+    !unusedframeRef = FRMW 1 of $!structureRef
+    handle (2,113)
+      !saveCe = !!ce
+      !!ce = !structureRef
+      NEW FRMW
+      !!ce = !saveCe
+      handle any
+      endhandle
+    endhandle
+  endif
+
+  if (!softType eq 'SPECIAL' and !structureRef.badRef().not() and !structureRef.:mdsStdSupp.empty()) then
+    !structureRef.:mdsStdSupp = 'SPECIAL'
+    handle (2,765)
+    endhandle
+  endif
+
+  if(!softType inset ('AC34')) then
+    !!ce.:MDSsuppType = 'AC34'
+  endif
+
+
+  --revisit this code needs moving to mdscreateancillary
+  ---- Where the largest bore is part of the code then rest the bore
+  --if (!form.support.softType inset ('FT32', 'FT33', 'FT35' , 'FT36' , 'FT37' , 'FT38' , 'FT39' , 'FT40' )) then
+  --if (!form.support.softType inset ('FT33' , 'FT38' , 'FT39' )) then
+  --!dpNum = '4'
+  --elseif (!form.support.softType inset ('FT32')) then
+  --!dpNum = '3'
+  --else
+  --!dpNum = '5'
+  --endif
+  --!whereIWas = !!ce
+  --!srefName = !form.support.stru.name + '/SREF'
+  --!!ce = !srefName.dbref()
+  --handle none
+  --!largestBore = object BORE()
+  --!largestBore = !form.support.datum.ppbo[1]
+  --do !loop values !form.support.atta
+  --!largestBore = !loop.ppbo[1]
+  --if (!loop.abore.gt(!largestBore)) then
+  --!largestBore = !loop.ppbo[1]
+  --endif
+  --enddo
+  ---- Only set it if the bore is greater than the bore already stored
+  --!isNow = !!ce.desp[$!dpNum]
+  --if (!largestBore.real().gt(!isNow)) then
+  --DESPAR N$!dpNum $!largestBore
+  --endif
+  --!!ce = !whereIWas
+  --elsehandle any
+  --endhandle
+  --endif
+
+endfunction

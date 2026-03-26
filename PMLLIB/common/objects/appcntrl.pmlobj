@@ -1,0 +1,1294 @@
+--<000-1>-- Published PML 1.0.SP1 >--
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            appcntrl.pmlobj
+--   Type:          Object Definition
+--   Group:         Application Switching
+--     Keyword:     APP
+--   Module:        common
+--   Replaces:
+--
+-- Author:          Jamie Brunning
+-- Created:         Thu Jan 29 15:28:41 2004
+--
+--
+-- Description:     controls application switching
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addApplic(APPDEFN)               -                   add a new APPDEFINITION object as long as it is not already in list
+--  appCntrl()                       -                   Constructor method
+--  appLoaded()                      -                   run when new application has been loaded
+--  appMenu(MENU,STRING)             -                   construct Applications menu
+--  appMenu(MENU,STRING,BOOLEAN)     -                   construct Applications menu
+--  assignStartupCalls()             -                   assign functions called when applications start for the first time
+--  assignSwitchCalls()              -                   assign functions called when we switch to applications
+--  clearLoadedFlags()               -                   sets loaded flag of all applications to false
+--  currentApp()                     STRING              get current application
+--  currentAppObj()                  APPDEFN             return APPDEFN object for current application
+--  currentSubApp()                  STRING              get current sub-application
+--  executeModuleStartupCalls()      -                   runs all the calls specified for when the module starts up
+--  executeStartupCalls(STRING)      -                   execute callbacks when application starts
+--  findApplic(STRING)               BOOLEAN             check if given application is present
+--  getApplic(STRING)                APPDEFN             get the application object with given name
+--  getApplicIndex(STRING)           REAL                get position of given application in array
+--  getApplicationList(BOOLEAN)      ARRAY               Get list of applications active in this module
+--  initialiseForm(STRING)           -                   runs form initialisation for given application
+--  isAdmin()                        BOOLEAN             is current application administrative?
+--  isAdmin(STRING)                  BOOLEAN             return admin status of given application
+--  loadApplicationState()           STRING              load application state from file
+--  loadDefinitions(STRING,ARRAY)    -                   Load application definitions for the given module
+--  loadSubApp(STRING)               -                   set the name of the currently loading application
+--  loaded(STRING)                   BOOLEAN             checks if application with name given by appName has been loaded
+--  loadingApp()                     -                   get the name of the currently loading application
+--  loadingApp(STRING)               -                   set the name of the currently loading application
+--  modifyForm()                     -                   modifies the form when everything is being built
+--  modifyMenus()                    -                   modifies menus for this application
+--  saveApplicationState()           -                   save application state to file on exit
+--  setLoadedFlag(STRING,BOOLEAN)    -                   set loaded flag of given application
+--  setMainForm()                    -                   assigns the main form to the .mainForm member
+--  sortApps(ARRAY)                  -                   sort applications into required order
+--  synonyms()                       -                   sets synonyms for applications
+--  synonyms(STRING)                 -                   sets synonyms for applications
+--
+------------------------------------------------------------------------
+define object APPCNTRL
+
+  -- array of APPDEFINITION objects
+  member .apps          is ARRAY
+
+  -- array of names of applications
+  member .names         is ARRAY
+
+  -- name of app currently being loaded
+  member .loadingApp    is STRING
+
+  -- name of current application
+  member .currentApp    is STRING
+  member .currentSubApp is STRING
+  member .currentSpec   is STRING
+
+  -- name of main form for application
+  member .mainFormName  is STRING
+  -- reference to main form
+  member .mainForm      is FORM
+  -- name of menu containing entries for applications
+  member .menuName      is STRING
+  -- title of main form
+  member .formTitle     is STRING
+
+  -- name of current module
+  member .module        is STRING
+
+  -- Application and Module key
+  member .appKey        is STRING
+  member .modKey        is STRING
+
+  -- name of current project
+  member .project       is STRING
+
+  -- options associated with application switching/serialisation
+  member .options       is APPOPTIONS
+
+endobject
+-- End of object definition for APPCNTRL
+
+
+------------------------------------------------------------------------
+--
+-- Method:      .appCntrl()
+--
+-- Description: Constructor method
+--
+-- Method Type: Constructor
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .appCntrl()
+  -- make sure arrays are empty
+  !this.apps.clear()
+  !this.names.clear()
+
+  -- set current application
+  !this.currentApp  = 'GEN'
+
+  -- Project Code
+  !project          = current project
+  !projectCode      = !project.id()
+
+  -- get module
+  !module           = !!module()
+  !this.modKey      = !module.modKey.upcase()
+  !this.appKey      = !module.appKey.upcase()
+  !this.module      = !module.appKey
+
+  -- Default form title
+  !this.formTitle     = !module.dText & ' - ' & !module.productGroup
+
+  -- set name of main form according to module
+  if (!this.modKey eq 'DES') then
+    !this.mainFormName  = 'appDesMain'
+    !this.menuName      = 'sysDes'
+  elseif (!this.modKey eq 'DRA') then
+    !this.mainFormName  = 'appDraMain'
+    !this.menuName      = 'mbDraft'
+  elseif (!this.modKey eq 'CAT') then
+    !this.mainFormName  = 'appCatMain'
+    !this.menuName      = 'sysCat'
+  elseif (!this.modKey eq 'SPL') then
+    !this.mainFormName  = 'spooler'
+    !this.menuName      = 'spooler'
+  elseif (!this.modKey eq 'MON') then
+    !this.mainFormName  = 'Monitor'
+    !this.menuName      = 'Monitor'
+  elseif (!this.modKey eq 'ADM') then
+    !this.mainFormName  = 'Admin'
+    !this.menuName      = 'Admin'
+  elseif (!this.modKey eq 'LEX') then
+    !this.mainFormName  = 'Lexicon'
+    !this.menuName      = 'Lexicon'
+  elseif (!this.modKey eq 'MARHDES') then
+    !this.mainFormName  = 'appMarMain'
+    !this.formTitle     = !module.dText & ' - APPTITLE - ' & !module.productGroup
+    !this.menuName      = 'sysDes'
+  elseif (!this.modKey eq 'MARDRA') then
+    !this.mainFormName  = 'appMDraMain'
+    !this.formTitle     = !module.dText & ' - APPTITLE - ' & !module.productGroup
+    !this.menuName      = 'mbDraft'
+  elseif (!this.modKey eq 'MARODES') then
+    !this.mainFormName  = 'appDesMain'
+    !this.formTitle     = !module.dText & ' - APPTITLE - ' & !module.productGroup
+    !this.menuName      = 'sysDes'
+  elseif (!this.modKey eq 'MARODRA') then
+    !this.mainFormName  = 'appDraMain'
+    !this.formTitle     = !module.dText & ' - APPTITLE - ' & !module.productGroup
+    !this.menuName      = 'mbDraft'
+  elseif (!this.modKey eq 'DIAGRAMS') then
+    !this.mainFormName  = 'appDiagMain'
+    !this.formTitle     = !module.dText & ' - APPTITLE - ' & !module.productGroup
+    !this.menuName      = 'sysDes'
+  elseif (!this.modKey eq 'DRAW') then
+    -- DRAW module
+    !this.mainFormName  = 'appDraMain'
+    !this.menuName      = 'mbDraft'
+  endif
+
+  -- Add project
+  if (!this.modKey inset('ADM','MON')) then
+    !this.formTitle     =  !projectCode & ' | ' & !this.formTitle
+  else
+    !this.formTitle     =  !projectCode & ' | ' & !project.currentSession().mdb().string().after('/') & ' | ' & !this.formTitle
+  endif
+
+  -- get current project
+  !project = CURRENT PROJECT
+  !this.project = !project.code().upcase()
+
+  -- initialise form controlling object
+  if (defined(!!appFormCntrl)) then
+    -- delete object in case it's already been defined in another module
+    !!appFormCntrl.delete()
+  endif
+
+  !!appFormCntrl = object APPFORMCNTRL(!this.appKey, !this.project)
+
+  -- initialise toolbar control
+  if (defined(!!appTbarCntrl)) then
+    -- delete object in case it's been defined in another module
+    !!appTbarCntrl.delete()
+  endif
+  !!appTbarCntrl = object APPTBARCNTRL(!this.appKey, !this.project)
+
+  -- initialise menu control
+  if (defined(!!appMenuCntrl)) then
+    !!appMenuCntrl.delete()
+  endif
+  !!appMenuCntrl = object APPMENUCNTRL()
+
+endmethod
+-- End of method definition for .appCntrl()
+
+------------------------------------------------------------------------
+--
+-- Method:      .loadDefinitions()
+--
+-- Description: Load application definitions for the given module
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Module ID
+--    2   R      ARRAY       Applications in required order in application switch
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .loadDefinitions(!module is STRING, !order is ARRAY)
+
+  -- find out what PMLUI is set to
+  !pmlui = !!evarSplit('PMLUI')
+
+  -- keep local list of loaded add-ins to avoid duplicate addins
+  !loadedAddInNames = ARRAY()
+  !loadedAddInFiles = ARRAY()
+
+  -- look in all paths within PMLUI
+  do !path values !pmlui
+    -- get directory containing application definition files
+    !dir = object FILE(!path & '\' & !module & '\ADDINS')
+    -- skip if the directory isn't there
+    skip if (!dir.exists().not())
+    -- get array of file objects for definition files
+    !files = !dir.files()
+
+    do !file values !files
+      -- prevent duplicate files from being loaded (e.g. when PMLUI path used)
+      skip if( !loadedAddInFiles.findFirst(!file.entry()).set() )
+      !loadedAddInFiles.append(!file.entry())
+
+      !lines = !file.readFile()
+      handle any
+        skip
+      endhandle
+      skip if(!lines.empty())
+      -- create a new application object
+      !app = object APPDEFN()
+
+      do !l values !lines
+        -- skip if commented out or blank
+        skip if (!l.trim().substring(1, 1) eq '#' or !l.trim() eq '')
+
+        !part1 = !l.trim().upcase().part(1, ':')
+        !part2 = !l.after(':').trim()
+        if (!part1 eq 'STATUS' and !part2.upcase() eq 'ADMIN') then
+          -- !app[1] = !part2
+          !app.admin = true
+        elseif (!part1 eq 'NAME') then
+          !app.name = !part2.upcase()
+        elseif (!part1 eq 'DIRECTORY') then
+          !app.directory = !part2
+        elseif (!part1 eq 'TITLE') then
+          !app.title = !part2
+
+        elseif (!part1 eq 'HELPALIAS') then
+          !app.helpAlias = !part2
+
+        elseif (!part1 eq 'MENU') then
+          !app.menu = !part2
+          -- !app[4] = !part2
+        elseif (!part1 eq 'OBJECT') then
+          -- do nothing - PML menus no longer used
+        elseif (!part1 eq 'CONTROL') then
+          -- define add-in control object
+          !app.controlObject(!part2)
+        elseif (!part1 eq 'CALLBACK') then
+        	--<RM> 19/04/11 add a specific check for ADPCORE as the merge into single install locations has caused a conflict between the
+        	--original application definition and the integrated one in PMLUI - if callback directory exists within PMLUI then add the
+        	--callback otherwise do not - start
+        	if (!file.entry().upcase().eq('ADPCORE')) then
+            --we need to try and locate the callback that is referenced here because ABA may not have been installed
+            !callbackFilename = !part2.after('$m/')
+            !callbackFile = object FILE(!callbackFilename)
+            if (!callbackFile.exists()) then
+              !app.addSwitchCall(!part2)
+            endif
+          else
+            !app.addSwitchCall(!part2)
+          endif
+        	--<RM> 19/04/11 add a specific check for ADPCORE as the merge into single install locations has caused a conflict between the
+        	--original application definition and the integrated one in PMLUI - if callback directory exists within PMLUI then add the
+        	--callback otherwise do not - end
+        elseif (!part1 eq 'GROUP') then
+          !app.groupNumber = !part2.real()
+        elseif (!part1 eq 'GROUPNAME') then
+          !app.groupName = !part2
+        elseif (!part1 eq 'SYNONYM') then
+          !app.synonym = !part2
+        elseif (!part1 eq 'GADGETS') then
+          !app.gadgets = !part2.real()
+        elseif (!part1 eq 'LIBYTYPE') then
+          !app.types = !part2
+        elseif (!part1 eq 'TYPE') then
+          !app.types = !part2
+        elseif (!part1 eq 'LITEBAR') then
+          -- !app[13]= !part2
+        elseif (!part1 eq 'SHOWONMENU') then
+          !app.showOnMenu = !part2.boolean()
+        elseif (!part1 eq 'STARTUP') then
+          !app.addStartupCall(!part2)
+        -- calls to modify other applications when they're loaded for the first time
+        elseif (!part1 eq 'MODIFY' or !part1 eq 'STARTUPMODIFY') then
+        -- calls run by other applications every time they're loaded
+          -- do nothing - PML menus no longer used
+        elseif (!part1 eq 'SWITCHMODIFY') then
+          !app.modifiesSwitch.append(!part2.before(':').trim())
+          !part3 = !part2.after(':').trim()
+          !app.modifySwitchCalls.append(!part3)
+        -- calls run when the module is started
+        elseif (!part1 eq 'MODULESTARTUP') then
+          !app.addModuleStartupCall(!part2)
+        elseif (!part1 eq 'MACRO') then
+          -- delete !!tmp variable if it exists
+          if (defined(!!tmp)) then
+            !!tmp.delete()
+          endif
+          -- run macro to put stuff in !!tmp variable
+          !!runMacro(!part2, '')
+          handle any
+            -- do nothing
+          elsehandle none
+            -- assign !!tmp variable (if it exists) to the object
+            if (defined(!!tmp)) then
+              !app.addObjects(!!tmp)
+              -- tidy up
+              !!tmp.delete()
+            endif
+          endhandle
+        endif
+      enddo
+
+      --add to application list object
+      if (!app.name.set()) then
+        VAR !projectType PROJECT TYPE
+        if (!projectType.eq('Type Plant') and !app.name inset('ACCO','ROOMDESIGN')) then
+          -- Do not add it
+        else
+          -- load add-in if not already loaded
+          if( !loadedAddInNames.findFirst(!app.name).unset() ) then
+            !this.addApplic(!app)
+            !loadedAddInNames.append(!app.name)
+          endif
+        endif
+      endif
+
+    enddo
+  enddo
+
+  -- sort the applications within the application list, so the most important ones come first
+  !this.sortApps(!order)
+
+  -- now we need to update the applications in the list, so that they know which callbacks to run to modify themselves on start up
+  !this.assignStartupCalls()
+  !this.assignSwitchCalls()
+
+  -- assign synonyms for applications that need them
+  !this.synonyms(!module.upcase())
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .addApplic()
+--
+-- Description: add a new APPDEFN object as long as it is not already in list
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      APPDEFN
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addApplic(!newApp is APPDEFN)
+  if (!this.findApplic(!newApp.name).not()) then
+    !this.apps.append(!newApp)
+    !this.names.append(!newApp.name)
+  endif
+endmethod
+-- End of method definition for .addApplic(APPDEFN)
+
+------------------------------------------------------------------------
+--
+-- Method:      .findApplic()
+--
+-- Description: check if given application is present
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING
+-- Return:
+--   [Data Type] [Description]
+--   BOOLEAN
+--
+------------------------------------------------------------------------
+define method .findApplic(!appName is STRING) is BOOLEAN
+  if (!this.names.findFirst(!appName.upcase()).set()) then
+    return true
+  endif
+  return false
+endmethod
+-- End of method definition for .findApplic(STRING) BOOLEAN
+
+------------------------------------------------------------------------
+--
+-- Method:      .getApplic()
+--
+-- Description: get the application object with given name
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING
+-- Return:
+--   [Data Type] [Description]
+--   APPDEFN
+--
+------------------------------------------------------------------------
+define method .getApplic(!appName is STRING) is APPDEFN
+  !pos = !this.names.findFirst(!appName.upcase())
+  if (!pos.set()) then
+    return !this.apps[!pos]
+  endif
+  -- return null application definition if nothing found
+  return object APPDEFN()
+endmethod
+-- End of method definition for .getApplic(STRING) APPDEFN
+
+------------------------------------------------------------------------
+--
+-- Method:      .getApplicIndex()
+--
+-- Description: get position of given application in array
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING
+-- Return:
+--   [Data Type] [Description]
+--   REAL
+--
+------------------------------------------------------------------------
+define method .getApplicIndex(!appName is STRING) is REAL
+  !pos = !this.names.findFirst(!appName)
+  if (!pos.set()) then
+    return !pos
+  endif
+  return 0
+endmethod
+-- End of method definition for .getApplicIndex(STRING) REAL
+
+------------------------------------------------------------------------
+--
+-- Method:      .isAdmin()
+--
+-- Description: return admin status of given application
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING
+-- Return:
+--   [Data Type] [Description]
+--   BOOLEAN
+--
+------------------------------------------------------------------------
+define method .isAdmin(!appName is STRING) is BOOLEAN
+  !pos = !this.names.findFirst(!appName.upcase())
+  if (!pos.set()) then
+    return !this.apps[!pos].admin
+  endif
+  -- return false if not found
+  return false
+endmethod
+-- End of method definition for .isAdmin(STRING) BOOLEAN
+
+------------------------------------------------------------------------
+--
+-- Method:      .isAdmin()
+--
+-- Description: is current application administrative?
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--   BOOLEAN
+--
+------------------------------------------------------------------------
+define method .isAdmin() is BOOLEAN
+  return !this.isAdmin(!this.currentApp)
+endmethod
+-- End of method definition for .isAdmin() BOOLEAN
+
+------------------------------------------------------------------------
+--
+-- Method:      .assignSwitchCalls()
+--
+-- Description: assign functions called when we switch to applications
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .assignSwitchCalls()
+  -- first assign the ISYSTEM macro as a switch call if it exists
+  do !app values !this.apps
+    if (!app.directory.set()) then
+      !iSystemFilename = '%PMLUI%\' & !this.appKey & '\' & !app.directory & '\ISYSTEM'
+      !iSystemFile = object FILE(!iSystemFilename)
+      if (!iSystemFile.exists()) then
+        -- adding $!app.directory ISYSTEM file as switchCall
+        !app.addSwitchCall('$M "' & !iSystemFilename & '"')
+      endif
+    endif
+  enddo
+
+  do !i indices !this.names
+    -- get application and the arrays containing other applications it modifies
+    !app = !this.apps[!i]
+    !modifies = !app.modifiesSwitch
+    !modifyCalls = !app.modifySwitchCalls
+
+    -- loop through each and assign the startup callbacks to the target objects
+    do !j indices !modifies
+      !modAppName = !modifies[!j].upcase()
+      !modCall = !modifyCalls[!j]
+
+      -- find index of application we want to modify
+      !index = !this.names.findFirst(!modAppName)
+      -- only add the callback if the required application is defined
+      if (!index.set()) then
+        -- add callback to its array
+        !this.apps[!index].addSwitchCall(!modCall)
+      endif
+    enddo
+  enddo
+endmethod
+-- End of method definition for .assignSwitchCalls()
+
+------------------------------------------------------------------------
+--
+-- Method:      .assignStartupCalls()
+--
+-- Description: assign functions called when applications start for the first time
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .assignStartupCalls()
+  -- first assign the INIT macro as a startup call if it exists
+  do !app values !this.apps
+    if (!app.directory.set()) then
+      !initFilename = '%PMLUI%\' & !this.appKey & '\' & !app.directory & '\INIT'
+      !initFile = object FILE(!initFilename)
+      if (!initFile.exists()) then
+        -- add $!app.directory INIT file as startupCall
+        !app.addStartupCall('$M "' & !initFilename & '"')
+      endif
+    endif
+  enddo
+
+  do !i indices !this.names
+    -- get application and the arrays containing other applications it modifies
+    !app = !this.apps[!i]
+    !modifies = !app.modifiesStartup
+    !modifyCalls = !app.modifyStartupCalls
+
+    -- loop through each and assign the startup callbacks to the target objects
+    do !j indices !modifies
+      !modAppName = !modifies[!j].upcase()
+      !modCall = !modifyCalls[!j]
+
+      -- find index of application we want to modify
+      !index = !this.names.findFirst(!modAppName)
+      -- only add the callback if the required application is defined
+      if (!index.set()) then
+        -- add callback to its array
+        !this.apps[!index].addStartupCall(!modCall)
+      endif
+    enddo
+  enddo
+endmethod
+-- End of method definition for .assignStartupCalls()
+
+------------------------------------------------------------------------
+--
+-- Method:      .appMenu()
+--
+-- Description: construct Applications menu
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      MENU        menu to which to add fields
+--    2   R      STRING      format of callback
+-- Return:
+--   [Data Type] [Description]
+--   ARRAY
+--
+------------------------------------------------------------------------
+define method .appMenu(!menu is MENU, !callFormat is STRING)
+  !this.appMenu(!menu, !callFormat, true)
+endmethod
+-- End of method definition for .appMenu(MENU, STRING)
+
+------------------------------------------------------------------------
+--
+-- Method:      .appMenu()
+--
+-- Description: construct Applications menu
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      MENU        menu to which to add fields
+--    2   R      STRING      format of callback
+-- Return:
+--   [Data Type] [Description]
+--   ARRAY
+--
+------------------------------------------------------------------------
+define method .appMenu(!menu is MENU, !callFormat is STRING, !showAdminApps is BOOLEAN)
+  !form = !menu.owner()
+  !submenus = ARRAY()
+  do !i indices !this.apps
+    !app = !this.apps[!i]
+
+    -- skip if app is administrative and we're not showing them
+    skip if (!app.admin and !showAdminApps.not())
+
+    -- skip if app is not shown on menu
+    skip if (!app.showOnMenu.not())
+
+    -- !title = !app.title.replace('&', '&&')
+    if (!app.menu.set()) then
+      !title = !app.menu
+    elseif (!app.title.set()) then
+      !title = !app.title
+    else
+      -- skip if the title and menu entry are unset
+      skip
+    endif
+    !callback = !callFormat.replace('MODULE', !this.appKey).replace('APPNAME', !app.name)
+
+    -- find out if application appears in a group on the menu
+    if (!app.groupNumber.set()) then
+      !groupNumber = !app.groupNumber
+      if (undefined(!submenus[!groupNumber])) then
+        -- submenu has not already been created
+        -- this is the first item from the group, add item to main menu and create new submenu
+        !menu.add('MENU', !app.groupName, 'menu' & !app.groupNumber, 'appGroup' & !groupNumber)
+        !submenu = !form.newMenu('menu' & !groupNumber)
+        !submenus[!groupNumber] = true
+      endif
+      !submenu.add('CALLBACK', !title & '...', !callback, !app.name)
+    else
+      !menu.add('CALLBACK', !title & '...', !callback, !app.name)
+    endif
+  enddo
+
+endmethod
+-- End of method definition for .appMenu(MENU, STRING)
+
+------------------------------------------------------------------------
+--
+-- Method:      .clearLoadedFlags()
+--
+-- Description: sets loaded flag of all applications to false
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .clearLoadedFlags()
+  do !i indices !this.apps
+    !this.apps[!i].loaded = false
+  enddo
+endmethod
+-- End of method definition for .clearLoadedFlags()
+
+------------------------------------------------------------------------
+--
+-- Method:      .setLoadedFlag()
+--
+-- Description: set loaded flag of given application
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING
+--    2   R      BOOLEAN
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setLoadedFlag(!appName is STRING, !state is BOOLEAN)
+  !pos = !this.getApplicIndex(!appName)
+  if (!pos gt 0) then
+    !this.apps[!pos].loaded = !state
+  endif
+endmethod
+-- End of method definition for .setLoadedFlag(STRING, BOOLEAN)
+
+------------------------------------------------------------------------
+--
+-- Method:      .executeStartupCalls()
+--
+-- Description: execute callbacks when application starts
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .executeStartupCalls(!appName is STRING)
+  !app = !this.getApplic('GEN')
+  do !call values !app.startupCalls
+    $!call
+  enddo
+endmethod
+-- End of method definition for .executeStartupCalls(STRING)
+
+------------------------------------------------------------------------
+--
+-- Method:      .sortApps()
+--
+-- Description: sort applications into required order
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .sortApps(!order is ARRAY)
+  !sortedIndices = ARRAY()
+  !names = !this.names
+
+  -- get the indices of the applications in order array
+  do !o values !order
+    !pos = !names.findFirst(!o)
+    if (!pos.set()) then
+      !sortedIndices.append(!pos)
+      !names.deleteFrom(!pos, 1)
+    endif
+  enddo
+
+  -- add the other apps to the end in alphabetical order
+  !sortedIndices.appendArray(!names.sortedIndices())
+
+  -- sort the names and applications in this object's members
+  !this.names.reindex(!sortedIndices)
+  !this.apps.reindex(!sortedIndices)
+endmethod
+-- End of method definition for .sortApps(ARRAY)
+
+------------------------------------------------------------------------
+--
+-- Method:      .modifyForm()
+--
+-- Description: modifies the form when everything is being built
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .modifyForm()
+  do !app values !this.apps
+    !app.modifyForm()
+  enddo
+endmethod
+-- End of method definition for .modifyForm()
+
+------------------------------------------------------------------------
+--
+-- Method:      .modifyMenus()
+--
+-- Description: modifies menus for this application
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .modifyMenus()
+  do !app values !this.apps
+    !app.modifyMenus()
+  enddo
+endmethod
+-- End of method definition for .modifyMenus()
+
+------------------------------------------------------------------------
+--
+-- Method:      .appLoaded()
+--
+-- Description: run when new application has been loaded
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .appLoaded()
+
+--  !currentApp = !this.getApplic(!this.currentApp)
+  !loadingApp = !this.getApplic(!this.loadingApp)
+
+  if (!this.module eq ('des')) then
+
+    if (!this.currentApp eq 'PIPE') then
+      !this.currentSpec = !!appdesmain.getPipeSpecification()
+    endif
+
+  endif
+
+  -- change title of form
+  !title = !loadingApp.title
+  if (!loadingApp.admin) then
+    !title = !title & ' Administration'
+  endif
+  !this.mainForm.formTitle = !this.formTitle.replace('APPTITLE', !title)
+
+  -- set help file alias for new application
+  !!fmsys.setHelpFileAlias(!loadingApp.helpAlias)
+  handle (61, 702)(2,779)
+    -- Invalid help alias
+    -- !!error.text
+    -- Does not return a result
+  endhandle
+
+  !this.currentApp = !this.loadingApp
+  !this.loadingApp = STRING()
+  -- reset sub-application to current application
+  !this.currentSubApp = !this.currentApp
+
+  -- Fix: Sets pspe for default spec.
+  if (!this.module eq ('des')) then
+    if (!this.currentApp eq 'PIPE') then
+      if (!this.currentSpec.set()) then
+        !!cdpipe.pspe.val = !this.currentSpec
+        !!cdbran.pspe.val = !this.currentSpec
+        !!appdesmain.setPipeSpecification(!this.currentSpec)
+      else
+        !defaultSpec = object SPECIFICATIONS()
+        !defaultSpec.piping()
+        if (!defaultSpec.names.set()) then
+	        !!cdpipe.pspe.val = !defaultSpec.names[1]
+	        !!cdbran.pspe.val = !defaultSpec.names[1]
+	        !!appdesmain.setPipeSpecification(!defaultSpec.names[1])
+  			else
+          !!cdpipe.pspe.val = |unset|
+          !!cdbran.pspe.val = |unset|
+          !!appdesmain.setPipeSpecification(|unset|)
+        endif
+      endif
+    endif
+  endif
+endmethod
+-- End of method definition for .appLoaded()
+
+------------------------------------------------------------------------
+--
+-- Method:      .loaded()
+--
+-- Description: checks if application with name given by appName has been loaded
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING
+-- Return:
+--   [Data Type] [Description]
+--   BOOLEAN
+--
+------------------------------------------------------------------------
+define method .loaded(!appName is STRING) is BOOLEAN
+  !pos = !this.getApplicIndex(!appName.upcase())
+  if (!pos gt 0) then
+    return !this.apps[!pos].loaded
+  else
+    return false
+  endif
+endmethod
+-- End of method definition for .loaded(STRING) BOOLEAN
+
+------------------------------------------------------------------------
+--
+-- Method:      .initialiseForm()
+--
+-- Description: runs form initialisation for given application
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initialiseForm(!appName is STRING)
+  !app = !this.getApplic(!appName)
+  !app.initialiseForm()
+endmethod
+-- End of method definition for .initialiseForm(STRING)
+
+------------------------------------------------------------------------
+--
+-- Method:      .currentApp()
+--
+-- Description: get current application
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--   STRING
+--
+------------------------------------------------------------------------
+define method .currentApp() is STRING
+  return !this.currentApp
+endmethod
+-- End of method definition for .currentApp() STRING
+
+------------------------------------------------------------------------
+--
+-- Method:      .currentSubApp()
+--
+-- Description: get current sub-application
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--   STRING
+--
+------------------------------------------------------------------------
+define method .currentSubApp() is STRING
+  return !this.currentSubApp
+endmethod
+-- End of method definition for .currentSubApp() STRING
+
+------------------------------------------------------------------------
+--
+-- Method:      .currentAppObj()
+--
+-- Description: return APPDEFN object for current application
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--   APPDEFN
+--
+------------------------------------------------------------------------
+define method .currentAppObj() is APPDEFN
+  return !this.getApplic(!this.currentApp)
+endmethod
+-- End of method definition for .currentAppObj() APPDEFN
+
+------------------------------------------------------------------------
+--
+-- Method:      .loadSubApp()
+--
+-- Description: set the name of the currently loading application
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .loadSubApp(!appName is STRING)
+  !this.currentSubApp = !appName
+endmethod
+-- End of method definition for .loadingApp(STRING)
+
+------------------------------------------------------------------------
+--
+-- Method:      .loadingApp()
+--
+-- Description: set the name of the currently loading application
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .loadingApp(!appName is STRING)
+  !this.loadingApp = !appName
+endmethod
+-- End of method definition for .loadingApp(STRING)
+
+------------------------------------------------------------------------
+--
+-- Method:      .loadingApp()
+--
+-- Description: get the name of the currently loading application
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .loadingApp()
+  return !this.loadingApp
+endmethod
+-- End of method definition for .loadingApp()
+
+------------------------------------------------------------------------
+--
+-- Method:      .saveApplicationState()
+--
+-- Description: save application state to file on exit
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .saveApplicationState()
+
+  !file = object FILE('%AVEVA_DESIGN_USER%\' & !this.appKey.lowcase() & '-' & !this.project.lowcase() & '-appcntrl.pmldat')
+  !out = ARRAY()
+  !out.append('currentApp: ' & !this.currentApp)
+  --P-12263
+  if (!this.module eq ('des')) then
+    if (!this.currentApp.eq('PIPE')) then
+      !this.currentSpec = !!appdesmain.getPipeSpecification()
+      !out.append('currentSpec: ' & !this.currentSpec)
+    endif
+    if (!this.currentSpec.neq('') and !this.currentSpec.set()) then
+      !out.append('currentSpec: ' & !this.currentSpec)
+    endif
+  endif
+
+  !file.writeFile('OVERWRITE', !out)
+
+  !!appFormCntrl.saveFormState()
+  if(!this.module.upcase().neq('MONITOR') and !this.module.upcase().part(1).neq('ADMIN')) then
+    !!appTbarCntrl.saveToolbarState()
+  endif
+endmethod
+-- End of method definition for .saveApplicationState()
+
+------------------------------------------------------------------------
+--
+-- Method:      .loadApplicationState()
+--
+-- Description: load application state from file
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--   STRING
+--
+------------------------------------------------------------------------
+define method .loadApplicationState() is STRING
+  -- set name of app to general initially
+  !app = 'GEN'
+
+  -- return blank if we're not reloading the previous application
+  if (!this.options.reloadApp.not()) then
+    return !app
+  endif
+
+  !file = object FILE('%AVEVA_DESIGN_USER%\' & !this.appKey.lowcase() & '-' & !this.project.lowcase() & '-appcntrl.pmldat')
+  -- return blank string if file does not exist
+  if (!file.exists().not()) then
+    return !app
+  endif
+
+  -- look through file for data we want
+  !lines = !file.readFile()
+
+  do !l values !lines
+    !part1 = ''
+    !part1 = !l.part(1, ':').trim().lowcase()
+    if (!part1 eq 'currentapp') then
+      !app = !l.part(2, ':').trim()
+    endif
+    if (!part1 eq 'currentspec') then
+      !this.currentSpec = !l.part(2, ':').trim()
+      break
+    endif
+  enddo
+
+  return !app
+endmethod
+-- End of method definition for .loadApplicationState() STRING
+
+------------------------------------------------------------------------
+--
+-- Method:      .executeModuleStartupCalls()
+--
+-- Description: runs all the calls specified for when the module starts up
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .executeModuleStartupCalls()
+  do !app values !this.apps
+    !calls = !app.moduleStartupCalls
+    do !call values !calls
+      $!call
+      handle ANY
+         -- OK so there is a problem, so just continue
+      endhandle
+    enddo
+  enddo
+endmethod
+-- End of method definition for .executeModuleStartupCalls()
+
+------------------------------------------------------------------------
+--
+-- Method:      .setMainForm()
+--
+-- Description: assigns the main form to the .mainForm member
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setMainForm()
+  !this.mainForm = !!$!this.mainFormName
+endmethod
+-- End of method definition for .setMainForm()
+
+------------------------------------------------------------------------
+--
+-- Method:      .synonyms()
+--
+-- Description: sets synonyms for applications
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      directory in PMLUI containing files for module
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .synonyms(!moduleDir is STRING)
+  do !app values !this.apps
+    !synonym = !app.synonym
+    !dir = !app.directory
+
+    if (!synonym.set() and !synonym.empty().not() and !dir.set() and !dir.empty().not()) then
+      $s $!synonym=$M "%PMLUI%/$!moduleDir/$!dir/$S1"
+      $u $!synonym
+    endif
+  enddo
+endmethod
+-- End of method definition for .synonyms()
+
+------------------------------------------------------------------------
+--
+-- Method:      .synonyms()
+--
+-- Description: sets synonyms for applications
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .synonyms()
+  !this.synonyms(!this.appKey)
+endmethod
+-- End of method definition for .synonyms()
+
+------------------------------------------------------------------------
+--
+-- Method:      .getApplicationList()
+--
+-- Description: Get list of applications active in this module
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      BOOLEAN     true to include administration applications
+-- Return:
+--   [Data Type] [Description]
+--   ARRAY        list of application names
+--
+------------------------------------------------------------------------
+define method .getApplicationList(!showAdminApps is BOOLEAN) is ARRAY
+
+  !applicationList = ARRAY()
+
+  do !i indices !this.apps
+    !appName = !this.names[!i]
+    !app = !this.apps[!i]
+
+    -- skip if app is administrative and we're not showing them
+    skip if (!app.admin and !showAdminApps.not())
+
+    -- skip if app is not shown on menu
+    skip if (!app.showOnMenu.not())
+
+    -- !title = !app.title.replace('&', '&&')
+    if (!app.menu.set()) then
+      !title = !app.menu
+    elseif (!app.title.set()) then
+      !title = !app.title
+    else
+      -- skip if the title and menu entry are unset
+      skip
+    endif
+
+    -- add application to the list
+    !applicationList.append(!appName)
+  enddo
+
+  return !applicationList
+
+endmethod
+-- End of method definition

@@ -1,0 +1,194 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:       Mdsibedplate.pmlfnc
+-- Type:       Function Definition
+-- Group:      Multi Discipline Supports Application
+-- Keyword:    MDS
+-- Module:     design
+-- Replaces:
+--
+-- Author:     N.Morris
+-- Created:    Mon Sept 14
+--
+--
+-- Description:
+-- Initialisation for form Mdsbedplate
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         FORM        !Formname
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+define function !!mdsIBedPlate(!support is DBREF)
+
+  !supportMem = object MDSSUPPORTMEMBERS(!support)
+
+  !datum = !supportMem.datum
+  if (!supportMem.hang.empty().not()) then
+    !type = 'ANCI'
+    !softType = 'HANG'
+  elseif (!supportMem.stru.empty().not()) then
+    --revisit may need an extra check in here for FR types if it is a FITT
+    !type = 'FRAME'
+    !stru = !supportMem.stru.first()
+    !softType = !stru.:MDSSuppType
+  elseif (!supportMem.trunni.empty().not()) then
+    !type = 'ANCI'
+    !softType = !supportMem.ssrefe.first().styp
+  else
+    !type = 'ANCI'
+    !softType = !supportMem.datum.styp
+  endif
+
+  --Some standards are not allowed to have bed plate connections, so display an appropriate error message for these types
+  !prefix = !softType.substring(1,2)
+  !num = !softType.substring(3)
+  if (!prefix.eq('AN') and !num.ge(500) and !num.leq(700)) then
+    !!alert.error('Cannot reference a bed/anchor plate with type $!softType')
+    return
+  elseif (!softType inset('AT30','AT31','AT32','AT33','AT34','AT35','AT169','AT170','AT171','AT172','AT173','AT176','AT177','AT178','AT179','AT180','AT181','AT182','AT183','AT184')) then
+    !!alert.error('Cannot reference a bed/anchor plate with type $!softType')
+    return
+  elseif (!softType inset('AT59','AT61','AT63','AT64','AT68','AT80','AT105','AT106','AT107')) then
+    !!alert.error('Cannot reference a bed/anchor plate with type $!softType')
+    return
+  elseif (!softType inset('FT21','FT22','FT24','FT25','FT28','FT29','FT30','FT34C','FT40','FT43','FT44','FT45','FT46','FT50','FT58','FT59','FT60','FT61','FT71') or !!mdsSoftTypeList(!softType) inset('FT54', 'FT55')) then
+    !!alert.error('Cannot reference a bed/anchor plate with type $!softType')
+    return
+  elseif (!softType inset('TT14','TT15','TT16','TT17','TT20','TT21','TT24','TT27','TT31','TT32')) then
+    !!alert.error('Cannot reference a bed/anchor plate with type $!softType')
+    return
+  elseif (!prefix.eq('ST') and not(!softType inset('ST25','ST26','ST31','ST51','ST52','ST53','ST54','ST55','ST56'))) then
+    !!alert.error('Cannot reference a bed/anchor plate with type $!softType')
+    return
+  elseif (!prefix.eq('GT') and not(!softType inset('GT05','GT09','GT10','GT13','GT22','GT23A','GT23B','GT24','GT25','GT29','GT38','GT40','GT50','GT52','GT77','GT78','GT79','GT80','GT81','GT82','GT88'))) then
+    !!alert.error('Cannot reference a bed/anchor plate with type $!softType')
+    return
+  elseif (!prefix.eq('LT') and not(!softType inset('LT02','LT03A','LT03B','LT03C','LT03D','LT06','LT10','LT11','LT12','LT13','LT14A','LT14B','LT17','LT500'))) then
+    !!alert.error('Cannot reference a bed/anchor plate with type $!softType')
+    return
+  endif
+
+  if (!type eq 'FRAME') then
+    -- Initialise Variables
+    !!mdsBedPlate.name.val = !support.name
+    if (!stru.mcount() eq 0) then
+      !!alert.error('Unable to set bedplate references as the support structure has not been created')
+      return
+    endif
+  else
+    if (!supportMem.datum.unset()) then
+      !!alert.error('Unable to set bedplate references as the datum ancillary has not been created')
+      return
+    endif
+  endif
+
+  if (!type eq 'FRAME') then
+
+    !!mdsBedPlate.sctns.tag =  'Section                   Connection'
+    !hardType = !!mdsSoftTypeList(!stru.:MDSSuppType)
+    if (!hardType.eq('SPECIAL') or !hardType inset('FT10','FT11','FT13','FT16','FT14','FT07')) then
+      var !gensecs coll all GENSEC for $!stru
+    else
+      var !gensecs coll all GENSEC with match (name,'-V') gt 0 for $!stru
+    endif
+
+  elseif (!type eq 'ANCI') then
+    !!mdsBedPlate.sctns.tag = 'Ancillary                Connection'
+    !gensecs[1] = !datum.string()
+    if (!supportMem.hang.empty().not()) then
+      !!mdsBedPlate.sctns.tag = 'Hanger                    Connection'
+      var !gensecs coll all hang for $!support
+    elseif (!supportMem.trunni.empty().not()) then
+      !trunnion = object MDSTRUNNION(!softType, !supportMem.trunni.first())
+      !gensecs[1] = !trunnion.basePlate.string()
+      !!mdsBedPlate.sctns.tag = 'Plate                          Connection'
+    endif
+  elseif (!type eq 'FITT') then
+    !!mdsBedPlate.sctns.tag = 'Fitting                   Connection'
+    --revisit when we do FR frameworks
+    if (!form inset(!!mdsfr01,!!mdsfr02,!!mdsfr03)) then
+      var !gensec coll all GENSEC with match (name,'-V') gt 0 for $!form.support.stru
+      if (!gensec.size().gt(0)) then
+        var !gensecs coll all fitt with purp eq 'CONN' for $!gensec[1]
+      else
+        !!alert.error('No members found')
+        return
+      endif
+    elseif (!form inset(!!mdsfr05,!!mdsfr06,!!mdsfr07,!!mdsfr08,!!mdsfr13)) then
+      --revisit
+      var !gensec coll all gensec with match (name,'-H') gt 0 for $!form.support.stru
+      if (!gensec.size().gt(0)) then
+        do !a values !gensec
+          var !gensecs append coll all fitt with purp eq 'CONN' for $!a
+        enddo
+      else
+        !!alert.error('No members found')
+        return
+      endif
+    endif
+    --- fr04 fr08 fr09 fr10 fr11 fr12 use   other means of connection and need to be dealt with separately?????????????
+  endif
+
+  if (!gensecs.size().eq(0)) then
+    !!alert.error('No Connecting Elements Found')
+    return
+  endif
+
+  -- Set form title
+  if (!gensecs.size().eq(1)) then
+    !!mdsBedPlate.formTitle = 'Bed/Anchor Plate Reference'
+  else
+    !!mdsBedPlate.formTitle = 'Bed/Anchor Plate References'
+  endif
+
+  -- at this point, we have listed the gensec fitt or anci to be connected
+  -- now we need to add names of section to paragraph gadgets
+
+  -- loop through the gensecs and compile a list of connections
+  !names = ARRAY()
+  !connections = ARRAY()
+  !genseclist = ARRAY()
+
+  do !a values !gensecs
+    !name = !a.dbref().flnn
+    !connection = !a.dbref().:mdsancref[1].flnn
+    handle ANY
+      !connection = 'Unset'
+    endhandle
+    !names.append(!name)
+    !connections.append(!connection)
+    !genseclist.append(!a)
+    !connection2 = !a.dbref().:mdsancref[2].flnn
+    handle ANY
+    elsehandle NONE
+      !names.append(!name)
+      !connections.append(!connection2)
+      !genseclist.append(!a)
+    endhandle
+
+  enddo
+
+  !width = !names.width() + 2
+  do !d index !names
+    var !line compose '$!names[$!d]' width $!width '$!connections[$!d]'
+    !dtext[!d] = !line[1]
+  enddo
+
+  !!mdsBedPlate.sctns.dtext = !dtext
+  !!mdsBedPlate.sctns.rtext = !genseclist
+
+  -- Show Form
+  !!mdsBedPlate.show()
+
+endfunction

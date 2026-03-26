@@ -1,0 +1,123 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:  MdsGetSupportZones.pmlfnc
+--   Type:  Function Definition
+--   Group:  Multi Discipline Supports Application
+--     Keyword:  MDS
+--   Module:  design
+--   Replaces:          IDEFSITE
+--
+-- Author:  Grzegorz Regliñski
+-- Created:  23-07-2015
+--
+--
+-- Description:
+-- Gets all support zones
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsGetSupportZones() is ARRAY
+
+  -- Check for the existence of MDS SUPPORT STRUCTURE zones
+  !zones = ARRAY()
+  !sval = !!mdsIdSval.split(',')
+  do !x values !sval
+    !zones.appendarray(!!kCollectAllFor('ZONE', '$!!mdsIdSatt EQ |$!x|', =0/0))
+    handle any
+      !!appxload('DES','GEN', FALSE)
+      !!alert.error('Unable to find uda $!!mdsIdSatt to find any suitable Support zones')
+      return error 999
+    endhandle
+  enddo
+
+  -- 82014 -- MDS will not load with user defined element types for zones
+  -- In case a user defined element type for ZONE has been used remove them
+  !tempZones = object ARRAY()
+  do !zone values !zones
+    if (!zone.acttype.eq('ZONE')) then
+      !tempZones.append(!zone)
+    endif
+  enddo
+  !zones = !tempZones
+
+  -- Take out any zone which contain STRUs that are not below a SUPPO i.e. old E3D1.1 zones
+  !tempZones = object ARRAY()
+  do !zone values !zones
+    var !coll coll all stru with type of owner neq 'SUPPO' for $!zone
+    if (!coll.size().eq(0)) then
+      !tempZones.append(!zone)
+    endif
+  enddo
+  !zones = !tempZones
+
+  -- No appropriate MDS SUPPORT STRUCTURE zones found
+  if (!zones.size() eq 0)then
+    !!appxload('DES','GEN', FALSE)
+    !!alert.error('Cannot find any suitable Support zones')
+    return error 999
+  endif
+
+  !block = object BLOCK('!zones[!evalIndex].namn')
+  !zoneNames = !zones.evaluate(!block)
+  !zoneNames.unique()
+
+  -- Check for Claim and DACS only if DACS is switched on
+  !zoneNew = ARRAY()
+  !skipped = 0
+  do !x values !zoneNames
+    !name = /$!x
+    handle any
+      !skipped = !skipped + 1
+      skip
+    endhandle
+    if (!name.type.neq('ZONE')) then
+      !skipped = !skipped + 1
+      skip
+    endif
+
+    if (!name.owner.isNamed.not()) then
+      !skipped = !skipped + 1
+      skip
+    endif
+
+    if (!name.dBAccess.eq('UPDATE')) then
+      if (!name.dBWrite) then
+        !zoneNew.append(!x)
+      endif
+    else
+      !createTest = DACCRE SUPPO of $!name
+      if (!createTest) then
+        !zoneNew.append(!x)
+      endif
+    endif
+  enddo
+  !zoneNames = !zoneNew
+
+  -- No appropriate MDS SUPPORT STRUCTURE zones found due to DAC or write access
+  if (!zoneNames.size() eq 0)then
+    !!appxload('DES','GEN', FALSE)
+    !!alert.error('Cannot find any suitable Support zones due to DAC/write access')
+    return error 999
+  endif
+
+  if (!skipped.neq(0) and !!mdsGetSupportZonesStartupCheck) then
+    !!alert.error('$!skipped zone/s have been found but are unnamed or their owning site is unnamed. These have been excluded from the list of available Supports storage areas')
+    !!mdsGetSupportZonesStartupCheck = FALSE
+  endif
+
+  return !zoneNames
+
+endfunction

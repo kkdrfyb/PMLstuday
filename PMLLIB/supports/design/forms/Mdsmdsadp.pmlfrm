@@ -1,0 +1,897 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+--------------------------------------------------------------------------------
+--
+-- File:      Mdsmdsadp.pmlfrm
+-- Type:      Form Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    Design
+-- Replaces:
+--
+-- Author:    Neale Morris
+-- Created:   Mon 17th Aug 1998
+--
+--
+-- Description:
+-- Form to add, remove and view elements to be added to the MDS ADP drawing
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addElement(DBREF)                -                   add the given element to drawlist
+--  addElementByPicking()            -                   start EDG session to add an element to drawlist by picking
+--  cancel()                         -
+--  clearDrawlist()                  -                   remove all elements from drawlist
+--  edgCallback()                    -                   The method to call from EDG
+--  elementSelected(ARRAY)           -                   called by EDG when an element is selected to add it to drawlist
+--  filter(DBREF)                    BOOLEAN
+--  init()                           -                   initialize this form
+--  loadDrawlist()                   -                   load drawlist elements from the current support
+--  mdsMdsAdp()                      -                   constructor
+--  removeElements()                 -                   remove the selected elements from drawlist
+--  selectSupport(DBREF,BOOLEAN)     -                   set the given support to the current support
+--  selectSupportByCe()              -                   get support from CE
+--  selectSupportByPicking()         -                   select a support by picking in 3D view
+--  setDrawlist(DBREF,STRING,ARRAY,BOOLEAN) -                   store the given elements to the specified element as drawlist
+--  swapList()                       -                   swap drawlist between 'Add List' and 'Remove List'
+--  undoEvent()                      -                   refresh this form with the selected ancillary
+--  unenhance()                      -                   unenhance all elements in the drawlist
+--  validateName()                   -                   validate the support name given by user
+--
+------------------------------------------------------------------------
+-- Kill existing form definition
+kill !!mdsMdsAdp
+
+-- Define Form
+setup form  !!mdsMdsAdp
+
+  !!mdsMdsAdp.formtitle    = |Supports ADP Drawlist|
+  !!mdsMdsAdp.icontitle    = ||
+  !!mdsMdsAdp.callback     = ||
+  !!mdsMdsAdp.initCall     = |!this.init()|
+  !!mdsMdsAdp.quitCall     = |!this.cancel()|
+  !!mdsMdsAdp.killingCall  = |!this.cancel()|
+  !!mdsMdsAdp.formrevision = | $Revision: 1.1.19.1 $ |
+
+  frame .supportFrame 'Support' width 52.2
+    path right
+    button .selectCE 'CE' call '!this.selectSupportByCe()'
+    text   .name '' tagwid 0 callback '!this.validateName()' wid 25 is STRING
+    button .identify 'Identify By Cursor' call '!this.selectSupportByPicking()' at xmax form-size
+  exit
+
+  path down
+  frame .listType 'List Type' at xmin.supportFrame width 53
+    rtoggle .addList    'Add List'
+    path right
+    rtoggle .removeList 'Remove List' at xmax.addList + 8
+  exit
+
+  path down
+  list .drawlist  |Add List Contents| at xmin.supportFrame multiple width 51 length 10
+
+  toggle .significant |Significant Element| at xmin.drawlist
+
+  button .add      |Add|    call |!this.addElementByPicking()| width 8
+  path right
+  button .addCe    |Add CE| call |!this.addElement(!!ce)| width 8
+  button .remove   |Remove| call |!this.removeElements()| width 8
+  button .clear    |Clear|  call |!this.clearDrawlist()| width 8
+  button .dismiss  |Cancel| at xmax form-size width 8 call |!this.cancel()| cancel
+
+  -- form members
+
+  member .restRef     is DBREF
+  member .undo        is UNDOABLE
+
+exit
+-- End form definition
+
+--------------------------------------------------------------------------------
+--
+-- Method:      mdsMdsAdp
+--
+-- Description: constructor
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .mdsMdsAdp()
+
+  !this.listType.callback = |!this.swapList()|
+
+  -- setup undo operation
+  !this.undo.description('MDS ADP Drawlist')
+  !this.undo.undoAction(|!!mdsMdsAdp.undoEvent()|)
+  !this.undo.redoAction(|!!mdsMdsAdp.undoEvent()|)
+  !this.add.setUndoable(!this.undo)
+  !this.addCe.setUndoable(!this.undo)
+  !this.remove.setUndoable(!this.undo)
+  !this.clear.setUndoable(!this.undo)
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      init
+--
+-- Description: called when this form is initialized.
+--              select a support from CE.
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .init()
+
+  !this.listType.val = 1
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      cancel
+--
+-- Description: called when this form is closed
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .cancel()
+
+  !!edgCntrl.remove('MDS ADP Drawlist')
+  !!edgCntrl.remove('Pick Support')
+
+  !this.unenhance()
+  unenhance all
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      unenhance
+--
+-- Description: unenhance all elements in the current drawlist
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .unenhance()
+
+  -- unenhance all elements in the drawlist
+  do !name values !this.drawlist.rtext
+    UNENHANCE $!name
+    handle ANY
+      skip
+    endhandle
+  enddo
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      swapList
+--
+-- Description: swap between 'Add List' and 'Remove List'
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .swapList()
+
+  !add = !this.listType.val.eq(1)
+  if (!add) then
+    !this.drawlist.tag = |Add List Contents|
+  else
+    !this.drawlist.tag = |Remove List Contents|
+  endif
+
+  !this.selectSupport(!this.restRef, false)
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      clearDrawlist
+--
+-- Description: delete all elements from drawlist
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .clearDrawlist()
+
+  !isAdd = !this.listType.val.eq(1)
+  if (!this.restRef.badref()) then
+    !this.selectSupport(!this.restRef, false)
+    return
+  endif
+
+  !isAdd = !this.listType.val.eq(1)
+  if (!isAdd) then
+
+    if (!this.drawlist.count.gt(0)) then
+      !answer = !!alert.confirm('Are you sure you want to clear the Add List?')
+      if (!answer.eq('YES')) then
+        !this.setDrawlist(!this.restRef, ':MDSAdp', object ARRAY(), false)
+      endif
+    else
+      !!alert.message('Add List is already empty!')
+    endif
+  else
+
+    if (!this.drawlist.count.gt(0)) then
+      !answer = !!alert.confirm('Are you sure you want to clear the Remove List?')
+      if (!answer.eq('YES')) then
+        !this.setDrawlist(!this.restRef, ':MDSAdpRem', object ARRAY(), false)
+      endif
+    else
+      !!alert.message('Remove List is already empty!')
+    endif
+  endif
+
+  !this.selectSupport(!this.restRef, false)
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      selectSupport
+--
+-- Description: set the given element to the current support
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--    1    R      DBREF       support element
+--    2    R      BOOLEAN     if true, error message will be suppressed
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .selectSupport(!element is DBREF, !silent is BOOLEAN)
+
+  !this.unenhance()
+  !restRef = object DBREF()
+
+  if (!element.badref()) then
+    if (!silent.not()) then
+      !!alert.error('Selected element is not a support! (Bad Reference)')
+    endif
+  else
+    !restRef = support of $!element
+    handle ANY
+      if (!silent.not()) then
+        !!alert.error('Selected element is not a support!')
+      endif
+      !restRef = object DBREF()
+    endhandle
+  endif
+
+  if (!restRef.badref().not()) then
+    !!ce = !restRef
+  endif
+
+  !this.restRef = !restRef
+  !valid = !this.restRef.badref().not()
+
+  unenhance all
+  if (!valid) then
+    !this.name.val = after(!restRef.name, '/')
+    !this.loadDrawlist()
+    !!findSupports.enhance(!restRef)
+  else
+    !this.name.val = 'unset'
+    !this.drawlist.clear()
+  endif
+
+  !this.listType.active = !valid
+  !this.add.active      = !valid
+  !this.addCe.active    = !valid
+  !this.remove.active   = !valid
+  !this.clear.active    = !valid
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      loadDrawlist
+--
+-- Description: populate drawlist with 'Add List' or 'Remove List'
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .loadDrawlist()
+
+  !this.unenhance()
+
+  !this.drawlist.clear()
+
+  !method = !this.listType.val
+  if (!method.eq(1)) then
+    !attribute = ':MDSAdp'
+  else
+    !attribute = ':MDSAdpRem'
+  endif
+
+  if (!this.restRef.badref()) then
+    !this.selectSupport(!this.restRef, false)
+    return
+  endif
+
+  !elements = !this.restRef.attribute(!attribute)
+
+  !needUpdate = false
+  -- We need to clear out any unknown refs
+  do !i indices !elements
+    if (!elements[!i].badref()) then
+      !elements[!i].delete()
+      !needUpdate = true
+    endif
+  enddo
+
+  -- Reset :mdsAdp
+  !elements.compress()
+
+  if (!needUpdate) then
+    !this.setDrawlist(!this.restRef, !attribute, !elements, true)
+  endif
+
+  !dtext = object ARRAY()
+  !rtext = object ARRAY()
+
+  do !element values !elements
+    !dtext.append(!element.fullname)
+    !rtext.append(!element.refNo.string())
+
+    ENHANCE $!element COLOUR $!!gphcolopt.highlight.code
+  enddo
+
+  !this.drawlist.dtext = !dtext
+  !this.drawlist.rtext = !rtext
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      removeElements
+--
+-- Description: remove the selected elements from drawlist
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .removeElements()
+
+  if (!this.restRef.badref()) then
+    !this.selectSupport(!this.restRef, false)
+    return
+  endif
+
+  -- Is there anything selected to remove
+  !selectedIndices = !this.drawlist.val
+  if (!selectedIndices.empty()) then
+    !!alert.message('No elements selected to remove!')
+    return
+  endif
+
+  !isAdd = !this.listType.val.eq(1)
+
+  if (!isAdd) then
+    !attribute = ':MDSAdp'
+  else
+    !attribute = ':MDSAdpRem'
+  endif
+
+  !elements = object ARRAY()
+
+  !names = !this.drawlist.rtext
+  do !i indices !names
+    if (!selectedIndices.find(!i).unset()) then
+      !element = !names[!i].dbref()
+      handle ANY
+        -- ignore
+      elsehandle NONE
+        !elements.append(!element)
+      endhandle
+    else
+      UNENHANCE $!names[$!i]
+      handle ANY
+        skip
+      endhandle
+    endif
+  enddo
+
+  !elements.unique()
+
+  !this.setDrawlist(!this.restRef, !attribute, !elements, false)
+
+  -- refresh drawlist
+  !this.selectSupport(!this.restRef, false)
+
+  -- select the last row in the previous selection
+  !count = !this.drawlist.count
+  if (!count.gt(0)) then
+    !lastIndex = !selectedIndices.last()
+    if (!lastIndex.leq(!count)) then
+      !this.drawlist.val = !lastIndex
+    else
+      !this.drawlist.val = !count
+    endif
+  endif
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      addElementByPicking
+--
+-- Description: start an EDG process to ad an element to drawlist in 3D view
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .addElementByPicking()
+
+  !!edgCntrl.remove('MDS ADP Drawlist')
+  !packet = object EDGPACKET()
+  !packet.description = 'MDS ADP Drawlist'
+  !packet.action = |!!mdsMdsAdp.elementSelected(!this.return)|
+  !packet.remove = false
+  !packet.pickPacket.stdElement('Identify element to add to the Supports ADP drawlist or <ESC> to finish')
+
+  !!edgCntrl.add(!packet)
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      elementSelected
+--
+-- Description: called when an element is selected by EDG to add it to drawlist
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--    1    R      ARRAY       EDG data
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .elementSelected(!data is ARRAY)
+
+  if (defined(!data[1]) and !data[1].item.badref().not()) then
+    !item = !data[1].item
+    !this.addElement(!item)
+  endif
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      addElement
+--
+-- Description: add the given element to drawlist
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--    1    R      DBREF       element to be added
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .addElement(!elemRef is DBREF)
+
+  !element = object DBREF()
+
+  if (!elemRef.owner.type inset ('BRAN', 'HANG', 'SUPC')) then
+    !element = !elemRef.owner
+  else
+    !significant = !this.significant.val
+
+    if (!significant) then
+
+      -- Climb to signif element
+      !owner = !elemRef
+      do from 1 to 20
+        if (!owner.signif) then
+          !element = !owner
+          break
+        endif
+        !owner = !owner.owner
+      enddo
+    endif
+
+    if (!element.unset()) then
+      !element = !elemRef
+    endif
+  endif
+
+  if (!this.restRef.badref()) then
+    !this.selectSupport(!this.restRef, false)
+    return
+  endif
+
+  -- get attribute name for the current list
+  !isAdd = !this.listType.val.eq(1)
+  if (!isAdd) then
+    !attribute = ':MDSAdp'
+  else
+    !attribute = ':MDSAdpRem'
+  endif
+
+  -- test number of elements already added
+  !elements = !this.restRef.attribute(!attribute)
+  if (!elements.size().gt(100)) then
+    !!alert.error('A maximum of 100 elements may be added to the MDS ADP drawlist. Remove an element first')
+    return
+  endif
+
+  -- Is it part of the support therefore already added to the drawlist by default
+  -- Search for BRAN or STRU
+
+  !supportMembers = object MDSSUPPORTMEMBERS(!this.restRef)
+
+  -- Add all branches to search list
+  !searchList = ARRAY()
+
+  -- gather referenced branch elements
+  do !suppRef values !supportMembers.anci
+    !compRef = !suppRef.compRef
+    if (!compRef.badref().not()) then
+      if (!compRef.type.eq('BRAN')) then
+        !searchList.append(!compRef)
+      else
+        !searchList.append(!compRef.owner)
+      endif
+    endif
+
+    !restRef = support of $!suppRef
+    handle (2, 111)
+      --
+    elsehandle NONE
+      !searchList.append(!restRef)
+    endhandle
+
+  enddo
+
+  do !suppRef values !supportMembers.refSupp
+    !compRef = !suppRef.compRef
+    if (!compRef.badref().not()) then
+      if (!compRef.type.eq('BRAN')) then
+        !searchList.append(!compRef)
+      else
+        !searchList.append(!compRef.owner)
+      endif
+    endif
+
+    !restRef = support of $!suppRef
+    handle (2, 111)
+      --
+    elsehandle NONE
+      !searchList.append(!restRef)
+    endhandle
+  enddo
+
+  !searchList.unique()
+
+  -- BRAN
+  !branRef = BRAN OF $!element
+  handle (2, 111)
+    --
+  elsehandle NONE
+    !index = !searchList.find(!branRef)
+    if (!index.set()) then
+      !!alert.error('The identified element is already part of the drawlist because it is part of the support!')
+      return
+    endif
+  endhandle
+
+  !restRef = support of $!element
+  handle (2, 111)
+    !restRef = object DBREF()
+  elsehandle NONE
+    !index = !searchList.find(!restRef)
+    if (!index.set()) then
+      !!alert.error('The identified element is already part of the drawlist because it is part of the support!')
+      return
+    endif
+  endhandle
+
+  !struOrSuppRef = object DBREF()
+  if (!supportMembers.stru.empty().not()) then
+    !struOrSuppRef = !supportMembers.stru[1]
+  elseif (!supportMembers.anci.empty().not()) then
+    !struOrSuppRef = !supportMembers.anci[1]
+  endif
+
+  if (!struOrSuppRef.badref().not()) then
+
+    !supportType = !struOrSuppRef.:MDSSuppType
+
+    if (defined(!!mdsLSuppDefs) and !supportType.eq(!!mdsLSuppDefs.type)) then
+
+      !lightRef = !struOrSuppRef.:MDSSref
+
+      !elementOwner = $!<lightRef.type> OF $!element
+      handle ANY
+        --
+      elsehandle NONE
+        if (!elementOwner.eq(!lightRef)) then
+          !!alert.error('The identified element is already part of the drawlist because it is part of the support!')
+          return
+        endif
+      endhandle
+
+      !ancillary = !struOrSuppRef.:MDSAncRef[1]
+      handle ANY
+        --
+      elsehandle NONE
+        !elementOwner = $!<ancillary.type> OF $!element
+        handle ANY
+          --
+        elsehandle NONE
+          if (!elementOwner.eq(!ancillary)) then
+            !!alert.error('The identified element is already part of the drawlist because the support is connected to!')
+            return
+          endif
+        endhandle
+      endhandle
+    endif
+  endif
+
+  -- Is it already in the drawlist
+  if (!elements.find(!element).set()) then
+    !!alert.error('Already in MDS ADP Drawlist!')
+    return
+  endif
+
+  !elements.append(!element)
+  !elements.unique()
+
+  !this.setDrawlist(!this.restRef, !attribute, !elements, false)
+
+  !this.selectSupport(!this.restRef, false)
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      validateName
+--
+-- Description: validate the name given by user and set it to the current support if it is a valid support
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .validateName()
+
+  !restRef = !!findSupports.findByName(!this.name.val, 'MODIFY', false)
+  !this.selectSupport(!restRef, true)
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      selectSupportByPicking
+--
+-- Description: start an EDG process to identify a support by picking in 3D view
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+
+define method .selectSupportByPicking()
+
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.filterFunction = '!!mdsMdsAdp.filter'
+  !!findSupports.find(true, 'MODIFY', !edgCallbackObject, true, true, false, 'Identify support to modify the Supports ADP drawlist')
+
+endmethod
+
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:      selectSupportByCe
+--
+-- Description: get support from CE
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+
+define method .selectSupportByCe()
+
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.filterFunction = '!!mdsMdsAdp.filter'
+  !!findSupports.find(true, 'MODIFY', !edgCallbackObject, true, false, true, '')
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG
+--
+----------------------------------------------------------------------
+define method .edgCallback()
+
+  if (!!findSupports.selectedSupports.size().eq(0)) then
+    return
+  endif
+
+  !!findSupports.filterFunction = ''
+   !selectedSupport = !!findSupports.selectedSupports[1]
+
+  if (!selectedSupport.badref().not()) then
+
+    if (!!mdsMdsAdp.shown() neq TRUE) then
+       !!mdsMdsAdp.show('FREE')
+    endif
+
+    !this.selectSupport(!selectedSupport, false)
+
+  endif
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      setDrawlist
+--
+-- Description: save the given elements as 'AddList' or 'RemoveList'
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--    1    R      DBREF       The given drawlist will be saved to this element
+--    2    R      STRING      ':MDSAdp' or ':MDSAdpRem'
+--    3    R      ARRAY       drawlist elements
+--    4    R      BOOLEAN     if true, error message will be suppressed
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .setDrawlist(!element is DBREF, !listType is STRING, !drawlist is ARRAY, !silent is BOOLEAN)
+
+  -- Check and abort the MDS creation procedure if the there is a problem with the MDS Default zone.
+  !zoneCheck = !!mdsZoneCheck()
+  if (!zoneCheck.not()) then
+    return
+  endif
+
+  --DAC/Lock check on the element to support is required
+  !dacCheck = object MDSDAC(!element, 'DACMOD', !listType)
+  if (!dacCheck.result) then
+
+    !element.$!listType = !drawlist
+    handle ANY
+      if (!silent.not()) then
+        !!alert.error(!!error.text)
+      endif
+    endhandle
+  endif
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      undoEvent
+--
+-- Description: refresh this form with the selected ancillary
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .undoEvent()
+
+  !this.selectSupport(!this.restRef, false)
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method: Filter for non trunnion types
+--
+-- Description:
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    TRUE - if not a trunnion support
+--
+------------------------------------------------------------------------
+
+define method .filter(!elem is DBREF) is BOOLEAN
+
+  !supportType = !!mdsGetSupportType(!elem)
+  if (!supportType.match('TT').eq(0)) then
+    return true
+  endif
+
+  return false
+
+endmethod

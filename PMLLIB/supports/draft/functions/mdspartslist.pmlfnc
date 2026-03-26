@@ -1,0 +1,625 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+------------------------------------------------------------------------
+--
+-- File:            mdspartslist.pmlfnc
+--   Type:          Function
+--
+-- Author:          Anil Kumar
+-- Created:         21 February 2005
+--
+-- Description:
+-- Basic Task to create Parts List table
+-- Table is created using SLAB which will be stored below the
+-- new view created
+------------------------------------------------------------------------
+define function !!mdsPartsList(!params is ARRAY)
+
+  !ce = !!ce
+
+  shee
+  !sheet = !!ce.name
+  !unusedUnits = object COMUNITS(TRUE)
+
+  -- Find support name
+  !suppName = !!ce.darref.name.before('-AREA')
+
+  -- If the support does not exist it may be a group
+  $!suppName
+  handle NONE
+  elsehandle ANY
+    !suppName = '$!suppName[1]'
+  endhandle
+
+  -- Return to SHEET
+  $!sheet
+
+  last mem
+  handle ANY
+  endhandle
+
+  new view $!sheet/PartsList
+  handle (41,12)
+    delete view
+    $!sheet/PartsList
+    delete view mem
+    handle ANY
+    endhandle
+  endhandle
+
+  -- View attributes
+  size 260 220 lfra fals Title |MDS ABA 3 Views - Parts List|
+  !xpos = !params[1]
+  !ypos = !params[2]
+  vreg br x $!xpos y $!ypos
+
+  new laye $!sheet/PartsList/Header
+  !eleType = Type of $!suppName/DATUM
+  handle(2,109)
+    !eleType = Type of $!suppName
+  endhandle
+  if(!eleType.eq(|ATTA|)) then
+    !headerDdna = Name of $!suppName/DATUM
+    handle(2,109)
+      !headerDdna = Name of $!suppName
+    endhandle
+  else
+    !headerDdna = Name of $!suppName
+  endif
+
+  -- Create Header
+  new slab ddna $!headerDdna Tmrf $!params[3]
+  oset FALSE llead fals lfpen template
+  xypos $!params[1] $!params[2]
+  !slabName = !!ce
+
+  -- Create Layer for Entries
+  new laye $!sheet/PartsList/Entry
+
+  -- Use MDSOBJECT
+  !mdsObject = !!mdsAbaSuppObj(!suppName.dbref())
+
+  -- Find whether Support is MDS Group or not
+  if (!mdsObject.mdsdata.mdsgroup) then
+    !suppMembers = !mdsObject.mdsdata.allgroupmem
+  else
+    !suppMembers = !mdsObject.mdsdata.members
+  endif
+
+  -- Safety Class of Support to evaluate MTS-PS
+  -- **********************
+  -- **********************
+  -- *** IMPORTANT NOTE *** ANY Modifications to how the variable !MTSPS is derived in this file
+  -- ********************** MUST also be done in the MDS object method "mdsvprmmto.mtestsheet" to ensure COMPATIBILITY
+  -- ********************** between MDS ABA DRAWING MTO generation in PDMS DRAFT and the
+  --*********************** MDS VPRM MTO data extraction of MDS Supports in PDMS DESIGN and DRAFT<DELIVERY MANAGER>
+  -- **********************
+  --!sclass = texp8 of note $!sheet/TitleBlock
+
+
+
+  -- dtf call mdsgetpartlistdata here
+  !sclass = btex of texp8 of note $!sheet/TitleBlock
+  !returnarray = !!mdsgetpartlistdata(!suppMembers, !sclass, !suppName)
+  !ddnmAr = !returnarray[1]
+  !atexAr = !returnarray[2]
+  !posNumAr = !returnarray[3]
+  !shieldTags = !returnarray[4]
+  -------------------------------------------------
+  -- Create new SLAB for Parts Entry
+  -------------------------------------------------
+  !totalWeight = 0
+  !atexArSlNo = ARRAY()
+
+  do !loop9 indices !ddnmAr
+    new slab copy $!slabName
+    !unusedSlNo = !!ce.sequence
+    !seq = !posNumAr[!loop9]
+    --!seq = sequence
+    --by y (7 * $!seq)
+    by y (7 * $!loop9)
+    Atex |$!seq\$!atexAr[$!loop9]|
+    !atexArSlNo.append(|$!seq\$!atexAr[$!loop9]|)
+    ddnm $!ddnmAr[$!loop9]
+    Tmrf $!params[4]
+    if (!!ce.atex.part(10,|\|).trim().empty().not()) then
+      !compWei = !!ce.atex.part(10,|\|)
+      !totalWeight = !totalWeight + !compWei.real()
+    endif
+  enddo
+
+  -- Create Glab for Total Weight
+  var !xypos xypos
+  new glab ddnm $!suppName
+  oset fals chei 3.5mm align hbody just right llead fals lfra fals
+  xypos $!xypos
+  by y 13
+  by x -2
+  !totalWeightSTR = !totalWeight.string('D1')
+  btex 'Total Weight $!totalWeightSTR'
+
+  -- Replace partlist tags on views with new id numbers
+  $!sheet
+
+  var !mainViewList eval(name of View) for all task with (type of own eq 'LAYE') and pmlfunction eq 'mdsabaviewtask' for $!sheet
+
+
+
+  do !loop10 indices !mainViewList
+    !unusedTestForSteel = $!mainViewList[$!loop10]/SteelTags_task
+    handle NONE
+      !layeNames = |$!mainViewList[$!loop10]/SteelTags_Task|
+    elsehandle ANY
+      !layeNames = ''
+    endhandle
+    !unusedTestForAncil = $!mainViewList[$!loop10]/AncilTags_task
+    handle NONE
+      !layeNames = !layeNames + | $!mainViewList[$!loop10]/AncilTags_Task|
+    elsehandle ANY
+      !layeNames = !layeNames
+    endhandle
+    $!mainViewList[$!loop10]
+    var !labelList coll all GLAB with matchw(btex,'*DETAIL*') neq TRUE for $!layeNames
+    handle NONE
+      var !labelList append coll all SLAB for $!layeNames
+      var !labelListDdnm eval(ref of ddnm) for all from !labelList
+      var !labelListSpre eval(spre of ddnm) for all from !labelList ignore ANY
+      !labelListText = ARRAY()
+      !labelStatus = ARRAY()
+      !oldTextAr = ARRAY()
+      !newTextAr = ARRAY()
+      -- Make an array of ATEX or BTEX
+      do !loop11 indices !labelList
+        !labelStatus[$!loop11] = FALSE
+        if (!labelList[$!loop11].dbref().type.eq(|GLAB|)) then
+          !labelListText.append(!labelList[$!loop11].dbref().btext)
+        else
+          !labelListText.append(!labelList[$!loop11].dbref().atext)
+        endif
+      enddo
+
+      do !loop12 indices !ddnmAr
+        !slabCount = !labelListDdnm.find(!ddnmAr[$!loop12])
+
+        -- Skip the Loop if Austenitic Shield
+        if (!atexArSlNo[$!loop12].part(3,|\|).eq(|Austenitic Shield|)) then
+          skip
+        endif
+        -- Replace Tag if Quantity is 1
+        if (!slabCount.size().eq(1)) then
+          !oldAtex = !labelListText[$!slabCount[1]]
+          !newAtex = !atexArSlNo[$!loop12].part(1,|\|)
+          !oldTextAr[!slabCount[1]] = !oldAtex
+          !newTextAr[!slabCount[1]] = !newAtex
+          !qty = !atexArSlNo[$!loop12].part(2,|\|)
+          -- Replace Tag if Quantity is reported as 2
+          if (!qty.real().gt(1)) then
+            !tagRepeat1 = !labelListSpre.find(!labelListSpre[!slabCount[1]])
+            do !loop13 indices !tagRepeat1
+              !oldAtex = !labelListText[!tagRepeat1[$!loop13]]
+              !labelStatus[!tagRepeat1[$!loop13]] = TRUE
+              !oldTextAr[!tagRepeat1[$!loop13]] = !oldAtex
+              !newTextAr[!tagRepeat1[$!loop13]] = !newAtex
+              --                  write |Q2 $!oldAtex $!newAtex|
+            enddo
+          else
+            !labelStatus[!slabCount[1]] = TRUE
+            !oldTextAr[!slabCount[1]] = !oldAtex
+            !newTextAr[!slabCount[1]] = !newAtex
+            --                write |One $!oldAtex $!newAtex|
+          endif
+          -- Replace Tag if Two label exists with same Tag
+        elseif (!slabCount.size().gt(1)) then
+          do !loop14 indices !slabCount
+            !tagRepeat2 = !labelListText.find(!labelListText[!slabCount[$!loop14]])
+            do !loop14a indices !tagRepeat2
+              if (!labelList[!tagRepeat2[$!loop14a]].dbref().position.east.unset()) then
+                !oldAtex = !labelListText[!tagRepeat2[$!loop14a]]
+                !newAtex = !atexArSlNo[$!loop12].part(1,|\|)
+                !labelStatus[!tagRepeat2[$!loop14a]] = TRUE
+                !oldTextAr[!tagRepeat2[$!loop14a]] = !oldAtex
+                !newTextAr[!tagRepeat2[$!loop14a]] = !newAtex
+                --                  write |Two $!oldAtex $!newAtex|
+              endif
+            enddo
+          enddo
+          -- Replace Tag if ITLE
+        elseif (!slabCount.size().eq(0)) then
+          !ilTubDdnm = !ddnmAr[$!loop12].after(|OF |)
+          !slabCount2 = !labelListDdnm.find(!ilTubDdnm)
+          do !loop15 indices !slabCount2
+            if (!labelStatus[!slabCount2[$!loop15]].not()) then
+              !oldAtex = !labelListText[!slabCount2[$!loop15]]
+              !newAtex = !atexArSlNo[$!loop12].part(1,|\|)
+              !oldTextAr[!slabCount2[$!loop15]] = !oldAtex
+              !newTextAr[!slabCount2[$!loop15]] = !newAtex
+              --                 write |ITLE $!oldAtex $!newAtex|
+            endif
+          enddo
+        endif
+      enddo
+
+      !!wasTag = ARRAY()
+      !!nowTag = ARRAY()
+
+      -- Run the Loop to assign the New Tag number
+      do !loop16 indices !newTextAr
+        $!labelList[$!loop16]
+        if (!!ce.type.eq(|GLAB|)) then
+          !tx = !!ce.btex
+          if (!tx.eq(!oldTextAr[$!loop16])) then
+            btex |$!newTextAr[$!loop16]|
+          else
+            write |Glab unchanged|
+          endif
+        else
+          !tx = !!ce.atex
+          !!wasTag.append(!!ce.atext)
+          if (!tx.eq(!oldTextAr[$!loop16])) then
+            atex |$!newTextAr[$!loop16]|
+            handle ANY
+            endhandle
+          else
+            write |Slab unchanged|
+          endif
+          !!nowTag.append(!!ce.atext)
+        endif
+      enddo
+
+      -- Delete the Tags which do not appear in PartList
+
+      do !loop21 indices !labelList
+        if (!labelList[$!loop21].dbref().type.eq(|GLAB|)) then
+          if (  !newTextAr.find(!labelList[$!loop21].dbref().btex).size().eq(0)) then
+            $!labelList[$!loop21]
+            DELETE GLAB
+            handle ANY
+            endhandle
+          endif
+        elseif (!labelList[$!loop21].dbref().type.eq(|SLAB|)) then
+          if (  !newTextAr.find(!labelList[$!loop21].dbref().atex).size().eq(0)) then
+            $!labelList[$!loop21]
+            -- Before deleting the text check to see if is not the fist occurrence but another
+            -- In case the tag is not to the first occurrence of the tag check the !!wasTag and !!nowTag
+            !atext = !!ce.atext
+            !findWas = !!wasTag.find(!atext)
+            if (defined(!findWas[1])) then
+              !!ce.atext = !!nowTag[$!findWas[1]]
+            else
+              -- Don't delete ref label to other supports
+              if (!!ce.atex.upcase().match('REF.').gt(0)) then
+                tmrf /MDS/ABA/TAGS/BOXC
+                just c
+                --lock ce
+              else
+                DELETE SLAB
+                handle ANY
+                endhandle
+              endif
+            endif
+          else
+            -- dtf 11.10.2005 request to switch off arrows
+            $!labelList[$!loop21]
+            lterm off
+          endif
+        endif
+      enddo
+
+      -- Spread the Tags again
+      -- Collect Weld Tags Layer and turn visibility off for spreading
+      var !weldTagsSlab coll all slab with matchw(name of layer,'*WeldTags_Task') eq TRUE for $!sheet
+      do !loop22 indices !weldTagsSlab
+        $!weldTagsSlab[$!loop22]
+        lvisi fals
+      enddo
+
+      cont draw
+      view
+      !!mdsabaspreadtags(!mdsObject)
+      handle ANY
+      endhandle
+
+      -- If the variable !shieldTags is set then we need to tag the aust shields in the view
+
+      $!mainViewList[$!loop10]
+      if (defined(!shieldTags)) then
+        if (!shieldTags.size().gt(0)) then
+          view
+          !nameOfThisView = !!ce.name
+          !nameOfThisShee = !!ce.owner.name
+          $!nameOfThisView/AncilTags_task
+          handle NONE
+            var !slabsInLaye coll all slab for ce
+            do !loopThroughSlabs values !slabsInLaye
+              laye
+              slab $!loopThroughSlabs
+              do !loopThroughShields values !shieldTags
+                if (!!ce.ddnm.eq(!loopThroughShields)) then
+                  if (!!ce.ddnm.type.eq('ATTA')) then
+                    !codeOfDdnm = !!ce.ddnm.prop.code
+                  elseif (!!ce.ddnm.type.eq('PCLA')) then
+                    !codeOfDdnm = !!ce.ddnm.spref.namn.after('/')
+                  else
+                    skip
+                  endif
+                  -- Remove R from !codeOfDdnm if set as char 1
+                  if (!codeOfDdnm.match('R').eq(1)) then
+                    !codeOfDdnm = !codeOfDdnm.after('R')
+                  endif
+                  var !coll coll all slab with (matchwild(atext,'*$!codeOfDdnm$n-IP*')) for $!nameOfThisShee/PartsList
+                  handle NONE
+                    if (defined(!coll[1])) then
+                      !tagNumber = !coll[1].dbref().atext.before('\')
+                      -- Determine which side of view label is top or left
+                      view
+                      !xypoOfView = xypo
+                      !sizeOfView = size
+                      !xVal = 0
+                      !yVal = 0
+                      !xLimit = !xypoOfView.east + (!sizeOfView[1] / 2) - 15
+                      !yLimit = !xypoOfView.north + (!sizeOfView[2] / 2) - 15
+                      same
+                      !xypoOfSlab = xypo
+                      if (!xypoOfSlab.east.gt(!xLimit)) then
+                        !xVal = 12
+                      endif
+                      if (!xypoOfSlab.north.gt(!yLimit)) then
+                        !yVal = 12
+                      endif
+                      new slab copy prev
+                      atext '$!tagNumber'
+                      by x $!xVal Y $!yVal
+                      llead FALSE
+                      lock
+                    endif
+                  elsehandle ANY
+                  endhandle
+                endif
+              enddo
+            enddo
+          elsehandle ANY
+          endhandle
+          $!nameOfThisView/SteelTags_task
+          handle NONE
+            var !slabsInLaye coll all slab for ce
+            do !loopThroughSlabs values !slabsInLaye
+              laye
+              slab $!loopThroughSlabs
+              do !loopThroughShields values !shieldTags
+                if (!!ce.ddnm.eq(!loopThroughShields)) then
+                  if (!!ce.ddnm.type.eq('ATTA')) then
+                    !codeOfDdnm = !!ce.ddnm.prop.code
+                  elseif (!!ce.ddnm.type.eq('PCLA')) then
+                    !codeOfDdnm = !!ce.ddnm.spref.namn.after('/')
+                  else
+                    skip
+                  endif
+                  -- Remove R from !codeOfDdnm if set as char 1
+                  if (!codeOfDdnm.match('R').eq(1)) then
+                    !codeOfDdnm = !codeOfDdnm.after('R')
+                  endif
+                  var !coll coll all slab with (matchwild(atext,'*$!codeOfDdnm$n-IP*')) for $!nameOfThisShee/PartsList
+                  handle NONE
+                    if (defined(!coll[1])) then
+                      !tagNumber = !coll[1].dbref().atext.before('\')
+                      -- Determine which side of view label is top or left
+                      view
+                      !xypoOfView = xypo
+                      !sizeOfView = size
+                      !xVal = 0
+                      !yVal = 0
+                      !xLimit = !xypoOfView.east + (!sizeOfView[1] / 2) - 15
+                      !yLimit = !xypoOfView.north + (!sizeOfView[2] / 2) - 15
+                      same
+                      !xypoOfSlab = xypo
+                      if (!xypoOfSlab.east.gt(!xLimit)) then
+                        !xVal = 12
+                      endif
+                      if (!xypoOfSlab.north.gt(!yLimit)) then
+                        !yVal = 12
+                      endif
+                      new slab copy prev
+                      atext '$!tagNumber'
+                      by x $!xVal Y $!yVal
+                      llead FALSE
+                      lock
+                    endif
+                  elsehandle ANY
+                  endhandle
+                endif
+              enddo
+            enddo
+          elsehandle ANY
+          endhandle
+        endif
+      endif
+
+      -- Add tags for nuts
+
+      $!mainViewList[$!loop10]
+      if (defined(!nutTags)) then
+        if (!nutTags.size().gt(0)) then
+          view
+          !nameOfThisView = !!ce.name
+          !nameOfThisShee = !!ce.owner.name
+          $!nameOfThisView/SteelTags_task
+          handle NONE
+            var !slabsInLaye coll all slab with (unset (position )) for ce
+            --  unset(position) used because thread rod attached to turnbuckle etc with position set
+            do !loopThroughSlabs values !slabsInLaye
+              laye
+              slab $!loopThroughSlabs
+              do !loopThroughNuts values !nutTags
+                if (!!ce.ddnm.eq(!loopThroughNuts.dbref())) then
+                  !codeOfDdnm = !!ce.ddnm.:ustnutref[1].namn.after('/')
+                  var !coll coll all slab with (matchwild(atext,'*\$!codeOfDdnm\*')) for $!nameOfThisShee/PartsList
+                  handle NONE
+                    if (defined(!coll[1])) then
+                      !tagNumber = !coll[1].dbref().atext.before('\')
+                      -- Determine which side of view label is top or left
+                      view
+                      !xypoOfView = xypo
+                      !sizeOfView = size
+                      !xVal = 0
+                      !yVal = 0
+                      !xLimit = !xypoOfView.east + (!sizeOfView[1] / 2) - 15
+                      !yLimit = !xypoOfView.north + (!sizeOfView[2] / 2) - 15
+                      same
+                      !xypoOfSlab = xypo
+                      if (!xypoOfSlab.north.gt(!yLimit)) then
+                        !yVal = 12
+                        --endif
+                      elseif (!xypoOfSlab.east.gt(!xLimit)) then
+                        !xVal = 12
+                      endif
+                      new slab copy prev
+                      atext '$!tagNumber'
+                      by x $!xVal Y $!yVal
+                      llead FALSE
+                      lock
+                    endif
+                  elsehandle ANY
+                  endhandle
+                endif
+              enddo
+            enddo
+          elsehandle ANY
+          endhandle
+        endif
+      endif
+
+
+      -- Add tags for nuts
+
+      $!mainViewList[$!loop10]
+      var !collallslab coll all slab for ce
+      do !testforfrj values !collallslab
+        !!ce = !testforfrj.dbref()
+        !unusedTestweib = prop weib of ddnm
+        handle ANY
+          skip
+        elsehandle NONE
+          -- Determine which side of view label is top or left
+          view
+          !xypoOfView = xypo
+          !sizeOfView = size
+          !xVal = 0
+          !yVal = 0
+          !xLimit = !xypoOfView.east + (!sizeOfView[1] / 2) - 15
+          !yLimit = !xypoOfView.north + (!sizeOfView[2] / 2) - 15
+          same
+          !xypoOfSlab = xypo
+          if (!xypoOfSlab.north.gt(!yLimit)) then
+            !yVal = 12
+          elseif (!xypoOfSlab.east.gt(!xLimit)) then
+            !xVal = 12
+          endif
+          !atex = atex
+          !atexreal = !atex.real() - 1
+          atex '$!atexreal'
+          new slab copy prev
+          by x $!xVal Y $!yVal
+          llead FALSE
+          atex '$!atex'
+          lock
+        endhandle
+      enddo
+      $!mainViewList[$!loop10]
+
+      $(
+      if (defined(!NutTags)) then
+        if !NutTags.size().gt(0) then
+          view
+          !NameOfThisView = !!ce.name
+          !NameOfThisShee = !!ce.owner.name
+          $!nameOfThisView/SteelTags_Task
+          handle NONE
+            var !SlabsInLaye coll all slab with (unset (position )) for ce
+            --  unset(position) used because thread rod attached to turnbuckle etc with position set
+            do !LoopThroughSlabs values !SlabsInLaye
+              laye
+              slab $!LoopThroughSlabs
+              do !LoopThroughNuts values !NutTags
+                if !!ce.ddnm.eq(!LoopThroughNuts.dbref()) then
+                  !CodeOfDDnm = !!ce.ddnm.:ustnutref[1].namn.after('/')
+                  var !coll coll all slab with (matchwild(atext,'*\$!CodeOfDDnm\*')) for $!NameOfThisShee/PartsList
+                  handle NONE
+                    if (defined(!Coll[1])) then
+                      !TagNumber = !Coll[1].dbref().atext.before('\')
+                      -- Determine which side of view label is top or left
+                      view
+                      !XypoOfView = xypo
+                      !SizeofView = size
+                      !Xval = 0
+                      !Yval = 0
+                      !Xlimit = !XypoOfView.east + (!SizeOfView[1] / 2) - 15
+                      !YLimit = !XypoOfView.north + (!SizeofView[2] / 2) - 15
+                      same
+                      !XypoOfSlab = xypo
+                      if !XypoOfSlab.north.gt(!Ylimit) then
+                        !Yval = 12
+                        --endif
+                      elseif !XypoOfSlab.east.gt(!Xlimit) then
+                        !Xval = 12
+                      endif
+                      new slab copy prev
+                      atext '$!TagNumber'
+                      by x $!Xval Y $!Yval
+                      llead FALSE
+                      lock
+                    endif
+                  elsehandle ANY
+                  endhandle
+                endif
+              enddo
+            enddo
+          elsehandle ANY
+          endhandle
+        endif
+      endif
+      $)
+
+
+      -- Turn on visibility for Weld Tags Layer
+
+      do !loop23 indices !weldTagsSlab
+        $!weldTagsSlab[$!loop23]
+        lvisi TRUE
+      enddo
+    elsehandle ANY
+    endhandle
+  enddo
+
+  -- Hide the MTO View
+  var !hideViewList eval(name of View) for all task with (type of own eq 'LAYE') and matchw(pmlfunction,'*Mto*') eq true for $!sheet
+  do !loop24 indices !hideViewList
+    $!hideViewList[$!loop24]
+    !membersOfView = !!ce.mcount
+    do !hideMembers from 1 to !membersOfView
+      view
+      lvis FALSE
+      $!hideMembers
+      lvisi FALSE
+      handle ANY
+      endhandle
+    enddo
+  enddo
+  !!ce = !ce
+
+  -------------
+  --<wd>jun2005
+  -- Delete the Global Variable !!mdsfanpqclass used for the MDS Support "Quality Class"<QC>
+  if (defined(!!mdsfanpqclass)) then
+    !!mdsfanpqclass.delete()
+  endif
+  --<wd>jun2005
+  -------------
+
+endfunction
+
+-------------- End Of Code --------------

@@ -1,0 +1,254 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            laserLasso.pmlobj
+--   Type:          Object Definition
+--   Group:         Application Definition
+--     Keyword:     laser
+--   Module:        design
+--   Replaces:
+--
+--  Author:          Undefined
+--  Created:         Fri Jul 27 10:29:24 2012
+
+--
+--  Description:     Object to lasso outline of laser
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  PickLinePoints()                 -                   Point picking method to test interface
+--  closeLasso()                     -                   Called to create the final link to close the lasso chain
+--  completeSelection()              -                   Completes the selection made with the lines on the screen
+--  doIt()                           -
+--  edgPickLinePoints(ANY)           -                   Define EDG event for picking volume
+--  initLasso()                      -                   Method called to initialise the data for Lasso
+--  laserLasso()                     -
+--  refinePoints()                   -                   As part of the .completeSelection() method, this method sends
+--  removeLineDrawings()             -                   Method called to initialise the data
+--
+------------------------------------------------------------------------
+--
+define object laserLasso
+  member .firstTime             is BOOLEAN
+  member .lines                 is ARRAY
+  member .lineAidNumbers        is ARRAY
+  member .previousEnd           is POSITION
+  member .aidNumber             is REAL
+endobject
+
+define method .laserLasso()
+  !this.initLasso()
+endmethod
+
+define method .doIt()
+  !this.initLasso()
+  !this.PickLinePoints()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .initLasso()
+--
+-- Description: Method called to initialise the data for Lasso
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--------------------------------------------------------------------------
+
+define method .initLasso()
+ !this.firstTime = true
+ !this.lines.clear()
+ !this.removeLineDrawings()
+ !this.lineAidNumbers.clear()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .removeLineDrawings()
+--
+-- Description: Method called to initialise the data
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--------------------------------------------------------------------------
+define method .removeLineDrawings()
+  do !index indices !this.lineAidNumbers
+    !!aidNumbers.hide(!this.lineAidNumbers[!index])
+  enddo
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .PickLinePoints()
+--
+-- Description: Point picking method to test interface
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .PickLinePoints()
+
+  !packet = object EDGPACKET()
+  !packet.definePosition('')
+
+  !packet.pickPacket.picks[1].description   = 'Standard External Geometry'
+  !packet.pickPacket.picks[1].prompt        = 'Pick Point '
+  !packet.pickPacket.picks[1].positioning   = false
+  !packet.pickPacket.picks[1].numberOfPicks = 1
+  !packet.pickPacket.picks[1].pick.stdScreen()
+  handle ANY
+     !packet.pickPacket.picks[1].stdGraphics('Pick Point ')
+  endhandle
+
+  !packet.action = '!!laserLasso.edgPickLinePoints(!this.return[1])'
+  !packet.close  = '!!laserLasso.closeLasso()'
+  !!edgCntrl.add(!Packet)
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      edgPickLinePoints
+--
+-- Description: Define EDG event for picking volume
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .edgPickLinePoints(!data is ANY)
+  !start = object POSITION('E0 N0 U0')
+  !end   = object POSITION('E0 N0 U0')
+
+  if(!this.firstTime eq true) then
+    !this.firstTime = false
+    !this.previousEnd = !data.position.wrt(World)
+  else
+    !start = !this.previousEnd
+    !end   = !data.position.wrt(World)
+    !this.previousEnd = !end
+
+    !line = object LINE(!start, !end)
+
+    !this.lines.Append(!line)
+    !this.aidNumber = !!aidNumbers.add('Line')
+    !this.lineAidNumbers.Append(!this.aidNumber)
+
+    !gLine = object GPHLINE(!line)
+    !gLine.draw(!this.aidNumber)
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .closeLasso()
+--
+-- Description: Called to create the final link to close the lasso chain
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .closeLasso()
+  !size             = !this.lines.size()
+  if(!size gt 1) then
+    !end            = !this.lines[1].StartPosition
+    !start          = object POSITION('E0 N0 U0')
+    !tmpLine        = !this.lines[!size]
+    !start          = !tmpLine.EndPosition
+
+    !line           = object LINE(!start, !end)
+    !this.lines.append(!line)
+    !this.aidNumber = !!aidNumbers.add('AVEVA laser lasso')
+    !this.lineAidNumbers.Append(!this.aidNumber)
+
+    !gLine = object GPHLINE(!line)
+    !gLine.draw(!this.aidNumber)
+
+    !this.completeSelection()
+  endif
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .completeSelection()
+--
+-- Description: Completes the selection made with the lines on the screen
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .completeSelection()
+  !!fmsys.currentDocument().view.refresh()
+
+  !this.refinePoints()
+  !this.removeLineDrawings()
+
+  !!fmsys.currentDocument().view.refresh()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .refinePoints()
+--
+-- Description: As part of the .completeSelection() method, this method sends
+-- the appropriate vertices to Laser Server based on the lasso drawn on
+-- the screen in PDMS. Laser Server then refines the points on the screen
+-- based on the selection made in AVEVA Design
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .refinePoints()
+  !noOfVertices         = !this.lines.size()
+  VAR   !result LMI DRIVER 'aveva' EXT 'noOfVertices $!noOfVertices'
+
+  do !index indices !this.lines
+    !line               = !this.lines[!index]
+    !position           = !line.StartPosition
+
+    !east               = !position.east.convertUnits('mm').string().before('mm')
+    !north              = !position.north.convertUnits('mm').string().before('mm')
+    !up                 = !position.up.convertUnits('mm').string().before('mm')
+
+    VAR !result LMI DRIVER 'aveva' EXT 'positionOfVertex $!east $!north $!up'
+  enddo
+  VAR   !result LMI DRIVER 'aveva' EXT 'lassoo'
+  VAR   !result LMI DRIVER 'aveva' EXT 'FOR'
+
+  !!fmsys.currentDocument().view.refresh()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .removeLineDrawings()
+--
+-- Description: Method called to initialise the data
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--------------------------------------------------------------------------
+define method .removeLineDrawings()
+  do !index indices !this.lineAidNumbers
+    if(!index ne !this.lineAidNumbers.size() + 1) then
+      !!aidNumbers.hide(!this.lineAidNumbers[!index])
+    endif
+  enddo
+endmethod

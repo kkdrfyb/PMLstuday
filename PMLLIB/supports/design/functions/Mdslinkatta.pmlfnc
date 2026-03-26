@@ -1,0 +1,223 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:       Mdslinkatta.pmlfnc
+-- Type:       Function Definition
+-- Group:      Multi Discipline Supports Application
+-- Keyword:    MDS
+-- Module:     design
+-- Replaces:
+--
+-- Author:     I.Osborne
+-- Created:    Tue Jun 17
+--
+--
+-- Description:
+-- function to associate an ancillary to a cross bar on a support
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        FORM          Support form
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+define function !!mdsLinkAtta(!form is FORM)
+
+  -- Initialise variables
+  !origin     = !!ce
+  !support    = !form.support
+  !name       = !form.name.val
+  !references = ''
+  !colourList = ARRAY()
+  !list       = ARRAY()
+  !barNumber  = ARRAY()
+
+  -- Check that framework has been created
+  if (!support.stru.mcount() eq 0)then
+    !!alert.error('Support structure has not been created')
+    return
+  endif
+
+  -- Get list of all ancillaries already associated with bars
+  !associated = ARRAY()
+  if (!support.bars.empty().not())then
+    do !i indices !support.bars
+      !associated.appendarray(!support.bars[!i])
+    enddo
+  endif
+
+  -- ************************************************
+  --  Identify ancillaries to be associated with a cross bar
+  -- ************************************************
+
+  do
+    PROMPT OFF
+    PROMPT LOAD ESCAPE |Identify ancillary to associate with a crossbar|
+    ID ANCI @
+    handle (61,528)
+      if (!list.empty())then
+        PROMPT DISMISS
+        PROMPT ON
+        !!ce = !support.stru
+        -- Enhance elements using colour set for highlight
+        !colourList = ARRAY()
+        if (defined (!form.support.stru))then
+          !colourList.append(!form.support.stru)
+        endif
+        if (!form.support.atta.empty().not())then
+          !colourList.appendarray(!form.support.atta)
+        endif
+        -- Colour Support
+        Call !!kEnhanceList(!colourList)
+        return
+      else
+        break
+      endif
+    endhandle
+    PROMPT DISMISS
+    PROMPT ON
+    !picked = !!ce
+
+    -- Check to see if the identified ancillary is part of the support
+    if (!support.atta.findfirst(!picked).set().not()) then
+      !!alert.message('This ancillary is not part of the support')
+    elseif (!list.find(!picked).size() gt 0) then
+      !!alert.message('Ancillary already selected')
+    elseif (!picked eq !support.datum) then
+      !!alert.message('Datum ancillary cannot be selected')
+    elseif (!associated.find(!picked).size() gt 0) then
+
+      -- Disassociate picked ancillary with existing bar
+      !result = (!!mdsunlinkAtta(!form, !picked))
+      if (!result eq 0)then
+        !!alert.error('Picked ancillary is not associated with any cross bar on this support')
+      elseif (!result eq 100)then
+        !!alert.error('The last ancillary associated with a cross bar cannot be selected')
+      else
+        !barNumber.append(!result)
+        !list.append(!picked)
+        -- Colour ancillaries
+        Enhance ce colour 2
+        refresh
+      endif
+    else
+      !list.append(!picked)
+      -- Colour ancillaries
+      Enhance ce colour 2
+      refresh
+    endif
+  enddo
+
+  PROMPT OFF
+  PROMPT LOAD ESCAPE |Identify cross bar to support the ancillary|
+  ID GENSEC @
+  handle (61,528)
+    PROMPT DISMISS
+    PROMPT ON
+    !!ce = !support.stru
+    -- Enhance elements using colour set for highlight
+    !colourList = ARRAY()
+    if (defined (!form.support.stru))then
+      !colourList.append(!form.support.stru)
+    endif
+    if (!form.support.atta.empty().not())then
+      !colourList.appendarray(!form.support.atta)
+    endif
+    -- Colour Support
+    Call !!kEnhanceList(!colourList)
+    return
+  endhandle
+  PROMPT DISMISS
+  PROMPT ON
+  !gensec = !!ce
+
+  -- Can only modify the reference if we can write to it
+  !dacCheck = object MDSDAC(!!ce,'DACMOD','POS')
+  if (!dacCheck.result.not()) then
+    !!alert.error('Unable to set/unset the reference to the identified section as write access is not available')
+    Call !!kEnhanceList(!list)
+    return
+  endif
+
+  -- Test picked section
+  if (!support.stru.name ne before(!!ce.name, '-BAR')) then
+    !!alert.error('Section picked is not a crossbar of support $!name')
+    Call !!kEnhanceList(!list)
+    return
+  endif
+
+  -- ONLY ADJUST BAR LENGTH IF THERE IS ONLY ONE VERTICAL SUPPORT
+  !!ce = !support.stru
+  !vertical = !!kCollectAllFor('GENSEC', '((match(name, |-V|) gt 0) and type of owner eq |FRMW|)', !support.stru)
+  SAME
+  if (!vertical.size() lt 2)then
+
+    -- Adjust length of bar that ancillary has been disassociated from
+    !barNumber.unique()
+
+    do !indx indices !barNumber
+      if (!support.type inset('FT18' , 'FT19')) then
+        !!mdsAdjusttBar(!form, !barNumber[!indx])
+      else
+        !!mdsAdjustBar(!form, !barNumber[!indx])
+      endif
+    enddo
+  endif
+
+  -- Get existing ancillaries already referenced
+  !!ce = !gensec
+  VAR !existRef :MDSAttaRef
+
+  if (!existRef neq 'unset') then
+    !splitExist = split(!existRef)
+    !block = object BLOCK('!splitExist[!evalIndex].dbref()')
+    !existing = !splitExist.evaluate(!block)
+    handle(2,757)
+      !list.append(!existRef.dbref())
+    elsehandle none
+
+      -- Add existing refs to new list and make sure the references are unique
+      !list.appendarray(!existing)
+      !list.unique()
+    endhandle
+  endif
+
+  do !i indices !list
+    !references = !references & ' ' & !list[!i].string()
+  enddo
+
+  -- Re-set ancillary references to section
+  :MDSAttaRef $!references
+
+  -- Take additional highlight colour off ancillaries
+  !!kEnhanceList(!list)
+
+  -- Update support data held on form
+  !number = after(!gensec.name, '-BAR-')
+
+  !form.support.bars[!number.real()] = !list
+
+  -- Adjust length of bar that ancillary has been associated with
+  -- only if one vertical exists
+
+  if (!vertical.size() lt 2) then
+    if (!support.type inset('FT18' , 'FT19')) then
+      !!mdsAdjusttBar(!form, !number.real())
+    else
+      !!mdsAdjustBar(!form, !number.real())
+    endif
+  endif
+
+  -- Reset all pins associated with this support
+  Call !!mdsResetPins(1,10)
+
+  !!ce = !origin
+endfunction

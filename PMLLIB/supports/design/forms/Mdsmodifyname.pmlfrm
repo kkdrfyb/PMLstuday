@@ -1,0 +1,465 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdsmodifyname.pmlfrm
+--   Type:    Form Definition
+--   Group:    Multi Discipline Supports Application
+--     Keyword:    MDS
+--   Module:    Design
+--   Replaces:
+--
+-- Author:    Wayne Dodwell
+-- Created:    Thursday 22nd January 1998
+--
+--
+-- Description:
+-- Form Definition for Modifying Name of a Support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addGroup()                       -                   Add support to an existing group
+--  autoName()                       -                   Generate and set auto name for newName field on form
+--  edgCallback()                    -                   The method to call from EDG
+--  getSupport(STRING)               -                   Get support element by action
+--  remGroup()                       -                   Add support to an existing group
+--  selectSupportByPicking()         -                   Start an EDG process to identify a support by picking in 3D view
+--
+
+-- Kill existing form definition
+kill !!mdsModifyName
+handle any
+  kill !!mdsModifyName
+endhandle
+
+--------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
+-- Argument 1 is either - 'BLOCKING' - or ''
+--------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
+-- Define Form
+
+if (not defined(!!formType)) then
+  !!formType = ''
+endif
+
+setup form !!mdsModifyName $!!formType
+
+  !!mdsModifyName.formTitle    = |Modify Support Name|
+  !!mdsModifyName.iconTitle    = |ModSuppName|
+  !!mdsModifyName.callback     = ||
+  !!mdsModifyName.formRevision = | $Revision: 1.1.19.1 $ |
+
+  --------------------------------------------------------------------------------
+  -- Body of Form
+
+  frame .currentSupportFrame 'Current Support'
+    button .ce   |CE| at xmin     ymin call |!this.getSupport('CE')|
+    text .name        at xmax+.25 ymin call |!this.getSupport('NAME')| width 20 name
+    button .cursor |Identify By Cursor| at xmin.ce ymax+.25 call |!this.selectSupportByPicking()|
+  exit
+
+  frame .newNameFrame 'Re-name Support' at xmin.currentSupportFrame ymax width.currentSupportFrame
+    text .newName   at xmin ymin call |!!kactioncommands(!!mdsModifyName.aNewName)| width 19 name
+    button .autoName |Autoname| at xmin ymax+.25 call |!this.autoName()|
+    if ('$!!formType' eq '') then
+      button .addGroup   | | at xmax+1 ymin tooltip 'Add to Support Group' pixmap width 19 height 19 call |!this.addGroup()|
+      button .remGroup   | | at xmax+1 ymin tooltip 'Remove Support from Group' pixmap width 19 height 19 call |!this.remGroup()|
+    endif
+  exit
+
+  -- Bottom Line
+  if ('$!!formType' eq 'BLOCKING') then
+    button .ok     |OK|     at xmax form-10-size ymax+.25 width 8 call |call !!kactioncommands(!!mdsModifyName.applyForm)| ok
+    button .cancel |Cancel| at xmax+1 ymin width 8 call |call !!kactioncommands(!!mdsModifyName.dismissForm)| cancel
+  elseif ('$!!formType' eq '') then
+    button .ok      |Apply|  at xmax form-10-size ymax+.25 width 8 call |call !!kactioncommands(!!mdsModifyName.applyForm)|
+    button .cancel  |Cancel| at xmax+1 ymin width 8 call |call !!kactioncommands(!!mdsModifyName.dismissForm)| cancel
+  endif
+
+  --------------------------------------------------------------------------------
+  -- Form Members
+
+  -- List of actions on '.newName' gadget
+  member .aNewName     is ARRAY
+
+  -- Support Members
+  member .supportMem   is ARRAY
+
+  -- List of actions to be taken on applying form
+  member .applyForm    is ARRAY
+
+  -- List of actions to be taken on dismissing form
+  member .dismissForm  is ARRAY
+
+  -- For Group Supports
+  member .isPartOfGroup is BOOLEAN
+  member .reNameHanger is BOOLEAN
+  member .connectedHangers is ARRAY
+
+  --<wd>oct2005
+  -- ADD to GROUP or REMOVE from GROUP Button has been used to SET the NEW NAME gadget
+  -- Permissible STRINGS are 'ADD', 'REMOVE' and '' or unset
+  member .addRemGroup is STRING
+  --<wd>oct2005
+
+  member .pickSupportGroup is BOOLEAN
+
+  -- End form definition
+exit
+
+--<wd>oct2005
+-- Default Setting
+!!mdsModifyName.addRemGroup = ''
+--<wd>oct2005
+
+!!mdsModifyName.isPartOfGroup = FALSE
+!!mdsModifyName.reNameHanger = FALSE
+
+--------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
+-- Set form text gadgets for the first time the form is shown
+!!mdsModifyName.name.val    = 'unset'
+!!mdsModifyName.newName.val = 'unset'
+!!mdsModifyName.pickSupportGroup = false
+
+-- Actions on '.newname' text gadget
+!!mdsModifyName.aNewName[1] = |$M/%PMLUI%/CLIB/FILES/NAMECHK _mdsModifyName_newname $$<$$_cdsysnam_case$$> $$<$$_cdsysnam_name$$>|
+!!mdsModifyName.aNewName[2] = |!!mdsGroup('CHECKSTRUN',!!mdsModifyName)|
+!!mdsModifyName.aNewName[3] = |!!mdsSupportForm(!!mdsModifyName)|
+!!mdsModifyName.aNewName[4] = |!!mdsGroup('HIGHLIGHT',!!mdsModifyName)|
+
+-- Actions on dismiss button
+!!mdsModifyName.dismissForm[1] = |UNENHANCE ALL|
+!!mdsModifyName.dismissForm[2] = |!!mdsModifyName.name.val = 'unset'|
+!!mdsModifyName.dismissForm[3] = |!!mdsModifyName.applyForm[1] = ''|
+!!mdsModifyName.dismissForm[4] = |!!mdsModifyName.applyForm.remove(5)|
+
+
+-- Action on apply button
+!!mdsModifyName.applyForm[1] = ||
+!!mdsModifyName.applyForm[2] = |!!mdsModifyName.name.val = 'unset'|
+!!mdsModifyName.applyForm[3] = ||
+
+-- Set icons
+!!mdsSetIconBack(!!mdsModifyName,'white')
+
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:  autoName
+--
+-- Description: Generate and set auto name for newName field on form
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+define method .autoName()
+
+  !!mdsAutoName.getNextName(!this)
+  !newName = !this.newName.val
+  !this.newName.val = after(!newName, '/')
+
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:  getSupport
+--
+-- Description: Get support element by action
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        STRING        Method of selecting 'CE or NAME'
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+define method .getSupport(!selectBy is STRING)
+
+  if (!selectBy.upcase() eq 'NAME')then
+    unenhance all
+
+    !!findSupports = object MDSFINDSUPPORTS()
+    !resRef = !!findSupports.findByName(!this.name.val, 'MODIFY', false)
+    if (!resRef.badref()) then
+      !this.name.val = 'unset'
+      !this.newName.val = 'unset'
+      return
+    endif
+
+    !!findSupports.enhance(!resRef)
+    !this.name.val = after(!resRef.name, '/')
+    !this.newName.val = |unset|
+    !this.supportMem.clear()
+    !this.supportMem.append(!resRef)
+
+  elseif (!selectBy.upcase() eq 'CE')then
+
+    !this.pickSupportGroup = false
+    !!findSupports = object MDSFINDSUPPORTS()
+    !edgCallbackObject = ARRAY()
+    !edgCallbackObject[1] = !this
+    !!findSupports.find(true, 'MODIFY', !edgCallbackObject, true, false, true, ' ')
+
+  else
+    !!mdsComm.name.setfocus()
+    !!alert.error('Incorrect selection argument passed. Contact your MDS Administrator.')
+    return
+  endif
+
+  -- End method
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:   addGroup
+--
+-- Description: Add support to an existing group
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .addGroup()
+
+  -- Check that gadget !this.newName.val is not set to 'unset'
+  if (!this.name.val.lowcase() eq 'unset') then
+    !!alert.error(|The name of the existing support cannot be 'unset'. Please select support to modify name.|)
+    return
+  elseif (!this.name.val.matchwild('*[*]') ) then
+    !!alert.error(|The existing support is already part of a Group. Please remove it, before adding to the new Group|)
+    !this.newName.val = 'unset'
+    return
+  endif
+
+  !supportMembers = object MDSSUPPORTMEMBERS(!this.supportMem[1])
+  if ( defined(!supportMembers.stru) and !supportMembers.stru.size().gt(0)) then
+    !this.newName.val = after(!this.supportMem[1].name & '[1]','/')
+    return
+  endif
+
+  !this.pickSupportGroup = true
+  if (undefined(!!findSupports)) then
+    !!findSupports = object MDSFINDSUPPORTS()
+  endif
+
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.find(true, 'MODIFY', !edgCallbackObject, true, true, false, 'Identify support group to add new support to')
+
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:   remGroup
+--
+-- Description: Add support to an existing group
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .remGroup()
+
+  --Check that gadget !this.newName.val is not set to 'unset'
+  if (!this.name.val.lowcase() eq 'unset') then
+    !!alert.error(|The name of the existing support cannot be 'unset'. Please select support to modify name.|)
+    return
+  endif
+  -- Check to see if supportmem[1] exist
+  !supportName = !this.supportMem[1].name
+  handle ANY
+    !!alert.error(|Please select support to modify name|)
+    return
+  endhandle
+
+  -- Check to see if support a group type first
+  if (!supportName.match('[').gt(0) and !supportName.match(']').gt(0)) then
+    !groupMemberlist = ARRAY()
+
+    !supportMembers = object MDSSUPPORTMEMBERS(!!ce)
+    if ( defined(!supportMembers.stru) and !supportMembers.stru.size().gt(0)) then
+
+      !rootName = !supportName.before('[')
+
+      do !gindex from 2 to 20
+        $!rootName[$!gindex]
+        handle (2,109)
+        elsehandle NONE
+          !groupMemberlist.append(!!ce)
+        endhandle
+      enddo
+
+      if (!groupMemberlist.size().gt(0)) then
+        !!alert.error('You must remove any other Group Members before removing Support $!supportName from Group.')
+        !!mdsModifyName.newName.val = |unset|
+        return
+      else
+        !this.newName.val = !!mdsModifyName.name.val.before('[')
+      endif
+
+    else
+      !!mdsAutoName.getNextName(!this)
+      !newName = !this.newName.val
+      !this.newName.val = after(!newName, '/')
+    endif
+
+  else
+    !!alert.error(|$!supportName is not a Group Support|)
+    return
+  endif
+
+  --<wd>oct2005
+  -- Set the Modify Name Form Member .addRemGroup
+  !this.addRemGroup = 'REMOVE'
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:   selectSupportByPicking
+--
+-- Description: Start an EDG process to identify a support by picking in 3D view
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .selectSupportByPicking()
+
+  !this.pickSupportGroup = false
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.find(true, 'MODIFY', !edgCallbackObject, true, true, false, 'Identify support to modify name')
+
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG
+--
+----------------------------------------------------------------------
+define method .edgCallback()
+
+  if (!!findSupports.selectedSupports.size().eq(0)) then
+    return
+  endif
+
+  !selectedSupport = !!findSupports.selectedSupports[1]
+
+  if (!this.pickSupportGroup) then
+    !this.pickSupportGroup = false
+    -- So the identified element is a support, is it already a group member
+    if (!selectedSupport.name.match('[').eq(0) and !selectedSupport.name.match(']').eq(0)) then
+      !!alert.error('Identified support is not a group member')
+      return
+    endif
+
+    if (!this.name.val.match('[').gt(0)) then
+      if (!this.name.val.before('[').eq(!selectedSupport.namn.before('['))) then
+        !!alert.error('Support $!this.name.val is already a member of $!selectedSupport.namn')
+        !this.newName.val = |unset|
+        return
+      endif
+    endif
+
+    !ce = !!ce
+    do !check from 1 to 10
+      !testName = !selectedSupport.name.before('[') + '[' + !check.string() + ']'
+      !!ce = !testName.dbref()
+      handle ANY
+        !this.newName.val = !selectedSupport.name.after('/').before('[') + '[$!check]'
+        break
+      elsehandle NONE
+      endhandle
+    enddo
+
+    !!ce = !ce
+    !this.addRemGroup = 'ADD'
+
+    if (!this.shown() neq TRUE) then
+      !this.show('FREE')
+      !this.formTitle = |Convert to Group Support|
+      !this.applyForm[1] =|!!mdsModifyName(1,1,'NAMEONLY')|
+      !this.applyForm[4] =|!!mdsModifyName.newName.val = 'unset'|
+      !this.applyForm[5] =|!!mdsModifyName.formTitle   = 'Modify Support Name'|
+    endif
+  else
+    !supportMembers = object MDSSUPPORTMEMBERS(!selectedSupport)
+    if ( defined(!supportMembers.stru) and !supportMembers.stru.size().gt(0)) then
+      -- Check to see if it is a Framatome electrical support
+      if (desc of /MDS/TEMPLATES eq 'Framatome Templates') then
+        if (!supportMembers.ssrefe.spref.name.match('/MDF/FR').eq(1)) then
+          !!alert.error('Selected support is a electrical support and cannot be converted to a group')
+          return
+        endif
+        if (!supportMembers.datum.spref.name.match('/MDS/.HVAC-REST').eq(1)) then
+          !!alert.error('Selected support is a HVAC support and cannot be converted to a group')
+          return
+        endif
+      endif
+    endif
+
+    !this.supportMem.clear()
+    !this.supportMem.append(!selectedSupport)
+    !this.name.val = after(!selectedSupport.name, '/')
+    !this.newName.val = |unset|
+
+    if (!this.shown() neq TRUE) then
+      !this.applyForm[1] =|!!mdsModifyName(1,1,'NAMEONLY')|
+      !this.applyForm[4] =|!!mdsModifyName.newName.val = 'unset'|
+      !this.applyForm[5] =|!!mdsModifyName.formTitle   = 'Modify Support Name'|
+      -- if is a framework support
+      if ( defined(!supportMembers.stru) and !supportMembers.stru.size().gt(0)) then
+        -- if is a group
+        if (!selectedSupport.name.match('[').gt(0) and !selectedSupport.name.match(']').gt(0) ) then
+          !this.formTitle = |Modify Support Name|
+        else
+          !this.newName.val =  after(!selectedSupport.name & '[1]', '/')
+          !this.formTitle = |Convert to Group Support|
+        endif
+        !this.show('FREE')
+      else
+        if (!selectedSupport.name.match('[').gt(0) and !selectedSupport.name.match(']').gt(0) ) then
+          !this.formTitle = |Modify Support Name|
+          !this.show('FREE')
+        else
+          !this.pickSupportGroup = true
+          !this.addGroup()
+        endif
+      endif
+    endif
+  endif
+endmethod

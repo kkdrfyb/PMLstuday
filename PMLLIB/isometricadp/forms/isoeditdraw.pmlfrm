@@ -1,0 +1,643 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            isoeditdraw.pmlfrm
+--   Type:          Form Definition
+--   Group:         isoAdp
+--     Keyword:     Isometric
+--   Module:        DRAW
+--   Replaces:
+--
+-- Author:          Maciej Bystrzejewski
+-- Created:         05 February 2013
+--
+--
+-- Description:
+-- Isometric drawing browser
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  browser(GADGET)                  -                   Show standard browser for PDF output
+--  cancel()                         -                   Cancel this form
+--  drwgDisplay(STRING)              -                   Display a drawing
+--  init()                           -                   This form initialisation
+--  isoEditDraw()                    -                   Constructor method
+--  load()                           -                   Load
+--  openSheet()                      -                   Opens currently selected sheet in Draw canvas
+--  print()                          -                   Print the current sheet
+--  search()                         -                   Search for drawings
+--  selectDrwg()                     -                   Select a drawing
+--  selectShee()                     -                   Select a sheet
+--  submitToPdf(DBREF,STRING)        -                   Create PDF output for the displayed sheet
+--
+------------------------------------------------------------------------
+setup form !!isoEditDraw
+
+  !this.formTitle  = 'Isometric Drawings Search'
+  !this.cancelCall = '!this.cancel()'
+  !this.initCall   = '!this.init()'
+
+  -- Search
+  frame .searchFrame |Search| at x0 ymin
+
+    text   .searchString  at          ymin+0.8 tooltip 'Search String' width 43 STRING
+    option .searchOptions at xmin     ymax+0.2 width 36
+    button .go |Go|       at xmax+0.7 ymin     tooltip 'Make search'
+
+  exit
+
+  -- Drawing list
+  frame .listFrame |Drawings| at xmin ymax+0.1
+
+    list .drwgs single width 42 length 12
+    list .shts at xmin ymax+0.3 single width 42 length 19
+
+  exit
+
+  -- Pop-up menus
+  menu .drwgPopup
+    add |Display|  menu .drwgOptions
+  exit
+
+  menu .drwgOptions
+    add |Draw Name| |!this.drwgDisplay('PDMS')|
+    add |Drwg Number| |!this.drwgDisplay('DRWG')|
+    add |Line Number| |!this.drwgDisplay('LINE')|
+  exit
+
+  menu .sheeOptions
+    add |Open Sheet| |!this.openSheet()|
+    add |Print With Current Settings| |!this.print()|
+    add |Export To PDF| |!this.browser(object GADGET())|
+  exit
+
+  -- Members
+  member .allOptions   is ARRAY
+  member .currShee     is DBREF
+  member .selected     is ARRAY
+
+  member .module       is ISOMODULE
+
+  -- Pdf output
+  member .pdfFolder    is FILE
+
+exit
+-- End of form definition
+
+------------------------------------------------------------------------
+--
+-- Method:      .isoEditDraw()
+--
+-- Description: Constructor method
+--
+-- Method Type: Function/Procedure
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .isoEditDraw()
+
+  -- Callbacks
+  !this.go.callback          = |!this.search()|
+  !this.drwgs.callback       = |!this.selectDrwg()|
+  !this.shts.callback        = |!this.selectShee()|
+
+  -- Set pop-up menus
+  !this.drwgs.setPopup(!this.drwgPopup)
+
+  !this.shts.setPopup(!this.sheeOptions)
+
+  -- Set the default location for pdf output
+  !this.pdfFolder = object FILE('%AVEVA_DESIGN_USER%\PdfFiles')
+
+endmethod
+-- End of method definition for .isoEditDraw()
+
+------------------------------------------------------------------------
+--
+-- Method:      .init()
+--
+-- Description: This form initialisation
+--
+-- Method Type: Function/Procedure
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .init()
+
+  -- Set up a global command to stop resize warnings
+  WARNINGS OFF
+
+  -- Read search options file
+  !file = object FILE('%AVEVA_DESIGN_DFLTS%\IsoADP\DRA-ISO-SEARCH')
+  if (!file.exists()) then
+
+    -- Get defaults
+    !contents = !file.readFile()
+    !data     = !contents.from(!contents.findFirst('-- Display text; Element Type; Element Attribute'))
+
+    -- Split found data and build the objects to hold that data
+    do !count from 2 to !data.size()
+
+      !this.allOptions[!count] = object ISOSEARCH(!data[!count])
+      !dtext[!count]           = !this.allOptions[!count].desc
+      !rtext[!count]           = !count.string()
+
+    enddo
+
+  else
+
+    !count = 1
+    !!alert.error('Loading error! The defaults file DRA-ISO-SEARCH does not exist. Please contact your System Administrator')
+
+  endif
+
+  -- Set first option for ALL drawings search
+  !firstOption        = 'All Drwgs;DRWG;REFE'
+  !this.allOptions[1] = object ISOSEARCH(!firstOption)
+
+  -- Set last option for Status search
+  !lastOption = 'Status;SHEE;:IdpIsoStatus'
+  !this.allOptions[!count + 1] = object ISOSEARCH(!lastOption)
+
+  -- Set search option gadget
+  !dtext[1]                 = 'All Drwgs'
+  !rtext[1]                 = '1'
+  !dtext[!count + 1]        = 'Status'
+  !rtext[!count + 1]        = string(!count + 1)
+  !this.searchOptions.dtext = !dtext
+  !this.searchOptions.rtext = !rtext
+
+  -- Check for previously shown drawings
+  if (!this.drwgs.val.eq(0)) then
+
+    if (!this.drwgs.dtext.size().gt(0)) then
+      !this.drwgs.val = 1
+      !this.selectDrwg()
+
+    else
+      !this.drwgs.clear()
+      !this.shts.clear()
+
+    endif
+
+  else
+    !this.selectDrwg()
+
+  endif
+
+endmethod
+-- End of method definition for .init()
+-----------------------------------------------------------------------
+--
+-- Method:      .browser(GADGET)
+--
+-- Description: Show standard browser for PDF output
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      GADGET      Gadget requiring the selected file
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .browser(!dummyGadget is GADGET)
+
+  import 'PMLFILEBROWSER'
+    handle any
+    endhandle
+
+  using namespace 'Aveva.Core.Presentation'
+
+  -- Initialise browser variables
+  !directory       = !this.pdfFolder.directory().fullName() & '\' & !this.pdfFolder.entry()
+  if !this.pdfFolder.exists().not() then
+    !!isomain.createFolder(!directory)
+  endif
+
+  !title           = 'Save Drawing as PDF'
+  !extensionString = 'pdf files (*.pdf)|*.pdf'
+  !browser         = object PMLFILEBROWSER('SAVE')
+  !seedFile        = !this.currShee.flnn.replace('\','_').replace('/','_').replace('.','_') & '_' & !!isoDateStamp() & '.pdf'
+
+  -- Show Browser
+  !browser.show(!directory, !seedFile, !title, false ,!extensionString , 2)
+
+  -- Test for no returned file name
+  if (!browser.file().neq('')) then
+
+    -- Output file as an object
+    !outputFile = object FILE(!browser.file())
+
+    -- Save the chosen output folder
+    !this.pdfFolder = !outputFile.directory()
+
+    -- Build output file name
+    !pdfPathName = !outputFile.directory() & '\' & !outputFile.entry()
+
+    -- Write the output file
+    !this.submitToPdf(!this.currShee, !pdfPathName)
+
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .search()
+--
+-- Description: Search for drawings
+--
+-- Method Type: Function/Procedure
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .search()
+
+  -- Read search criteria
+  !unusedSearchString  = !this.searchString
+  !unusedSearchOptions = !this.searchOptions
+
+  -- Get all drawings
+  VAR !allDrawings SPLIT TSEARCH spPurp isoAdp DRWG
+
+  -- Have any drawings been found
+  if (undefined(!allDrawings[1])) then
+
+    !dtext[1]         = '- None Found -'
+    !rtext[1]         = 'NONE'
+    !this.drwgs.dtext = !dtext
+    !this.drwgs.rtext = !rtext
+
+    !this.shts.clear()
+
+    return
+
+  endif
+
+  -- Reduce list by options
+  if (!this.searchOptions.val.neq(1)) then
+    !index                        = !this.searchOptions.selection().real()
+    !this.allOptions[!index].rule = !this.searchString.val
+    !allDrwgs                     = !!isoSearch(!allDrawings, !this.allOptions[!index])
+
+  else
+
+    !this.searchString.clear()
+    !allDrwgs = ARRAY()
+
+    do !drwg val !allDrawings
+      !allDrwgs.append(object ISODISPLAYDRWG(!drwg.dbref()))
+    enddo
+
+  endif
+
+  -- Test for none found
+  if (not defined(!allDrwgs) or !allDrwgs.empty()) then
+
+    !dtext[1] = '- None Found -'
+    !rtext[1] = 'NONE'
+    !this.drwgs.dtext = !dtext
+    !this.drwgs.rtext = !rtext
+    !this.shts.clear()
+    return
+
+  endif
+
+  -- Display the found drawings
+  !this.selected = !allDrwgs
+  !this.load()
+
+endmethod
+-- End of method definition for .search()
+
+------------------------------------------------------------------------
+--
+-- Method:      .load()
+--
+-- Description: Load
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .load()
+
+  -- Initialise variables
+  !drwgsName = ARRAY()
+  !drwgsRefe = ARRAY()
+
+  -- Get drawing data
+  do !value val !this.selected
+    !drwgsName.append(!value.drwgRefe.flnn)
+    !drwgsRefe.append(!value.drwgRefe.string())
+  enddo
+
+  -- Populate drawing list gadget
+  !this.drwgs.dtext = !drwgsName
+  !this.drwgs.rtext = !drwgsRefe
+
+  -- Populate sheet list gadget
+  !this.selectDrwg()
+
+endmethod
+-- End of method definition for .load()
+
+------------------------------------------------------------------------
+--
+-- Method:      .drwgDisplay(STRING)
+--
+-- Description: Display a drawing
+--
+-- Method Type: Function/Procedure
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .drwgDisplay(!word is STRING)
+
+  -- Initialise variables
+  !dtext = ARRAY()
+  !rtext = ARRAY()
+
+  -- Build arrays
+  do !drwgObj val !this.selected
+
+    -- Dtext
+    if (!word.eq('PDMS')) then
+      !dtext.append(!drwgObj.drwgName)
+
+    elseif (!word.eq('DRWG')) then
+      !dtext.append(!drwgObj.drwgNumb)
+
+    else
+      !dtext.append(!drwgObj.drwgLine)
+
+    endif
+
+    -- Rtext
+    !rtext.append(!drwgObj.drwgRefe.string())
+
+  enddo
+
+  -- Populate the list gadget
+  !this.drwgs.dtext = !dtext
+  !this.drwgs.rtext = !rtext
+
+endmethod
+-- End of method definition for .drwgDisplay(STRING)
+
+------------------------------------------------------------------------
+--
+-- Method:      .selectDrwg()
+--
+-- Description: Select a drawing
+--
+-- Method Type: Function/Procedure
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .selectDrwg()
+
+  -- Initialise variables
+  !drwg     = !this.drwgs.selection('RTEXT')
+  !index    = !this.drwgs.val
+  !shtsDesc = ARRAY()
+
+  -- Test for NONE
+  if (!drwg.eq('NONE')) then
+    return
+  endif
+
+  -- Test for Undefined
+  !current = !!ce
+  !!ce     = !drwg.dbref()
+    handle any
+      return
+    elsehandle none
+      !!ce = !current
+    endhandle
+
+  -- Get owned sheets for selected drawing if not already found by the search tool
+  if (!this.selected[!index].sheets.empty()) then
+
+    VAR !shtsRefe COLL ALL SHEE FOR $!drwg
+      handle(2,107)
+        !shtsRefe = !this.selected[!index].sheets
+      endhandle
+
+  else
+    !shtsRefe = !this.selected[!index].sheets
+  endif
+
+  -- Test for none found
+  if (!shtsRefe.empty()) then
+
+    !shtsNumb[1] = '0'
+    !shtsOff[1]  = '0'
+    !shtsDesc[1] = '- None Found -'
+    !shtsRefe[1] = 'NONE'
+
+  else
+
+    -- Get sheet data
+    VAR !shtsNumb EVAL :IdpSheetNo FOR ALL FROM !shtsRefe
+    VAR !shtsOff EVAL :IdpNumberOff FOR ALL FROM !shtsRefe
+    do !index ind !shtsRefe
+      !shtsDesc.append('Sheet ' & !shtsNumb[!index] & ' of ' & !shtsOff[!index])
+    enddo
+
+  endif
+
+  -- Populate sheet list gadget
+  !this.shts.clear()
+  !this.shts.dtext = !shtsDesc
+  !this.shts.rtext = !shtsRefe
+
+  -- Show selected sheet
+  !this.selectShee()
+
+endmethod
+-- End of method definition for .selectDrwg()
+
+------------------------------------------------------------------------
+--
+-- Method:      .selectShee()
+--
+-- Description: Select a sheet
+--
+-- Method Type: Function/Procedure
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .selectShee()
+
+  -- Test for a selected sheet
+  if (!this.shts.selection('RTEXT').eq('')) then
+    !this.shts.val = 1
+  endif
+
+  -- Get the selected sheet
+  !sheeRefe = !this.shts.selection('RTEXT').dbref()
+
+  -- Do nothing if the selected sheet is already loaded
+  if (!sheeRefe.eq(!this.currShee)) then
+    return
+
+  endif
+
+  -- Access the relevant sheet
+  !!ce = !sheeRefe
+
+  -- Store
+  !this.currShee = !sheeRefe
+
+endmethod
+-- End of method definition for .selectShee()
+
+------------------------------------------------------------------------
+--
+-- Method:      .openSheet()
+--
+-- Description: Opens currently selected sheet in Draw canvas
+--
+-- Method Type: Function/Procedure
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .openSheet()
+
+  -- Select sheet
+  !this.selectShee()
+
+  -- Open it in Draw canvas
+  !!cmsys.executeCommand('AVEVA.Draw.OpenSheetByCE')
+
+endmethod
+-- End of method definition for .openSheet()
+
+------------------------------------------------------------------------
+--
+-- Method:      .submitToPdf(DBREF,STRING)
+--
+-- Description: Create PDF output for the displayed sheet
+--
+-- Method Type: Function/Procedure
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       The sheet to be output
+--    2   R      STRING      The output file name
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .submitToPdf(!sheetRefe is DBREF, !pdfPathName is STRING)
+
+  -- Initialise plot driver options
+  !options = 'VIEW'
+
+  -- Plot the sheet depending upon the module
+  !this.module.submitToPdf(!sheetRefe, !pdfPathName, !options, 'OVERWRITE')
+
+endmethod
+-- End of method definition for .submitToPdf(DBREF,STRING)
+
+------------------------------------------------------------------------
+--
+-- Method:      .print()
+--
+-- Description: Print the current sheet
+--
+-- Method Type: Function/Procedure
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .print()
+
+  -- Print using PLOT command with Draw settings, reduce and rotate to fit the paper size
+  !colourOption = ''
+  !dialogOption = ''
+  !scaleOption  = ', REDUCE, ROTATE'
+
+  -- Submit to the relevant printer mechanism
+  !this.module.submitToPrinter(!this.currShee, !colourOption, !dialogOption, !scaleOption)
+
+endmethod
+-- End of method definition for .print()
+
+------------------------------------------------------------------------
+--
+-- Method:      .cancel()
+--
+-- Description: Cancel this form
+--
+-- Method Type: Function/Procedure
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .cancel()
+
+  -- Initialise necessary variables
+  !this.currShee = object DBREF()
+  !this.selected.clear()
+  !this.drwgs.clear()
+
+endmethod
+-- End of method definition for .cancel()
+
+------------------------------------------------------------------------

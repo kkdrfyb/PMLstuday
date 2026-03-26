@@ -1,0 +1,190 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            pfPipeMakeSpoolDrwg.pmlfnc
+--    Type:          Function Definition
+--    Group:         Pipe Fabrication
+--      Keyword:     PF
+--    Module:        Design
+--  Author:          Jaehun Choi(Daniel)
+--  Created:         11 January 2013
+--
+--  Description:     make spool drawing as a background process
+--
+----------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       spool list
+--    2    R     STRING      option file path
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+-- Define function
+define function !!pfPipeMakeSpoolDrwg(!spoolList is ARRAY, !optionFilePath is STRING,!continuation is STRING)
+  var !projCode proj code
+  var !mdb mdb
+  var !user user
+
+
+  --savework to ensure that Draw knows about any changes
+  SAVEWORK
+
+ -- create macro file for spool drawing
+  !macfile = object FILE('%pdmsuser%\makespooldrwg.mac')
+  !macfile.open('OVER')
+  handle ANY
+    return FALSE
+  elsehandle NONE
+    !macfile.close()
+  endhandle
+
+  -- create macro file for going into draw or outfittingDraft
+  -- compile the macro lines
+  !macLines = ARRAY()
+  !macLines.append(|DRAW|)
+
+  var !unique unique
+
+  -- fill out contents
+  do !entry values !spoolList
+    !entryName = !entry.fullname
+    !macLines.append(|!!pfpipemakeunderlyingdrwg('$!entryName','$!optionFilePath','$!unique')|)
+    !macLines.append(|SAVEWORK|)
+  enddo
+
+  -- write macro file
+  --if (!debugMode.not()) then
+    !macLines.append(|FINISH|)
+    !macLines.append(||)
+ -- endif
+
+  !macfile.writefile('over',!macLines)
+
+  -- create batch file to batch run
+
+  var !pdmsuser evar pdmsuser
+  !pdmsuser = !pdmsuser.replace(';','')
+  !pdmsuserPath = !!evarSplit('PDMSUSER')[1]
+
+  !batchFile = object FILE('$!pdmsuser\makespooldrwg.bat')
+  !contentsFile = object FILE('$!pdmsUserPath\isospllist.dat')
+  !contentsFile.open('OVER')
+  handle any
+    return false
+ elsehandle NONE
+    !contentsFile.close()
+  endhandle
+  !contentslines = ARRAY()
+  do !entry values !spoolList
+    !contentsLines.append(!entry.flnm)
+  enddo
+  !contentsFile.writefile('over',!contentsLines)
+
+  -- create temporary login file
+  !userLogin = object PMLUSERLOGIN()
+  !userLogin.project(!projCode)
+  !userLogin.mdb(!mdb)
+  -- add the macro to the login object
+  !userLogin.macro(!macFile.fullName())
+
+
+  -- create a log file for stopping the process later
+  var !path evar PDMSWK
+  !path = !path.replace(';','')
+  !loginFile = !path & 'temp_login_' & !user & '.tmp'
+  !userLogin.saveToFile(!loginFile)
+  if (defined (!!detailDebug)) then
+  endif
+
+  -- find mon.exe
+  var !sourceDirectory evar |AVEVA_DESIGN_EXE|
+  !exeParts = !sourceDirectory.split(';')
+  do !a values !exeParts
+    !fileName = !a & '/mon.exe'
+    !testForMon = object FILE(!fileName)
+    if (!testForMon.exists()) then
+      !monitor = !testForMon.string()
+      break
+    endif
+  enddo
+  if (undefined(!monitor)) then
+    !!alert.error('Cannot find Monitor Executable - Please contact your System Administrator')
+    return
+  endif
+  if (defined(!!detailDebug)) then
+   WRITE 'Executable is $!monitor'
+  endif
+
+  -- create batch file to batch run
+  var !pdmsUser evar pdmsUser
+  !pdmsUsers = !pdmsUser.split(';')
+  !pdmsUser = !pdmsUsers[1]
+
+  -- EVARS not now needed because the process spawns a copy
+  !batchFile = object FILE('$!pdmsUserPath\makespooldrwg.bat')
+  !batchFile.open('OVERWRITE')
+  if !batchFile.isOpen() then
+    !batchFile.close()
+    handle any
+      !!alert.error('cannot create iso views because $!pdmsUserPath\makespooldrwg.bat is in use')
+      return
+    endhandle
+  endif
+
+  !header = ARRAY()
+
+  !header.append( 'rem bat file for running draw')
+  if (defined(!!detailDebug)) then
+    !header.append( |"| + !monitor + |"|  & | tty -macro=| & !loginFile)
+  else
+    !header.append( |"| + !monitor + |"|  & | tty -noconsole -macro=| & !loginFile)
+  endif
+
+  !header.append('Rem end of batch file')
+
+  -- should look like
+  -- C:\AVEVA\Plant\E3D2.1.0\mon.exe tty -macro=$m/C:\Users\TONY~1.MAR\AppData\Local\Temp\temp_login_SYSTEM.tmp
+
+  !batchFile.writeFile('over',!header)
+
+  if (defined(!!detailDebug)) then
+   WRITE 'batch file is  is $!batchfile'
+  endif
+
+   !batchFile.close()
+
+  -- prepare the batch form for running
+  if (undefined(!!processform.command)) then
+    pml load form !!processform
+  endif
+  !module  = !!module()
+
+  if (!module.modkey.eq('des').or(!module.modkey.eq('spl'))) then
+    -- the call has come from the isdpreviewisocontrol
+    --!!processform.continueCommand = |!!isdPreviewIsometric.finishDetailing('$!type','$!name')|
+    !!processform.abortString    = 'Preview Process interrupted'
+    !!processform.continueCommand = !continuation
+  else
+    -- its isodraft
+    !!processform.continueCommand = !continuation
+  endif
+
+  if (defined (!!detailDebug)) then
+    Write 'continue command is $!!processform.continueCommand'
+  endif
+
+  -- now we need to populate the form and show it
+  !!processform.command = !batchFile.string()
+  !!processform.abortString    = 'Detailing Process interrupted'
+  !!processform.processString  = '(DRAW)Generating Drawings'
+  !!processForm.completeString = '(DRAW)Drawings complete'
+  Show !!processform
+
+
+
+endfunction
+-- End of function definition

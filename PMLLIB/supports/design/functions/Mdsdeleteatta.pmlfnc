@@ -1,0 +1,1170 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:      Mdsdeleteatta.pmlfnc
+-- Type:      Function Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    design
+-- Replaces:
+--
+-- Author:    N.Morris
+-- Created:   Wed Sept 17
+--
+--
+-- Description:
+-- Delete's an ancillary from a framework support
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         FORM        Form Name
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsDeleteAtta(!form is FORM)
+
+  -- Check that Datum anci has been created
+  if (!form.support.datum.set().not())then
+    !!alert.message('Cannot delete component as the support has no components to delete')
+    return
+  endif
+
+  -- Check if Support is an MDS framework or ancillary standard and initialise variables
+  if (!form.support.stru.set()) then
+    !xstr = TRUE
+    !name = !form.support.stru.name
+    !namn = !form.support.stru.namn
+    !numb = 1
+  else
+    !xstr = FALSE
+    !name = !form.support.datum.name
+    !namn = !form.support.datum.namn
+    !numb = 1
+  endif
+  !list = ARRAY()
+  !softType = !form.support.softType
+
+  -- Is the datum anci the only one that exists. This will means that only two
+  -- elements are in the support object member anci. The DATUM and the SREF.
+
+  if (!form.support.atta.size().leq(!numb)) then
+    !!alert.message('Only the datum ancillary exists, cannot delete a component')
+    return
+  endif
+
+  -- Show Any REST ancis on REAL Pipes at Level 10, so it can be Selected
+  if (!form.support.datum.compref.type.eq('CTRAY')) then
+    !specPurp = 'TRAY'
+  else
+    if(!form.support.datum.compref.type eq 'BRAN') then
+      !specPurp = !form.support.datum.compref.pspe.purp
+    else
+      !specPurp = !form.support.datum.compref.own.pspe.purp
+    endif
+  endif
+
+  if (!specPurp.eq('PIPE')) then
+
+    !repremem = ARRAY()
+    !reprebra = ARRAY()
+    do !val values !form.support.atta
+      skip if (!val.owner.pspe.purp.neq('PIPE'))
+      handle ANY
+      endhandle
+      skip if (!val.spre.name.match('REST').eq(0))
+      var !repre repre level pipe
+      repre level pipe 10
+      rem $!val
+      add $!val
+      !repremem.append(!val)
+      if(!val.compref.type eq 'BRAN') then
+        !reprebra.append(!val.compref)
+      else
+        !reprebra.append(!val.compref.owner)
+      endif
+    enddo
+
+  endif
+
+  -- Identify the anci or anci's to delete
+
+  do
+
+    !list.clear()
+
+    if (!form.support.atta.size().eq(2)) then
+      do !a values !form.support.atta
+        if (!a.neq(!form.support.datum)) then
+          !picked = !a
+          !pktype = !a.type
+          break
+        endif
+      enddo
+    else
+      prompt off
+      prompt load escape |Identify ancillary / plate to delete|
+      id anci ctsupp plat @
+      handle (61,528)
+
+        -- Show Any REST ancis on REAL Pipes at their Original Drawing Level.
+        if (!specPurp.eq('PIPE')) then
+          do !nval values !repremem
+            repre level pipe $!repre
+            rem $!nval
+            add $!nval
+          enddo
+        endif
+
+        if (!list.set().not()) then
+          return
+        endif
+      endhandle
+
+      prompt dismiss
+      prompt on
+      !picked = !!ce
+      !pktype = !!ce.type
+    endif
+
+    -- Check If Item is a PLAT and it is a valid type of Cold Isolation Block PLAT
+    if ((!picked.type.eq('PLAT')) and (not !picked.styp inset ('AT59','AT68'))) then
+      !!alert.message('The selected PLAT, $!picked.name, is not part of the support or it belongs to a Trunnion')
+      if (!form.support.atta.size().eq(2)) then
+        return
+      else
+        skip
+      endif
+    endif
+
+    if (!picked.type inset('ANCI', 'LUANCI')) then
+      !supportMembers = object MDSSUPPORTMEMBERS(!form.support.datum)
+      !refSuppFound = FALSE
+      do !refSupp values !supportMembers.refSupp
+        if (!refSupp.eq(!picked)) then
+          !!alert.message('It is not possible to delete a reference support in this way. Please remove it from the framework and delete it separately.')
+          !refSuppFound = TRUE
+        endif
+      enddo
+      if (!refSuppFound) then
+        if (!form.support.atta.size().eq(2)) then
+          return
+        else
+          skip
+        endif
+      endif
+    endif
+
+    -- Check to see if the identified anci is part of the support
+    if (!form.support.atta.findFirst(!picked).set().not())then
+      !!alert.message('The component, $!picked.name, is not part of the support')
+      if (!form.support.atta.size().eq(2)) then
+        return
+      else
+        skip
+      endif
+    elseif (!list.find(!picked).size() gt 0) then
+      !!alert.message('Component already selected')
+    elseif (!picked eq !form.support.datum)then
+      !!alert.message('Datum ancillary cannot be deleted')
+      if (!form.support.atta.size().eq(2)) then
+        return
+      else
+        skip
+      endif
+
+    else
+      -- Can only delete the anci if we can write to it
+      --DAC/Lock check on the element to support is required
+      !dacCheck = object MDSDAC(!!ce,'DACDEL','')
+      if (!dacCheck.result.not()) then
+        !!alert.error(!dacCheck.errorText)
+        --!!alert.error('Unable to delete the identified component, $!picked.name, as write access is not available')
+        return
+      endif
+
+      !list.append(!picked)
+      -- Can we actually delete the anci
+      if (not DACDEL) then
+        !dacError  = DACERR DELETE
+        !!error.text = !picked.fullname & ' can not be claimed as ' & !dacError
+        !!alert.error(!!error.text)
+        return
+      endif
+
+      -- Colour ancis
+      Enhance ce colour 2
+      refresh
+    endif
+    break
+  enddo
+
+  -- Special case for ST09*, AT154, AT155 as they have associated ubolt(s). Do not let the user delete them.
+  if (!picked.:mdsLinkRef.unset().not()) then
+
+    if (!picked.:mdsLinkRef[1].stype.matchwild('ST09*')) then
+      !!alert.error('Unable to delete the identified component, it is part of a stop')
+      return
+    endif
+
+    if (!picked.:mdsLinkRef[1].stype inset('AT154','AT155')) then
+      !!alert.error('Unable to delete the identified component, it is part of an ancillary')
+      return
+    endif
+
+  endif
+
+  -- Check to see if the user is sure
+  if (!!alert.confirm('Are you sure you want to delete the selected $!pktype, $!picked.name?').boolean().not()) then
+
+    -- Show Any REST ancis on REAL Pipes at their Original Drawing Level.
+    if (!specPurp.eq('PIPE')) then
+      do !nval values !repremem
+        repre level pipe $!repre
+        rem $!nval
+        add $!nval
+      enddo
+    endif
+
+    unenhance ce
+    return
+
+  else
+    --> Check if referenced GUIDE or BASEPLATE is to be DELETED along with the Selected anci
+
+    -- Declare ARRAY Variables for GUIDES
+    !deleteguide = ARRAY()
+    !resetguide  = ARRAY()
+    !readguide   = ARRAY()
+
+    -- Declare ARRAY Variables for BASEPLATES
+    !deletebpref = ARRAY()
+    !resetbpref  = ARRAY()
+    !readbpref   = ARRAY()
+
+    --If :mdsLinkRef is set then there are referenced guides or lugs that need to be dealt with.
+    --For each item in :mdsLinkRef either delete it or remove the reference to the GUIDE from its :MDSLinkRef attribute
+    --revisit requires testing for ancillaries with guides and base plate references
+    if (not !picked.stype.substring(1,2) inset ('GT','LT')) then
+      if (!picked.:MDSLinkRef.set()) then
+        do !linkRef values !picked.:MDSLinkRef
+          if (!linkRef.badRef().not() and !linkRef.neq(Nulref)) then
+            !gname = !linkRef.name
+            enhance $!gname col 2
+
+            -- Check if GUIDE is in a READ ONLY Database
+            -- Confirm whether to DELETE or just remove the reference to the GUIDE from its :MDSLinkRef attribute
+            !lock  = STRING()
+            !write = STRING()
+
+            if (!!kcheckwrite(!linkRef, !lock, !write)) then
+              -- WRITE Access to the GUIDE
+              if (!write.eq('RW')) then
+                -- Ignore the GUIDE when it is the DATUM anci on the MDS FRAMEWORK - i.e. DATUM ANCI CANNOT be DELETED!
+                if (!linkRef.neq(!form.support.datum)) then
+                  if (!linkRef.type NEQ 'PLAT') then
+                    if (!!alert.confirm('The selected ancillary $!picked.name references another ancillary.  Do you want to delete the other ancillary $!<gname> highlighted in red?') eq 'YES') then
+                      -- GUIDE is to BE DELETED
+                      !deleteguide.append(!linkRef)
+                    else
+                      -- GUIDE is NOT to be DELETED, so remove the reference to the GUIDE from its :MDSLinkRef attribute
+                      !refs[1] = !linkRef
+                      !refs[2] = !picked
+                      !resetguide.append(!refs)
+                    endif
+                  endif
+
+                  -- WRITE Access to the GUIDE, but it is LOCKED
+                elseif (!lock.eq('Locked')) then
+                  if (!!alert.confirm('The selected ancillary $!picked.name references another ancillary.  Do you want to delete the other ancillary $!<gname> highlighted in red?') eq 'YES') then
+                    -- GUIDE is to BE DELETED
+                    !deleteguide.append(!linkRef)
+                  else
+                    -- GUIDE is NOT to be DELETED, so remove the reference to the GUIDE from the :MDSLinkRef attribute
+                    !refs[1] = !linkRef
+                    !refs[2] = !picked
+                    !resetguide.append(!refs)
+                  endif
+                endif
+              endif
+            else
+              -- GUIDE is in a READ ONLY Database, and cannot be DELETED or MODIFIED
+              !readguide.append(!linkRef)
+            endif
+            unenhance $!gname
+          endif
+        enddo
+      endif
+    endif
+
+    --------------------------------------------------------------------------------
+    -- If anci has a BASEPLATE, go to BASEPLATE reference and DELETE it or RESET the ':MDSBpref1' attribute to default
+    if (!picked.:mDSBpref1.badRef().not()) then
+
+      !bname = !picked.:mDSBpref1.name
+      enhance mem of $!bname col 2
+
+      -- Check if BASEPLATE is in a READ ONLY Database
+      -- Confirm whether to DELETE or Just RESET to default the ':MDSBpref1' anci
+
+      !lock  = STRING()
+      !write = STRING()
+
+      if (!!kcheckwrite(!picked.:mDSBpref1, !lock, !write)) then
+
+        -- WRITE Access to the BASEPLATE
+        if (!write.eq('RW')) then
+
+          if (!!alert.confirm('The Support ancillary $!picked.name references a baseplate. Do you want to delete the baseplate $!<bname> highlighted.') eq 'YES')then
+            -- BASEPLATE is to BE DELETED
+            !deletebpref.append(!picked.:mDSBpref1)
+          else
+            -- BASEPLATE is NOT to be DELETED, so reset the BASEPLATE ':MDSBpref1' attribute to default
+            !resetbpref.append(!picked.:mDSBpref1)
+          endif
+
+          -- WRITE Access to the BASEPLATE, but it is LOCKED
+        elseif (!lock.eq('Locked')) then
+
+          if (!!alert.confirm('The Support ancillary $!picked.name references a BASEPLATE. Do you want to DELETE the BASEPLATE $!<bname> highlighted.') eq 'YES')then
+            -- BASEPLATE is to BE DELETED
+            !deletebpref.append(!picked.:mDSBpref1)
+          else
+            -- BASEPLATE is NOT to be DELETED, so reset the BASEPLATE ':MDSBpref1' attribute to default
+            !resetbpref.append(!picked.:mDSBpref1)
+          endif
+
+        endif
+
+      else
+        -- BASEPLATE is in a READ ONLY Database, and cannot be DELETED or MODIFIED
+        !readbpref.append(!picked.:mDSBpref1)
+      endif
+
+      -- Unenhance BASEPLATE
+      unenhance mem of $!bname
+
+    endif
+
+
+    -- Check if User wants to Continue if GUIDES or BASEPLATES are found in READ ONLY Databases
+    if (!readguide.size().gt(0) and !readbpref.size().gt(0)) then
+
+      if (!!alert.confirm('There are references to GUIDES and BASEPLATES on this Support, which are in a READ ONLY Database, and cannot presently be DELETED or MODIFIED. do you wish to Continue?') eq 'NO') then
+        return
+      else
+        !gstring = STRING()
+        !gstring = ''
+        do !gde values !readguide
+          !gstring = !gstring & !gde.name & '; '
+        enddo
+
+        !bstring = STRING()
+        !bstring = ''
+        do !bpr values !readbpref
+          !bstring = !bstring & !bpr.name & '; '
+        enddo
+
+        !!alert.message('Please Note: The following GUIDES: **  $!gstring  ** and the following BASEPLATES: **  $!bstring  ** are in a READ ONLY Database.')
+      endif
+
+    elseif (!readguide.size().gt(0) and !readbpref.size().eq(0)) then
+
+      if (!!alert.confirm('There are references to GUIDES or LUGS on this Support, which are in a READ ONLY Database, and cannot presently be DELETED or MODIFIED. do you wish to Continue?') eq 'NO') then
+        return
+      else
+        !gstring = STRING()
+        !gstring = ''
+        do !gde values !readguide
+          !gstring = !gstring & !gde.name & '; '
+        enddo
+
+        !!alert.message('Please Note: The following GUIDES or LUGS: **  $!gstring  ** are in a READ ONLY Database.')
+
+      endif
+
+    elseif (!readguide.size().eq(0) and !readbpref.size().gt(0)) then
+
+      if (!!alert.confirm('There are references to BASEPLATES on this Support, which are in a READ ONLY Database, and cannot presently be DELETED or MODIFIED. do you wish to Continue?') eq 'NO') then
+        return
+      else
+        !bstring = STRING()
+        !bstring = ''
+        do !bpr values !readbpref
+          !bstring = !bstring & !bpr.name & '; '
+        enddo
+
+        !!alert.message('Please Note: The following BASEPLATES: **  $!bstring  ** are in a READ ONLY Database.')
+
+      endif
+    endif
+  endif
+
+  -- Loop through All GUIDES and/or BASEPLATES stored in the ARRAYS '!deleteguide' and '!deletebpref' and DELETE.
+  do !dgde values !deletebpref
+    !!ce   = !dgde
+    !dtype = !dgde.type
+    unlock
+    DELETE $!dtype
+  enddo
+
+  do !dgde values !deleteguide
+    !!ce   = !dgde
+    !dtype = !dgde.type
+    unlock
+
+    -- guide can be linked to a bar, so remove the link
+    if (!xstr) then
+      !!mdsunlinkAtta(!form, !dgde)
+      !assoc = object MDSASSOCIATION(!form.support.stru,false)
+      !assoc.remAssociation(!dgde)
+    endif
+
+    !!ce   = !dgde
+
+    -- delete guide
+    SUPC
+    handle NONE
+      if (defined(!!mdsSupportEditor) and !!mdsSupportEditor.shown()) then
+        !!mdsSupportEditor.remSuppFromTab(!dgde)
+      endif
+      SUPC
+      delete SUPC
+
+    elsehandle ANY
+      LUG
+      handle ANY
+        delete $!dtype
+      elsehandle NONE
+        if (defined(!!mdsSupportEditor) and !!mdsSupportEditor.shown()) then
+          !!mdsSupportEditor.remSuppFromTab(!dgde)
+        endif
+        LUG
+        delete LUG
+      endhandle
+    endhandle
+
+    !arrayNum = !form.support.atta.findFirst(!dgde)
+    !form.support.atta.remove(!arrayNum)
+  enddo
+
+  -- Loop through All GUIDES and/or BASEPLATES stored in the ARRAYS and MODIFY attributes to default.
+  -- i.e. '!resetguide', '!resetbpref'
+  do !guideAtta values !resetguide
+    !!ce  = !guideAtta[1]
+    if (!!ce.lock) then
+      unlock
+      --Remove reference from guides :mdsLinkRef array
+      !!mdsLinkRefEdit(!!ce,!guideAtta[2],FALSE)
+      lock
+    else
+      --Remove reference from guides :mdsLinkRef array
+      !!mdsLinkRefEdit(!!ce,!guideAtta[2],FALSE)
+    endif
+  enddo
+
+  do !bpref values !resetbpref
+    !!ce  = !bpref
+    if (!!ce.lock) then
+      unlock
+      :MDSBpref1 default
+      lock
+    else
+      :MDSBpref1 default
+    endif
+  enddo
+
+  -- Show Any REAL Pipes where the REST anci have been DELETED at their Original Drawing Level.
+  if (!form.support.datum.compref.type.eq('CTRAY')) then
+    --do nothing
+  elseif (!form.support.datum.compref.owner.pspe.purp.eq('PIPE')) then
+    do !bran values !reprebra
+      repre level pipe $!repre
+      rem $!bran
+      add $!bran
+    enddo
+  endif
+
+  -- Unlink and delete the selected ancillaries
+  do !del values !list
+    -- Unlink the ancis from the crossbars
+    !!ce = !del
+    !anciName = !del.name
+
+    if (!xstr) then
+
+      !!mdsunlinkAtta(!form, !del)
+
+      !assoc = object MDSASSOCIATION(!form.support.stru,false)
+      !assoc.remAssociation(!del)
+    endif
+
+    -- Code Added to handle DELETION of Cradle/Wear Pads or Reinforcing Plates
+    -- MDS Standards - AT05, AT09 and AT23 + AT65
+    if (!del.type.eq('ANCI') and (!del.stype inset ('AT05', 'AT09', 'AT23', 'AT65'))) then
+      if (!del.:mdscp3.eq('SHOE')) then
+
+        !mdsanciobj  = object MDSREADPARSDATA()
+        !mdsancidefs = !mdsanciobj.mdsdefsdata(!del.stype,!del.lbor.real().value())
+
+        !check = object MDSCHECKSTD(!mdsanciobj)
+
+        ------------------------------------------------------------------------------
+        !shoewarning = STRING()
+        -- Pad is associated with a SHOE anci by the uda :mdssref and needs to be unset
+        -- plus the associated SHOE Height and PAD thickness DESPARS need to be adjusted before DELETION of the PAD
+        if (!del.:mdssref.badRef().not()) then
+          !shoeref = !del.:mdssref
+          -- Shoe anci Height is always CHECKED and MODIFIED in the <!checkshoeheight(x,y,z) method> below
+          -- Issue a Warning if SHOE Height is NOT within the MDS Standards Permissible Height Range
+          if (!check.shoeheight(!shoeref,!del,!shoewarning).not()) then
+            !!alert.warning(!shoewarning)
+          endif
+
+          -- Set the new height in the correct dimension control of the support editor
+          do !i indices !!mdsSupportEditor.dimContDbref
+            if (!shoeref.eq(!!mdsSupportEditor.dimContDbref[!i])) then
+              !ce = !!ce
+              !!ce = !shoeref
+              !dpNum = !!mdsgetdesp('HEI')
+              !height = !shoeref.desp[!dpNum]
+              !!mdsSupportEditor.dimCont$!<i>.setDimensionValueById('hei', !height)
+              !!ce = !ce
+              break
+            endif
+          enddo
+        endif
+      endif
+    endif
+
+    -- Unset PAD uda :mdssref if the Associated SHOE anci is being DELETED and NOT the PAD anci
+    if ((!del.type.eq('ANCI')) and (!del.:mdssref.badRef().not())) then
+      if (!del.:mdscp3.neq('SHOE')) then
+        !!ce  = !del.:mdssref
+        !rpad = !!ce
+        :mdssref unset
+        -- When type.eq('PIPE') reset Property 'OLAP'<dkey> DESPAR to be ZERO
+        !dpNum              = !!mdsgetdesp('OLAP')
+        !rpad.desp[$!dpNum] = 0
+        !rpad.:mdscp3       = 'PIPE'
+      endif
+    endif
+    -- Navigate to Item to be Deleted
+    !!ce = !del
+
+    -- Code Added to handle DELETION of Isolation/SlideUnit Pads
+    -- MDS Standards - AT40* and AT41*
+    if (!del.type.eq('ANCI') and (!del.stype inset ('AT40A','AT40B','AT40C','AT40D','AT40E','AT40F','AT41A','AT41B','AT41C','AT41D','AT41E','AT41F'))) then
+      if (!del.:mdscp3.eq('SHOE')) then
+
+        !mdsanciobj  = object MDSREADPARSDATA()
+        !mdsancidefs = !mdsanciobj.mdsdefsdata(!del.stype,!del.lbor.real().value())
+
+        !check = object MDSCHECKSTD(!mdsanciobj)
+
+        ------------------------------------------------------------------------------
+        !shoewarning = STRING()
+        -- Isolation/SlideUnit Pad is associated with a SHOE anci by the uda :mdsLinkRef and needs to be unset
+        -- plus the associated SHOE Height and PAD thickness DESPARS need to be adjusted before DELETION of the PAD
+        if (!del.:mdsLinkRef.set()) then
+          !shoeref = !del.:mdsLinkRef.first()
+          -- Shoe anci Height is always CHECKED and MODIFIED in the <!checkshoeheight(x,y,z) method> below
+          -- Issue a Warning if SHOE Height is NOT within the MDS Standards Permissible Height Range
+          if (!check.shoeheight(!shoeref,!del,!shoewarning).not()) then
+            !!alert.warning(!shoewarning)
+          endif
+        endif
+      endif
+    endif
+
+    -- Unset PAD uda :mdssref if the Associated SHOE anci is being DELETED and NOT the PAD anci
+    if ((!del.type.eq('ANCI')) and (!del.:mdsLinkRef.set())) then
+
+      if (!del.:mdscp3.eq('PIPE')) then
+        !!ce  = !del.:mdsLinkRef.first()
+        !rpad = !!ce
+        :mdssref unset
+
+        -- When type.eq('PIPE') reset Property 'XHEI'<dkey> DESPAR to be ZERO
+        !dpNum              = !!mdsgetdesp('XHEI')
+        !rpad.desp[$!dpNum] = 0
+        !rpad.:mdscp3       = 'PIPE'
+      endif
+    endif
+    ------------------------------------------------------------------------------------------------------------
+
+    -- Unset the Guide Reference UDA :mdsLinkRef from the Pipe Shoe
+    if (!del.stype.substring(1,2) inset ('AN','AT','GT','LT','SU','ST','BT')) then
+      !!ce = !del.:mdsLinkRef.first()
+      handle ANY
+      elsehandle NONE
+        !!mdsLinkRefEdit(!!ce,!del,FALSE)
+      endhandle
+    endif
+
+    -- Code Added to handle DELETION of Cold Isolation Blocks on Trunnion Base Plates
+    -- i.e. MDS Standards - AT59/AT68 and READJUST the Associated Trunnion Length correctly
+    -- and within the Permitted Trunnion MINIMUM and MAXIMUM Lengths
+
+    -- Get Necessary Information BEFORE AT59 is DELETED
+    if (!del.type.eq('PLAT') and (!del.stype inset ('AT59','AT68'))) then
+      -- Navigate to Cold Isolation Block - 'PLAT'
+      !!ce  = !del
+      !vlen = !!kstrreal('cons dist p1 to p2')
+      !styp = !del.stype
+      -- Navigate to Trunnion Base Plate - 'PLAT'
+      prev plat
+      !bplt   = !!ce
+      !unusedBpltln = !!kstrreal('cons dist p1 to p2')
+      -- Identify the Trunnion SREF anci - Trunnion DESPARS are STORED here
+      bran
+      !trunname = !!mdsGetSuppname(!!ce)
+      same
+      --revisit when we do AT59 after trunnions
+      !srefname = !trunname & '/SREF'
+      !srefanci = !srefname.dbref()
+      -- Get the Trunnion Type from the SREF anci
+      !trntyp = !srefanci.styp
+      !branch = !srefanci.owner
+    endif
+
+    -- Navigate to Item to be Deleted
+    !!ce = !del
+
+
+    --check if there are associated lug ancis and delete them
+    if (!pktype.neq('CTSUPP')) then
+      if (!del.compref.type eq 'BRAN') then
+        !compref = !del.compref
+      else
+        !compref = !del.compref.owner
+      endif
+
+      var !olet coll all olet with match(name,'$!del.name') gt 0 for $!compref
+
+      do !b values !olet
+        !!ce = !b.dbref()
+        delete olet
+      enddo
+    endif
+
+    -- Navigate to Item to be Deleted
+    !!ce = !del
+
+    -- check to see if anci has :mdsplate and delete it
+    if (!pktype.eq('ANCI')) then
+      !plat = !!ce.:mdsplate
+      handle ANY
+      elsehandle NONE
+        if (!plat.unset().not()) then
+          if (!plat.owner.type.eq('PNOD')) then
+            !!ce = !plat.owner
+            delete PNOD
+            handle ANY
+            endhandle
+          endif
+        endif
+      endhandle
+    endif
+
+    -- Navigate to Item to be Deleted
+    !!ce = !del
+
+    -- check to see if anci has :mdspackref and delete it
+    if (!pktype.eq('ANCI')) then
+      !packer = !!ce.:MdsPackRef
+      handle ANY
+      elsehandle NONE
+        if (!packer.badRef().not() and !packer.unset().not()) then
+          !!mdsSupportEditor.remSuppFromTab(!packer)
+          !!ce = !packer
+          delete GENSEC
+          handle ANY
+          endhandle
+        endif
+      endhandle
+    endif
+
+    !!ce = !del
+
+    if (!!ce.type.eq('LUANCI')) then
+      LUG
+      handle ANY
+        delete $!pktype
+      elsehandle NONE
+        --Remove tab from support editor when user delete an existent ancillary.(Delete ancillary)
+        !!mdsSupportEditor.remSuppFromTab(!del)
+        LUG
+        delete LUG
+      endhandle
+    else
+      --    delete anci
+      SUPC
+      handle ANY
+        delete $!pktype
+      elsehandle NONE
+        --Remove tab from support editor when user delete an existent ancillary.(Delete ancillary)
+        !!mdsSupportEditor.remSuppFromTab(!del)
+        SUPC
+        delete SUPC
+      endhandle
+    endif
+
+
+    if (defined(!styp)) then
+
+      if (!styp inset ('AT59','AT68')) then
+        -- Now Adjust the Trunnion length etc... after DELETING the AT59/AT68
+        -- Having DELETED the AT59/AT68 'PLAT' - We are now automatically at the Owning Trunnion Branch
+        --revisit when we do trunnions
+
+        if ((!!ce.type.eq('BRAN')) and (!!ce.:mdstrun)) then
+          -- Get the Min and Max Length Values of the Trunnion Bore Length
+          -- When determining the MIN and MAX trunnion lengths the MAIN BRANCH HBOR size MUST be USED.
+          !brahbor = !branch.hbor
+
+          !mdstrunobj  = object MDSREADTRUNDATA()
+
+          !mdstrundata = !mdstrunobj.mdstrundata(!trntyp,!brahbor.real().value())
+          --true check
+          if (!mdstrundata.not()) then
+            -- ERROR with the MDS DEFAULTS in the PARAGON CATALOGUE "SECTION" or "CATEGORY" element
+            if (!mdstrunobj.mdsstd.sactive.not()) then
+              -- ERROR with the MDS DEFAULTS in the PARAGON CATALOGUE "SECTION" element
+              !errormessage = !mdstrunobj.mdsstd.smess
+            elseif (!mdstrunobj.mdsstd.cactive.not()) then
+              -- ERROR with the MDS DEFAULTS in the PARAGON CATALOGUE "CATEGORY" element
+              !errormessage = !mdstrunobj.mdsstd.cmess
+            endif
+            !!alert.error(!errormessage)
+            return
+          endif
+
+          !minlen = !mdstrunobj.minlength
+          !maxlen = !mdstrunobj.maxlength
+
+          -- Determine the Trunnion SREF anci Despar used to store the Trunnion Length -
+          -- The MDS Trunnions DO NOT have a DATA element with a DKEY in order to extract the Trunnion Length DESPAR NUMBER
+          -- Also to allow for additional trunnion types TT42 to TT44
+          if (!trntyp.eq('TT25')) then
+            !dpNum = 3
+          elseif (!trntyp inset ('TT04','TT05','TT06','TT07','TT08','TT09','TT10','TT11','TT12','TT13','TT22','TT28','TT26','TT36','TT42','TT43','TT44')) then
+            !dpNum = 5
+          endif
+
+          -- Get the Existing Trunnion Length Before Deleting the AT59/AT68
+          -- Also to allow for additional trunnion types TT42 to TT44
+          branch
+          if (!trntyp inset ('TT04','TT06','TT08','TT10','TT12','TT22','TT25','TT26','TT05','TT07','TT09','TT11','TT13','TT28','TT36','TT42','TT43','TT44')) then
+            if (!!ce.href.type.eq('ELBO')) then
+              pin 9 copy ph
+              pin 9 plane pin 9 thro p0 of $!!ce.href
+            else
+              -- SET-ON TEE for PIPE, REDU or CROSS
+              pin 9 copy ph
+            endif
+
+            pin 8 copy pl of $!bplt
+            -- Existing trunnion length
+            !xtrlen = !!kstrreal('cons dist pin 9 to plane pin 8')
+            -- Determine the value of the Modified Trunnion Length
+            !ntrlen = (!xtrlen + !vlen)
+
+            --Check if New Trunnion Length is within the MIN/MAX Limits
+            if(!ntrlen.lt(!minlen)) then
+              !!kformattext.text.val = !minlen
+              !minval = TRUE
+              !frmlen = !ntrlen.string(!!distancefmt)
+              !minfmt = !minlen.string(!!distancefmt)
+              !trunlenwarn = |The Required Trunnion Length $!frmlen is less than the minimum allowed. setting Trunnion Length to the minimum of $!<minfmt>|
+              -- Set the SREF anci Despar !dpNum to the Trunnion Length Minimum
+              !!mdssetdespar(!srefanci,!dpNum,!minlen,false)
+              !!alert.warning(!trunlenwarn)
+            else
+              !minval = FALSE
+            endif
+
+            --   Check New Trunnion Length Against the Permissible MAXIMUM Height
+            if (!ntrlen.gt(!maxlen)) then
+              !!kformattext.text.val = !maxlen
+              !maxval = TRUE
+              !frmlen = !ntrlen.string(!!distancefmt)
+              !maxfmt = !maxlen.string(!!distancefmt)
+              !trunlenwarn = |The Required Trunnion Length $!frmlen is greater than the maximum allowed. setting Trunnion Length to the maximum of $!<maxfmt>|
+              -- Set the SREF anci Despar !dpNum to the Trunnion Length Maximum
+              !!mdssetdespar(!srefanci,!dpNum,!maxlen,false)
+              !!alert.warning(!trunlenwarn)
+            else
+              !maxval = FALSE
+            endif
+
+            -- Trunnion Length is within the Permissible Min/Max Trunnion Length limits,
+            -- so silently set the despar for the Trunnion Length at the Trunnion SREF anci
+            if (!minval.not() and !maxval.not()) then
+              !!mdssetdespar(!srefanci,!dpNum,!ntrlen,false)
+            endif
+
+            -- Place Pin 8 at Pin 9 - Starting Point for the Trunnion Length
+            pin 8 copy pin 9
+
+            -- Place Pin 8 at the NEW Position for the Pleave of the trunnion Base Plate
+            if (!minval) then
+              pin 8 plane pin 8 dist $!minlen
+            elseif (!maxval) then
+              pin 8 plane pin 8 dist $!maxlen
+            elseif (!minval.not() and !maxval.not()) then
+              pin 8 plane pin 8 dist $!ntrlen
+            endif
+
+            -- Now Adjust the Trunnion Branch members etc.. as required due to the AT59/AT68 being deleted
+            -- Also to allow for additional trunnion types TT42 to TT44
+            !!ce = !bplt
+            move pl thro pin 8
+            if (!trntyp inset ('TT04','TT08','TT12','TT25','TT26','TT36','TT42','TT43','TT44')) then
+              -- Base Plate Only
+              tail
+              last mem
+              if (!!ce.:mdsLinkRef.set() and !!ce.:mdsLinkRef.first().badRef().not()) then
+                -- Last Member is a Guide anci
+                move pl thro pin 8
+              endif
+
+              tail
+              conn pt to last mem
+              handle ANY
+                fconn pt to last mem
+              endhandle
+
+              -- Move the last 2 ancis to avoid DATACON Errors
+              --revisit when we do trunnions
+              last anci
+              if (!!ce.:mdsLinkRef.set() and !!ce.:mdsLinkRef.first().badRef().not()) then
+                -- Goto the Trunnion SREF anci
+                prev ANCI
+                at pa of next
+              endif
+
+              prev anci
+              conn to next
+
+            elseif (!trntyp inset ('TT06','TT10','TT22')) then
+              -- Base Plate + Collar Plate etc...
+              tail
+              last mem
+
+              if (!!ce.:mdsLinkRef.set() and !!ce.:mdsLinkRef.first().badRef().not()) then
+                -- Last Member is a Guide anci
+                move pl thro pin 8
+              endif
+
+              tail
+              conn pt to last mem
+              handle ANY
+                fconn pt to last mem
+              endhandle
+
+              -- Move the last 4 ancis to avoid DATACON Errors
+              last anci
+              prev anci
+              at pa of next
+              prev anci
+              conn to next
+              prev anci
+              conn to next
+              by u 50
+              -- Goto the Collar Plate
+              !!ce = !bplt
+              prev plat
+              pin 7 copy pin 8
+              pin 7 dist -230
+              plane pa thro pin 7
+              prev
+              conn to next
+              anci 1
+              conn
+            elseif (!trntyp inset ('TT05','TT09','TT13')) then
+              -- Bearing Plate + Base Plate
+              -- Goto the Bearing Plate and get Thickness
+              next plat
+              !bearln = !!kstrreal('cons dist p1 to p2')
+              move pa up thro pin 8
+              tail
+              conn pt to last mem
+              handle ANY
+                fconn pt to last mem
+              endhandle
+              -- Move the last 3 ancis to avoid DATACON Errors
+              last anci
+              at pa of next
+              prev anci
+              conn to next
+              prev anci
+              conn to next
+              by u 50
+            elseif (!trntyp inset ('TT07','TT11','TT28')) then
+              -- Bearing Plate + Base Plate + Collar Plate etc...
+              -- Goto the Bearing Plate and get Thickness
+              next plat
+              !bearln = !!kstrreal('cons dist p1 to p2')
+              move pa up thro pin 8
+              tail
+              conn pt to last mem
+              handle ANY
+                fconn pt to last mem
+              endhandle
+              -- Move the last 3 ancis to avoid DATACON Errors
+              last anci
+              at pa of next
+              prev anci
+              conn to next
+              prev anci
+              conn to next
+              by u 50
+              -- Goto the Collar Plate
+              prev plat
+              pin 7 copy pin 8
+              pin 7 dist -230
+              plane pa thro pin 7
+              prev
+              conn to next
+            endif
+          endif
+        endif
+        !!mdsresetpins(7,9)
+      endif
+      branch
+      tail
+      tcon CLOS
+    endif
+
+    -- remove the deleted anci from forms support.atta object
+    !arrayNum = !form.support.atta.findFirst(!del)
+    !form.support.atta.remove(!arrayNum)
+
+    -- update guide buttons
+    if (defined(!!mdsSupportEditor) and !!mdsSupportEditor.shown()) then
+      !!mdsSupportEditor.formSetup.updateAssociatedButtons()
+    endif
+  enddo
+
+  -- Rename the remaining anci's
+
+  !counter = 2
+
+  do !rename values !form.support.atta
+
+    !!ce = !rename
+    handle ANY
+      skip
+    endhandle
+
+    skip if (match(Name,|.1|) gt 0)
+
+    !anciName = !!ce.name
+
+    skip if (!anciName.match('.').eq(0))
+
+    !unusedSuffix = (After(Name,|.|))
+
+    if (match('$!form.name','/') eq 1) then
+      name $!form.name$n.$n$!counter
+      handle (41,12)
+        !counter = !counter + 1
+        skip
+      endhandle
+
+      owner name $!form.name/B$!counter
+      handle (41,12)
+        !counter = !counter + 1
+        skip
+      endhandle
+      !!ce = !rename
+    else
+      name /$!form.name$n.$n$!counter
+      handle (41,12)
+        !counter = !counter + 1
+        skip
+      endhandle
+
+      owner name /$!form.name/B$!counter
+      handle (41,12)
+        !counter = !counter + 1
+        skip
+      endhandle
+      !!ce = !rename
+    endif
+
+    !pos = pos wrt /*
+    !aidTextNum = 210 + !counter
+    $M/%PMLUI%/DES/CLIB/GAIDTEXT $!aidTextNum
+    $M/%PMLUI%/DES/CLIB/GAIDTEXT $!aidTextNum $!counter $<$!pos$>
+    !counter = !counter + 1
+
+  enddo
+
+  -- How many anci's have we deleted to remove the extra aidtext
+  !howMany = !list.size()
+  !firstText = !aidTextNum + 1
+  handle (2,751)
+    -- If aidtextnum does not exists then you have just deleted the last support
+    do !clear from 211 to 259
+      $M/%PMLUI%/DES/CLIB/GAIDTEXT $!clear
+    enddo
+  elsehandle NONE
+    !lastText = !aidTextNum + !howMany
+    do !removeText from !firstText to !lastText
+      $M/%PMLUI%/DES/CLIB/GAIDTEXT $!removeText
+    enddo
+  endhandle
+
+  -- Clear all aid text but the datums and redraw
+  do !clearAidText from 211 to 259
+    $M/%PMLUI%/DES/CLIB/GAIDTEXT $!clearAidText
+  enddo
+
+  !acounter = 1
+  !aidTextNum = 211
+  do from 3 to !form.support.atta.size()
+    !!ce = /$!form.name$n.$n$!acounter
+    handle NONE
+      !pos = pos
+      $M/%PMLUI%/DES/CLIB/GAIDTEXT $!aidTextNum $!acounter $<$!pos$>
+    elsehandle ANY
+      break
+    endhandle
+    !acounter = !acounter + 1
+    !aidTextNum = !aidTextNum + 1
+  enddo
+
+  -- Aid Text
+  !!mdsaidtext(!form)
+
+  -->> Only do this BELOW here when a MDS Framework exists
+  if (!xstr) then
+
+
+    -- Check all the cross bars and see if they no longer have any anci's on them
+    var !bars coll all gensec with (matchwild(name,'*-BAR-*')) for $!form.support.stru
+
+    -- When we delete an anci and a cross bar has an :MdsAttaRef pointing to it will
+    -- display an unknown ref in the :MdsAttaRef attribute therefore we will have to
+    -- reset the :MdsAttaRef attribute
+
+    do !reset values !bars
+      !!ce = !reset.dbref()
+      !refs = :MdsAttaRef
+      !size = !refs.size()
+      by n 0
+
+      :MdsAttaRef def
+      handle ANY
+      endhandle
+
+      !sorted = ARRAY()
+      do !sort from 1 to !size
+        if (!refs[$!sort].badRef()) then
+          skip
+        else
+          !sorted.append($!refs[$!sort])
+        endif
+      enddo
+
+      !newSize = !sorted.size()
+      do !set from 1 to !newSize
+        :MdsAttaRef num $!set $!sorted[$!set]
+      enddo
+    enddo
+
+
+
+    do !barsTest values !bars
+
+      !!ce = !barsTest.dbref()
+      !barNum = (After(Name,|-BAR-|))
+
+      if (!!ce.:MdsAttaRef.set().not()) then
+
+        !deletedGensec = !!ce.name
+
+        -- Do not delete if framework is a special
+        if (!form.support.type.neq('SPECIAL')) then
+          delete GENSEC
+        endif
+
+        -- Remove array variable concerning the deleted cross-bar
+        !form.support.bars.remove(!barNum.real())
+        handle ANY
+          skip
+        endhandle
+
+        -- Rename cross bars before adjusting support
+        !deletedNum = (After(|$!deletedGensec|,|-BAR-|))
+        !from = !deletedNum.real() + 1
+
+        do !rename from !from
+
+          !barCE = !form.support.stru & '-BAR-' & !rename
+          !!ce = !barCE.dbref()
+          handle ANY
+            break
+          endhandle
+
+          !newSuff = !rename - 1
+          !newSuffName = !form.support.stru & '-BAR-' & !newSuff
+          Name $!newSuffName
+        enddo
+      endif
+    enddo
+
+    -- Rebuild Support now we have deleted the anci and maybe a cross-bar
+
+
+    !type = !!mdsSoftTypeList('$!softType')
+    if (!type eq 'Unset') then
+      !type = !form.support.type
+    endif
+
+    if (!form.support.barlen.empty().not()) then
+      !!mdsCreateFt(!type, 'DIMENSION')
+    endif
+
+
+    -- Redefine barlen support mem
+    var !bars coll all gensec with (matchwild(name,'*-BAR-*')) for $!form.support.stru
+    !form.support.barlen.clear()
+    !count = 1
+
+    do !setBarLen values !bars
+      !!ce = !setBarLen.dbref()
+      var !length Deri length
+      !newLength = !length.real()
+      !form.support.barlen.append(!newLength)
+      !count = !count + 1
+    enddo
+
+  endif
+  --<< Only do this ABOVE here when a MDS Framework exists
+  ------------------------------------------------------
+
+  -- Enhance elements using colour set for highlight
+  !colourList = ARRAY()
+  if (defined (!form.support.stru))then
+    !colourList.append(!form.support.stru)
+  endif
+
+  if (!form.support.atta.empty().not())then
+    !colourList.appendarray(!form.support.atta)
+  endif
+
+  -- Colour Support
+  Call !!kenhanceList(!colourList)
+
+  return
+
+endfunction

@@ -1,0 +1,225 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:      mds2DView.pmlfnc
+-- Type:      Function Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    Model
+-- Replaces:
+--
+-- Author:    Neale Morris
+-- Created:   Wed 10 July 2013
+--
+--
+-- Description:
+-- Function to display or hide the 2d/3d view
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R          FORM        Selected element to add support
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mds2DView(!form is FORM,!gadget1 is GADGET,!gadget2 is GADGET,!buttonPressed is REAL)
+
+  -- Button 1 and 2 are the main switches on the view
+  !isBedPlateType = !form.support.type eq 'FT22'
+
+  -- set units
+  !currentUnits = !!kgetsetunits()
+
+  -- Back up the support elements because if we are creating a special from existing support, they will be temporarily overwritten
+  !backedUp = FALSE
+  if (!form.softType.eq('FROMEXIST')) then
+    if (!form.masterSupportName.val.after('Master Support is :').neq('')) then
+
+      !backedUp = TRUE
+      !datum = !form.support.datum
+      !stru = !form.support.stru
+
+      -- New set new values for master support
+      !datumName = '/' & !form.masterSupportName.val.after('Master Support is : ').trim() & '.1'
+      !struName =  '/' & !form.masterSupportName.val.after('Master Support is : ').trim() & '/STRU'
+      !form.support.datum = !datumName.dbref()
+      !form.support.stru = !struName.dbref()
+      !form.support.atta[1] = !datumName.dbref()
+    else
+      !form.twoD1.val = FALSE
+      return
+    endif
+  endif
+
+  if (!buttonPressed.eq(1) or !buttonPressed.eq(2)) then
+
+    if (!gadget1.val) then
+      !form.tabSet.visible = FALSE
+      !form.ftabtwodView.visible = TRUE
+      !form.editset.visible = FALSE
+      !gadget1.val = TRUE
+      !gadget2.val = TRUE
+      -- Add current support to local 3D view
+      !form.drawList.attachview(!form.localView)
+      !form.localView.shaded = TRUE
+      !form.drawList.removeall()
+      !form.drawList.add(!form.support.stru.owner)
+      handle any
+        !form.drawList.add(!form.support.datum)
+      endhandle
+
+      do !addSupp values !form.support.atta
+        -- The following line makes sure all attas should be displayed when not a stru support,
+        -- but with more than one atta (for ex. guide case)
+        !form.drawList.add(!addSupp)
+        if (!addSupp.type.eq('ANCI')) then
+          !form.drawList.add(!addSupp.compRef)
+        elseif (!addSupp.type.eq('TRANCI')) then
+          !form.drawList.add(!addSupp.compRef)
+        elseif (!addSupp.type.eq('PLAT')) then
+          !form.drawList.add(!addSupp)
+        endif
+      enddo
+
+      if (!form.support.datum.badref().not()) then
+        !form.drawList.add(!form.support.datum)
+        if (!form.support.datum.type.eq('TRANCI') or !form.support.datum.type.eq('LUANCI') ) then
+          !form.drawList.add(!form.support.datum.compRef)
+        elseif (!form.support.datum.type.eq('ANCI')) then
+          !form.drawList.add(!form.support.datum.owner.owner)
+        endif
+      endif
+
+      !form.localView.showaxes = true
+      !!mdssupporteditor.localView.clipboxcapping = true
+      !form.distance.visible = FALSE
+      !form.supportdistance.visible = FALSE
+    else
+      !form.tabSet.visible = TRUE
+      !form.ftabtwodView.visible = FALSE
+      !form.editset.visible = TRUE
+      !gadget1.val = FALSE
+      !gadget2.val = FALSE
+
+      if (!isBedPlateType.not()) then
+        !form.distance.visible = TRUE
+        !form.supportdistance.visible = TRUE
+      endif
+    endif
+  endif
+
+  if (!buttonPressed.neq(2)) then
+
+    !form.limits(!form.support.stru.owner)
+    handle any
+      !form.limits(!form.support.datum)
+
+      if (!form.support.datum.type.eq('TRANCI')) then
+        !form.limits(!form.support.datum.owner.owner)
+      elseif (!form.support.datum.type.eq('ANCI')) then
+        !form.limits(!form.support.datum.owner.owner)
+      endif
+
+    endhandle
+    if (!buttonPressed.eq(3) or !buttonPressed.eq(1)) then
+      if (!isBedPlateType) then
+        !dir = !form.support.stru.ori.yDir().wrt(world)
+      else
+        if (!form.support.type eq 'FT30') then
+          !dir = !form.support.datum.pdir[5]
+
+        elseif (!form.support.datum.type.eq('TRANCI')) then
+          if (!form.support.datum.compRef.type.eq('BRAN')) then
+            --use hdir of branch
+            !dir = !form.support.datum.compRef.hdir
+          else
+            --if compref ldir is not parallel to trunni hdir then use compref adir
+            !dir = !form.support.datum.compRef.ldir
+
+            if (!dir.isParallel(!form.support.datum.owner.hdir)) then
+              !dir = !form.support.datum.compRef.adir
+            endif
+
+            --else use adir of compref
+          endif
+        else
+          !dir = !form.support.atta[1].ldir
+          handle any
+            !dir = !form.support.datum.pdir[7]
+          endhandle
+        endif
+      endif
+    elseif (!buttonPressed.eq(4)) then
+      if (!isBedPlateType) then
+        !dir = !form.support.stru.ori.xDir().wrt(world)
+      else
+        if (!form.support.type eq 'FT30') then
+          !dir = !form.support.datum.pdir[3].opposite()
+        elseif (!form.support.type eq 'FT50') then
+          !p1Dir = !form.support.datum.pdir[1]
+          !p3Dir = !form.support.datum.pdir[3]
+          !dir = !p1Dir.cross(!p3Dir)
+        elseif (!form.support.datum.type.eq('TRANCI')) then
+          if (!form.support.datum.compRef.type.eq('BRAN')) then
+            !mainBranDir = !form.support.datum.compRef.hdir
+            !dir = !mainBranDir.cross(!form.support.datum.owner.hdir)
+          else
+            !mainBranDir = !form.support.datum.compRef.ldir
+            --if compref ldir is parallel to trunni hdir then use compref adir
+            --else use ldir of compref
+            if (!mainBranDir.isParallel(!form.support.datum.owner.hdir)) then
+              !mainBranDir = !form.support.datum.compRef.adir
+            endif
+            !dir = !mainBranDir.cross(!form.support.datum.owner.hdir)
+          endif
+        else
+          !dir = !form.support.atta[1].pdir[10]
+          handle any
+            !dir = !form.support.datum.pdir[10]
+            handle any
+              --the datum anci probably has no p10 so cross p1 and p9 to get the side-on direction
+              !dir = !form.support.datum.pdir[1].cross(!form.support.datum.pdir[9])
+            endhandle
+          endhandle
+        endif
+      endif
+    elseif (!buttonPressed.eq(5)) then
+      if (!isBedPlateType) then
+        !dir = !form.support.stru.ori.zDir().wrt(world)
+      else
+        if (!form.support.type eq 'FT30') then
+          !dir = !form.support.datum.pdir[1]
+        elseif (!form.support.datum.type.eq('TRANCI')) then
+          !dir = !form.support.datum.owner.hdir
+        else
+          !dir = !form.support.atta[1].pdir[9]
+          handle any
+            !dir = !form.support.datum.ldir
+          endhandle
+        endif
+      endif
+    endif
+    !dira[1]  = !dir.east
+    !dira[2]  = !dir.north
+    !dira[3]  = !dir.up
+    !form.localView.direction = !dira
+  endif
+
+  -- If the support members have been backed up, restore them.
+  if (!backedUp) then
+    !form.support.datum = !datum
+    !form.support.stru = !stru
+    !form.support.atta.clear()
+  endif
+
+  -- restore units
+  !!kRestoreUnits(!currentUnits)
+endfunction

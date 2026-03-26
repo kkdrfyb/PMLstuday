@@ -1,0 +1,150 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: bocselimphdr.pmlfnc
+--   Type:          Function Definition
+--   Group:         Integration Services
+--   Keyword: Bocad
+--   Module:        design
+--   Replaces:
+--
+-- Author:          D.Wilson,,,
+-- Created:         Mon Apr 28 14:07:39 1998
+--
+--
+-- Description:
+--   Chooses appropriate header object for import (or create a new one).
+-- Autoname
+-- Storage Area
+-- Specification
+-- Material
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Source object name/refno
+--
+-- Return:
+--   [Data Type]   [Description]
+--    BOCERROROBJ  Error object
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!bocselimphdr( !header is BOCHEADEROBJ ) is BOCERROROBJ
+
+  -- Save start position
+  !start = ( ref )
+
+  -- Initialise Error object
+  !error          = object BOCERROROBJ( )
+  !error.severity = !!bocSevOK
+  !error.status   = !!bocErrOK
+  !error.query    = !!bocQueNone
+
+  !!ce = $!!bocConfigSite
+  handle ANY
+   -- Something seriously wrong
+    !!boccreateglobaloffset( !!bocGlobal.mConfigSite )
+  endhandle
+  OWNER
+  !found = false
+  !members = !!ce.members
+
+   -- look for a named one from the header
+   !hdrName = |/| + !header.structure + !!bocHdrSuffix
+   do !i index !members
+      !mem = !members[ !i ]
+      !testName = !mem.attribute( |NAME| )
+      if( !testName.eq( !hdrName ) ) then
+         !found = true
+         break
+      endif
+   enddo
+
+   if( not !found )then
+      !hdrName = |/| + !header.designCode
+      if( !hdrName.match( !!bocHdrSuffix ).eq( 0 ) )then
+         -- HDR suffix not present
+         !hdrName = !hdrName + !!bocHdrSuffix
+      endif
+      do !i index !members
+         !mem = !members[ !i ]
+         !testName = !mem.attribute( |NAME| )
+         if( !testName.eq( !hdrName ) ) then
+            !found = true
+            break
+         endif
+      enddo
+   endif
+
+   if( !found ) then
+      -- is it close enough?
+      !!ce = !mem
+      !pos = !!ce.pos
+      !pos.origin = /*
+      !ori = !!ce.ori
+      !ori.origin = /*
+      !oriCloseEnough = abs( !ori.gamma - !header.modelRot ) lt !!bocMinTol
+      if( !pos.near( !header.modelOffset, !!bocMinTol ) and $
+                     !oriCloseEnough ) then
+         !found = true
+      else
+         !found = false
+      endif
+   endif
+
+
+   -- look for a close enough pos/ori match
+   if( not !found )then
+      do !mem values !members
+         !!ce = !mem
+         !pos = !!ce.pos
+         !pos.origin = /*
+         !ori = !!ce.ori
+         !ori.origin = /*
+         !oriCloseEnough = abs( !ori.gamma - !header.modelRot ) lt !!bocMinTol
+         if( !pos.near( !header.modelOffset, !!bocMinTol ) and $
+                        !oriCloseEnough ) then
+            !found = true
+            break
+         endif
+      enddo
+   endif
+
+   if( !found )then
+      !!bocConfigSite = !!ce.flnm
+      !!bocSetHdrSrce( !!bocConfigSite, !!bocImpInfo, !!bocImpData )
+   else
+      -- Create a new one from import file data?
+      !error.severity = !!bocSevConfirm
+      !error.status   = !!bocErrHdrNotFnd
+      !error.query    = !!bocQueCreatPrjHdr
+      !error.default  = |YES|
+      !reply = !!bocError( !error )
+      if( !reply eq |YES| )then
+        -- Create one from header data
+        !newName = !!bocPrjHdrFrmImpFile( !header )
+        !!bocSetHdrSrce( !newName, !!bocImpInfo, !!bocImpData )
+        !error.severity = !!bocSevOK
+        !error.status   = !!bocErrOK
+        !error.query    = !!bocQueNone
+      endif
+   endif
+
+   -- Finished
+   label /Finished
+
+  -- Update form
+  !!bocImpInfo.updateoffsorilist( )
+
+  -- Return to start
+  $!start
+  return !error
+
+endfunction
+
+------------------------------------------------------------------------

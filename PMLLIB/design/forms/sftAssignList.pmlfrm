@@ -1,0 +1,425 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            sftAssignList.pmlfrm
+--   Type:          Form Definition
+--   Group:         General Application
+--     Keyword:     GEN
+--   Module:        Design
+--   Replaces:
+--
+-- Author:          Ricky Thompson
+-- Created:         <day> <date> <time> <year>
+--
+-- Description:     Select surface treatment from a list of available values
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  Apply()                          -                   Take user selections and update the main form
+--  Clear()                          -                   Text gadget clear
+--  GenerateSurfTreatList()          -                   Show data for existing SRFTRT elements
+--  GridPopupHandler(ARRAY)          -                   Handle selection from Popup menu
+--  Initialise()                     -                   Initialise the form each time it is displayed
+--  SetBoth()                        -                   Take user selection in list and set as Inside/Outside value
+--  SetInside()                      -                   Take user selection in list and set as Inside value
+--  SetOutside()                     -                   Take user selection in list and set as Outside value
+--  activateButtons(BOOLEAN)         -
+--  gridControlAfterSelectChange(ARRAY) -
+--  sftAssignList()                  -
+--
+------------------------------------------------------------------------
+
+import 'GridControl'
+handle (1000,0)
+endhandle
+
+-- Specify the namespace so we can refer to the .NET stuff
+using namespace 'Aveva.Core.Presentation'
+	
+------------------------------------------------------------------------
+-- Form:      sftAssignList
+------------------------------------------------------------------------
+
+--setup form !!sftAssignList dialog  size 50 12
+layout form !!sftAssignList dialog
+
+   hdist 1
+   halign centre
+   path down
+   vdist 0.5
+
+   frame .frmSurfTreatList  'List of SRFTRT Elements'        at xmin form          ymin  width 60 height 14
+     container .conSurfTreatGrid nobox PMLNetCONTROL 'NET'   at xmin               ymin + 0.5  dock fill
+   exit
+
+   frame .symbolFrame 'Symbol Reference/Code' at xmin.frmSurfTreatList ymax+.25    anchor b+l+r     width.frmSurfTreatList
+	  path right
+	   text   .txtInsideRef     'Inside Symbol Ref:'       at xmin+1                 ymax+.2       tagwid 14 width 15 is STRING
+	   text   .txtInside        'Inside Symbol Code:'      at xmax+1                 ymin          tagwid 15 width 10 is STRING
+
+	   text   .txtOutsideRef    'Outside Symbol Ref:'      at xmin.txtInsideRef      ymax+.2       tagwid 14 width 15 is STRING
+	   text   .txtOutside       'Outside Symbol Code:'     at xmax+1                 ymin          tagwid 15 width 10 is STRING
+	
+	   button .btnInside     ' Inside'                     at xmin.txtInsideRef      ymax+.5       width 8
+	   button .btnOutside    'Outside'                     at xmax.btnInside+.2                    width 8
+	   button .btnBoth       '  Both '                     at xmax.btnOutside+.2                   width 8
+	   button .btnClear      ' Clear '                     at xmax.btnBoth+.2                      width 8
+	 exit
+	
+   button .btnOK           'Apply'                       at xmax form-18           ymax+.25      anchor b+r width 8
+   button .btnCancel       'Dismiss'                     at xmax+.2                ymin          anchor b+r width 8 CANCEL
+
+-- End of FORM definition
+
+-- Right click menu for managing paint
+  menu .mnuSurfaceTreatOptions popup
+    !this.mnuSurfaceTreatOptions.add( 'CALLBACK', 'Inside Ref','!this.SetInside()', 'INSREF' )
+    !this.mnuSurfaceTreatOptions.add( 'CALLBACK', 'Outside Ref','!this.SetOutside()', 'OUTREF' )
+    !this.mnuSurfaceTreatOptions.add( 'CALLBACK', 'In & Outside Ref','!this.SetBoth()','BOTHREF' )
+    !this.mnuSurfaceTreatOptions.add( 'separator' )
+  	!this.mnuSurfaceTreatOptions.add( 'callback', 'Export to Excel...', '!!exportToExcel(!this.ngcSurfTreatList, |SurfaceTreatmentSelectionData.xls|, |Save As|)', 'EXCEL' )
+  	!this.mnuSurfaceTreatOptions.add( 'callback', 'Print Preview...', '!this.ngcSurfTreatList.printpreview()', 'PRINT' )
+
+-- Define member variables
+   member .ngcSurfTreatList   is  NETGRIDCONTROL
+   member .SurfTreatHeadings  is  ARRAY
+
+   member .Debug              is  BOOLEAN
+
+-- Define collection data from PARAGON with PURPOSE filter
+   member .SurfaceTreat       is  SFTGETTING
+exit
+
+
+------------------------------------------------------------------------
+--
+-- Method:      sftAssignList
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .sftAssignList()
+
+-- Define titles and initialisation call
+   !this.formTitle = 'Surface Treatment - Selection'
+   !this.iconTitle = 'Surface Treatment - Selection'
+   !this.initcall  = '!this.initialise()'
+
+-- Control of additional debugging messages during processing
+  !this.Debug = FALSE
+  if (defined(!!DEBUG) ) then
+    !this.Debug = TRUE
+  endif
+
+-- setup controls for PML containers
+  using namespace 'Aveva.Core.Presentation'
+
+-- add .Net control to PML container for PAINT
+  !this.ngcSurfTreatList = object NetGridControl()
+  !this.conSurfTreatGrid.control = !this.ngcSurfTreatList.handle()
+
+  !this.conSurfTreatGrid.popup = !this.mnuSurfaceTreatOptions
+
+-- add PML event handlers to .Net control
+  !this.ngcSurfTreatList.addeventhandler('OnPopup', !this, 'GridPopupHandler')
+  !this.ngcSurfTreatList.addeventhandler('AfterSelectChange', !this, 'gridControlAfterSelectChange')
+
+-- Callbacks
+  !this.btnInside.callback  = '!this.SetInside()'
+  !this.btnOutside.callback = '!this.SetOutside()'
+  !this.btnBoth.callback    = '!this.SetBoth()'
+  !this.btnClear.callback   = '!this.Clear()'
+  !this.btnOk.callback      = '!this.Apply()'
+
+-- Tooltips
+  !this.btnOk.setTooltip('Apply')
+  !this.btnCancel.setTooltip('Dismiss')
+  !this.btnInside.setTooltip('Set Inside')
+  !this.btnOutside.setTooltip('Set Outside')
+  !this.btnBoth.setTooltip('Set Both')
+  !this.btnClear.setTooltip('Clear')
+
+
+-- Activate/Deactivate buttons
+  !this.activateButtons(!this.ngcSurfTreatList.getRows().size() gt 0)
+
+endmethod
+-- End of method definition for .sftAssignList()
+------------------------------------------------------------------------
+define method .gridControlAfterSelectChange(!selectChangeData is ARRAY)
+
+  if (!selectChangeData[0].set()) then
+  	!this.activateButtons(true)
+  else
+  	!this.activateButtons(false)
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+define method .activateButtons(!active is BOOLEAN)
+	
+	  !this.btnInside.active = !active
+    !this.btnOutside.active = !active
+    !this.btnBoth.active = !active
+    !this.mnuSurfaceTreatOptions.SetFieldProperty('INSREF', 'active', !active)
+    !this.mnuSurfaceTreatOptions.SetFieldProperty('OUTREF', 'active', !active)
+    !this.mnuSurfaceTreatOptions.SetFieldProperty('BOTHREF', 'active', !active)
+    !this.mnuSurfaceTreatOptions.SetFieldProperty('EXCEL', 'active', !active)
+    !this.mnuSurfaceTreatOptions.SetFieldProperty('PRINT', 'active', !active)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      Initialise()
+--
+-- Description: Initialise the form each time it is displayed
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .Initialise()
+
+  if (!this.Debug) then
+    $P Running sftList.Initialise()
+  endif
+
+-- setup controls for PML containers
+  using namespace 'Aveva.Core.Presentation'
+
+-- Setup the display grid headings
+  !this.SurfTreatHeadings[1] = 'NAME'
+  !this.SurfTreatHeadings[2] = 'SURMATERIAL'
+  !this.SurfTreatHeadings[3] = 'SHOPRIMER'
+  !this.SurfTreatHeadings[4] = 'SURPREPARATION'
+
+  !t = true
+  !f = false
+
+-- Basic settings for PAINT grid - column specific settings go in POPULATEHOLELIST()
+  !this.ngcSurfTreatList.columnExcelFilter(!f)
+  !this.ngcSurfTreatList.outlookGroupStyle(!f)
+  !this.ngcSurfTreatList.fixedHeaders(!f)
+  !this.ngcSurfTreatList.fixedRows(!f)
+  !this.ngcSurfTreatList.editableGrid(!f)
+  !this.ngcSurfTreatList.singlerowselection(!t)
+  !this.ngcSurfTreatList.setalternaterowcolor('lightgray')
+
+-- Remove any previous selection
+  !this.ngcSurfTreatList.clearrowselection()
+
+-- Temporary code to populate the form for realism
+--  !this.ShowExampleData()
+  !this.GenerateSurfTreatList()
+
+-- Disable input on display fields
+  !this.txtInside.SetEditable(TRUE)
+  !this.txtInsideRef.SetEditable(FALSE)
+  !this.txtOutside.SetEditable(TRUE)
+  !this.txtOutsideRef.SetEditable(FALSE)
+
+  !this.Clear()
+
+endmethod
+-- End of method definition for .Initialise()
+
+
+------------------------------------------------------------------------
+--
+-- Method:      SetInside()
+--
+-- Description: Take user selection in list and set as Inside value
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .SetInside()
+
+  if (NOT !this.ngcSurfTreatList.GetSelectedRows().set() ) then
+    !!alert.error('No selection has been made')
+    return
+  endif
+
+  !this.txtInsideRef.val = !this.ngcSurfTreatList.GetSelectedRows()[1][1]
+
+endmethod
+-- End of method definition for .SetInside()
+
+
+------------------------------------------------------------------------
+--
+-- Method:      SetOutside()
+--
+-- Description: Take user selection in list and set as Outside value
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .SetOutside()
+
+  if (NOT !this.ngcSurfTreatList.GetSelectedRows().set() ) then
+    !!alert.error('No selection has been made')
+    return
+  endif
+
+  !this.txtOutsideRef.val = !this.ngcSurfTreatList.GetSelectedRows()[1][1]
+
+endmethod
+-- End of method definition for .SetOutside()
+
+------------------------------------------------------------------------
+--
+-- Method:      Clear()
+--
+-- Description: Clear Text gadget value
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .Clear()
+
+  !this.txtInside.val = ''
+  !this.txtInsideRef.val = ''
+  !this.txtOutside.val = ''
+  !this.txtOutsideRef.val = ''
+  !this.ngcSurfTreatList.clearRowSelection()
+
+endmethod
+-- End of method definition for .Clear()
+
+------------------------------------------------------------------------
+--
+-- Method:      SetBoth()
+--
+-- Description: Take user selection in list and set as Inside/Outside value
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .SetBoth()
+
+  !this.SetInside()
+  !this.SetOutside()
+
+endmethod
+-- End of method definition for .SetBoth()
+
+------------------------------------------------------------------------
+--
+-- Method:      Apply()
+--
+-- Description: Take user selections and update the main form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .Apply()
+
+-- Update main form with selected values
+  !!sftAssignMain.UpdateInsideCode(!this.txtInside.val.trim(), !this.txtInsideRef.val, '')
+  !!sftAssignMain.UpdateOutsideCode(!this.txtOutside.val.trim(), !this.txtOutsideRef.val, '')
+
+-- Close the current form
+  hide !!sftAssignList
+
+endmethod
+-- End of method definition for .Apply()
+
+
+------------------------------------------------------------------------
+--
+-- Method:      GenerateSurfTreatList()
+--
+-- Description: Show data for existing SRFTRT elements
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .GenerateSurfTreatList()
+
+  if (!this.Debug) then
+    $P Running sftAssignListMain.GenerateSurfTreatList()
+  endif
+
+-- setup controls for PML containers
+  using namespace 'Aveva.Core.Presentation'
+
+  if (NOT !this.SurfaceTreat.GetSurfacePoint()) then
+      return
+  endif
+
+  !allsrftrt = !this.SurfaceTreat.GetAllSurfaceCode()
+
+-- Bind example data to grid
+  !nds = object NETDATASOURCE('Surface Treatments', !this.SurfTreatHeadings, !allsrftrt)
+  !this.ngcSurfTreatList.bindToDataSource(!nds)
+
+endmethod
+-- End of method definition for .GenerateSurfTreatList()
+
+------------------------------------------------------------------------
+--
+-- Method:      GridPopupHandler()
+--
+-- Description: Handle selection from Popup menu
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .GridPopupHandler(!data is ARRAY)
+
+-- Check that some rows are selected before showing the menu
+	--if  (!this.ngcSurfTreatList.getRows().size() eq 0) then
+		-- Do Nothing
+	--else
+	  --if (!data[2].set() ) then
+	    !this.conSurfTreatGrid.showPopup(!data[0], !data[1])
+	  --endif
+	--endif
+
+endmethod
+-- End of method definition for .GridPopupHandler()

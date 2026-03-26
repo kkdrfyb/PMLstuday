@@ -1,0 +1,147 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+------------------------------------------------------------------------
+--
+-- File:            MdsAbaSuppType.pmlfnc
+--   Type:          Function
+--
+-- Author:          Martin Wright
+-- Created:         10 June 2002
+--
+--
+-- Description:
+-- Basic task function called by abatasks for showing run data from project.
+------------------------------------------------------------------------
+-- Revision 0 10-06-2002 Development Session
+------------------------------------------------------------------------
+define function !!mdsAbaSuppType(!params is ARRAY)
+
+  !sheet = !!ce
+  !units = object COMUNITS(TRUE)
+
+  UNITS MM Bore
+  UNITS MM Distance
+  LOADFORM !!mdsAbaSuppType
+
+  -- Read alternative support descriptions in not already loaded
+  if (undefined(!!mdsaltdft0911)) then
+    -- LOAD the MDS FRAMEWORK ALTERNATIVE CODE Descriptions for the
+    -- individual MDS FRAMEWORK SUPPORT CODES "Type and Size"
+    !!mdsaltddefs = object MDSALTDDEFS()
+  endif
+
+  -- Get support name
+  !name = !!ce.darref.name.before('-AREA')
+
+  -- Determine if the support is a MDS GROUP
+  !!ce = !name.dbref()
+  handle (2,109)
+    -- Check if MDS Support is the MASTER STRUCTURE, number [1], of a MDS GROUP, if UNDEFINED NAME error(2,109) occurs
+    !name= !name + '[1]'
+    !!ce = !name.dbref()
+  endhandle
+  !!ce = !sheet
+
+  !mdsObject = !!mdsAbaSuppObj(!name.dbref())
+  !type = !mdsObject.mdsdata.suppType
+
+  if (!type.eq('FRAME')) then
+    -- Frameworks
+    !srefAtta = !name + '/SREF.1'
+    !suppType = !srefAtta.dbref().styp
+    handle ANY
+      -- can be lighting support
+      !suppType = ''
+    endhandle
+
+  else
+    -- Hangers
+    !suppType = ''
+  endif
+
+  -- If the alternative description is different to the standard
+  -- then replace and return
+
+  !stripped = '!!mdsaltd' + !suppType.replace('-','')
+
+  -- get the softType for this as defined by the user in the DES-SUPP-DEFS file
+
+  !softType = !suppType.before('-')
+  !userType = !!mdsGetProjectStandard(!softType)
+  if (defined($!stripped)) then
+
+    -- If variable is equal to a * use the default value
+    -- but replace the type with the replacement
+
+    -- replace all occurrences of the userType in the passed suppType
+
+    if ($!stripped eq '*') then
+
+      !str = !suppType.replace(!softType,!userType)
+
+      -- Only modify if the text if different from the standard
+
+      if (!suppType neq |$!stripped|) then
+        !str = $!stripped
+      endif
+
+      -- if last character of user type is a letter (typically A or B) then discard it unless the type is special
+
+      if (!userType.neq('SPECIAL')) then
+        if (match('ABCDEFGHIJKLMNOPQRSTUVWXYZ',!userType.subString(-1,1).upCase()) neq 0) then
+          !userType = !userType.subString(1,(!userType.length() - 1))
+        endif
+      endif
+
+      -- replace all occurrences of the userType in the passed suppType
+      -- if the altd desc has not been used
+
+      !str = !suppType.replace(!softType,!userType)
+    else
+      !str = $!stripped
+    endif
+  else
+    !str = !suppType
+  endif
+
+  if (!type.neq('FRAME')) then
+    -- Hangers
+    !str = 'N/A'
+  else
+    !structure = !name + '/STRU'
+    if (!structure.dbref().:mdssupptype.eq(!!mdslsuppdefs.type)) then
+      !str = !!mdslsuppdefs.replacetype
+    endif
+  endif
+
+  -- Tidy up existing notes.
+  var !oldnote COLL ALL NOTE WITH (ATTRIB FUNCTION EQ 'MdsAbaSuppType') FOR CE
+
+  -- Delete old notes.
+  do !oldnot value !oldnote
+    $!oldnot
+    DELETE NOTE
+  enddo
+
+  shee
+  last mem
+
+  NEW NOTE
+  !name = NAME OF OWNER
+  NAME $!name/TaskNOTE2
+  Function 'MdsAbaSuppType'
+  NEW TEXP
+  BTEXT |$!str|
+  CHEIGHT $!params[1]mm
+  !origin = 'X ' & !params[2] + 'mm' & ' Y ' & !params[3] + 'mm'
+  ORIGIN $!origin
+
+  !!ce = !sheet
+  !units.restoreSavedBoreDist()
+
+endfunction

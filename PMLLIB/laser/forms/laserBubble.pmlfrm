@@ -1,0 +1,763 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            laserBubble.pmlfrm
+--   Type:          Form Definition
+--   Group:         Laser Models
+--
+--     Keyword:
+--   Module:        design
+--   Replaces:
+--
+--  Author:          Graham Miatt
+--  Created:         Fri Jul 27 10:29:55 2012
+--
+--
+--  Description:     Form to access the bubble view
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  applySelection()                 -
+--  bubbleGoto(STRING)               -                   Given a bubble identifier move the viewport eye to bubble location
+--  bubbleListPopulate(LASEROBJECT)  -                   Build the list of available bubble views
+--  bubbleRowAppend()                -                   Build the list of available bubble views
+--  buttonCallback()                 -                   General call back for routing all button actions
+--  displayScanPosition()            -                   Display AID graphics at location
+--  drawListChanged()                -
+--  edgPickScan(ANY)                 -                   Pick and item and select it in the list
+--  formCallback()                   -
+--  laserBubble()                    -                   Constructor
+--  listCallback()                   -                   Select a scan callback
+--  listPopupCallback()              -                   Select a scan callback
+--
+------------------------------------------------------------------------
+--
+
+setup form !!laserBubble dialog dock right
+--setup form !!laserBubble dialog dock
+   !this.formTitle     = 'Available BubbleViews(tm)'
+   --!this.iconTitle     = ''
+
+   !middleButtonWidth  = 13
+   !thirdButtonWidth   = 10
+   !listBoxWidth       = 35
+   !listBoxHeight      = 50
+
+
+   -- Popup menu for ScanList component
+   menu      .bubbleListPopup   popup
+   path down
+
+   list      .bubbleList                anchor all                 columns multi                    width $!listBoxWidth length $!listBoxHeight
+   button    .allButton      'All'      anchor left        +bottom callback '!this.buttonCallback(' width $!thirdButtonWidth
+   path right
+   button    .selectButton   'Select'   anchor left +right +bottom callback '!this.buttonCallback(' width $!middleButtonWidth
+   button    .noneButton     'None'     anchor       right +bottom callback '!this.buttonCallback(' width $!thirdButtonWidth
+   path down
+
+   member   .view                    is GADGET
+   member   .aidNumbers              is ARRAY
+   member   .length                  is REAL
+   member   .previousSelection       is ARRAY
+
+   member   .updateHandler           is REAL
+   member   .objectHierarchy         is LASEROBJECT
+
+   member   .debug                   is BOOLEAN
+exit
+-- End of form definition
+
+------------------------------------------------------------------------
+--
+-- Method:      laserBubble
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .laserBubble()
+
+   !this.initCall              = '!this.formCallback('
+   !this.cancelCall            = '!this.formCallback('
+
+   -- Register the form
+   --!!appFormCntrl.registerForm(!!laserBubble)
+
+   !this.bubbleListPopup.add('CALLBACK',  'Goto',                '!this.listPopupCallback(', 'goto')
+   !this.bubbleListPopup.add('TOGGLE',    'Show scan locations', '!this.listPopupCallback(', 'location')
+   !this.bubbleList.setPopup(!this.bubbleListPopup)
+
+   !this.bubbleList.callback   = '!this.listCallback('
+
+   !headings                   = object ARRAY()
+   !headings.append('Name')
+   !headings.append('East')
+   !headings.append('North')
+   !headings.append('Up')
+
+   !this.bubbleList.setHeadings(!headings)
+
+   !this.length                = 2000mm
+
+   !this.debug                 = false
+
+   !this.updateHandler         = -1
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      .initCallback
+--
+-- Description: General call back for opening and close form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .formCallback(!gadget       is ANY, $
+                            !action       is STRING)
+
+   if     (!action eq 'INIT') then
+      -- Add the update event handler which is common to all drawlists
+      !this.updateHandler = !!gphDrawlists.drawlists[1].addEventHandler(|update|, !!laserBubble, |drawListChanged|)
+
+      -- Ensure AID construct has been defined
+      if (undefined(!!aidconstructors)) then
+         pml load form !!aidconstructs
+      endif
+
+      !this.objectHierarchy                = object LASEROBJECT()
+      !this.bubbleListPopulate(!this.objectHierarchy)
+
+      --track |DBCHANGED| call |!!laserDPoints.trackCallback(|
+
+   elseif (!action eq 'CANCEL') then
+      if (!this.aidNumbers.size() gt 0) then
+         do !aidNumber indices !this.aidNumbers
+            !!aidNumbers.remove(!this.aidNumbers[!aidNumber])
+         enddo
+         !this.aidNumbers.clear()
+      endif
+
+      -- Add the update event handler which is common to all drawlists
+      !!gphDrawlists.drawlists[1].removeEventHandler(|update|, !this.updateHandler)
+      !this.updateHandler = -1
+   endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      .bubbleGoto
+--
+-- Description: Given a bubble identifier move the viewport eye to bubble location
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .bubbleGoto(!identifier       is STRING)
+
+   !bubble                   = object LASEROBJECT(!identifier)
+
+   !from[1]                  = !bubble.position.east.dbunits().value()
+   !from[2]                  = !bubble.position.north.dbunits().value()
+   !from[3]                  = !bubble.position.up.dbunits().value()
+
+   -- Always update the current view, this does mean when more than one
+   -- view is open last one wins
+   !this.view                = !!fmsys.currentDocument().view
+
+   -- Save the current viewport location and setting so it can be
+   -- restored, but only if not in a bubble view already
+   if (!this.view.tag ne 'LASER') then
+      !this.view.saveView(5)
+   endif
+
+   if (FALSE) then
+      EDIT VIEW !!lmiBubble.view VOLUME LOOK FROM E$!data[2] N$!data[3] U$!data[4]
+      EDIT VIEW !!lmiBubble.view VOLUME CLIP DISABLE
+   else
+      !this.view.from        = !from
+   endif
+   !this.view.eyeMode        = true
+   !this.view.projection     = 'PERSPECTIVE'
+   !this.view.walkthrough    = true
+   !radius                   = 500
+   !this.view.radius         = !radius
+   !this.view.range          = !radius * 4
+   !this.view.from           = !from
+   !this.view.tag            = 'LASER'
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      .buttonCallback
+--
+-- Description: General call back for routing all button actions
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .buttonCallback(!gadget       is ANY, $
+                              !action       is STRING)
+
+   if     (!gadget eq !this.allButton) then
+      !rText                      = !this.bubbleList.rText
+
+      !this.bubbleList.select('Rtext', !rText)
+      !this.listCallback(!this.bubbleList, 'STOP')
+
+   --elseif (!gadget eq !this.gotoButton) then
+   --   if (!this.bubbleList.selection().size() gt 0) then
+   --      !this.listCallback(!this.bubbleList, 'UNSELECT')
+
+   --      !this.bubbleGoto(!this.bubbleList.selection()[1].split('|')[2])
+   --   endif
+
+   elseif (!gadget eq !this.selectButton) then
+      -- Initialise EDG
+      !packet = object EDGPACKET()
+      !packet.definePosition('Select')
+      !packet.pickPacket.picks[1].stdAid('Pick element')
+
+      !packet.action              = '!!laserBubble.edgPickScan(!this.return[1])'
+      !packet.remove              = true
+
+      -- Start EDG
+      !!edgCntrl.add(!packet)
+
+   elseif (!gadget eq !this.noneButton) then
+      -- Clear the selected and then update the graphics
+      !this.bubbleList.clearSelection()
+      !this.listCallback(!this.bubbleList, 'UNSELECT')
+
+   endif
+
+endmethod
+-- End of method
+
+-----------------------------------------------------------------------
+--
+-- Method:      .edgPickScan
+--
+-- Description: Pick and item and select it in the list
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .edgPickScan(!data is ANY)
+
+   -- If we have not pick AID graphic return
+   if (!data.type ne 'DESIGNAID') then
+      print $!data
+      return
+   endif
+
+   !entityId    = !!aidNumbers.numbers[!data.ppoint].description.split('|')[1]
+   !selected[1] = !data.ppoint.string() & '|' & '$!entityId'
+
+   -- Clear the selected and then update the graphics
+   !this.bubbleList.clearSelection()
+   !this.listCallback(!this.bubbleList, 'UNSELECT')
+
+   !this.bubbleGoto(!entityId)
+
+   !this.bubbleList.select('Rtext', !selected)
+   handle ANY
+   endhandle
+   -- !this.listCallback(!this.bubbleList, 'STOP')
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      bubbleRowAppend
+--
+-- Description: Build the list of available bubble views
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .bubbleRowAppend(!pointCloud       is LASEROBJECT, $
+                               !scanSite         is LASEROBJECT) is ARRAY
+
+   !position                    = !scanSite.position
+   !name                        = !scanSite.name
+
+   !row                         = object ARRAY()
+   !row.append(!name)
+
+    if (!this.bubbleListPopup.fieldProperty('location', 'selected')) then
+      !row.append(!position.east.string(!!distanceFmt))
+      !row.append(!position.north.string(!!distanceFmt))
+      !row.append(!position.up.string(!!distanceFmt))
+   endif
+
+   !plane                       = object PLANE()
+   !plane.position              = !position
+   !plane.orientation           = object ORIENTATION('Y is N and Z is U')
+
+   !gPosition                   = object GPHPOSITION()
+   --!gPosition                 = object GPHPLANE(!plane)
+   !gPosition.filled(true)
+
+   if (!gPosition.objectType() eq 'GPHPOSITION') then
+      !gPosition.position       = !position
+      !gPosition.diameter       = !this.length / 10
+
+   elseif (!gPosition.objectType() eq 'GPHPLANE') then
+      !gPosition.filled(false)
+      !gPosition.plane.position = !position
+      !gPosition.x              = !this.length
+      !gPosition.y              = !this.length
+      --!gPosition.z = !this.length
+
+   elseif (!gPosition.objectType() eq 'GPHSCANNER') then
+      !gPosition.position       = !position
+      !gPosition.diameter       = !this.length
+   endif
+   !gPosition.description       = !scanSite.entityId.string()
+
+   !aidNumber                   = !!aidconstructors.add(!gPosition)
+   !this.aidNumbers.append(!aidNumber)
+
+   !returnArray                 = object ARRAY()
+   !returnArray.append(!aidNumber.string() & '|' & '$!scanSite.entityId')
+   !returnArray.append(!row)
+
+   return !returnArray
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      bubbleListPopulate
+--
+-- Description: Build the list of available bubble views
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .bubbleListPopulate(!hierarchy       is LASEROBJECT)
+
+   -- Clear the current list including AID graphics
+   !this.listCallback(!this.bubbleList, 'UNSELECT')
+   do !aidNumber indices !this.aidNumbers
+      !!aidNumbers.remove(!this.aidNumbers[!aidNumber])
+   enddo
+   !this.aidNumbers.clear()
+
+   !headings                       = object ARRAY()
+   !headings.append('Name')
+    if (!this.bubbleListPopup.fieldProperty('location', 'selected')) then
+      !headings.append('East')
+      !headings.append('North')
+      !headings.append('Up')
+    endif
+
+
+   !this.bubbleList.setRows(object ARRAY())
+   !this.bubbleList.setHeadings(!headings)
+
+   !xgeomList                      = object ARRAY()
+
+   -- retrieve XGEOM elements in display as we only want bubble for them
+   do !element values !!gphDrawlists.drawlist(1).members()
+      if (!element.type eq |XGEOM|) then
+         !venid = !element.venid.split('|')[1].lowcase()
+         if (((!venid eq 'aveva') or (!venid eq 'lfm') or (!venid eq 'zf')) and $
+              (!element.modid ne ||) ) then
+            !surveyFile = object FILE(!element.modid)
+            !xgeomList.append(!surveyFile.entry().replace(|.lfd|, ||, -1))
+         endif
+      endif
+   enddo
+
+   if (!xgeomList.empty()) then
+      return
+   endif
+
+   !dRows                          = object ARRAY()
+   !rRows                          = object ARRAY()
+
+   if (!hierarchy.entityType eq !hierarchy.scanRootType) then
+      do !pointCloud values !hierarchy.pointCloud
+         -- Only process open point clouds, server list all opened point clouds
+         if (unset(!xgeomList.findFirst(!pointCloud.name))) then
+            skip
+         endif
+
+         do !scanSite values !pointCloud.scanSite
+            !rowArray              = !this.bubbleRowAppend(!pointCloud, !scanSite)
+
+            !rRows.append(!rowArray[1])
+            !dRows.append(!rowArray[2])
+         enddo
+         do !scanRegion values !pointCloud.scanRegion
+            do !scanSite values !scanRegion.scanSite
+               !rowArray           = !this.bubbleRowAppend(!pointCloud, !scanSite)
+
+               !rRows.append(!rowArray[1])
+               !dRows.append(!rowArray[2])
+            enddo
+         enddo
+      enddo
+   endif
+
+   !this.bubbleList.setRows(!dRows)
+   !this.bubbleList.rText = !rRows
+
+endmethod
+-- End of method
+
+-----------------------------------------------------------------------
+--
+-- Method:      .listCallback
+--
+-- Description: General call back handling all the list gadget action
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .listCallback(!gadget       is ANY, $
+                            !action       is STRING)
+
+   if     ((!action eq 'UNSELECT') and (!gadget eq !this.bubbleList)) then
+      !this.applySelection(!this.previousSelection, 'POINT', !this.length / 10)
+      !this.previousSelection.clear()
+
+   elseif ((!action eq 'STOP')     and (!gadget eq !this.bubbleList)) then
+      !this.applySelection(!gadget.selection(), 'SCANNER', !this.length)
+      !this.previousSelection = !gadget.selection()
+
+   endif
+
+endmethod
+-- End of method
+
+-----------------------------------------------------------------------
+--
+-- Method:      .listCallback
+--
+-- Description: General call back handling all the list gadget action
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .applySelection(!selection    is ANY,    $
+                              !type         is STRING, $
+                              !length       is REAL)
+
+   do !select values !selection
+      !aidNumber         = !select.split('|')[1].real()
+
+      if (defined(!!aidNumbers.numbers[!aidNumber])) then
+         !this.displayScanPosition(!!aidNumbers.numbers[!aidNumber], !aidNumber, $
+                                   !!aidNumbers.numbers[!aidNumber].description, $
+                                   !!aidNumbers.numbers[!aidNumber].position,    $
+                                   !type, !length)
+      endif
+   enddo
+
+endmethod
+-- End of method
+
+-----------------------------------------------------------------------
+--
+-- Method:      .listPopupCallback
+--
+-- Description: General call back for all popup actions
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .listPopupCallback(!gadget       is ANY, $
+                                 !action       is STRING)
+
+   if     (!gadget.pickedFieldName eq 'goto') then
+      if ( !this.bubbleList.selection().size() ne 0) then
+         !this.listCallback(!this.bubbleList, 'UNSELECT')
+
+         !this.bubbleGoto(!this.bubbleList.selection()[1].split('|')[2])
+      endif
+
+   elseif (!gadget.pickedFieldName eq 'location') then
+      !this.bubbleListPopulate(!this.objectHierarchy)
+
+   endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      .displayScanPosition
+--
+-- Description: Display AID graphics at location
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .displayScanPosition(!object                 is ANY,      $
+                                   !aidNumber              is REAL,     $
+                                   !unusedDescription      is STRING,   $
+                                   !position               is POSITION, $
+                                   !style                  is STRING,   $
+                                   !length                 is REAL)
+
+   if (!style eq 'POINT') then
+      !!aidNumbers.hide(!aidNumber)
+      !object.position = !position
+      !object.diameter = !length
+
+      !!aidNumbers.draw(!aidNumber)
+
+   elseif (!style eq 'PLANE') then
+      !object.filled(false)
+      !object.plane.position = !position
+      !object.x = !length
+      !object.y = !length
+      --!object.z = !length
+
+      !!aidNumbers.draw(!aidNumber)
+
+   elseif (!style eq 'SCANNER') then
+      !!aidNumbers.hide(!aidNumber)
+      !object.position = !position
+      !object.diameter = !length
+
+      -- Draw Camera
+      !cameraMirror             = object GMFBOX()
+      !cameraMirror.xLength     = !length / 20
+      !cameraMirror.yLength     = !length / 20
+      !cameraMirror.zLength     = !length / 20
+      !cameraMirror.orientation = object ORIENTATION('Y is N and Z is E 45 U')
+      !cameraMirror.position    = !position
+
+      !gphCamera                = object GPHBOX(!cameraMirror)
+      !gphCamera.filled(true)
+      !gphCamera.draw(!aidNumber, false)
+
+      !cameraBoxPos             = !position.offset(N, !length / 10)
+      !cameraBoxHeight          = !length / 5
+      !cameraBoxDepth           = !length / 10
+      !cameraBoxWidth           = !length / 7
+
+      !cameraBox                = object GMFBOX()
+      !cameraBox.xLength        = !cameraBoxDepth
+      !cameraBox.yLength        = !cameraBoxWidth
+      !cameraBox.zLength        = !cameraBoxHeight
+      !cameraBox.position       = !cameraBoxPos
+      !cameraBox.orientation    = object ORIENTATION('Y is N and Z is U')
+
+      !gphCameraBox             = object GPHBOX(!cameraBox)
+      !gphCameraBox.filled(true)
+      !gphCameraBox.draw(!aidNumber, false)
+
+      !cameraBoxPos             = !position.offset(S, !length / 10)
+
+      !cameraBox                = object GMFBOX()
+      !cameraBox.xLength        = !cameraBoxDepth
+      !cameraBox.yLength        = !cameraBoxWidth
+      !cameraBox.zLength        = !cameraBoxHeight
+      !cameraBox.position       = !cameraBoxPos
+      !cameraBox.orientation    = object ORIENTATION('Y is N and Z is U')
+
+      !gphCameraBox             = object GPHBOX(!cameraBox)
+      !gphCameraBox.filled(true)
+      !gphCameraBox.draw(!aidNumber, false)
+
+      -- Draw Tripod
+      !zOffset                  = ( !length / 2 ) * cos(30)
+      !eOffset                  = ( !length / 2 ) * sin(30)
+      !sOffset                  = ( !length / 2 ) * sin(20)
+      !nOffset                  = ( !length / 2 ) * sin(30)
+
+      -- All the legs are the same dimensions
+      !tripodLeg                = object GMFBOX()
+      !tripodLegWidth           = !length / 25
+      !tripodLeg.xLength        = !tripodLegWidth
+      !tripodLeg.yLength        = !tripodLegWidth
+      !tripodLeg.zLength        = !length
+      !tripodLeg.position       = !position.offset(E, !eOffset).offset(S, !sOffset).offset(D, (!length / 10)).offset(D, !zOffset)
+      !tripodLeg.orientation    = object ORIENTATION('Y is N 20 D and Z is W 30.642 N 54.469 U')
+
+      !gphTripodLeg             = object GPHBOX(!tripodLeg)
+      !gphTripodLeg.filled(true)
+      !gphTripodLeg.draw(!aidNumber, false)
+
+      !tripodLeg                = object GMFBOX()
+      !tripodLeg.xLength        = !tripodLegWidth
+      !tripodLeg.yLength        = !tripodLegWidth
+      !tripodLeg.zLength        = !length
+      !tripodLeg.position       = !position.offset(N, !nOffset).offset(D, (!length / 10)).offset(D, !zOffset)
+      !tripodLeg.orientation    = object ORIENTATION('Y is N 33 U and Z is S 60 U')
+
+      !gphTripodLeg             = object GPHBOX(!tripodLeg)
+      !gphTripodLeg.filled(true)
+      !gphTripodLeg.draw(!aidNumber, false)
+
+      !tripodLeg                = object GMFBOX()
+      !tripodLeg.xLength        = !tripodLegWidth
+      !tripodLeg.yLength        = !tripodLegWidth
+      !tripodLeg.zLength        = !length
+      !tripodLeg.position       = !position.offset(W, !eOffset).offset(S, !sOffset).offset(D, (!length / 10)).offset(D, !zOffset)
+      !tripodLeg.orientation    = object ORIENTATION('Y is N 20 D and Z is E 30.642 N 54.469 U')
+      !gphTripodLeg             = object GPHBOX(!tripodLeg)
+      !gphTripodLeg.filled(true)
+      !gphTripodLeg.draw(!aidNumber, false)
+
+      !tripodBase               = object GMFBOX()
+      !tripodBase.xLength       = !tripodLegWidth * 4
+      !tripodBase.yLength       = !tripodLegWidth * 4
+      !tripodBase.zLength       = !tripodLegWidth / 2
+      !tripodBase.position      = !position.offset(D, !length / 9)
+      !tripodBase.orientation   = object ORIENTATION('Y is N and Z is U')
+
+      !gphTripodBase            = object GPHBOX(!tripodBase)
+      !gphTripodBase.filled(true)
+      --!gphTripodBase.draw(!aidNumber, false)
+
+   endif
+endmethod
+-- End of method
+
+
+------------------------------------------------------------------------
+--
+-- Method:      update
+--
+-- Description: Process a drawlist update event
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+-- Define method
+define method .drawListChanged(!eventType     is REAL, $
+                               !segID         is REAL)
+
+   -- Currently we are only interested in items added and remove from the drawlist
+   if (!eventType ne 2) then
+      return
+   endif
+
+   -- Test if XGEOM added or removed from the display
+   !xgeomFound = false
+   do !element values !!gphDrawlists.drawlist(1).additions()
+      if (!element.type eq |XGEOM|) then
+         !xgeomFound = true
+         break
+      endif
+   enddo
+
+   do !element values !!gphDrawlists.drawlist(1).deletions()
+      if (!element.type eq |XGEOM|) then
+         !xgeomFound = true
+         break
+      endif
+   enddo
+
+   -- XGEOM not modified, in which case go no futher
+   if (not !xgeomFound) then
+      return
+   endif
+
+   -- Trace
+   --if (!this.debug) then
+   --   !message = |!!laserBubble.drawListChanged()|
+   --   write !message
+   --endif
+
+   if (!this.aidNumbers.size() gt 0) then
+      do !aidNumber indices !this.aidNumbers
+         !!aidNumbers.remove(!this.aidNumbers[!aidNumber])
+      enddo
+      !this.aidNumbers.clear()
+   endif
+
+   !selection = !this.previousSelection
+
+   !this.objectHierarchy                = object LASEROBJECT()
+   !this.bubbleListPopulate(!this.objectHierarchy)
+
+   -- Check selection still exists
+   !rText                               = !this.bubbleList.rText
+   !newSelection                        = object ARRAY()
+   do !select values !selection
+      if (not unset(!rText.findFirst(!select))) then
+         !newSelection.append(!select)
+      endif
+   enddo
+
+   !this.bubbleList.select('Rtext', !newSelection)
+   !this.applySelection(!newSelection, 'SCANNER', !this.length)
+   !this.previousSelection = !newSelection
+
+
+endmethod
+-- End of method definition for .update()

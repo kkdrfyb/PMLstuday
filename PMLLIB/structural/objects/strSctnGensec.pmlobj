@@ -1,0 +1,1031 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            strSctnGensec.pmlobj
+--   Type:          Object Definition
+--   Group:         Structural
+--   Module:        Model
+--   Keyword:       STRU
+--
+-- Author:          SteveBentley
+-- Created:         Thu Jun 6 08:00:00 "GMT 2014
+--
+-- Description: SCTN to GENSEC
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkConvert(DBREF)              BOOLEAN
+--  convertRules(DBREF)              -
+--  deleteSCTNnowGENSEC()            -
+--  getConnectionsToKeep(DBREF)      -
+--  getCopiedMembersList(DBREF)      -
+--  getRefsToKeep(DBREF)             -
+--  lockTemplates(DBREF)             -
+--  mCMFItoFIXINGcopy(REAL,REAL)     -
+--  mFITTINGtoFIXINGcopy(REAL,REAL)  -
+--  mPJOItoFIXINGcopy(DBREF)         -
+--  mPostFixingOrientations(DBREF)   -
+--  mSCTNtoGENSECcopy(REAL)          -
+--  mSNODtoFIXINGcopy(REAL,REAL)     -
+--  manySCTNtoGENSEC(DBREF)          ARRAY
+--  strSctnGensec()                  -                   Constructor
+--  tmplRestore()                    -
+--  tmplStore(DBREF)                 -
+--
+define object STRSCTNGENSEC
+
+  member .sctn    is DBREF
+  member .gensec  is DBREF
+  member .fitting is DBREF
+  member .fixing  is DBREF
+  member .cmfi    is DBREF
+  member .sjoi    is DBREF
+  member .snod    is DBREF
+  member .tmplStorageArea is DBREF
+
+  member .sctnRefs is ARRAY
+  member .snodRefs is ARRAY
+  member .sjoiRefs is ARRAY
+  member .fittRefs is ARRAY
+  member .cmfiRefs is ARRAY
+  member .sbfiRefs is ARRAY
+  member .tmplRefs is ARRAY
+  member .newTmplRefs is ARRAY
+  member .tmplOwnerRefs is ARRAY
+  member .snodCopyRefs is ARRAY
+  member .sjoiCopyRefs is ARRAY
+  member .fittCopyRefs is ARRAY
+  member .cmfiCopyRefs is ARRAY
+  member .sbfiCopyRefs is ARRAY
+
+  member .toReconnect is ARRAY
+  member .toReOrientate is ARRAY
+
+  member .errorText is STRING
+
+  member .graphics is BOOLEAN
+  member .adjustOrientationByNinetyDegrees is BOOLEAN
+
+  -- Undo
+--  member .mUndo  is UNDOABLE
+
+endobject
+
+$(
+
+pml reload object STRSCTNGENSEC
+!a.delete()
+!a = object STRSCTNGENSEC()
+!a.manySCTNtoGENSEC(FRMW)
+
+$)
+------------------------------------------------------------------------
+--
+-- Method:      strSctnGensec
+--
+-- Description: Constructor
+------------------------------------------------------------------------
+define method .strSctnGensec()
+
+  !undo = object UNDOABLE()
+  !undo.description('Convert Many SCTNs to GENSECs Undo')
+  !undo.undoAction('')
+  !undo.redoAction('')
+
+  !this.adjustOrientationByNinetyDegrees = false
+
+endmethod
+
+------------------------------------------------------------------------
+define method .manySCTNtoGENSEC(!element is DBREF) is ARRAY
+  -- Convert Many SCTNs to GENSECs
+
+  !return = ARRAY()
+  !return[1] = ARRAY()
+  !return[2] = ARRAY()
+  !return[1][1] = STRING()
+  !return[1][2] = STRING()
+  !return[1][3] = STRING()
+
+  var !device DEVICE
+  !this.graphics = !device.eq('Graphics')
+
+  --  Logic:
+  --  1. initialise all members and counters
+  --  2. Collect all SCTNs
+  --  2a Validate we can convert all SCTNs if not return here
+  --  3. Record all References of SCTN SNOD SJOI FITT CMFI SBFI for reuse
+  --  4. Write all Connections and Refs to file using OUTPUT SAMEREF PASS 2 $!element
+  --  5. Loop through SCTNs and make a copy before deleting the original SCTN
+  --  6. Create a GENSEC (COPY LIKE SCTN) with the refno of the original SCTN
+  --  7. Set attributes of new GENSEC and GENSEC members
+  --  8. For each 'copied SCTN' get the SNOD SJOI FITT CMFI SBFI elements
+  --  9. Under each GENSEC create elements that correspond to the original SNOD SJOI FITT CMFI SBFI elements
+  --     and use original Refs recorded in step 3.
+  --  10. Run the connection refs macro recorded im step 4.
+  --  11. Write a Summary of results to command line
+  --  12. Undo if necessary
+
+  -- Clear These Member Arrays
+  !this.sctn    = object DBREF()
+  !this.gensec  = object DBREF()
+  !this.fitting = object DBREF()
+  !this.fixing  = object DBREF()
+  !this.cmfi    = object DBREF()
+  !this.sjoi    = object DBREF()
+  !this.snod    = object DBREF()
+
+  !this.sctnRefs = ARRAY()
+  !this.snodRefs = ARRAY()
+  !this.sjoiRefs = ARRAY()
+  !this.fittRefs = ARRAY()
+  !this.cmfiRefs = ARRAY()
+  !this.sbfiRefs = ARRAY()
+  !this.tmplRefs = ARRAY()
+  !this.newTmplRefs = ARRAY()
+  !this.tmplOwnerRefs = ARRAY()
+  !this.snodCopyRefs = ARRAY()
+  !this.sjoiCopyRefs = ARRAY()
+  !this.fittCopyRefs = ARRAY()
+  !this.cmfiCopyRefs = ARRAY()
+  !this.sbfiCopyRefs = ARRAY()
+
+  !this.toReconnect = ARRAY()
+  !this.toReOrientate = ARRAY()
+
+  !!ce = !element
+  handle ANY
+    return error 1 'Error - BadRef Element Found'
+  endhandle
+  if (NOT(DBWRITE)) then
+    return error 2 'Error - Read Only Database'
+  endif
+  if (DBACCESS eq 'MULTIWRITE') then
+    CLAIM ALL FOR CE
+    handle ANY
+      return error 3 'Error - Must be able to claim all elements in the conversion list'
+    endhandle
+  endif
+
+  VAR !originalArcTolerance REPRE DARC
+  REPRE DARC 10mm
+  !startingVolume = !element.nvol.string(!!volumeFmt)
+  handle ANY
+    !startingVolume = !element.nvol.string()
+  endhandle
+
+--  !this.mUndo.add()
+
+  !countGood = 0
+  !countBad = 0
+  !fittingGood = 0
+  !fittingBad = 0
+  !cmfiGood = 0
+  !cmfiBad = 0
+  !snodGood = 0
+  !snodBad = 0
+  !deletedGood = 0
+  !deletedBad = 0
+
+  !this.tmplStore(!element)
+
+  !this.getRefsToKeep(!element)
+
+  -- Summary for log file
+  write 'Element = $!element.type $!element.name'
+  write ' '
+
+  -- Record the name to return
+  !return[1][1] = !element.name
+  !return[1][2] = !this.sctnRefs.size().string()
+
+  !return[2].append('Element = $!element.type $!element.name')
+  !return[2].append(' ')
+
+  do !i indices !this.sctnRefs
+    !this.sctn = !this.sctnRefs[!i].dbref()
+    -- Decide if we should attempt to convert this
+    if (!this.checkConvert(!this.sctn).not()) then
+      !errorText = !this.errorText
+      return error 3 '$!errorText'
+    endif
+  enddo
+
+  !this.getConnectionsToKeep(!element)
+  handle ANY
+    alpha log end
+    handle ANY
+    endhandle
+    write '************ ALERT - Failed to write connections file ************'
+  endhandle
+
+  do !i indices !this.sctnRefs
+    !this.sctn = !this.sctnRefs[!i].dbref()
+    handle NONE
+      !this.mSCTNtoGENSECcopy(!i)
+      handle ANY
+       !canDelete = false
+       !countBad = !countBad + 1
+      elsehandle NONE
+       !canDelete = true
+       !countGood = !countGood + 1
+      endhandle
+    elsehandle ANY
+      !canDelete = false
+      !countBad = !countBad + 1
+    endhandle
+
+    do !j indices !this.fittRefs[!i]
+      !this.fitting = !this.fittCopyRefs[!i][!j].dbref()
+      !this.mFITTINGtoFIXINGcopy(!i, !j)
+      handle ANY
+       !fittingBad = !fittingBad + 1
+      elsehandle NONE
+       !fittingGood = !fittingGood + 1
+      endhandle
+    enddo
+
+    do !j indices !this.cmfiRefs[!i]
+      !this.cmfi = !this.cmfiCopyRefs[!i][!j].dbref()
+      !this.mCMFItoFIXINGcopy(!i, !j)
+      handle ANY
+       !cmfiBad = !cmfiBad + 1
+      elsehandle NONE
+       !cmfiGood = !cmfiGood + 1
+      endhandle
+    enddo
+
+    do !j indices !this.snodRefs[!i]
+      !this.snod = !this.snodCopyRefs[!i][!j].dbref()
+      handle ANY
+      endhandle
+      !this.mSNODtoFIXINGcopy(!i, !j)
+      handle ANY
+       !snodBad = !snodBad + 1
+      elsehandle NONE
+       !snodGood = !snodGood + 1
+      endhandle
+    enddo
+
+    if (!canDelete) then
+      !this.deleteSCTNnowGENSEC()
+      handle ANY
+       !deletedBad = !deletedBad + 1
+      elsehandle NONE
+       !deletedGood = !deletedGood + 1
+      endhandle
+      endif
+
+  enddo
+
+  -- Run the connections macro
+  write ''
+  write '**** Now running the connections macro ****'
+  write ''
+  !!runMacro(|%AVEVA_DESIGN_USER%/temp_stru_conns.txt|, ||)
+  handle ANY
+  endhandle
+
+  if (!this.adjustOrientationByNinetyDegrees) then
+    do !i indices !this.toReOrientate
+      !this.mPostFixingOrientations(!this.toReOrientate[!i])
+      handle ANY
+      endhandle
+    enddo
+  endif
+
+  do !i indices !this.toReconnect
+    !!ce = !this.toReconnect[!i]
+    RECONNECT
+    handle ANY
+    endhandle
+  enddo
+
+  -- Go through all Rules and correct if can
+  !this.convertRules(!element)
+  handle ANY
+    write ' '
+    write '***** Error converting Rules *****'
+    write ' '
+    !return[2].append('***** Error converting Rules *****')
+    !return[2].append(' ')
+  elsehandle NONE
+    write ' '
+    write '***** No issues converting Rules *****'
+    write ' '
+    !return[2].append('***** No issues converting Rules *****')
+    !return[2].append(' ')
+  endhandle
+
+  -- Restore Templates back to original location
+  !this.tmplRestore()
+
+  !finalVolume = !element.nvol.string(!!volumeFmt)
+  handle ANY
+    !finalVolume = !element.nvol.string()
+  endhandle
+  !differenceVolume = !finalVolume.real() - !startingVolume.real()
+  REPRE DARC $!originalArcTolerance
+
+  !isUsedTotal = !this.sctnRefs.size()
+
+  -- Record the result to return
+  !return[1][2] = !this.sctnRefs.size().string()
+  !return[1][3] = !countGood.string()
+
+  write 'SCTNs converted to GENSECs = $!countGood'
+  write 'Failed to convert = $!countBad SCTNs'
+  write 'Total Attempted = $!isUsedTotal'
+  write 'Fittings converted to Fixings = $!fittingGood'
+  write 'Failed to covert = $!fittingBad Fittings'
+  write 'Compound Fittings converted to Fixings = $!cmfiGood'
+  write 'Failed to covert = $!cmfiBad Compound Fittings'
+  write 'SNODs converted to Fixings = $!snodGood'
+  write 'Failed to convert = $!snodBad SNODs'
+  write ' '
+  write 'Initial Volume = $!startingVolume'
+  write 'Final Volume = $!finalVolume'
+  write 'Difference from Initial Volume = $!differenceVolume'
+  write ' '
+  write '_____________________________________'
+  write ' '
+
+  -- Record the Summary Results
+  !return[2].append('SCTNs converted to GENSECs = $!countGood')
+  !return[2].append('Failed to convert = $!countBad SCTNs')
+  !return[2].append('Total Attempted = $!isUsedTotal')
+  !return[2].append('Fittings converted to Fixings = $!fittingGood')
+  !return[2].append('Failed to covert = $!fittingBad Fittings')
+  !return[2].append('Compound Fittings converted to Fixings = $!cmfiGood')
+  !return[2].append('Failed to covert = $!cmfiBad Compound Fittings')
+  !return[2].append('SNODs converted to Fixings = $!snodGood')
+  !return[2].append('Failed to convert = $!snodBad SNODs')
+  !return[2].append(' ')
+  !return[2].append('Initial Volume = $!startingVolume ')
+  !return[2].append('Final Volume = $!finalVolume ')
+  !return[2].append('Difference from Initial Volume = $!differenceVolume ')
+  !return[2].append(' ')
+  !return[2].append('_____________________________________')
+  !return[2].append(' ')
+
+  $!element
+  handle NONE
+--    if (!element.type inset('FRMW','ZONE','SITE')) then
+--      var !finalTotal COLLECT ALL for $!element
+--      !final = !finalTotal.size() - 1
+--      write 'Started with $!initial elements'
+--      write 'Now $!final elements'
+--      write '_____________________________________'
+--      write ' '
+--      !return[2].append('Started with $!initial elements')
+--      !return[2].append('Now $!final elements')
+--      !return[2].append('_____________________________________')
+--      !return[2].append(' ')
+--    endif
+  elsehandle ANY
+  endhandle
+
+  !this.lockTemplates(!element)
+  handle ANY
+  endhandle
+
+--  !this.mUndo.endUndoable()
+
+  return !return
+
+endmethod
+
+------------------------------------------------------------------------
+define method .mSCTNtoGENSECcopy(!number is REAL)
+  -- Convert SCTN to GENSEC
+  !error = false
+
+  !!ce = !this.sctn.owner
+  UNLOCK
+  !!ce = !this.sctn
+  UNLOCK ALL
+  !jointStart = !!ce.jois.string()
+  !jointEnd   = !!ce.joie.string()
+  !this.mPJOItoFIXINGcopy(!!ce.jois)
+  !this.mPJOItoFIXINGcopy(!!ce.joie)
+  !sctn = !this.sctn
+  SCTN
+--  !sectionOrientation = !!ce.ori.wrt(/* )
+--  !sectionPosition    = !!ce.pos.wrt(/* )
+  NEW SCTN COPY PREV
+  handle ANY
+      -- Maybe a SCTN in a TMPL of an STWALL or PANEL
+      return ERROR 1 NOALERT
+  endhandle
+  !newCopy = !!ce
+  PREV
+  JOIS NULREF
+  handle ANY
+  endhandle
+  JOIE NULREF
+  handle ANY
+  endhandle
+  if (!!ce.isnamed) then
+    !name = !!ce.name
+  endif
+  DELETE SCTN
+  !!ce = !newCopy
+--  DESC 'CONVERTED TO GENSEC'
+  !sctn = !!ce
+  !this.sctn = !sctn
+  !this.getCopiedMembersList(!!ce)
+
+  !useRef = !this.sctnRefs[!number]
+  -- Use SCTN REF $!useRef
+  NEW GENSEC REF $!useRef
+  COPY LIKE $!sctn
+  handle ANY
+    -- Maybe the Copy Like failed
+    WRITE 'Unable to do a COPY LIKE  *** Conversion has partially failed *** UDA settings may be unset'
+    !error = true
+  endhandle
+  if (defined(!name)) then
+    !!ce.name = !name
+  endif
+  !gensec = !!ce
+  !this.gensec = !!ce
+--  !gensec.orientation = !sectionOrientation.wrt(/* )
+--  !gensec.position    = !sectionPosition.wrt(/* )
+  NEW SPINE
+  !spine = !!ce
+  NEW POINSP
+  !poinsp1 = !!ce
+  NEW POINSP
+  !poinsp2 = !!ce
+
+  !gensec.spref    = !sctn.spref
+  !gensec.jusl     = !sctn.jusl
+  !gensec.memline  = !sctn.memline
+  !gensec.jois     = !sctn.jois
+  !gensec.joie     = !sctn.joie
+  !gensec.jlnstart = !sctn.jline
+  !gensec.jlnend   = !sctn.jline
+  !gensec.pos      = !sctn.poss
+
+  !spine.drns = !sctn.drns
+  !spine.drne = !sctn.drne
+  !spine.ydir = !sctn.ori.ydir()
+
+  !poinsp1.pos = !sctn.poss
+
+  !poinsp2.pos = !sctn.pose
+  -- Extra bit to create ENDATU elements to hold the old PJOI that is now a fixing
+  -- Primary Node at Start
+  !!ce = !jointStart.dbref()
+  handle ANY
+  elsehandle NONE
+    if (!!ce.owner.type eq 'PNOD') then
+      !primaryNode = !!ce.owner
+      !fixing = !!ce
+      !fixingOrientation = !fixing.ori.wrt(/* )
+      !fixingPosition    = !fixing.pos.wrt(/* )
+      !!ce = !gensec
+      TAIL
+      NEW ENDATU
+      !!ce.ownRef = !gensec
+      POSLINE NA
+      PKDIST 0
+      INCL $!jointStart
+      !fixing.orientation = !fixingOrientation.wrt(/* )
+      !fixing.position    = !fixingPosition.wrt(/* )
+      if (!primaryNode.mcount.eq(0)) then
+        !!ce = !primaryNode
+        DELETE PNOD
+        handle ANY
+        endhandle
+      endif
+    endif
+  endhandle
+
+  -- Primary Node at End
+  !!ce = !jointEnd.dbref()
+  handle ANY
+  elsehandle NONE
+    if (!!ce.owner.type eq 'PNOD') then
+      !primaryNode = !!ce.owner
+      !fixing = !!ce
+      !fixingOrientation = !fixing.ori.wrt(/* )
+      !fixingPosition    = !fixing.pos.wrt(/* )
+      !!ce = !gensec
+      TAIL
+      NEW ENDATU
+      !!ce.ownRef = !gensec
+      POSLINE NA
+      PKDIST 1
+      INCL $!jointEnd
+      !fixing.orientation = !fixingOrientation.wrt(/* )
+      !fixing.position    = !fixingPosition.wrt(/* )
+      if (!primaryNode.mcount.eq(0)) then
+        !!ce = !primaryNode
+        DELETE PNOD
+        handle ANY
+        endhandle
+      endif
+    endif
+  endhandle
+
+  if (!this.graphics) then
+    ENHANCE $!gensec COLOUR LIMEGREEN
+  endif
+
+  !!ce = !sctn
+
+endmethod
+
+------------------------------------------------------------------------
+define method .mFITTINGtoFIXINGcopy(!number is REAL, !second is REAL)
+  -- Convert FITTING to FIXING
+
+  !!ce = !this.fitting
+  -- DESC 'CONVERTED TO FIXING'
+  !fitting = !!ce
+
+  !!ce = !this.gensec
+  TAIL
+  NEW JLDATU
+  !jldatu = !!ce
+  NEW PLDATU
+  !pldatu = !!ce
+  !useRef = !this.fittRefs[!number][!second]
+  -- Use FITT REF $!useRef
+  !members = !fitting.members
+  NEW FIXING REF $!useRef COPY LIKE $!fitting
+  !fixing = !!ce
+  do !i indices !members
+    !command = |NEW | & !members[!i].type & | COPY | & !members[!i].string()
+    $!command
+  enddo
+
+  !jldatu.zdist    = !fitting.zdist
+
+  !pldatu.posline  = !fitting.posline
+
+  !fixing.spref    = !fitting.spref
+  !fixing.orientation = !fitting.orientation.wrt(/* )
+
+  !!ce = !fitting
+
+endmethod
+
+------------------------------------------------------------------------
+define method .mCMFItoFIXINGcopy(!number is REAL, !second is REAL)
+  -- Convert Compound FITTING and Sub-fittings to FIXING
+
+  !!ce = !this.cmfi
+  -- DESC 'CONVERTED TO FIXING'
+  !cmfi = !!ce
+
+  !!ce = !this.gensec
+  TAIL
+  NEW JLDATU
+  !jldatu = !!ce
+  NEW PLDATU
+  !pldatu = !!ce
+  !useRef = !this.cmfiRefs[!number][!second]
+  -- Use CMFI REF $!useRef
+  NEW FIXING REF $!useRef COPY LIKE $!cmfi
+  !cmpFixing = !!ce
+
+  !jldatu.zdist    = !cmfi.zdist
+
+  !pldatu.posline  = !cmfi.posline
+  -- ??? BANG on all?
+
+  !cmpFixing.spref    = !cmfi.spref
+  !cmpFixing.orientation    = !cmfi.orientation.wrt(/* )
+
+--  var !collect COLLECT ALL SBFI FOR $!this.cmfi
+  do !i indices !this.sbfiRefs[!number][!second]
+    !sbfi = !this.sbfiCopyRefs[!number][!second][!i].dbref()
+    !!ce = !cmpFixing
+    !useRef = !this.sbfiRefs[!number][!second][!i]
+    -- Use SBFI REF $!useRef
+    !members = !sbfi.members
+    NEW FIXING REF $!useRef COPY LIKE $!sbfi
+    !subFixing = !!ce
+    do !j indices !members
+      !command = |NEW | & !members[!j].type & | COPY | & !members[!j].string()
+      $!command
+    enddo
+    !subFixing.spref    = !sbfi.spref
+    !subFixing.orientation    = !sbfi.orientation.wrt(/* )
+  enddo
+
+  !!ce = !cmfi
+
+endmethod
+
+------------------------------------------------------------------------
+define method .mSNODtoFIXINGcopy(!number is REAL, !second is REAL)
+  -- Convert SNOD and SJOI to FIXINGs
+
+  !!ce = !this.snod
+  -- DESC 'CONVERTED TO FIXING'
+  !snod = !!ce
+
+  !!ce = !this.gensec
+  TAIL
+  !useRef = !this.snodRefs[!number][!second]
+  -- Use SNOD REF $!useRef
+  NEW JLDATU REF $!useRef
+  !jldatu = !!ce
+
+  !jldatu.zdist    = !snod.zdist
+
+  -- ??? BANG on all?
+
+  do !i indices !this.sjoiRefs[!number][!second]
+    !sjoi = !this.sjoiCopyRefs[!number][!second][!i].dbref()
+    !!ce = !sjoi
+    !originalOrientation = !sjoi.orientation.wrt(/* )
+    !originalPosition = !sjoi.position.wrt(/* )
+    !!ce = !jldatu
+    NEW PLDATU
+    !pldatu = !!ce
+    !pldatu.posline  = !sjoi.posline
+    !useRef = !this.sjoiRefs[!number][!second][!i]
+    -- Use SJOI REF $!useRef
+    !members = !sjoi.members
+    NEW FIXING REF $!useRef COPY LIKE $!sjoi
+    !sjoiFixing = !!ce
+    do !j indices !members
+      !command = |NEW | & !members[!j].type & | COPY | & !members[!j].string()
+      $!command
+    enddo
+    !!ce = !sjoiFixing
+    !sjoiFixing.spref    = !sjoi.spref
+    !sjoiFixing.cref     = !sjoi.cref
+    !sjoiFixing.jlin     = !sjoi.jlin
+    !sjoiFixing.orientation = !originalOrientation
+    !sjoiFixing.position = !originalPosition
+    !sjoiFixing.cutPlane = !sjoi.cutplane.wrt(/* )
+
+    !this.toReOrientate.append(!sjoiFixing)
+
+    if (!sjoiFixing.jfree.not() and !sjoiFixing.spref.badref().not()) then
+      !this.toReconnect.append(!sjoiFixing)
+    elseif (!sjoiFixing.jfree.not() and !sjoiFixing.spref.badref()) then
+      ORI Y IS N and Z is U
+      !this.toReconnect.append(!sjoiFixing)
+    endif
+
+  enddo
+
+  !!ce = !snod
+
+endmethod
+
+------------------------------------------------------------------------
+define method .mPJOItoFIXINGcopy(!pJoi is DBREF)
+
+  !memory = !!ce
+
+  if (!pJoi.unset() or !pJoi.badref() or !pJoi.type.neq('PJOI')) then
+    return
+  endif
+
+  !!ce = !pJoi
+  !ref = !!ce.string()
+
+  NEW PJOI COPY PREV
+  !originalPosition = !pJoi.position.wrt(/* )
+  !originalOrientation = !pJoi.orientation.wrt(/* )
+  !newPjoi = !!ce
+  !!ce = !pJoi
+  DELETE PJOI
+  !!ce = !newPjoi
+  !members = !newPjoi.members
+  NEW FIXING REF $!ref COPY LIKE PREV
+  !pjoiFixing = !!ce
+  do !i indices !members
+    !command = |NEW | & !members[!i].type & | COPY | & !members[!i].string()
+    $!command
+  enddo
+  !pjoiFixing.spref    = !newPjoi.spref
+  !pjoiFixing.cref     = !newPjoi.cref
+  !pjoiFixing.jlin     = !newPjoi.jlin
+  if (!this.adjustOrientationByNinetyDegrees) then
+    -- Adjust orientation by 90 degrees because PJOI were always wrong
+    !oldNorth = !originalOrientation.ydir()
+    !oldEast = !originalOrientation.xdir()
+    !newOrientationString = 'X is ' & !oldNorth.string() & ' and Y is ' & !oldEast.opposite().string()
+    !newOrientation = object ORIENTATION(!newOrientationString)
+    !pjoiFixing.orientation = !newOrientation
+  else
+    !pjoiFixing.orientation = !originalOrientation
+  endif
+  !pjoiFixing.position = !originalPosition
+
+  !!ce = !newPjoi
+  DELETE PJOI
+
+  !!ce = !memory
+  handle ANY
+  endhandle
+
+endmethod
+
+------------------------------------------------------------------------
+define method .deleteSCTNnowGENSEC()
+  -- Delete SCTN converted to GENSEC
+
+  !!ce = !this.sctn
+  SCTN
+--  if (!!ce.desc.eq('CONVERTED TO GENSEC')) then
+    delete SCTN
+--  endif
+
+endmethod
+
+------------------------------------------------------------------------
+define method .lockTemplates(!element is DBREF)
+  -- Lock TMPLs
+
+  !!ce = !element
+  var !templates COLLECT ALL TMPL FOR $!element
+  do !i indices !templates
+    !!ce = !templates[!i].dbref()
+    LOCK
+  enddo
+  !!ce = !element
+
+endmethod
+
+------------------------------------------------------------------------
+define method .getRefsToKeep(!element is DBREF)
+  -- Get all the SAMEREF ref numbers we want to keep
+
+  -- SCTN Ref will be re-used as GENSEC elements
+  var !sctnRefs0 COLLECT all SCTN for $!element
+  !sctnRefs1 = ARRAY()
+  !sctnRefs2 = ARRAY()
+  do !i indices !sctnRefs0
+    if (!sctnRefs0[!i].dbref().ahlist.findFirst('TMPL').set()) then
+      !sctnRefs1.append(!sctnRefs0[!i])
+    else
+      !sctnRefs2.append(!sctnRefs0[!i])
+    endif
+  enddo
+  !sctnRefs = ARRAY()
+--  !sctnRefs.appendArray(!sctnRefs1)
+  !sctnRefs.appendArray(!sctnRefs2)
+  !this.sctnRefs = !sctnRefs
+
+  do !i indices !sctnRefs
+    -- SNOD Ref will be re-used as PLDATU elements
+    !this.snodRefs[!i] = ARRAY()
+    var !snodRefs COLLECT all SNOD with (TYPE OF OWNER eq 'SCTN') for $!sctnRefs[$!i]
+    !this.snodRefs[!i] = !snodRefs
+
+    -- SJOI Ref will be re-used as FIXING elements
+    !this.sjoiRefs[!i] = ARRAY()
+    do !j indices !this.snodRefs[!i]
+      !this.sjoiRefs[!i][!j] = ARRAY()
+      var !sjoiRefs COLLECT all SJOI for $!this.snodRefs[$!i][$!j]
+      !this.sjoiRefs[!i][!j] = !sjoiRefs
+    enddo
+
+    -- FITT Ref will be re-used as FIXING elements
+    !this.fittRefs[!i] = ARRAY()
+    var !fittRefs COLLECT all FITT with (TYPE OF OWNER eq 'SCTN')for $!sctnRefs[$!i]
+    !this.fittRefs[!i] = !fittRefs
+
+    -- CMFI Ref will be re-used as FIXING elements
+    !this.cmfiRefs[!i] = ARRAY()
+    var !cmfiRefs COLLECT all CMFI with (TYPE OF OWNER eq 'SCTN')for $!sctnRefs[$!i]
+    !this.cmfiRefs[!i] = !cmfiRefs
+
+    -- SBFI Ref will be re-used as FIXING elements
+    !this.sbfiRefs[!i] = ARRAY()
+    do !j indices !this.cmfiRefs[!i]
+      !this.sbfiRefs[!i][!j] = ARRAY()
+      var !sbfiRefs COLLECT all SBFI for $!this.cmfiRefs[$!i][$!j]
+      !this.sbfiRefs[!i][!j] = !sbfiRefs
+    enddo
+  enddo
+
+endmethod
+
+------------------------------------------------------------------------
+define method .getCopiedMembersList(!element is DBREF)
+  -- Get new member arrays for copied elements
+
+  -- !element will be a SCTN
+
+  -- SNOD Ref will be re-used as PLDATU elements
+  !this.snodCopyRefs.append(object ARRAY())
+  var !snodRefs COLLECT all SNOD for $!element
+  !this.snodCopyRefs[!this.snodCopyRefs.size()] = !snodRefs
+  !i = !this.snodCopyRefs.size()
+
+  -- SJOI Ref will be re-used as FIXING elements
+  !this.sjoiCopyRefs.append(object ARRAY())
+  do !j indices !this.snodCopyRefs[!i]
+    var !sjoiRefs COLLECT all SJOI for $!this.snodCopyRefs[$!i][$!j]
+    !this.sjoiCopyRefs[!this.sjoiCopyRefs.size()].append(!sjoiRefs)
+  enddo
+
+  -- FITT Ref will be re-used as FIXING elements
+  !this.fittCopyRefs.append(object ARRAY())
+  var !fittRefs COLLECT all FITT for $!element
+  !this.fittCopyRefs[!this.fittCopyRefs.size()] = !fittRefs
+
+  -- CMFI Ref will be re-used as FIXING elements
+  !this.cmfiCopyRefs.append(object ARRAY())
+  var !cmfiRefs COLLECT all CMFI for $!element
+  !this.cmfiCopyRefs[!this.cmfiCopyRefs.size()] = !cmfiRefs
+  !i = !this.cmfiCopyRefs.size()
+
+  -- SBFI Ref will be re-used as FIXING elements
+  !this.sbfiCopyRefs.append(object ARRAY())
+  do !j indices !this.cmfiCopyRefs[!i]
+    var !sbfiRefs COLLECT all SBFI for $!this.cmfiCopyRefs[$!i][$!j]
+    !this.sbfiCopyRefs[!this.sbfiCopyRefs.size()].append(!sbfiRefs)
+  enddo
+
+endmethod
+
+------------------------------------------------------------------------
+define method .getConnectionsToKeep(!element is DBREF)
+  -- Save all the SAMEREF connections ref numbers we want to keep
+
+    -- Filename must be set in correct mode then open alpha file
+    ALPHA FILE "%AVEVA_DESIGN_USER%/temp_stru_conns.txt" overwrite
+
+    -- Insert a header comment
+    var !clock CLOCK
+    WRITEALPHAFILE '-- ----------------------------------------------------------------'
+    WRITEALPHAFILE '-- Structural Connections Listing    Date : $!clock '
+    WRITEALPHAFILE ''
+    WRITEALPHAFILE 'ONERROR CONTINUE'
+    WRITEALPHAFILE ''
+
+    OUTPUT SAMEREF ONLY(SCTN SNOD SJOI FITT CMFI SBFI) PASS 2 TABULATE 0 $!element
+
+    -- Insert a footer comment
+    WRITEALPHAFILE '-- End Data Listing    Date : $!clock '
+    ALPHA FILE END
+
+endmethod
+
+------------------------------------------------------------------------
+define method .checkConvert(!sctn is DBREF) is BOOLEAN
+  -- Must test to prevent certain SCTNs being converted
+
+  !result = true
+  !!ce = !sctn
+  var !user USER
+  var !userc USERC
+  -- Must test to prevent certain SCTNs being converted:
+  -- Locked SCTN (Other attributes?)
+  if (!!ce.lock) then
+    !result = false
+    !this.errorText = 'You must have access to all SCTNs (LOCKED?)'
+
+  -- DAC restricted
+  elseif (!!ce.dacmod.not()) then
+    !result = false
+    !this.errorText = 'You must have access to all SCTNs (DACMOD?)'
+
+  -- Other User claims
+  elseif (not(!userc eq 'unset' or !userc eq !user)) then
+    !result = false
+    !this.errorText = 'You must have access to all SCTNs (USERCLAIMED?)'
+
+  -- MDS ??? not sure of the rule for this
+--  elseif (PURP OF $!sctn EQ 'MDS') then
+--    !result = false
+--    !this.errorText = 'You must have access to all SCTNs (Cannot convert MDS SCTNs)'
+
+  -- SCTNS with Rules ???
+--  elseif (!!ce.rlist.set()) then
+--    !result = false
+--    !this.errorText = 'You must have access to all SCTNs (Cannot convert SCTNs with Rules)'
+
+  -- SCTNs in TMPLs
+--  elseif (!!dtbFindOwnerOfType(!!ce, 'TMPL', false).set()) then
+--    !result = false
+--    !this.errorText = 'You must have access to all SCTNs (Cannot convert SCTNs in TMPLs)'
+
+  -- SCTNS with Associations as in Hole Management ???
+--  elseif (!!ce.assos.set()) then
+--    !result = false
+--    !this.errorText = 'You must have access to all SCTNs (Cannot convert SCTNs used in Associations)'
+
+  -- Used in Korean bespoke Apps????
+
+  endif
+
+  return !result
+
+endmethod
+
+------------------------------------------------------------------------
+define method .mPostFixingOrientations(!fixing is DBREF)
+
+  !!ce = !fixing
+
+  !referencedElement = !!ce.cref
+  if (!referencedElement.badref()) then
+    return
+  endif
+
+  !!ce = !referencedElement
+  var !z dir ppline NA of GENSEC wrt /*
+  !zdir = object DIRECTION(!z)
+  if (!referencedElement.joie eq !fixing) then
+    !zdir = !zdir.opposite()
+  elseif (!referencedElement.jois eq !fixing) then
+    !zdir = !zdir
+  endif
+  !z = !zdir.string()
+
+  !!ce = !fixing
+  var !y dir ppline NA of GENSEC wrt /*
+
+  !orientationString = 'Z is ' & !z & ' and Y is ' & !y
+  !orientation = object ORIENTATION(!orientationString)
+  !orientation = !orientation.wrt(/* )
+
+  if (!y inset('U','D')) then
+    -- Use Original orientation
+  else
+    -- Adjust orientation by 90 degrees because PJOI were always wrong (SJOIs sometimes?)
+    !oldNorth = !orientation.ydir()
+    !oldEast = !orientation.xdir()
+    !newOrientationString = 'X is ' & !oldNorth.string() & ' and Y is ' & !oldEast.opposite().string()
+    !newOrientation = object ORIENTATION(!newOrientationString)
+    !fixing.orientation = !newOrientation
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+define method .tmplStore(!element is DBREF)
+
+  !!ce = !element
+  NEW TPWL
+  NEW TMAR
+  !this.tmplStorageArea = !!ce
+  var !collect collect all TMPL for $!element
+  do !i indices !collect
+    !this.tmplRefs[!i] = !collect[!i].dbref()
+    !this.tmplOwnerRefs[!i] = !collect[!i].dbref().owner
+    !this.tmplRefs[!i].lock = false
+    !originalTmpl = !this.tmplRefs[!i]
+    !tmplMembers = !this.tmplRefs[!i].members
+    !!ce = !this.tmplStorageArea
+    TAIL
+    NEW TMPL COPY LIKE $!originalTmpl
+    !this.newTmplRefs[!i] = !!ce
+    do !j indices !tmplMembers
+      INCLUDE $!tmplMembers[$!j]
+    enddo
+    !!ce = !this.tmplRefs[!i]
+    DELETE TMPL
+  enddo
+  !!ce = !element
+
+endmethod
+------------------------------------------------------------------------
+define method .tmplRestore()
+
+  do !i indices !this.tmplRefs
+    !temporaryTmpl = !this.newTmplRefs[!i]
+    !tmplMembers = !this.newTmplRefs[!i].members
+    !!ce = !this.tmplOwnerRefs[!i]
+    TAIL
+    NEW TMPL COPY LIKE $!temporaryTmpl
+    do !j indices !tmplMembers
+      INCLUDE $!tmplMembers[$!j]
+    enddo
+  enddo
+
+  !!ce = !this.tmplStorageArea
+  TPWL
+  DELETE TPWL
+
+endmethod
+
+---------------------------------------------
+define method .convertRules(!element is DBREF)
+
+  !ruleConverter = object MDSCONVERTTOGENSEC()
+  !ruleConverter.resetrules(!element)
+  !ruleConverter.ruleErrors.clear()
+  !ruleConverter.correctRuleErrors(!element)
+
+  write '***** These are Rule Errors that persist after conversion *****'
+  QUERY VAR !ruleConverter.ruleErrors
+
+endmethod

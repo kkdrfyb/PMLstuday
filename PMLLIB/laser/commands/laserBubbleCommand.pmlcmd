@@ -1,0 +1,157 @@
+-----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            laserBubbleCommand.pmlcmd
+--   Type:          command
+--   Group:         Laser
+--
+--   Keyword:       laser
+--   Module:        design
+--   Replaces:
+--
+--  Author:          Undefined
+--  Created:         Fri Jul 27 10:30:54 2012
+
+--
+--  Description:     Command object to control display characteristics of laser data
+--
+----------------------------------------------------------------------
+setup command !!laserBubbleCommand
+
+   member              .view   is GADGET
+exit
+
+------------------------------------------------------------------------
+-- Method:      laserBubbleCommand
+-- Description: Constructor
+------------------------------------------------------------------------
+define method .laserBubbleCommand()
+  -- initialise events and command key
+  !this.key     = 'AVEVA.Laser.BubbleCommand'
+  !this.execute = 'execute'
+endmethod
+
+------------------------------------------------------------------------
+-- Method:      execute
+-- Description: Execute event
+------------------------------------------------------------------------
+
+define method .execute(!args              is ARRAY)
+   -- Get form containing view to act on
+   -- Get the current view
+   !form = !!fmsys.currentDocument()
+   handle any
+      return
+   endhandle
+   if (!form.unset()) then
+     return
+   endif
+
+   if (!form.type() ne 'GM3D') then
+      if (not defined(!form.view)) then
+        return
+      endif
+      !graphicalView =  !form.view
+   else
+      !graphicalView =  !form
+   endif
+
+   -- Check is a 3D form
+   if (not !graphicalView.type().eq('GM3D')) then
+     return
+   endif
+
+
+   if (!args[0] eq 'dialog') then
+      show !!laserBubble
+      !!laserBubble.view                       = !graphicalView
+
+      if(!graphicalView.tag ne 'LASER') then
+         !graphicalView.saveView(5)
+      endif
+
+
+   elseif (!args[0] eq 'pick') then
+      -- Initialise EDG
+      !packet = object EDGPACKET()
+      !packet.definePosition('')
+      !packet.pickpacket.picks[1].positioning  = false
+      !packet.pickpacket.picks[1].prompt       = 'Select location to view in bubble'
+      !packet.pickpacket.picks[1].pick.stdExternal()
+
+      !this.view                               = !graphicalView
+      !packet.action                           = '!!laserBubbleCommand.edgPickBubble(!this.return[1])'
+      !packet.remove                           = true
+
+      -- Start EDG
+      !!edgCntrl.add(!packet)
+
+   elseif (!args[0] eq 'restore') then
+     if(!graphicalView.tag eq 'LASER' ) then
+      !graphicalView.restoreView(5)
+      !graphicalView.eyeMode                   = false
+      !graphicalView.tag                       = ''
+     endif
+
+   endif
+
+endmethod
+
+-----------------------------------------------------------------------
+--
+-- Method:      .edgPickBubble()
+--
+-- Description: Pick and item and select it in the list
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .edgPickBubble(!data        is ANY)
+
+   -- If we have not pick AID graphic return
+   if (!data.type ne 'ELEMENT') then
+      print $!data
+      return
+   endif
+
+   !position                              = !data.position.wrt(WORLD)
+   !east                                  = !position.east.convertUnits('mm').string().before('mm')
+   !north                                 = !position.north.convertUnits('mm').string().before('mm')
+   !up                                    = !position.up.convertUnits('mm').string().before('mm')
+
+   -- Get the list of available bubbles to display
+   VAR !bubbles      LMI DRIVER 'aveva' EXT 'getBubbleByXYZ $!east $!north $!up'
+   !information                           = !bubbles.split(',')
+   if ((!information.size() ge 1) and (!information[1] ne '-1')) then
+      -- Save the current viewport location and setting so it can be
+      -- restored, but only if not in a bubble view already
+      if (!this.view.tag ne 'LASER') then
+         !this.view.saveView(5)
+      endif
+
+      !bubble                             = object LASEROBJECT(!information[1])
+
+      !from[1]                            = !bubble.position.east.dbunits().value()
+      !from[2]                            = !bubble.position.north.dbunits().value()
+      !from[3]                            = !bubble.position.up.dbunits().value()
+
+      !through[1]                         = !position.east.dbunits().value()
+      !through[2]                         = !position.north.dbunits().value()
+      !through[3]                         = !position.up.dbunits().value()
+
+      !this.view.eyeMode                  = true
+      !this.view.walkthrough              = true
+      !this.view.projection               = 'PERSPECTIVE'
+      !this.view.from                     = !from
+      !radius                             = 500
+      !this.view.radius                   = !radius
+      !this.view.range                    = !radius * 4
+      !this.view.through                  = !through
+      !this.view.tag                      = 'LASER'
+
+   endif
+
+endmethod

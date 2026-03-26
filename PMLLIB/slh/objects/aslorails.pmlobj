@@ -1,0 +1,150 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslorails.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslorails(DBREF,DBREF,ARRAY)     -
+--  createRail(DBREF,STRING)         -
+--  save(DBREF,STRING,DBREF,STRING)  ARRAY
+--  setEndReferences(DBREF)          -
+--
+define object ASLORAILS
+member .mRailSet is DBREF
+member .mRpath is ASLORPATH
+member .mAvailablePointr is ARRAY
+member .mXOffsets is ARRAY
+
+endobject
+--------------------------------------------------
+define method .aslorails(!aRailSet is DBREF, !aRpath is DBREF,  !aXOffsets is ARRAY)
+-- Constructor
+!this.mRailSet = !aRailSet
+!this.mRpath = object ASLORPATH(!aRpath )
+do !vRpathMember values !aRpath.members
+    if (!vRpathMember.type eq 'POINTR' ) then
+        !this.mAvailablePointr.append(!vRpathMember)
+    endif
+enddo
+!this.mXOffsets = !aXOffsets
+
+endmethod
+--------------------------------------------------
+define method .save(!aTopRailSpec is DBREF, !aTopRailJusl is STRING, !aOtherRailSpec is DBREF, !aOtherRailJusl is STRING ) is ARRAY
+-- Save elements
+!vReference = !!ce
+!vExistingRails = !this.mRailSet.members.size()
+!vRequiredRails = !this.mXOffsets.size()
+
+-- Now set spref and rules on rails
+!vHandRails = object ARRAY()
+if (not !this.mRailSet.badref()  ) then
+    do !vRailMember values !this.mRailSet.members
+        skip if (!vRailMember.type ne 'RAIL' )
+        if (!vRailMember.sequence eq 1 and not !aTopRailSpec.badref() ) then
+            !vRailMember.spref = !aTopRailSpec
+            !vRailMember.function = 'HAND'
+            if (not !aTopRailJusl.empty() ) then
+                !vRailMember.jusl = !aTopRailJusl
+            endif
+        elseif ( not !aOtherRailSpec.badref() ) then
+            !vRailMember.spref = !aOtherRailSpec
+            !vRailMember.function = ''
+            if (not !aOtherRailJusl.empty() ) then
+                !vRailMember.jusl = !aOtherRailJusl
+            endif
+        endif
+-- Set end references
+        !this.setEndReferences( !vRailMember )
+-- Set rules
+        !!ce = !vRailMember
+        !vIndex = !vRailMember.sequence
+        if (!vIndex le !vRequiredRails) then
+            rule set zoffset ( railheight number $!vIndex of HANDRA )
+            !vRailMember.xoffset = !this.mXOffsets[!vIndex]
+            !vHandRails.append( !vRailMember )
+            !vRailMember.radsetflag = true
+        endif
+    enddo
+    if (!vExistingRails + 1 le !vRequiredRails ) then
+        do !vIndex from !vExistingRails + 1 to !vRequiredRails
+            !!ce = !this.mRailSet
+            if (!vIndex gt 1) then
+                new rail after last member
+            else
+                new rail
+            endif
+            !vRailMember = !!ce
+    -- Set end references
+            !this.setEndReferences( !vRailMember )
+    -- Set rules
+            rule set zoffset ( railheight number $!vIndex of HANDRA )
+            !vRailMember.xoffset = !this.mXOffsets[!vIndex]
+            if (!vIndex eq 1) then
+                !vRailMember.spref =  !aTopRailSpec
+                !vRailMember.function = 'HAND'
+                if (not !aTopRailJusl.empty() ) then
+                    !vRailMember.jusl = !aTopRailJusl
+                endif
+            else
+                !vRailMember.spref = !aOtherRailSpec
+                !vRailMember.function = ''
+                if (not !aOtherRailJusl.empty() ) then
+                    !vRailMember.jusl = !aOtherRailJusl
+                endif
+                !vHandRails.append( !vRailMember )
+            endif
+        enddo
+    elseif (!vExistingRails gt !vRequiredRails ) then
+        !vMembers = !this.mRailSet.members
+        do !vIndex from !vRequiredRails + 1 to !vExistingRails
+            !!ce = !vMembers[!vIndex]
+            delete RAIL
+        enddo
+    endif
+endif
+
+if (not !vReference.badref() ) then
+    !!ce = !vReference
+endif
+
+endmethod
+---------------------------------------------
+define method .createRail(!aSpecification is DBREF, !aJustification is STRING)
+-- Create Rail
+new rail after last member
+!vRailElement = !!ce
+!vRailElement.spref = !aSpecification
+!vRailElement.jusl = !aJustification
+!this.setEndReferences( !vRailElement)
+
+endmethod
+---------------------------------------------
+define method .setEndReferences(!aElement is DBREF)
+-- Set end references
+if (!this.mAvailablePointr.size() gt 0) then
+    !vPointr = !this.mAvailablePointr.first()
+    !aElement.staref = !vPointr
+    !vPointr = !this.mAvailablePointr.last()
+    !aElement.endref = !vPointr
+else
+    !!ce = !aElement
+    staref unset
+    endref unset
+endif
+endmethod

@@ -1,0 +1,1150 @@
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+-------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            MdsHangerComponents.pmlobj
+--  Author:          Richard Martin
+--  Created:         17 October 2014
+--
+--  Description:  <object that positions hanger components within a HANG element>
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  connectClevis()                  -                   <connect the clevis>
+--  connectEyeRod(POSITION,POSITION,REAL) -                   <connect the eye rod>
+--  connectPcla()                    -                   <connect the pclamp>
+--  connectRod(POSITION,POSITION,REAL) -                   <connect the current element hrod>
+--  connectSlug()                    -                   <connect the slug>
+--  connectVsprOrHele()              -                   <connect a VSPR or HELE element>
+--  getDoubleRodLength(REAL,REAL)    ARRAY               <deal with instances of two rods>
+--  getRodInsertDepths(DBREF)        ARRAY               <get the insert depth properties for each end of the passed rod>
+--  getSingleRodLength(REAL,REAL)    ARRAY               <deal with instances of only one rod>
+--  isTubeParallelToSection()        BOOLEAN             <helper method that tells us if the pipe is parallel to the connected steelwork>
+--  mdsHangerComponents(MDSHANG)     -                   <constructor using an existing mdshang instance>
+--
+define object MDSHANGERCOMPONENTS
+
+  --store a reference to the calling mdsHang instance. This will give us access to HANG level data
+  member .mdsHangInstance is MDSHANG
+
+endobject
+
+----------------------------------------------------------------------
+--
+-- Method:      mdsHangerComponents
+--
+-- Description: <constructor using an existing mdshang instance>
+--
+----------------------------------------------------------------------
+define method .mdsHangerComponents(!hang is MDSHANG)
+
+  !this.mdsHangInstance = !hang
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      connectRod
+--
+-- Description: <connect the current element hrod>
+--
+----------------------------------------------------------------------
+define method .connectRod(!hposSaved is POSITION, !tposSaved is POSITION, !diff is REAL)
+
+  --get the number of rods in this hanger
+  !numOfRods = !this.mdsHangInstance.hang.mcount('HROD')
+
+  -- current element is HROD
+  !height = height
+  !hrod = !!ce
+
+  if(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.oneRodFixed) then
+    -- only one rod for fixed spring. No turnbuckle or spring (fh01-HT23) or
+    -- The upper rod is an eye rod with a fixed length (See P5001 page 01 - T-3)
+    -- Rod length should be adjusted by full difference
+    !height = (!height + !diff)
+
+    -- get the insert depths from prev and next components
+    !insert = !this.getRodInsertDepths(!!ce)
+
+  elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.oneRodVariable) then
+    -- only one rod for variable spring. No turnbuckle or spring (fh01-HT23) or
+    -- The upper rod is an eye rod with a fixed length (See P5001 page 01 - T-3)
+    -- Rod length should be adjusted by full difference
+    !height = (!height + !diff)
+
+    -- get the insert depths from prev and next components
+    !insert = !this.getRodInsertDepths(!!ce)
+
+  elseif(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.eyeRodFixed or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.eyeRodVariable)  then
+
+    -- only one rod with eyerod. No turnbuckle or spring (fh01-HT23) or
+    -- The upper rod is an eye rod with a fixed length (See P5001 page 01 - T-3)
+    -- Rod length should be adjusted by full difference
+    !height = (!height + !diff)
+
+    -- get the insert depths from prev and next components
+    !insert = !this.getRodInsertDepths(!!ce)
+    !rodInsertDepthA = !insert[1]
+    !rodInsertDepthB = !insert[2]
+
+    if (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('VH65')  and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+      !rodInsertDepthB = !rodInsertDepthA
+    elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('FH83')  and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+      !rodInsertDepthB = prop RTVA
+      !rodInsertDepthA = prop RTVB of HELE 1 of HANG 1
+    endif
+
+    !!ce = !hrod
+    if (defined(!rodInsertDepthA)) then
+      desp num 1 $!rodInsertDepthA
+    endif
+
+    if (defined(!rodInsertDepthB)) then
+      desp num 2 $!rodInsertDepthB
+    endif
+
+  elseif(!numOfRods eq 1) then
+
+    !heights = !this.getSingleRodLength(!height, !diff)
+    if (!heights[1].set()) then
+      !rodInsertDepthA = !heights[1]
+    endif
+    if (!heights[2].set()) then
+      !rodInsertDepthA = !heights[2]
+    endif
+    !height = !heights[3]
+    -- end of single rod
+  else
+
+    -- Two rods. A turnbuckle or a spring
+    -- Rod length should be adjusted by half the difference
+    !heights = !this.getDoubleRodLength(!height, !diff)
+    if (!heights[1].set()) then
+      !rodInsertDepthA = !heights[1]
+    endif
+    if (!heights[2].set()) then
+      !rodInsertDepthA = !heights[2]
+    endif
+
+  endif
+
+  !!ce = !hrod
+
+  --try and work out the new rod height
+  if (defined(!rodInsertDepthA) and defined(!rodInsertDepthB)) then
+    !rodheight = !height + !rodInsertDepthA.real() + !rodInsertDepthB.real()
+  else
+    !rodheight = !height + !!ce.despar[1] + !!ce.despar[2]
+  endif
+  !rodheight = !rodheight.nint()
+  !mdsMinHeight = :MDSMinHeight of catref
+  !mdsMaxHeight = :MDSMaxHeight of catref
+
+  if(!rodheight.real() gt !mdsMaxHeight) then
+    !!ce = !this.mdsHangInstance.hang
+    !!ce.hpos = !hposSaved
+    !!ce.tpos = !tposSaved
+    !!ce = !!mdsSupportEditor.support.mdsHangerSupportObject.anci
+    !errText = 'Beam and pipe are too far from each other. Rod required length $!rodheight is greater than $!mdsMaxHeight length allowed'
+    return error 9 '$!errText'
+  endif
+  if(!rodheight.real() lt !mdsMinHeight) then
+    !!ce = !this.mdsHangInstance.hang
+    !!ce.hpos = !hposSaved
+    !!ce.tpos = !tposSaved
+    !!ce = !!mdsSupportEditor.support.mdsHangerSupportObject.anci
+    !errText = 'Beam and pipe are too close to each other. Rod required length $!rodheight is smaller than $!mdsMinHeight length allowed'
+    return error 9 '$!errText'
+  endif
+
+  height $!height
+  fconn
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      .getSingleRodLength
+--
+-- Description: <deal with instances of only one rod>
+--
+----------------------------------------------------------------------
+define method .getSingleRodLength(!height is REAL, !diff is REAL) is ARRAY
+
+  !height = (!height + !diff)
+  !hrod = !!ce
+
+  -- Determine the Hanger HROD number located at, and find the adjacent TRNB or VSPR element
+  if (!!ce.fullname.match('HROD 1').gt(0)) then
+    if (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.m5Constant and !!ce.fullname.match('HROD 1').gt(0)) then
+      !height = (height of HROD 2 of prev hang)
+      handle ANY
+        !rodInsertDepthA = prop RTVA of next vspr
+        !rodInsertDepthB = prop RTVB of prev 2 hnut
+      elsehandle NONE
+        !rodInsertDepthA = prop RTVA of VSPR 1 of href of owner
+        !rodInsertDepthB = prop RTVB of last HNUT
+        handle ANY
+          !rodInsertDepthB = prop RTVB of last CLEVIS
+        endhandle
+      endhandle
+
+    else
+
+      do
+        next
+        handle ANY
+          break
+        endhandle
+        if ((!!ce.type.eq('TRNB')) or (!!ce.type.eq('VSPR'))) then
+          !rodInsertDepthA = prop RTVA
+          if (!rodInsertDepthA.unset()) then
+            if (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset('VH36','VH37','VH38','VH39','VH44','VH45','VH46','VH47')  and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+              !rodInsertDepthA = prop RTVB of prev 3
+              !rodInsertDepthB = prop THLB of HROD 1
+            endif
+          else
+            !rodInsertDepthB = prop RTVB of prev 4
+            handle ANY
+            endhandle
+          endif
+          break
+        else
+          if (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('VH63') and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+            !rodInsertDepthA = prop RTVA of VSPR 1 of href of owner
+            !rodInsertDepthB = prop RTVB of CLEVIS 1
+            break
+          elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('VH66') and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+            !rodInsertDepthA = prop RTVA of VSPR 1 of href of owner
+            !rodInsertDepthB = prop THLB of HROD 1
+            break
+          elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.m5Constant) then
+            !rodInsertDepthA = prop RTVA of VSPR 1 of href of owner
+            !rodInsertDepthB = prop RTVB of last HNUT
+            break
+          else
+
+            -- Skip if this hanger is number 1 in the hanger list - i.e. When There are 3 HANGERS
+            -- in the ONE RESTRAINT Template SKIP if HANGER name is '<supportname>/H2 or /H3'
+            -- e.g. MDS HANGER Templates --> 'FH59, FH60<PSL & Grinnell Hangers>
+            -- or FH80 to FH85 inclusive <Grinnell Hangers Only> etc...
+            skip if (!this.mdsHangInstance.hangOrder.eq(1))
+
+            -- Cannot test if styp variable exists - i.e. if (defined(!!ce.owner.href.styp)) then
+            -- Therefore handle any error  and SKIP as shown below when setting to the variable 'teststyp'
+            !testAnci = anci 1 of own
+            handle NONE
+              !unusedTestAnciStyp = !testAnci.styp
+              handle ANY
+                -- Hang 2 is connected to h1. H1 has no styp but rod insertion depths need changing
+                -- if you change rod sizes for instance.
+                if ((!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleChannelRodConnectionFixed) and !!mdsoptions.templatehangers.val.dbref().description.eq('PIHASA Hanger Configurations') ) then
+                  !rodInsertDepthA = prop RTVB of CLEV 1
+                  handle (2,113)
+                    !rodInsertDepthA = prop RTVB of HNUT 1
+                  endhandle
+                  !rodInsertDepthB = prop RTVB of last HNUT
+                elseif ((!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.dSSpring and !!mdsoptions.templatehangers.val.dbref().description.eq('PIHASA Hanger Configurations') )) then
+                  !rodInsertDepthA = prop RTVB of vspr 1 of HANG 1
+                  !rodInsertDepthB = prop RTVB of last HNUT
+                endif
+                skip
+              elsehandle NONE
+                if (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('FH01','FH02','FH03','FH04','FH23')  and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+                  !!ce = !hrod
+                  !rodInsertDepthA = prop RTVB of HNUT 1
+                  !rodInsertDepthB = prop RTVB of CLEV 1
+                  break
+                elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('FH80','FH84')  and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+                  !!ce = !hrod
+                  !rodInsertDepthA = prop RTVB of HELE 1 of HANG 1
+                  if (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('FH80')  and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+                    !rodInsertDepthB = prop RTVB of CLEV 1
+                  elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('FH84')  and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+                    !rodInsertDepthB = prop THLB of HROD 1
+                  endif
+                  break
+                elseif ((!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleChannelRodConnectionFixed) and !!mdsoptions.templatehangers.val.dbref().description.eq('PIHASA Hanger Configurations') ) then
+                  !rodInsertDepthA = prop RTVB of CLEV 1
+                  handle (2,113)
+                    !rodInsertDepthA = prop RTVB of HNUT 1
+                  endhandle
+                  !rodInsertDepthB = prop RTVB of last HNUT
+                elseif ((!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.dSSpring  and !!mdsoptions.templatehangers.val.dbref().description.eq('PIHASA Hanger Configurations'))) then
+                  !rodInsertDepthA = prop RTVB of vspr 1 of HANG 1
+                  !rodInsertDepthB = prop RTVB of last HNUT
+                  handle ANY
+                    !rodInsertDepthB = prop RTVB of last CLEV
+                  endhandle
+                  break
+                else
+                  skip
+                endif
+              endhandle
+            elsehandle ANY
+              if (!!ce.owner.href.set()) then
+                !unusedTestStyp = !!ce.owner.href.styp
+                handle ANY
+                  -- Hang 2 is connected to h1. H1 has no styp but rod insertion depths need changing
+                  -- if you change rod sizes for instance.
+                  if ((!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleChannelRodConnectionFixed) and !!mdsoptions.templatehangers.val.dbref().description.eq('PIHASA Hanger Configurations') ) then
+                    !rodInsertDepthA = prop RTVB of CLEV 1
+                    handle (2,113)
+                      !rodInsertDepthA = prop RTVB of HNUT 1
+                    endhandle
+                    !rodInsertDepthB = prop RTVB of last HNUT
+                  elseif ((!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.dSSpring  and !!mdsoptions.templatehangers.val.dbref().description.eq('PIHASA Hanger Configurations') )) then
+                    !rodInsertDepthA = prop RTVB of vspr 1 of HANG 1
+                    !rodInsertDepthB = prop RTVB of last HNUT
+                  endif
+                  skip
+                elsehandle NONE
+                  if (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('FH01','FH02','FH03','FH04','FH23')  and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+                    !!ce = !hrod
+                    !rodInsertDepthA = prop RTVB of HNUT 1
+                    !rodInsertDepthB = prop RTVB of CLEV 1
+                    break
+                  elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('FH80','FH84')  and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+                    !!ce = !hrod
+                    !rodInsertDepthA = prop RTVB of HELE 1 of HANG 1
+                    if (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('FH80')  and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+                      !rodInsertDepthB = prop RTVB of CLEV 1
+                    elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('FH84')  and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+                      !rodInsertDepthB = prop THLB of HROD 1
+                    endif
+                    break
+                  elseif ((!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleChannelRodConnectionFixed) and !!mdsoptions.templatehangers.val.dbref().description.eq('PIHASA Hanger Configurations') ) then
+                    !rodInsertDepthA = prop RTVB of CLEV 1
+                    handle (2,113)
+                      !rodInsertDepthA = prop RTVB of HNUT 1
+                    endhandle
+                    !rodInsertDepthB = prop RTVB of last HNUT
+                  elseif ((!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.dSSpring  and !!mdsoptions.templatehangers.val.dbref().description.eq('PIHASA Hanger Configurations') )) then
+                    !rodInsertDepthA = prop RTVB of vspr 1 of HANG 1
+                    !rodInsertDepthB = prop RTVB of last HNUT
+                    handle ANY
+                      !rodInsertDepthB = prop RTVB of last CLEV
+                    endhandle
+                    break
+                  else
+                    skip
+                  endif
+                endhandle
+              endif
+            endhandle
+          endif
+        endif
+      enddo
+    endif
+  endif
+  !!ce = !hrod
+  if (defined(!rodInsertDepthA)) then
+    if (!rodInsertDepthA.unset().not()) then
+      desp num 1 $!rodInsertDepthA
+      if (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset('FH80')  and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+        !!ce = HROD 1 of HANG 3
+        desp num 1 $!rodInsertDepthA
+      endif
+    endif
+  endif
+
+  !!ce = !hrod
+  if (defined(!rodInsertDepthB)) then
+    desp num 2 $!rodInsertDepthB
+    if (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset('FH80')  and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+      !!ce = HROD 1 of HANG 3
+      desp num 2 $!rodInsertDepthB
+    endif
+  endif
+  !!ce = !hrod
+
+  !return[1] = !rodInsertDepthA
+  handle any
+    !return[1] = object STRING()
+  endhandle
+  !return[2] = !rodInsertDepthB
+  handle any
+    !return[2] = object STRING()
+  endhandle
+  !return[3] = !height
+
+  return !return
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      .getDoubleRodLength
+--
+-- Description: <deal with instances of two rods>
+--
+----------------------------------------------------------------------
+define method .getDoubleRodLength(!height is REAL, !diff is REAL) is ARRAY
+
+  !hrod = !!ce
+  !height = !height + (!diff / 2)
+  -- If a TURNBUCKLE is a member of the Hanger -- The TWO 'HRODs'<Hanger Rods> Insertion Length properties RINA/RINB need
+  -- to be adjusted to suit the new ROD size/diameter and the 'TRNB'<Turnbuckle> Insertion Length properties RTVA/RTVB
+  !hrod = !!ce
+  -- Determine the Hanger HROD number located at, and find the adjacent TRNB or VSPR element
+  if (!!ce.fullname.match('HROD 1').gt(0)) then
+    do
+      next
+      handle ANY
+        break
+      endhandle
+      if ((!!ce.type.eq('TRNB')) or (!!ce.type.eq('VSPR'))) then
+        !rodInsertDepthA = prop RTVA
+        if (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('FH81','FH85') and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+          !rodInsertDepthB = prop RTVB
+          !!ce = !hrod
+          !rodInsertDepthA = prop RTVB of HELE 1 of HANG 1
+        elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('VH89','VH88') and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+          !rodInsertDepthA = prop RTVB of HELE 1 of HANG 1
+          !rodInsertDepthB = prop RTVA
+        else
+          !rodInsertDepthB = prop RTVB of prev 4
+          handle ANY
+          endhandle
+        endif
+        break
+      else
+        skip
+      endif
+    enddo
+
+  elseif (!!ce.fullname.match('HROD 2').gt(0)) then
+
+    do
+
+      PREV
+      handle ANY
+        break
+      endhandle
+
+      if ((!!ce.type.eq('TRNB') or !!ce.type.eq('VSPR') or !!ce.type.eq('HNUT')) and (!!ce.stype.match('WELDLESS EYE NUT').gt(0))) then
+        !rodInsertDepthA = prop RTVB
+        -- Cannot test if styp variable exists - i.e. if (defined(!!ce.owner.href.styp)) then
+        -- Therefore handle any error as shown below when setting to the variable 'teststyp'
+        !unusedTestAnci = anci 1 of own
+        handle NONE
+          if (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('VH13','VH14','VH15','VH16','VH21','VH22','VH23','VH24') and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+            !rodInsertDepthB = prop RTVA of next 3
+            handle ANY
+            endhandle
+          elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset('VH40','VH41','VH42','VH43','VH48','VH49','VH50','VH51') and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations') ) then
+            !rodInsertDepthB = prop THLB of HROD 2
+            handle ANY
+            endhandle
+          elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset('FH22') and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+            !rodInsertDepthB = prop THLB of HROD 2
+            handle ANY
+            endhandle
+          elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('FH85') and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+            !rodInsertDepthA = prop THLB of HROD 2
+            handle ANY
+            endhandle
+            !rodInsertDepthB = prop RTVA
+            handle ANY
+            endhandle
+          elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('VH89','VH88') and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+            !rodInsertDepthB = prop RTVA of VSPR 1
+          elseif((!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleChannelRodConnectionVariable or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleChannelRodConnectionFixed or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.riserClamp) and !!mdsoptions.templatehangers.val.dbref().description.eq('PIHASA Hanger Configurations')) then
+            !rodInsertDepthB = prop RTVB of last HNUT
+            handle ANY
+              !rodInsertDepthB = prop RTVB of last CLEVIS
+            endhandle
+          else
+            !rodInsertDepthB = prop RTVB of next 4
+            handle ANY
+            endhandle
+          endif
+        elsehandle ANY
+          if (!!ce.owner.href.set()) then
+            if ((!!ce.owner.href.type.eq('VSPR')) or (!!ce.owner.href.type.eq('HANG'))) then
+              if (!!mdsSupportEditor.support.mdsHangerSupportObject.softType inset ('VH89','VH88') and !!mdsoptions.templatehangers.val.dbref().description.neq('PIHASA Hanger Configurations')) then
+                !rodInsertDepthB = prop RTVA of VSPR 1
+              elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.channelAssembly and !!mdsoptions.templatehangers.val.dbref().description.eq('PIHASA Hanger Configurations')) then
+                !rodInsertDepthB = prop RTVB of last HNUT
+                handle ANY
+                  !rodInsertDepthB = prop RTVB of last CLEVIS
+                  handle any
+                  endhandle
+                endhandle
+              elseif ((!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.clevisAndLugVariable or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.clevisAndLugFixed) and !!mdsoptions.templatehangers.val.dbref().description.eq('PIHASA Hanger Configurations') ) then
+                !rodInsertDepthB = prop RTVB of last HNUT
+                handle ANY
+                  !rodInsertDepthB = prop RTVB of last CLEVIS
+                  handle any
+                  endhandle
+                endhandle
+              elseif((!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.eyeRodFixed or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.eyeRodVariable or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.riserClamp) and !!mdsoptions.templatehangers.val.dbref().description.eq('PIHASA Hanger Configurations')) then
+                !rodInsertDepthB = prop RTVB of last hnut
+                handle ANY
+                  !rodInsertDepthB = prop RTVB of last CLEVIS
+                  handle any
+                  endhandle
+                endhandle
+              else
+                skip
+              endif
+            else
+              !rodInsertDepthB = prop RTVB of next 4
+              handle ANY
+                !rodInsertDepthB = prop RTVB of LAST HNUT
+                handle any
+                endhandle
+              endhandle
+            endif
+          else
+            !rodInsertDepthB = prop RTVB of next 4
+            handle ANY
+              !rodInsertDepthB = prop RTVB of LAST HNUT
+              handle any
+              endhandle
+            endhandle
+          endif
+        endhandle
+        break
+      else
+        skip
+      endif
+    enddo
+  endif
+  !!ce = !hrod
+  if (defined(!rodInsertDepthA)) then
+    desp num 1 $!rodInsertDepthA
+  endif
+
+  if (defined(!rodInsertDepthB)) then
+    desp num 2 $!rodInsertDepthB
+  endif
+
+  !return[1] = !rodInsertDepthA
+  handle any
+    !return[1] = object STRING()
+  endhandle
+  !return[2] = !rodInsertDepthB
+  handle any
+    !return[2] = object STRING()
+  endhandle
+  !return[3] = !height
+
+  return !return
+
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      connectEyeRod
+--
+-- Description: <connect the eye rod>
+--
+----------------------------------------------------------------------
+define method .connectEyeRod(!hposSaved is POSITION, !tposSaved is POSITION, !diff is REAL)
+
+  var !curlength const dist pa to pl
+  if (!curlength.real() eq 0) then
+    !curlength = !!ce.catref.:MDSMinHeight.string()
+  endif
+  height $!curlength
+
+  if (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.noRods) then
+    -- No middle connection. With a top connection
+    if(!diff.nint() ne 0) then
+      -- we need a to change eyrd height.
+      -- First we try to change the eyebolt height
+      !saveHeight = height
+      !height = (!curlength.real() + !diff)
+      height $!height
+      var !newCurlength const dist pa to pl
+      if(!curlength.real() eq !newCurlength.real()) then
+        -- rod length is fixed and can't be change.
+        if(!diff.nint() gt 0) then
+          -- if we need a longer eyerod we can try to "release" the thread
+          -- minimum free thread length should be at least 1.5 times the eyebolt's diam
+          -- to be used by the lock nut and the eye nut
+          !rodDia = pa bore
+          !minThread = 1.5 * !rodDia.real()
+          !maxThread = para[4]
+          if(!diff le (!maxThread - !minThread)) then
+            -- "release" the thread by !diff
+            !newThread = !maxThread - !diff
+            desp num 1 $!newThread
+          else
+            -- Thread length is too short to adjust the difference
+            !!ce = !this.mdsHangInstance.hang
+            !!ce.hpos = !hposSaved
+            !!ce.tpos = !tposSaved
+            !!ce = !!mdsSupportEditor.support.mdsHangerSupportObject.anci
+            !stdDistI = !stdDist.real().nint()
+            !actualDistI = !actualDist.real().nint()
+            !errText = 'Hanger has a fixed height. Current hanger height is $!actualDistI$n. Required height should be $!stdDistI$n.'
+            return error 9 '$!errText'
+          endif
+        else
+          -- if we need a sorter eyerod we can not try to "un-release" the thread
+          -- Since it is already "un-release" to the maximum (using desp[1] equal to max thread length
+          !!ce = !this.mdsHangInstance.hang
+          !!ce.hpos = !hposSaved
+          !!ce.tpos = !tposSaved
+          !!ce = !!mdsSupportEditor.support.mdsHangerSupportObject.anci
+          !stdDistI = !stdDist.real().nint()
+          !actualDistI = !actualDist.real().nint()
+          !errText = 'Hanger has a fixed height. Current hanger height is $!actualDistI$n. Required height should be $!stdDistI$n.'
+          return error 9 '$!errText'
+        endif
+      else
+        -- Restores the original height
+        height $!saveHeight
+        -- Rod length can be changed. We check that it is in the limit
+        !mdsMinHeight = :MDSMinHeight of catref
+        !mdsMaxHeight = :MDSMaxHeight of catref
+        if(!height gt !mdsMaxHeight and (!mdsMaxHeight.gt(0) )) then
+          !!ce = !this.mdsHangInstance.hang
+          !!ce.hpos = !hposSaved
+          !!ce.tpos = !tposSaved
+          !!ce = !!mdsSupportEditor.support.mdsHangerSupportObject.anci
+          !errText = 'Beam and pipe are too far from each other. Rod required length $!height is greater than $!mdsMaxHeight length allowed'
+          return error 9 '$!errText'
+        endif
+        if(!height lt !mdsMinHeight) then
+          !!ce = !this.mdsHangInstance.hang
+          !!ce.hpos = !hposSaved
+          !!ce.tpos = !tposSaved
+          !!ce = !!mdsSupportEditor.support.mdsHangerSupportObject.anci
+          !errText = 'Beam and pipe are too close to each other. Rod required length $!height is smaller than $!mdsMinHeight length allowed'
+          return error 9 '$!errText'
+        endif
+        height $!height
+        conn
+        handle any
+          fconn
+        endhandle
+      endif
+    endif
+
+    return
+
+  endif
+
+  var !curlength const dist pa to pl
+  height $!curlength
+
+  if(!!ce.order gt 3) then
+
+    -- Eye rod is used as the top connection to the beam
+    -- Hanger is connected to the beam through a Eye Rod and a Beam Attachment
+    -- need to rotate the Eye Rod and the Beam Attachment to be with the long side along the beam
+    --revisit, fittings no longer used need an alternative
+    var !plateDir pplin na of $!<this.mdsHangInstance.hanci[1].compref> y dir
+    conn and p3 is $!plateDir
+    handle ANY
+    endhandle
+  else
+    -- Eye Rod is used as the bottom connection to the pipe
+    conn
+    handle ANY
+      fconn
+    endhandle
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      connectClevis
+--
+-- Description: <connect the clevis>
+--
+----------------------------------------------------------------------
+define method .connectClevis()
+
+  if (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.clevisAndLugFixed) then
+    --added 'and !!ce.type.eq('CLEV')' to line above because it skips an elseif
+    --below when type is neq CLEVIS
+    if (!!ce.type.eq('CLEV')) then
+      if(!!ce.order gt 3) then
+        -- Clevis is used as the top connection to the beam
+        -- Hanger is connected to the beam through a clevis and lug
+        -- need to rotate the clevis and lug to be with the long side along the beam
+        var !plateDir pplin na of $!<this.mdsHangInstance.hanci[1].compref> y dir
+        conn and p3 is $!plateDir
+        handle ANY
+        endhandle
+      else
+        -- Clevis is used as the bottom connection to the pipe lug
+        conn
+        handle ANY
+          --pick up hbore as pml 1 var to sort it out
+          VAR !hbore P1BORE
+          HANG
+          HBOR $!hbore
+          SAME
+          CONN
+        endhandle
+      endif
+    endif
+  elseif (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.clevisAndLugVariable) then
+    --added 'and !!ce.type.eq('CLEV')' to line above because it skips an elseif
+    --below when type is neq CLEVIS , checked logic against sp1
+    if (!!ce.type.eq('CLEV')) then
+      if(!!ce.order gt 3) then
+        -- Clevis is used as the top connection to the beam
+        -- Hanger is connected to the beam through a clevis and lug
+        -- need to rotate the clevis and lug to be with the long side along the beam
+        var !plateDir pplin na of $!<this.mdsHangInstance.hanci[1].compref> y dir
+        handle any
+          -- error if the hanci compref is unset. This occurs in reconnect sometimes
+          var !plateDir pplin na of $!<this.mdsHangInstance.supportingStructureRef1> y dir
+          !this.mdsHangInstance.hanci[1].compref = !this.mdsHangInstance.supportingStructureRef1
+        endhandle
+        conn and p3 is $!plateDir
+        handle ANY
+        endhandle
+      else
+        -- Clevis is used as the bottom connection to the pipe lug
+        conn
+        handle ANY
+          --pick up hbore as pml 1 var to sort it out
+          VAR !hbore P1BORE
+          HANG
+          HBOR $!hbore
+          SAME
+          CONN
+        endhandle
+      endif
+    endif
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      connectVsprOrHele
+--
+-- Description: <connect a VSPR or HELE element>
+--
+----------------------------------------------------------------------
+define method .connectVsprOrHele()
+
+  if (!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci.set() and !!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci.badref().not()) then
+    !supportedAnci = !!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+  else
+    !supportedAnci = !!mdsSupportEditor.support.mdsHangerSupportObject.anci
+  endif
+
+  if (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.m5Constant and !!ce.type.string() eq 'VSPR') then
+    -- check ori of constant runs same as steel as default
+    var !sdir ppline NA y dir of $!<this.mdsHangInstance.hanci[1].compref>
+    ori and p3 is $!sdir
+  endif
+
+  --Extra Brackets added so that the code operates correctly
+  --i.e. ensureE type is 'VSPR' and any one of the SPRING TYPES (TS1, TS2 or TS3)
+  if (!!ce.type inset('VSPR') and (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.tS1Spring or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.tS3Spring or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.tS2Spring)) then
+    !group = !!mdsSupportEditor.support.mdsHangerSupportObject.templateHangerGroup
+    if(!group neq 18 and !group neq 19) then
+      var !plateDir pplin na of $!<this.mdsHangInstance.hanci[1].compref> y dir
+      conn and p3 is $!plateDir
+      handle ANY
+        -- Unable to orientate VSPR 1 of HANGER -- P3 is UP in the PTSET of the VSPR
+        conn
+        ori and p2 is $!plateDir
+        handle ANY
+        endhandle
+      endhandle
+    endif
+    $(
+    handle ANY
+      -- Grinnel spring does not have a p3 ppoint
+      conn
+      handle ANY
+        return error 90 'Incompatible connections for $!!ce.name$n. Please check the template for $!!mdsSupportEditor.support.mdsHangerSupportObject.softType'
+      endhandle
+    endhandle
+    $)
+  elseif(!!ce.type inset('VSPR') and (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.eSSpring or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.tASpring)) then
+
+    -- Spring is supported by double channel beam and is positioned on top of it
+    var !plateDir pplin na of $!<this.mdsHangInstance.hanci[1].compref> x dir
+    conn and p3 is $!plateDir
+    handle ANY
+      -- Grinnel spring does not have a p3 ppoint
+      conn
+      handle ANY
+        return error 90 'Incompatible connections for $!!ce.name$n. Please check the template for $!!mdsSupportEditor.support.mdsHangerSupportObject.softType'
+      endhandle
+    endhandle
+
+  elseif(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.dSSpring or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.channelAssembly) then
+    -- Two Springs connected by a double channel beam. Pipe is ontop of the beam
+    -- We set the parrive bore of the spring to be the same as the hanger hbore
+
+    !bore = !!ce.owner.hbore.real()
+    if (!bore.unset()) then
+      !bore = 0
+    endif
+    -- get the pipe NB para property definition
+
+    !hm = object MDSHANGMEM(!!ce)
+
+    -- gets an property definition array (e.g. {'DESP',1} or {'PARA',3} or {'HEIG'} or {'DATA'})
+    !paras = !hm.getDataParaForDkey('PINB')
+
+    if(!paras[1].eq('DESP')) then
+      $!paras[1] num $!paras[2] $!bore
+    elseif(!paras[1].neq('PARA')) then
+      $!paras[1] $!bore
+    endif
+
+    -- desp num 30 $!bore
+    -- Gets the outer bore of the tube.
+    -- to set the position of the spring to be in the bottom of the pipe.
+    --!pOutBore = !!mdsSupportEditor.support.mdsHangerSupportObject.anci.lstub.para[2]
+    -- Calculating the dist between the pipe CL and the bottom of the cradle/shoe
+    !!mdsPushPin(1)
+
+    pin1 copy p1 of $!supportedAnci
+    pin1 dir d
+    pin1 clea 0 behi $!supportedAnci
+
+    var !vsprHeig const dist p1 of $!supportedAnci to pin1
+    !!mdsPoppin(1)
+
+    !!ce.heigh = !vsprHeig.real()
+    handle ANY
+    endhandle
+    !!ce.owner.hconn = 'ATT'
+    conn and p2 is U
+    handle ANY
+      -- Grinnel
+      conn
+    endhandle
+
+    --if we have a tube parallel to the supporting section then we need to set up the vspr width
+    if (!this.isTubeParallelToSection()) then
+      pin 5 copy p11 of $!supportedAnci
+      if (!!mdsSupportEditor.support.mdsHangerSupportObject.beamRef1Secondary.set()) then
+        --this is a double hanger quad channel arrangement
+        var !pin5Dir dir pin 5
+        var !beamRef1Pos ppli na start of $!!<mdsSupportEditor.support.mdsHangerSupportObject.beamRef1>
+        var !beamRef1Secondary ppli na start of $!!<mdsSupportEditor.support.mdsHangerSupportObject.beamRef1Secondary>
+        !pv1 = object POINTVECTOR(!beamRef1Pos.position(), !pin5Dir.direction())
+        !pv2 = object POINTVECTOR(!beamRef1Secondary.position(), !pin5Dir.direction())
+        !pv3 = !pv1.through(!pv2.position)
+        !halfDist = !pv1.position.distance(!pv3.position) / 2
+        !pv1 = !pv1.towards(!pv3.position)
+        !midpoint = !pv1.offset(!halfDist)
+        !!mp = !midpoint
+        pin 5 plane pin 5 thro $!<midpoint.position>
+      else
+        --this is a double hanger double beam arrangement
+
+        pin 5 plane pin 5 thro ppli na start of $!!mdsSupportEditor.support.mdsHangerSupportObject.beamRef1
+      endif
+      var !templength construct dist p0 of $!supportedAnci to pin 5
+
+      !tlength = !templength.real() * 2
+      desp num 8 $!tlength
+      var !dist11to5 construct dist p11 of $!supportedAnci to pin 5
+      var !dist10to5 construct dist p10 of $!supportedAnci to pin 5
+      if (  !dist10to5.real().gt(!dist11to5.real())  ) then
+        end
+        !hdir = !!ce.hdir.opposite()
+        hdir $!hdir
+        sam
+        conn
+        --rotate by 180
+      endif
+      var !lbore  lbore
+      end
+      pos ht at pl of last mem
+      tbore $!lbore
+      same
+      pin 5 off
+    endif
+
+  elseif(!!ce.type inset('VSPR') and (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.bM1Spring or !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.bM2Spring)) then
+    -- We set the parrive bore of the spring to be the same as the hanger hbore
+    !bore = !!ce.owner.hbore.real()
+    if (!bore.unset()) then
+      !bore = 0
+    endif
+    desp num 30 $!bore
+    !!ce.owner.hconn = 'ATT'
+    conn and p3 is pl of $!supportedAnci
+    handle ANY
+      -- Grinnel spring does not have a p3 ppoint
+      conn
+      handle ANY
+        -- problem with Grinnel
+        -- VH61 & VH62 have the same catref. Need to split into two catrefs
+        -- This handle is for VH61 (B15)
+        fconn
+      endhandle
+    endhandle
+
+  elseif(!!ce.type inset('VSPR') and (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.doubleBM1Spring)) then
+
+    !hangOrder = !!ce.owner.namesq.split()[2].real()
+    -- We set the parrive bore of the spring to be zero
+    desp num 30 0
+    !!ce.owner.hconn = 'ATT'
+
+    if (!!ce.owner.hdir.eq( U )) then
+      end
+      hdir d
+      same
+    endif
+
+    if (!hangOrder.eq(3)) then
+      !!ce.owner.hdir = D
+    endif
+    --  supportedanci is unset
+    conn and p3 is p3 of $!supportedAnci
+    handle ANY
+      -- Grinnel spring does not have a p3 ppoint
+      conn
+      handle ANY
+        fconn
+      endhandle
+    endhandle
+    -- move the spring horizontally away from the pipe.
+    --Have a clearance of 100mm between the spring and the pipe
+    if(!hangOrder eq 2) then
+      -- Current hanger is connected to the ht of the first hanger
+      -- Move the spring in a direction defined by the direction from hh to ht of hang1
+      var !moveDirS const dir p18 of $!supportedAnci to p19 of $!supportedAnci
+      !moveDir = object DIRECTION(!moveDirS)
+      move $!moveDir dist -50 behi $!supportedAnci
+      hanger pos ph at pa of 1
+      pos pt at pl of 1
+    elseif(!hangOrder eq 3) then
+      -- Current hanger is connected to the hh of the first hanger
+      -- Move the spring in a direction defined by the direction from ht to hh of hang1
+      var !moveDirS const dir p19 of $!supportedAnci to p18 of $!supportedAnci
+      !moveDir = object DIRECTION(!moveDirS)
+      move $!moveDir dist -50 behi $!supportedAnci
+      hanger pos ph at pa of 1
+      pos pt at pl of 1
+    endif
+
+  else
+    if (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.m5Constant) then
+      -- dtf this needs to be y dir but then it goes wrong later and
+      --no second beam is requested to be identified
+      var !plateDir pplin na of $!<this.mdsHangInstance.hanci[1].compref> y dir
+      handle ANY
+        conn
+      elsehandle NONE
+        conn and p3 is $!plateDir
+        handle ANY
+          conn
+        endhandle
+      endhandle
+    else
+      var !plateDir pplin na of $!<this.mdsHangInstance.hanci[1].compref> x dir
+      handle ANY
+        conn
+      elsehandle NONE
+        conn and p3 is $!plateDir
+        handle ANY
+          conn
+          handle ANY
+          endhandle
+        endhandle
+      endhandle
+    endif
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      connectSlug
+--
+-- Description: <connect the slug>
+--
+----------------------------------------------------------------------
+define method .connectSlug()
+
+  if (!!ce.order.neq(1)) then
+    --No need if Slug is first only needed at end of hanger
+    !group = !!mdsSupportEditor.support.mdsHangerSupportObject.templateHangerGroup
+    if (!group.eq(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.getGroupNumberFromDescription('dynamicGroupNo'))) then
+      pos pl at pt
+      var !wdist const dist ph to pt
+      VAR !oDist const dist pa to pL of prev PCLA
+      handle (2,113)
+        -- try slug because 1 mem may not be pipe clamp
+        VAR !oDist const dist pa to pL of prev SLUG
+      endhandle
+      prev
+
+      -- get min/max values of snub              --!minlength = ATTRIB RPRO WLEN
+      !minlength = ( !!ce.catref.:MDSMinHeight + rpro THLA + rpro THLB )
+      !maxlength = ( !!ce.catref.:MDSMaxHeight - rpro THLA - rpro THLB )
+      -- check to see if dist is within range
+      if (!oDist.real() lt !minlength) then
+        !newDist = (!oDist.real() - rpro THLA - rpro THLB )
+        return error 1 |Snub Size less than Snub min $!minlength, cannot be selected|
+      elseif (!oDist.real() gt !maxlength) then
+        !newDist = (!oDist.real() - rpro THLA - rpro THLB )
+        return error 1 |Snub Size greater than Snub max $!maxlength, cannot be selected|
+      else
+        !newDist = (!oDist.real() - rpro THLA - rpro THLB )
+      endif
+      desp  $!newDist $!wdist
+      SAME
+    endif
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      connectPcla
+--
+-- Description: <connect the pclamp>
+--
+----------------------------------------------------------------------
+define method .connectPcla()
+
+  if (!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.riserClamp) then
+    ori and p4 is p3 of $!!mdsSupportEditor.support.mdsHangerSupportObject.associatedAnci
+  else
+    -- assures that the pipe clamp points u
+    !pcla = !!ce
+    !!ce = !!mdsSupportEditor.support.mdsHangerSupportObject.anci
+    var !udir DIR Z
+    !!ce = !pcla
+    ori and p4 is $!udir
+    -- In case the pipe is in a slope, we need to move the pl of the clamp to be exactly below the steel fitting
+    -- move pl along pa plan n thro ht
+    -- The Plane direction MUST be CALCULATED each time to suit the LDIR of the Connecting Hanger ATTA
+    -- Determine the Orthogonal PLEAVE Direction of the Hanger ATTA
+    -- Create Point Vector Object
+    !pvector = object POINTVECTOR()
+    !pvector.position  = !!mdsSupportEditor.support.mdsHangerSupportObject.anci.lpos.wrt(/* )
+    !pvector.direction = !!mdsSupportEditor.support.mdsHangerSupportObject.anci.ldir.wrt(/* )
+    -- Convert to Line Object - 1000mm long
+    !linobj = !pvector.line(1000)
+    -- Create Plane Object
+    !plnobj = object PLANE()
+    !plnobj.orientation = y is n and z is u wrt /*
+    !plnobj.position   = !!mdsSupportEditor.support.mdsHangerSupportObject.anci.lpos.wrt(/* )
+    -- Project line onto plane to GET the Orthogonal Direction required
+    !projlin = !linobj.projected(!plnobj)
+    !orthdir = !projlin.direction()
+    -- Move the PCLA Pleave Position Through the HANGER Tail in the CALCULATED $!orthdir direction
+    move pl along pa plane $!orthdir thro ht
+    -- re-adjust the atta position
+    !!ce = !!mdsSupportEditor.support.mdsHangerSupportObject.anci
+    -- move the atta thro the new pcla position
+    --thro $!pcla
+    -- goto the hanger
+    !!ce = !this.mdsHangInstance.hang
+    -- reconnect the hanger head to the atta
+    --conn hh to same
+    !!ce = !pcla
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      isTubeParallelToSection
+--
+-- Description: <helper method that tells us if the pipe is parallel to the connected steelwork>
+--
+----------------------------------------------------------------------
+define method .isTubeParallelToSection() is BOOLEAN
+
+  --get the section direction
+  var !ps1 poinsp1 of spine 1 of $!!mdsSupportEditor.support.mdsHangerSupportObject.beamRef1
+  var !ps2 poinsp2 of spine 1 of $!!mdsSupportEditor.support.mdsHangerSupportObject.beamRef1
+  !ps1Pos = !ps1.dbref().position.wrt( /* )
+  !ps2Pos = !ps2.dbref().position.wrt( /* )
+  !sectionDir = !ps1Pos.direction(!ps2Pos)
+
+  --get the pipe direction
+  !pipeDir = !!mdsSupportEditor.support.mdsHangerSupportObject.anci.ldir
+
+  --get the angle between pipe and section
+  !angle = !sectionDir.angle(!pipeDir)
+
+  --determine pipe and section direction coincidence within a small tolerance
+  if (!angle.real().gt(-.1) and !angle.real().lt(.1) or !angle.real().gt(179.9) and !angle.real().lt(180.1))   then
+    -- beam is parallel to the pipe
+    return TRUE
+  else
+    -- beam is at an angle with the pipe
+    return FALSE
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      .getRodInsertDepths
+--
+-- Description: <get the insert depth properties for each end of the passed rod>
+--
+----------------------------------------------------------------------
+define method .getRodInsertDepths(!hrod is DBREF) is ARRAY
+
+  !!ce = !hrod
+  if (!hrod.fullname.match('HROD 1').gt(0)) then
+    do
+      next
+      handle ANY
+        break
+      endhandle
+      -- Determine the Hanger HROD number located at, and find the adjacent TRNB or VSPR element
+      if ((!!ce.type.eq('TRNB')) or (!!ce.type.eq('VSPR'))) then
+        !rodInsertDepthA = prop RTVA
+        if (!!mdsoptions.templatehangers.val.dbref().description.eq('PIHASA Hanger Configurations')) then
+          !rodInsertDepthB = prop RTVB of prev 3
+          handle ANY
+            !rodInsertDepthB = prop RTVB of hnut 1
+          endhandle
+        else
+          !rodInsertDepthB = prop RTVB of prev4
+          handle ANY
+          endhandle
+        endif
+        break
+      else
+        skip
+      endif
+    enddo
+  endif
+
+  !!ce = !hrod
+  if (defined(!rodInsertDepthA)) then
+    desp num 1 $!rodInsertDepthA
+  endif
+
+  if (defined(!rodInsertDepthB)) then
+    desp num 2 $!rodInsertDepthB
+  endif
+
+  !return = !!ce.desp
+  if (!return.size().eq(1)) then
+    !return[2] = !return[1]
+  endif
+
+  return !return
+
+endmethod

@@ -1,0 +1,244 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:  mdsConversionUDAcheck.pmlfrm
+--   Type:  Form Definition
+--   Group:  Multi Discipline Supports Application
+--     Keyword:  MDS
+--   Module:  Design
+--   Replaces:
+--
+-- Author:  Richard Martin
+-- Created: 24/08/15
+--
+--
+-- Description:
+-- Form Definition for uda checking tool used before site template conversion can take place
+
+import 'GridControl'
+handle any
+endhandle
+
+-- Define Form
+setup form  !!mdsConversionUDAcheck dialog resizable
+
+  !this.formtitle    = |SCTN->GENSEC UDA checking tool - UDA updates are required before template conversion can proceed|
+  !this.cancelCall   = '!this.tidy()'
+  !this.initCall     = '!this.init()'
+
+  path down
+
+  --Body of Form
+  using namespace 'Aveva.core.presentation'
+
+  frame .udaErrorTab |Uda messages|
+    frame .udaErrorContainer || width 190 height 25
+      -- PML Container to host .net control
+      container .udaErrorsFrame nobox PMLNETCONTROL |udaErrorList| dock fill
+    exit
+    button .writeUdaMacro |write uda update macro| call |!this.writeUdaFixes()|
+  exit
+
+  -- .net grid controls
+  member .udaErrorGrid is NETGRIDCONTROL
+
+  member .missingGensecUdaList is ARRAY
+
+exit
+
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkUdas()                      ARRAY               <check that any udas listed on the SCTN can also be found on the GENSEC otherwise we might lose user data>
+--  init()                           -                   <initialise the form>
+--  mdsConversionUDAcheck()          -                   constructor, initialise the grids
+--  populateUdaErrorLists()          -                   populate the uda error grids with errors
+--  writeUdaFixes()                  -                   <write out database specific uda update macros for customer input>
+--
+-- Method:      mdsConversionUDAcheck
+--
+-- Description: constructor, initialise the grids
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsConversionUDAcheck()
+
+  using namespace 'Aveva.core.presentation'
+
+  -- Add instances of .net control
+  !this.udaErrorGrid = object NETGRIDCONTROL()
+
+  -- Add .net controls to PML containers
+  !this.udaErrorsFrame.control = !this.udaErrorGrid.handle()
+
+  -- Set grid parameters
+  !this.udaErrorGrid.gridHeight(1000.0)
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      init
+--
+-- Description: <initialise the form>
+--
+----------------------------------------------------------------------
+define method .init()
+
+  if !this.missingGensecUdaList.set() then
+    !this.populateUdaErrorLists()
+  endif
+
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      checkUdas
+--
+-- Description: <check that any udas listed on the SCTN can also be found on the GENSEC otherwise we might lose user data>
+--
+----------------------------------------------------------------------
+define method .checkUdas() is ARRAY
+
+  !udaErrorList = object ARRAY()
+  var !udaList coll all uda
+  do !uda values !udaList
+    if (!uda.dbref().eleList.find('SCTN').size().gt(0)) then
+      if (!uda.dbref().eleList.find('GENSEC').size().eq(0)) then
+        --this is a uda with SCTN in the elelist but no GENSEC, we need to flag it up
+        !udaErrorList.append(!uda.dbref())
+      endif
+    endif
+  enddo
+
+  !this.missingGensecUdaList = !udaErrorList
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      populateUdaErrorLists
+--
+-- Description: populate the uda error grids with errors
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .populateUdaErrorLists()
+
+  using namespace 'Aveva.core.presentation'
+
+  -- Set headings
+  !title = 'Uda errors'
+  !headings    = ARRAY()
+  !headings[1] = 'UDA name'
+  !headings[2] = 'UDA database name'
+  !headings[3] = 'UDA db file name'
+  !headings[4] = 'Error Type'
+
+  -- Populate drawlist with standard TOOLTIP text (name, type & description)
+  !rawErrorList = !this.missingGensecUdaList
+  !udaErrorList = object ARRAY()
+  do !i from 1 to !rawErrorList.size()
+    !tempArray = object ARRAY()
+    !tempArray.append(!rawErrorList[!i].name)
+    !tempArray.append(!rawErrorList[!i].dbname)
+    !tempArray.append(!rawErrorList[!i].dbfilename)
+    !tempArray.append('GENSEC missing from element list for this UDA, this is required to ensure that SCTN uda data is copied to converted GENSEC elements')
+    !udaErrorList.append(!tempArray)
+  enddo
+
+  !nds = object NETDATASOURCE(!title, !headings, !udaErrorList)
+  !this.udaErrorGrid.bindToDataSource(!nds)
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      writeUdaFixes
+--
+-- Description: <write out database specific uda update macros for customer input>
+--
+----------------------------------------------------------------------
+define method .writeUdaFixes()
+
+  !rawErrorList = !this.missingGensecUdaList
+  !udaDblist = object ARRAY()
+  do !i from 1 to !rawErrorList.size()
+    !udaDblist.append(!rawErrorList[!i].dbname)
+  enddo
+  !udaDblist.unique()
+
+  --create db specific update macros for each uda that needs to be updated
+  !udaList = object ARRAY()
+  do !udaDBnamevalue values !udaDblist
+    !tempUdaDetails = object ARRAY()
+    !tempUdaDetails.append(!udaDBnamevalue)
+    !tempRefList = object ARRAY()
+    do !i from 1 to !rawErrorList.size()
+      if (!rawErrorList[!i].dbname.eq(!udaDBnamevalue)) then
+        !tempRefList.append(!rawErrorList[!i])
+      endif
+    enddo
+    !tempUdaDetails.append(!tempRefList)
+    !udaList.append(!tempUdaDetails)
+  enddo
+
+  --now write out macros for each database being updated
+  !fileArray = object ARRAY()
+  do !udaDB values !udaList
+    !macroLines = object ARRAY()
+    if (!udaDB[2].size().gt(0)) then
+      !dbnum = !udaDB[2][1].dbnum
+      !dbfilepath = !udaDB[2][1].dbfile
+      !fileName = 'db' + !dbnum.string() + '-UDA-update.pmldat'
+      !filePath = |%PDMSUSER%| + !fileName
+      !file = object FILE(!filePath)
+      !macroLines = object ARRAY()
+      !macroLines.append('--DBFILENAME = ' + !udaDB[1])
+      !macroLines.append('--DBFILEPATH = ' + !dbfilepath)
+      !macroLines.append('')
+      do !udaNames values !udaDB[2]
+        !macroLines.append(!udaNames.name.string())
+        !macroLines.append('elelist add GENSEC')
+        !macroLines.append('')
+      enddo
+      !macroLines.append('compile')
+      !file.writeFile('OVERWRITE', !macroLines)
+      !fileArray.append(!file)
+    endif
+  enddo
+
+  --show an alert message to the user that tells them what we have written and where
+  if (!fileArray.size().gt(0)) then
+    !outString = 'update files have been created in the USERDATA folder: ' + !fileArray[1].pathName() + ' and need to be run into lexicon - update files: '
+    do !file from 1 to !fileArray.size()
+      !fileName = !fileArray[!file].fullname().after(!fileArray[!file].pathName())
+      !fileName = !fileName.replace('\','')
+      !fileName = !fileName.replace('/','')
+      if (!file.eq(!fileArray.size())) then
+        !outString = !outString + !fileName
+      else
+        !outString = !outString + !fileName + ', '
+      endif
+    enddo
+    !!alert.message(!outString)
+  endif
+
+endmethod

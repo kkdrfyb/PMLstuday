@@ -1,0 +1,96 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: bocdesudaupgrade.pmlfnc
+--   Type:          Function Definition
+--   Group:         Integration Services
+--   Keyword:       ABSI
+--   Module:        design
+--   Replaces:
+--
+-- Author:          Simon Bailey
+-- Created:         Thurs July 11 09:00:00 2013
+--
+--
+-- Description:
+--   Copy values from UDAs names :SDNF* to UDAs named FAB*
+--
+
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    None
+--
+-- Return:
+--   [Data Type] [Description]
+--    None
+------------------------------------------------------------------------
+
+-- Define function
+define function !!bocDesUDAUpgrade( )
+
+  -- Initialise list of element types to modify
+  !typeList = |SITE ZONE STRU SCTN PANE GENSEC PJOI SJOI RAIL KICKPL|
+  !types = !typeList.split()
+
+  -- Iterate over each element type, find all UDAs beginning ':FAB' and copy their values from equivalent
+  -- UDAs beginning with :SDNF
+
+  !typeIndex = 0
+  do !type value !types
+
+    !!fmsys.setProgressText(|Copying UDAs for | + !type + |s|)
+
+    !elementType = object ELEMENTTYPE(!type)
+    !udas = !elementType.udas()
+
+    -- Create arrays containing the source and destination UDA names
+    !fromPrefix = ':SDNF'
+    !toPrefix   = ':FAB'
+    !copyFromNames = ARRAY()
+    !copyToNames = ARRAY()
+
+    do !uda value !udas
+      !copyTo = !uda.name()
+      if (!copyTo.match(!toPrefix) eq 1) then
+        !copyFrom  = !fromPrefix + !copyTo.substring(!toPrefix.length() + 1)
+        -- Only add the UDAs if they both exist
+        if  (!udas.findFirst(object attribute(!copyFrom)).set()) then
+          !copyFromNames.append(!copyFrom)
+          !copyToNames.append(!copyTo)
+        endif
+      endif
+
+    enddo
+
+    skip if (!copyFromNames.size() eq 0)
+
+    -- Collect all elements of the current type and copy the UDAs
+    !elements = !!collectAllFor(!type, '', /* )
+
+    do !index indices !copyFromNames
+      -- Display an approximation to the current progress
+      !percent = 100 * (!typeIndex + !index / !copyFromNames.size()) / !types.size()
+      !!fmsys.setProgress(!percent)
+
+      -- Evaluate the UDA names as it is slightly quicker
+      !from = !copyFromNames[!index]
+      !to = !copyToNames[!index]
+
+      -- Set the UDAs
+      do !element value !elements
+        !element.attribute(!to) = !element.attribute(!from)
+        handle any
+        endhandle
+      enddo
+    enddo
+    !typeIndex = !typeIndex + 1
+  enddo
+
+  -- Clear progress
+  !!fmsys.setProgress(0.0)
+
+endfunction

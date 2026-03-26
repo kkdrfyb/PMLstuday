@@ -1,0 +1,202 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            asloddsefilter.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  asloddsefilter(DBREF,STRING)     -
+--  deleteDDSE()                     -
+--  findRow(DBREF)                   ARRAY
+--  isIncluded(DBREF)                BOOLEAN
+--  save(ARRAY,BOOLEAN,BOOLEAN)      -
+--  saveDDAT(BOOLEAN,BOOLEAN)        -
+--  saveDDSE(BOOLEAN)                -
+--
+define object ASLODDSEFILTER
+
+member .mDbref is DBREF
+member .mType is STRING
+member .mExclude is BOOLEAN
+member .mDDAT is DBREF
+member .mDDSE is DBREF
+member .mAssemblies is ARRAY
+
+endobject
+--------------------------------------------------
+define method .asloddsefilter(!vOwner is DBREF, !vType is STRING)
+-- Constructor text gadget
+!this.mDbref = !vOwner
+!this.mType = !vType
+!this.mExclude = true
+!this.mDDSE = object DBREF()
+!this.mDDAT = object DBREF()
+do !vDDSE values !vOwner.members
+    skip if (!vDDSE.type ne 'DDSE' )
+    skip if (!vDDSE.function ne !vType)
+    !this.mDDSE = !vDDSE
+    do !vDDAT values !vDDSE.members
+        skip if (!vDDAT.type ne 'DDAT' )
+        if (!vDDAT.purpose eq 'ASSE' ) then
+            !this.mDDAT = !vDDAT
+            if (!vDDAT.dkey eq 'ADD' ) then
+                !this.mExclude = false
+            endif
+            break
+        endif
+    enddo
+    if (not !this.mDDAT.badref() ) then
+        break
+    endif
+enddo
+
+if (not !this.mDDAT.badref() ) then
+    !vObject = object ASLOVVALUEID( !this.mDDAT, !this.mType )
+    !this.mAssemblies = !vObject.find()
+endif
+
+endmethod
+------------------------------------------------------------------------
+define method .saveDDSE( !aAutoName is BOOLEAN)
+-- Save DDSE of required type
+!vReference = !!ce
+
+if (!this.mDDSE.badref() ) then
+    !!ce = !this.mDbref
+    NEW DDSE
+    !this.mDDSE = !!ce
+    !this.mDDSE.purpose = 'SLH'
+    !this.mDDSE.function = !this.mType
+    if (!aAutoName and !this.mDbref.isnamed) then
+        !this.mDDSE.name = !this.mDbref.name & '/' & !this.mType
+        handle (41,303)
+-- Too many values specified for attribute NAME - it has been truncated
+        elsehandle (41,12)
+-- Name  already used.
+        endhandle
+    endif
+    !!ce = !vReference
+endif
+
+return
+
+endmethod
+------------------------------------------------------------------------
+define method .deleteDDSE()
+-- delete DDSE
+!vReference = !!ce
+
+if (not !this.mDDSE.badref() ) then
+    !!ce = !this.mDDSE
+    DELETE DDSE
+    !!ce = !vReference
+endif
+
+return
+
+endmethod
+------------------------------------------------------------------------
+define method .saveDDAT(!aExclude is BOOLEAN,  !aAutoName is BOOLEAN)
+-- Save DDSE of required type
+!vReference = !!ce
+
+if (!this.mDDAT.badref() ) then
+    !!ce = !this.mDDSE
+    NEW DDAT
+    !this.mDDAT = !!ce
+    !this.mDDAT.purpose = 'ASSE'
+    if (!aAutoName and !this.mDDSE.isnamed) then
+        !this.mDDAT.name = !this.mDDSE.name & '/ASSE'
+        handle (41,303)
+-- Too many values specified for attribute NAME - it has been truncated
+        elsehandle (41,12)
+-- Name  already used.
+        endhandle
+    endif
+    !!ce = !vReference
+endif
+
+if (!aExclude ) then
+    !this.mDDAT.dkey = 'REM'
+    !this.mDDAT.description = 'Exclude assemblies in list'
+else
+    !this.mDDAT.dkey = 'ADD'
+    !this.mDDAT.description = 'Include assemblies in list'
+endif
+
+return
+
+endmethod
+------------------------------------------------------------------------
+define method .findRow(!aAssembly is DBREF) is ARRAY
+-- Find DDAT and load row
+!vRow[1] = !this.isIncluded(!aAssembly).string()
+!vRow[2] = !aAssembly.flnm
+!vRow[3] = !aAssembly.description
+!vRow[4] = !aAssembly.function
+
+return !vRow
+
+endmethod
+------------------------------------------------------------------------
+define method .isIncluded(!aAssembly is DBREF) is BOOLEAN
+-- Is assembly allowed
+-- Check that element is right type
+if (!aAssembly.type ne !this.mType) then
+    !rValue = false
+else
+-- Check if matches list
+    if (!this.mExclude) then
+        !rValue = true
+        if (!this.mAssemblies.findfirst(!aAssembly).set() ) then
+            !rValue = false
+        endif
+    else
+        !rValue = false
+        if (!this.mAssemblies.findfirst(!aAssembly).set() ) then
+            !rValue = true
+        endif
+    endif
+endif
+
+return !rValue
+
+endmethod
+------------------------------------------------------------------------
+define method .save(!aRows is ARRAY, !aExclude is BOOLEAN,  !aAutoName is BOOLEAN)
+-- Save VVALUE from row
+!this.saveDDSE( !aAutoName)
+!this.saveDDAT(!aExclude,  !aAutoName)
+
+!vDbrefs = object ARRAY()
+do !vRow values !aRows
+    !vInclude = !vRow[1].boolean()
+    if (not !vInclude and !aExclude ) then
+        !vElement = !vRow[2].dbref()
+        !vDbrefs.append(!vElement)
+    elseif (!vInclude and not !aExclude ) then
+        !vElement = !vRow[2].dbref()
+        !vDbrefs.append(!vElement)
+    endif
+enddo
+
+!vObject = object ASLOVVALUEID( !this.mDDAT, !this.mType )
+!vObject.save( !vDbrefs, !aAutoName, 'ID' )
+
+return
+
+endmethod

@@ -1,0 +1,218 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkValveDripObject.pmlobj
+--    Type:          Object Definition
+--    Group:         DC
+--      Keyword:     DC
+--    Module:        design
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:     object for check valve drip
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  chkValveDripObject(DBREF,ARRAY,CHKGETRULE) -                   constructor
+--  inputErrorMessage(DBREF,DBREF,REAL,REAL,REAL) -                   input error message
+--  inputErrorMessage(STRING,STRING) -                   input error message
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKVALVEDRIPOBJECT
+    member .checkResult   is CHKRETURN
+    member .getRuleObject is CHKGETRULE
+    member .aidNumber     is REAL
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkValveDripObject
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     ARRAY       check param
+--    3    R     CHKGETRULE  get rule object
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkValveDripObject(!element is DBREF, !checkParam is ARRAY, !getRuleObject is CHKGETRULE)
+ -- initialise check result
+  !this.checkResult.passed = true
+  !this.checkResult.messages.clear()
+
+  !this.aidNumber = !!comGetAidNumber('ValveDrip')
+  !this.getRuleObject = !getRuleObject
+
+  !attributeList = split('Name,Stype', ',')
+  !operatorList  = split('eq,eq', ',')
+
+  -- check whether element is connected with given equipment
+  do !param values !checkParam
+    !controlValveSpcoName = !param[1].upcase().trim()
+    !controlValveStype    = !param[2].upcase().trim()
+    !bypassValveSpcoName  = !param[3].upcase().trim()
+    !bypassValveStype     = !param[4].upcase().trim()
+    !clearanceVal         = !param[5]
+
+     -- Check Input Parameter for control valve
+    !isInvalidCondition = !this.getRuleObject.isValidInputVariables(!controlValveSpcoName).not() and $
+                          !this.getRuleObject.isValidInputVariables(!controlValveStype).not()
+
+    if (!isInvalidCondition) then
+      !this.inputErrorMessage('Need to input SPCO name or Stype for Control Valve in Rule', 'Check Rule')
+      skip
+    endif
+
+    if (!this.getRuleObject.isValidInputVariables(!bypassValveSpcoName).not() or $
+        !this.getRuleObject.isValidInputVariables(!bypassValveStype).not()) then
+
+      if (!isInvalidCondition) then
+        !this.inputErrorMessage('Need to input SPCO name or Stype for Bypass Valve in Rule', 'Check Rule')
+        skip
+      endif
+    endif
+
+    -- check clearance
+    if(!this.getRuleObject.isValidInputVariables(!clearanceVal)) then
+      !clearance = !clearanceVal.real()
+      handle (2,441)
+      -- cannot convert to number
+        !this.inputErrorMessage('Invalid Clearance : ' & !clearanceVal, 'Check Clearance in Rule')
+        skip
+      endhandle
+    else
+      !clearance = 0
+    endif
+
+    -- evaluate control valve
+    !paramForControlValve = !param.from(1,2)
+    !controlValveList = !this.getRuleObject.collectSourceElements(!element, 'VALV', !attributeList, !operatorList, !paramForControlValve)
+    skip if (!controlValveList.unset())
+
+    -- evaluate bypass valve
+    !paramForBypassValve = !param.from(3,2)
+    !bypassValveList = !getRuleObject.collectSourceElements(!element, 'VALV', !attributeList, !operatorList, !paramForBypassValve)
+    skip if (!bypassValveList.unset())
+
+    -- check bypass valve position compare with control valve
+    do !controlValveRef values !controlValveList
+      !controlValveLine = object LINE(!controlValveRef.aPos, !controlValveRef.lPos)
+      do !bypassValveRef values !bypassValveList
+        skip if (!controlValveRef eq !bypassValveRef)
+
+        !bypassValveLine = object LINE(!bypassValveRef.aPos, !bypassValveRef.lPos)
+
+        -- calculation difference
+        !sourceLocalVolume  = object LOCALVOLUME(!controlValveRef, !controlValveRef)
+        !compareLocalVolume = object LOCALVOLUME(!bypassValveRef, !bypassValveRef)
+
+        !difference = abs(!sourceLocalVolume.to.wrt( /* ).up - !compareLocalVolume.from.wrt( /* ).up)
+
+        !throughDir = !controlValveRef.pos.direction(!bypassValveRef.pos)
+        !angle = int(!throughDir.wrt( /* ).angle(!controlValveRef.aDir.wrt( /* )))
+
+        skip if (!angle lt 1)
+
+        if (!difference le !clearance) then
+          !this.inputErrorMessage(!controlValveRef, !bypassValveRef, -1, !difference, !clearance)
+        endif
+
+        !isOverlap = !controlValveLine.overlap(!bypassValveLine)
+        if (!isOverlap.set()) then
+          !this.inputErrorMessage(!controlValveRef, !bypassValveRef, !isOverlap.length(), !difference, -1)
+        endif
+
+
+      enddo
+    enddo
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      error message
+--    2    R     STRING      tip message
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!errorMessage is STRING, !tipMessage is STRING)
+  !this.checkResult.passed = false
+
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('')
+  endif
+
+  !this.checkResult.messages.append(!errorMessage)
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('-.Tip : ' & !tipMessage)
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       control valve ref
+--    2    R     DBREF       bypass valve ref
+--    3    R     REAL        overlap length
+--    4    R     REAL        difference
+--    5    R     REAL        clearance
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!controlValveRef is DBREF, !bypassValveRef is DBREF, !dummyOverlapLength is REAL, !difference is REAL, !clearance is REAL)
+  !!chkDrawElementVolume(!controlValveRef, !this.aidNumber, false)
+  !!chkDrawElementVolume(!bypassValveRef,  !this.aidNumber, false)
+
+  aid text num $!this.aidNumber '[CV]' at $!controlValveRef.pos
+  aid text num $!this.aidNumber '[BV]' at $!bypassValveRef.pos
+
+  !errorMessages = object ARRAY()
+  if (!clearance lt 0) then
+    !errorMessages.append('Bypass valve should not be located above a control valve')
+    !errorMessages.append('-. Tip : Needs to move valves')
+--    !errorMessages.append('-. Overlap Distance : ' & !overlapLength.string(!!distanceFMT))
+  else
+    !errorMessages.append('Bypass valve should be located with min clearance' )
+    !errorMessages.append('-. Tip : Needs to move valves')
+    !errorMessages.append('-. Clearance Between Valves : ' & !difference.string(!!distanceFMT))
+    !errorMessages.append('-. Clearance In Rule : ' & !clearance.string(!!distanceFMT))
+  endif
+
+  !errorMessages.append('-. Control valve element : ' & !controlValveRef.flnm)
+  !errorMessages.append('-. By-pass valve element : ' & !bypassValveRef.flnm)
+
+  !this.checkResult.passed = false
+  !this.checkResult.messages.append('')
+
+  do !message values !errorMessages
+    !this.checkResult.messages.append(!message)
+  enddo
+
+endmethod
+-- End of method

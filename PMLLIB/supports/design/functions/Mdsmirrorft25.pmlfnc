@@ -1,0 +1,310 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+---------------------------------------------------------------------------------
+--
+-- File:  Mdsmirrorft25.pmlfnc
+--   Type:    Function Definition
+--   Group:    Multi Discipline Supports Application
+--     Keyword:    MDS
+--   Module:    design
+--   Replaces:
+--
+-- Author:    Wayne Dodwell
+-- Created:    Thursday 20th November 1997
+--
+--
+-- Description:
+-- function to MIRROR support Packing Piece 'FT25'
+-- for a Support Atta on ANY Standard Framework Cross Bar
+-- OR on its OWN as an Independent STRUCTURE for Framework type 'FT25'
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         FORM        Name of Calling Form
+--     2     R         STRING      FRAME - If Packing Piece is associated an Atta on
+--                                         another TYPE of FRAMEWORK e.g. 'FT18' etc.
+--                                 OWNER - If Packing Piece is in its OWN Structure
+--                                         for FRAMEWORK type 'FT25'and associated
+--                                         with its own DATUM Atta  etc.
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsMirrorFT25(!form is FORM, !method is STRING)
+
+  -- Find current units and set the distance unit to metric
+  !currentunits = !!kGetSetUnits()
+
+  -- Initialise Variables
+  !origin     = !!ce
+  !support    = !form.support
+  !stru       = !support.stru
+  !name       = !stru.name
+  !datum      = !support.datum
+  !atta       = !support.atta
+  !frame      = !name & '/MAIN'
+  var !supportFrame exists $!frame
+
+  -- Exit function if NO Packers are Present
+  if (!support.packs.unset()) then
+    !!kRestoreUnits(!currentunits)
+    return
+  endif
+
+  -- Need to Ensure All Pins are Reset
+  call !!mdsResetPins(1,10)
+
+  if (!method eq 'OWNER') then
+    -- Check that Datum atta has been created
+    if (!datum.set().not()) then
+      !!kRestoreUnits(!currentunits)
+      !!alert.message('Datum support atta has not been created')
+      return
+    endif
+
+    -- Check that Datum atta has been positioned
+    if (!support.position.not()) then
+      !!kRestoreUnits(!currentunits)
+      !!alert.message('Position Datum support atta before proceeding')
+      return
+    endif
+
+    -- Check that Framework exists
+    if (!supportFrame eq 'FALSEA') then
+      !!kRestoreUnits(!currentunits)
+      !!alert.message('Support frame has to exist before Packing Pieces can be added')
+      return
+    endif
+  endif
+
+  -- Set Direction of P9 of Datum Atta of Owning Framework
+  if (!support.plDir eq U or !support.plDir eq D) then
+    !dDir = !support.p9Dir
+    var !p3p9dir const dir p3 of $!datum to p9 of $!datum
+    !uDir = !p3p9dir.direction()
+    !type = 'VERT'
+  else
+
+    -- check for vertical cross bar supporting stacked horizontal pipes (i.e. FT21)
+    -- and determine the !dDir and !uDir to use
+    if (!support.type inset ('FT05','FT06','FT07','FT21')) then
+      !dDir = !support.p9Dir
+      var !p3p9dir const dir p3 of $!datum to p9 of $!datum
+      !uDir = !p3p9dir.direction()
+    else
+      !dDir = D wrt /*
+      !uDir = U wrt /*
+    endif
+
+    !type = 'HORI'
+  endif
+
+  if (!method eq 'FRAME') then
+
+
+
+    -- Find ancillaries with a packing piece and mirror about the C/L of the owning structure
+    do !index index !atta
+      if (!atta[!index].:MDSPackRef.badref().not()) then
+        -- mirror packref
+        !!ce = !atta[!index].:MDSPackRef
+        !poss = poss
+        !pose = pose
+        !possPoseDir = !poss.direction(!pose)
+        pin 1 at $!stru
+        pin 1 dir $!possPoseDir
+        pin 1 thr $!atta[$!index]
+        -- rotate packer
+        pin 2 copy p9 of $!atta[$!index]
+        rotate thro pin 2 about pin 2 by 180
+        -- move ancillary
+        !!ce = !atta[!index]
+
+        !oldPl = pl pos wrt /*
+        move along pl thro pin 1
+        !newPl = pl pos wrt /*
+
+        if (!oldPl.neq(!newPl)) then
+          !oldNewPlDir = !oldPl.direction(!newPl)
+          !plDist = !oldPl.distance(!newPl)
+          move along $!oldNewPlDir dist $!plDist
+
+          -- move packer
+          !plDist = !plDist * 2
+          !!ce = !atta[!index].:MDSPackRef
+          move along $!oldNewPlDir dist $!plDist
+
+          --now move any associated ancillaries (i.e. items stored in the :MDSLinkRef uda)
+          !initArray = object ARRAY()
+          !anciList = !!mdsGetAllLinkedAncills(!atta[!index], !initArray)
+          !linkRefs = object ARRAY()
+          do !anci values !anciList
+            if (!anci.eq(!atta[!index])) then
+              skip
+            elseif (!anci.compref.eq(!atta[!index].compref)) then
+              !linkRefs.append(!anci)
+            endif
+          enddo
+          do !linkRef values !linkRefs
+            !!ce = !linkRef
+            !oldPl = pl pos wrt /*
+            move along pl thro pin 1
+            !newPl = pl pos wrt /*
+            if (!oldPl.neq(!newPl)) then
+              !oldNewPlDir = !oldPl.direction(!newPl)
+              !plDist = !oldPl.distance(!newPl)
+              move along $!oldNewPlDir dist $!plDist
+            endif
+          enddo
+        endif
+        !!ce = !atta[!index].:MDSPackRef
+      endif
+    enddo
+
+    if (defined(!!createFtTwentyFive) and !!createFtTwentyFive.frameworkMirror.set()) then
+      if (!!createFtTwentyFive.frameworkMirror)then
+        !!createFtTwentyFive.frameworkMirror = false
+      else
+        !!createFtTwentyFive.frameworkMirror = true
+      endif
+    endif
+
+    -- Mirror an Independent Structure for Framework Type 'FT25'
+  elseif (!method eq 'OWNER') then
+
+    pin 1 at $!stru
+    pin 1 dir $!uDir
+    pin 2 copy p9 of $!datum
+    pin 2 dir $!dDir
+
+    -- Set Orthogonal PL ans PA directions of Datum Atta
+    !!ce = !datum
+    !saPlDir = pl dire wrt /*
+    !saPaDir = pa dire wrt /*
+    !xrPlDir = !saPlDir.string().split()
+    !orPlDir = !xrPlDir[1].direction()
+    !xrPaDir = !saPaDir.string().split()
+    !orPaDir = !xrPaDir[1].direction()
+
+    if (!form.crBar.badref()) then
+
+      -- Identify Structural Section to Mirror Packing Piece about
+      !!mdsIdPick = object MDSIDPICK()
+      !picked = !!mdsIdPick.pick(1, 'Identify Structural Section to Mirror Packing Piece about')
+
+      if (unset(!picked)) then
+        !!kRestoreUnits(!currentunits)
+        !!ce = !origin
+        return
+      endif
+
+      !sctn = !!ce
+      --Set Form Members '.crBar'
+      !form.crBar = !sctn
+      !sctn = !form.crBar
+    else
+      !sctn = !form.crBar
+    endif
+
+    -- Get Distance between CL of Datum Atta/CL of STRU and the Centre of Picked Section
+    -- to Mirror the Support about
+    !!ce = !sctn
+    pin 3 at ppline na start
+    pin 3 dir $!uDir
+    pin 3 plane pin 3 thro pin 1
+    pin 4 copy pin 3
+    pin 5 copy pin 3
+    pin 4 dir $!orPlDir
+    pin 5 dir $!orPaDir
+    pin 4 plane pin 4 clear 0 beh $!sctn
+    pin 5 plane pin 5 clear 0 beh $!sctn
+    pin 4 dir to pin 5
+    pin 5 dir to pin 4
+    !pin4pin5dist = !!kStrReal('cons dist pin 4 to plane pin 5')
+    !cRot = !pin4pin5dist / 2
+    pin 4 dist $!cRot
+    pin 4 dir $!support.p11dir
+    pin 4 plane pin 4 thro $!datum
+    pin 4 dir $!uDir
+
+    -- Navigate to the Stru and Rotate about Pin 4
+    !!ce = !stru
+    rotate thro pin 4 about pin 4 by 180
+
+    -- Navigate to the Datum Atta and Position at the Stru
+    !!ce = !datum
+
+    move along pa thro $!stru
+    plane $!saPlDir thro ce
+
+    -- Move Aid Text
+    !!ce = !datum
+    !pos = !!ce.pos.wrt(world)
+    $M/%PMLUI%/DES/CLIB/GAIDTEXT 210 Datum $<$!pos$>
+    -- Reset the Distance Gadget on the Form
+    --revisit, need to update the dimension control distance value
+    call !!mdsDistance(!!mdsSupportEditor)
+
+    -- Navigate to the Stru and Position at Datum
+    !!ce = !stru
+    move $!uDir thro $!datum
+    move $!dDir thro p9 of $!datum
+
+    -- Adjust for slope on horizontal lines only
+    if (!type eq 'HORI')then
+      -- Check to see if the line is sloping
+      !adjust = 0
+      !!ce = !datum
+      !grad = pl grad
+
+      if (!grad neq 0)then
+        if (!!ce.:MDSRotDir.east.unset()) then
+          !strucElement = ARRAY()
+          !ref = !datum.:MDSPackRef
+          !strucElement.append(!ref)
+          !vHeight = !!mdsAdjustSlope(!strucElement, !datum)
+        endif
+      else
+        !vHeight = 0
+      endif
+
+      if (!vHeight gt !adjust)then
+        !adjust = !vHeight
+      endif
+
+      -- Adjust Height of Packing Pieces
+      !!ce = !datum.:MDSPackRef
+      move d wrt world dist $!adjust
+
+    endif
+
+    -- Reset Form Gadget
+    if (!support.mirror)then
+      !support.mirror = false
+    else
+      !support.mirror = true
+    endif
+
+    !form.support = !support
+
+
+
+  endif
+
+  !!ce = !origin
+
+  !!mdsPosDist(!!mdsSupportEditor)
+
+  -- Reset Units
+  !!kRestoreUnits(!currentunits)
+
+  -- Reset Pins
+  call !!mdsResetPins(1,10)
+
+endfunction

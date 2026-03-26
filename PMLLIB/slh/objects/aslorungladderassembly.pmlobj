@@ -1,0 +1,665 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslorungladderassembly.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslorungladderassembly()         -
+--  create(DBREF,STRING,BOOLEAN)     REAL
+--  findEasting(ARRAY,ARRAY,REAL,REAL,REAL,BOOLEAN) STRING
+--  getPoints(DBREF)                 ARRAY
+--  getSpine(DBREF)                  DBREF
+--  getValues(DBREF,ARRAY)           ARRAY
+--  onCircle(DBREF,ARC)              BOOLEAN
+--  setBarRuleByAngle(DBREF,POSITION,ARC) -
+--  setRuleByAngle(REAL,DBREF,REAL,ARC) -
+--  setRuleByEasting(DBREF,REAL,DBREF,REAL,ARC,DBREF) -
+--  setRuleByWidth(DBREF,REAL,DBREF,REAL,DBREF) -
+--  topOfLadder()                    REAL
+--
+define object ASLORUNGLADDERASSEMBLY
+
+member .mStringers is ARRAY
+member .mRungs is ARRAY
+member .mHoops is ARRAY
+member .mBars is ARRAY
+member .mCages is ARRAY
+member .mGates is ARRAY
+member .mNoRules is BOOLEAN
+
+endobject
+--------------------------------------------------
+define method .aslorungladderassembly()
+-- Constructor
+
+    !this.mStringers = object ARRAY()
+    !this.mRungs = object ARRAY()
+    !this.mHoops = object ARRAY()
+    !this.mBars = object ARRAY()
+    !this.mCages = object ARRAY()
+    !this.mGates = object ARRAY()
+
+endmethod
+--------------------------------------------------
+define method .topOfLadder() is REAL
+-- Set value from element
+
+    !rTopOfLadder = object REAL()
+    do !vDbref values !this.mRungs
+        if (!rTopOfLadder.unset() or !vDbref.poss.wrt(WORLD).up gt !rTopOfLadder ) then
+            !rTopOfLadder = !vDbref.poss.wrt(WORLD).up
+        endif
+    enddo
+    do !vDbref values !this.mStringers
+        if (!vDbref.poss.wrt(WORLD).up gt !rTopOfLadder ) then
+            !rTopOfLadder = !vDbref.poss.wrt(WORLD).up
+        endif
+        if (!vDbref.pose.wrt(WORLD).up gt !rTopOfLadder ) then
+            !rTopOfLadder = !vDbref.pose.wrt(WORLD).up
+        endif
+    enddo
+
+return !rTopOfLadder
+
+endmethod
+--------------------------------------------------
+define method .create(!aElement is DBREF, !aExitType is STRING, !aNoRules is BOOLEAN) is REAL
+-- Copy elements into RLADDR structure and set rules if possible
+    !this.mNoRules = !aNoRules
+-- Rungs
+-- Position element at midpoint of top rung
+    !vOrigin = object POSITION()
+    do !vDbref values !this.mRungs
+        !vLine = !vDbref.poss.line(!vDbref.pose)
+        !vMidpoint = !vLine.proportion(0.5)
+        if (!vOrigin.unset() or !vOrigin.wrt(WORLD).up lt !vMidpoint.wrt(WORLD).up ) then
+            !vOrigin = !vMidpoint
+        endif
+    enddo
+
+    !aElement.position = !vOrigin
+    !vOrigin = !vOrigin.wrt(!aElement)
+
+    !vRwidth = 0
+    !vRise = 0
+    !vTop = object REAL()
+    !vBottom = object REAL()
+
+    NEW RUNGSE
+    rule set pos  (  S ( ATTRIB FOOTRO OF RLADDR  ) )
+    !vNorthMinimum = object REAL()
+    do !vDbref values !this.mRungs
+        NEW LDRRUN
+        !vCopyObject = object ASLOCOPY(!vDbref)
+        !vGensec = !vCopyObject.create(!!ce)
+-- Width
+        if (!vGensec.length gt !vRwidth ) then
+            !vRwidth = !vGensec.length
+        endif
+        if (!vTop.unset() ) then
+            !vTop = !vGensec.position.wrt(WORLD).up
+            !vLast = !vTop
+            !vBottom = !vTop
+        else
+-- Rise
+            !vLevel = !vGensec.position.wrt(WORLD).up
+            !vStep = !vLevel - !vLast
+            !vStep = !vStep.abs()
+            if (!vStep gt !vRise) then
+                !vRise = !vStep
+            endif
+            !vLast = !vLevel
+-- Height
+            if (!vLevel lt !vBottom) then
+                !vBottom = !vLevel
+            elseif(!vLevel gt !vTop) then
+                !vTop = !vLevel
+            endif
+        endif
+    -- set rules
+        !vPoints = !this.getPoints(!vGensec)
+        !vFlag = true
+        do !vPoinsp values !vPoints
+            skip if (!vPoinsp.type ne 'POINSP' )
+            -- find minimum offset of rungs   (used later to calculate cage depth)
+            !vNorth = !vPoinsp.position.wrt(!aElement).north
+            if (!vNorthMinimum.unset() or !vNorth lt !vNorthMinimum ) then
+                !vNorthMinimum = !vNorth
+            endif
+            !!ce = !vPoinsp
+            if (!vFlag) then
+                rule set pos ( E ( ATTRIB WIDTH OF RLADDR  / 2 )  )
+                !vFlag = false
+            else
+                rule set pos ( W ( ATTRIB WIDTH OF RLADDR  / 2 )  )
+                !vFlag = true
+            endif
+        enddo
+    enddo
+-- Stringers (Longest)
+-- Create a single stringer element?
+    NEW LDRSTR
+    !vLeftStringer = !!ce
+    rule set pos ( E ( ATTRIB WIDTH OF RLADDR  / 2 )  S ( ATTRIB FOOTROOM OF RLADDR  )  )
+    NEW LDRSTR
+    !vRightStringer = !!ce
+    rule set pos ( W ( ATTRIB WIDTH OF RLADDR  / 2 )  S ( ATTRIB FOOTROOM OF RLADDR  ) )
+    !vOdd = true
+    !vFirstGensec = object DBREF()
+    !vSecondGensec = object DBREF()
+    do !vDbref values !this.mStringers
+        if (!vOdd) then
+             !vOdd = false
+            !!ce = !vLeftStringer
+         else
+              !vOdd = true
+            !!ce = !vRightStringer
+         endif
+         !vCopyObject = object ASLOCOPY(!vDbref)
+         if (!vFirstGensec.badref() ) then
+             !vFirstGensec = !vCopyObject.create(!!ce)
+             !vGensec = !vFirstGensec
+         elseif (!vSecondGensec.badref() ) then
+             !vSecondGensec = !vCopyObject.create(!!ce)
+             !vGensec = !vSecondGensec
+         else
+             !vGensec = !vCopyObject.create(!!ce)
+         endif
+         !!ce = !vGensec
+--        if (!vGensec.poss.wrt(!vGensec.owner).east gt 0 ) then
+--            rule set pos ( E ( ATTRIB WIDTH OF RLADDR  / 2 )  S ( ATTRIB FOOTROOM OF RLADDR  )  )
+--        else
+--            rule set pos ( W ( ATTRIB WIDTH OF RLADDR  / 2 )  S ( ATTRIB FOOTROOM OF RLADDR  ) )
+--        endif
+         !vNext = !vGensec.poss.wrt(WORLD).up
+         if (!vBottom.set() and !vNext lt !vBottom) then
+             !vBottom = !vNext
+         else
+             !vNext = !vGensec.pose.wrt(WORLD).up
+            if (!vNext lt !vBottom) then
+                !vBottom = !vNext
+            endif
+        endif
+-- Set rules on stringer vertices
+        !vPoints= !this.getPoints(!vGensec)
+        if (!vPoints.size() gt 0) then
+            if (!vGensec.poss.wrt(WORLD).up gt !vGensec.pose.wrt(WORLD).up ) then
+           -- Stringer upside down
+                !vPoints = !vPoints.invert()
+            endif
+            do !vIndex indices !vPoints
+                if (!vIndex eq 1) then
+                    !!ce = !vPoints[!vIndex]
+                   rule set pos ( D ( ATTRIB HEIG OF RLADDR  ) S ( ATTRIB HDIST OF RLADDR  ) )
+                  elseif (!vIndex eq 2) then
+                    !!ce = !vPoints[!vIndex]
+                    rule set pos ( U ( 0 ) N ( 0 ) )
+                else
+                    break
+                endif
+            enddo
+        endif
+    enddo
+-- Main (Tube) Cage
+    NEW RLCAGE
+    !vRlcage = !!ce
+    NEW CAGSEG function 'TUBE'
+    !vCagSeg = !!ce
+    rule set STAELE  ( ATTRIB HEADRO OF RLADDR  )
+    rule set ENDELE ( SQRT ( POW ( ATTRIB HEIG OF RLADDR  , 2 ) + POW ( ATTRIB HDIST OF RLADDR  , 2 ) ) )
+    NEW HOOPSE
+-- Copy Hoops
+    !vEastMinimum = object REAL()
+    if (!vNorthMinimum.set() ) then
+        !vNorthMaximum = !vNorthMinimum
+    else
+        !vNorthMaximum = object REAL()
+    endif
+    !vEastMaximum = object REAL()
+    !vHoopDiameter = object REAL()
+    !vFirstHoop = true
+    !vHoops = object ARRAY()
+    do !vDbref values !this.mHoops
+        !vCopyObject = object ASLOCOPY(!vDbref)
+        !vGensec = !vCopyObject.create(!!ce)
+        !vCopyObject.by(!vGensec, !aElement)
+        !vHoops.append(!vGensec)
+        if (!vFirstHoop) then
+            !vPoints = !this.getPoints(!vDbref)
+            do !vPoint values !vPoints
+                if (!vPoint.type eq 'CURVE' ) then
+                    !vDiameter = !vPoint.ppos[4].distance( !vPoint.ppos[5] ) * 2
+                    if (!vDiameter gt !vRwidth ) then
+                        if (!vHoopDiameter.unset() or !vDiameter gt !vHoopDiameter ) then
+                            !vHoopDiameter = !vDiameter
+                        endif
+                    endif
+                    !vPosition = !vPoint.ppos[7].wrt(!aElement)
+                else
+                    !vPosition = !vPoint.position.wrt(!aElement)
+                endif
+                if (!vEastMinimum.unset() or !vPosition.east lt !vEastMinimum ) then
+                    !vEastMinimum = !vPosition.east
+                endif
+                if (!vEastMaximum.unset() or !vPosition.east gt !vEastMaximum ) then
+                    !vEastMaximum = !vPosition.east
+                endif
+                if (!vNorthMaximum.unset() or !vPosition.north gt !vNorthMaximum ) then
+                    !vNorthMaximum = !vPosition.north
+                endif
+                if (!vNorthMinimum.unset() or !vPosition.north lt !vNorthMinimum ) then
+                    !vNorthMinimum = !vPosition.north
+                endif
+            enddo
+            !vFirstHoop = false
+        endif
+    enddo
+-- Determine cage size
+    if (!vEastMinimum.set() and !vEastMaximum.set() ) then
+        !vCageWidth =  !vEastMaximum - !vEastMinimum
+        if (!vHoopDiameter.set() and !vHoopDiameter gt !vCageWidth) then
+            !vCageWidth = !vHoopDiameter
+        endif
+        !vRlcage.width = !vCageWidth
+    elseif (!vRwidth.set() ) then
+        !vCageWidth = !vRwidth
+        !vRlcage.width = !vCageWidth
+    else
+        !vCageWidth = object REAL()
+    endif
+    !isSouth = false
+    if (!vNorthMinimum.set() and !vNorthMaximum.set() ) then
+        if (!vNorthMinimum lt 0 and !vNorthMaximum ge 0 ) then
+            if (!vNorthMinimum * -1  gt !vNorthMaximum ) then
+                !vNorthMaximum = !vNorthMinimum * -1
+                !vNorthMinimum = 0
+                !isSouth = true
+            endif
+        endif
+        !vCageDepth =  !vNorthMaximum - !vNorthMinimum
+    elseif (!vCageWidth.set() ) then
+        !vCageDepth = !vCageWidth
+    else
+        !vCageDepth = 0mm
+    endif
+    !vRlcage.depth = !vCageDepth
+-- Test for circular style hoop
+    !vHoopCircle = object ARC()
+    !vNorthDirection = !aElement.orientation.ydir()
+    if (!isSouth) then
+        !vNorthDirection = !vNorthDirection.opposite()
+    endif
+    if (!vCageWidth.set() ) then
+        if (!vHoopDiameter.set()  ) then
+-- Circular Hoop
+            !vHoopCentre = !vOrigin.offset(!vNorthDirection, !vCageDepth - !vHoopDiameter / 2)
+            !vXdir = !aElement.orientation.ydir()
+            !vYdir = !aElement.orientation.xdir()
+            !vHoopOrientation = X is $!vXdir and Y is $!vYdir
+            !vHoopCircle = object ARC(!vHoopCentre, !vHoopOrientation, 0deg, 360deg, !vHoopDiameter / 2, true)
+            !vHoopCircle.draw(1,1,1)
+            !vLine = !vHoopCircle.angleposition( 0 ).line(!vHoopCentre)
+            !vLine.draw(1,1,1)
+        else
+-- Rectangular Hoop (not done yet)
+            !!alert.warning('Rectangular Hoop not yet supported')
+        endif
+    endif
+-- Set rules on cage hoops
+    do !vGensec values !vHoops
+        !!ce = !vGensec
+        rule set ori ( X IS E AND Z IS N ( ATTRIB LPITCH OF RLADDR  ) U )
+        !vPoints = !this.getPoints(!vGensec)
+        !vPreviousPointOnCircle = false
+        !vPointsSize = !vPoints.size()
+        do !vIndex indices !vPoints
+            !vPoint = !vPoints[!vIndex]
+            !vSequence = !vPoint.sequence
+            pin $!vSequence at $!vPoint.position
+            if (!vHoopCircle.set() and !this.onCircle(!vPoint, !vHoopCircle) ) then
+-- Point on circle
+                if (not !vPreviousPointOnCircle) then
+                    !this.setRuleByEasting(!vFirstGensec, !vRwidth, !vPoint, !vCageDepth, !vHoopCircle, !aElement)
+                elseif(!vIndex lt !vPointsSize and not !this.onCircle(!vPoints[!vIndex + 1], !vHoopCircle) ) then
+                    !this.setRuleByEasting(!vSecondGensec, !vRwidth, !vPoint, !vCageDepth, !vHoopCircle, !aElement )
+                else
+                    !this.setRuleByAngle(!vRwidth, !vPoint, !vCageDepth, !vHoopCircle)
+                endif
+                !vPreviousPointOnCircle = true
+-- Point on rectangular cage (not done yet)
+            else
+-- Point relates to ladder
+                !this.setRuleByWidth(!vFirstGensec, !vRwidth, !vPoint, !vCageDepth, !aElement )
+            endif
+        enddo
+
+    enddo
+--Bars
+    !!ce = !vCagSeg
+    do !vDbref values !this.mBars
+        !vCopyObject = object ASLOCOPY(!vDbref)
+        !vGensec = !vCopyObject.create(!!ce)
+        !vCopyObject.by(!vGensec, !aElement)
+-- Set rules on cage bars
+        if (!vHoopCircle.set() and !this.onCircle(!vGensec, !vHoopCircle) ) then
+            !this.setBarRuleByAngle(!vGensec, !vDbref.position, !vHoopCircle)
+        endif
+    enddo
+-- Exit Cage
+    NEW CAGSEG
+    !!ce.function = !aExitType
+    do !vDbref values !this.mCages
+        !vCopyObject = object ASLOCOPY(!vDbref)
+        !vGensec = !vCopyObject.create(!!ce)
+        !vCopyObject.by(!vGensec, !aElement)
+    enddo
+-- Gate
+    NEW RLGATE
+    do !vDbref values !this.mGates
+        !vCopyObject = object ASLOCOPY(!vDbref)
+        !vGensec = !vCopyObject.create(!!ce)
+        !vCopyObject.by(!vGensec, !aElement)
+    enddo
+
+endmethod
+---------------------------------------------
+define method .getSpine(!aGensec is DBREF) is DBREF
+-- Find first spine under a GENSEC
+    !rSpine = object DBREF()
+    do !vSpine values !aGensec.members
+        if (!vSpine.type eq 'SPINE' ) then
+            !rSpine = !vSpine
+        endif
+    enddo
+    return !rSpine
+
+endmethod
+---------------------------------------------
+define method .getPoints(!aGensec is DBREF) is ARRAY
+-- return an array of points corresponding to spine members
+!vSpine = !this.getSpine(!aGensec)
+!rPoints= object ARRAY()
+if (not !vSpine.badref()) then
+    !rPoints = !vSpine.members
+endif
+return !rPoints
+
+endmethod
+---------------------------------------------
+define method .onCircle(!aPoint is DBREF, !aCircle is ARC) is BOOLEAN
+-- Does supplied element lie on circle or not
+-- Construct Plane from arc
+!vPlane = object PLANE( !aCircle.position, !aCircle.orientation )
+-- Calculate point position
+if (!aPoint.type eq 'CURVE' ) then
+    !vPosition = !aPoint.ppos[8]
+else
+    !vPosition = !aPoint.position
+endif
+-- Map point on to plane
+!vPlanePosition = !vPlane.near(!aPoint.position)
+-- Calculate distance to centre of circle
+!vRadius = !vPlanePosition.distance(!aCircle.position)
+-- Check if delta is less than 10mm
+!vDelta = !vRadius - !aCircle.radius
+if (!vDelta.abs() lt 10mm ) then
+    return true
+else
+    return false
+endif
+
+endmethod
+---------------------------------------------
+define method .setRuleByEasting(!aStringer is DBREF, !aRwidth is REAL, !aPoint is DBREF, !aCageDepth is REAL, !aCircle is ARC, !aOrigin is DBREF)
+-- set rule with Easting given by offset and Northing given by position on circle
+if (!this.mNoRules) then
+    return
+endif
+!vDkeys = !aStringer.prls
+!vValues = !this.getValues( !aStringer, !vDkeys)
+-- calculate east offset
+!vEastFactor = object REAL()
+!vEastSign = object BOOLEAN()
+!vEast = !aPoint.position.wrt(!aOrigin).east
+!vDkeyEast = !this.findEasting(!vDkeys, !vValues, !aRwidth, !vEast, !vEastFactor, !vEastSign)
+
+!vEastDefault = !vEast - !aRwidth / 2
+!vRadius = !aCircle.radius
+!vRefe = !!ce
+-- Set rule on hoop point position
+!!ce = !aPoint
+if (!vDkeyEast.set() ) then
+    if (!vEastSign) then
+        rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) + ATTRIB DEPTH OF RLCAGE - ATTRIB WIDTH OF RLCAGE / 2  - SQRT( ( ATTRIB WIDT OF RLCAGE  * ATTRIB WIDT OF RLCAGE ) / 4 - (ATTRIB WIDT OF RLADDR  / 2 + ATTRIB RPRO $!vDkeyEast OF GENSEC 1 of LDRSTR 1 of RLADDR / $!vEastFactor ) * (  ATTRIB WIDT OF RLADDR  / 2 + ATTRIB RPRO $!vDkeyEast OF GENSEC 1 of LDRSTR 1 of RLADDR / $!vEastFactor ) ) ) $
+        E ( ATTRIB WIDT OF RLADDR  / 2 + ATTRIB RPRO $!vDkeyEast OF GENSEC 1 of LDRSTR 1 of RLADDR / $!vEastFactor )   )
+    else
+        rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) + ATTRIB DEPTH OF RLCAGE - ATTRIB WIDTH OF RLCAGE / 2  - SQRT( ( ATTRIB WIDT OF RLCAGE  * ATTRIB WIDT OF RLCAGE ) / 4 - (- ATTRIB WIDT OF RLADDR  / 2 + ATTRIB RPRO $!vDkeyEast OF GENSEC 1 of LDRSTR 1 of RLADDR / $!vEastFactor ) * ( - ATTRIB WIDT OF RLADDR  / 2 + ATTRIB RPRO $!vDkeyEast OF GENSEC 1 of LDRSTR 1 of RLADDR / $!vEastFactor ) ) ) $
+        W ( ATTRIB WIDT OF RLADDR  / 2 + ATTRIB RPRO $!vDkeyEast OF GENSEC 1 of LDRSTR 1 of RLADDR / $!vEastFactor )   )
+    endif
+else
+    if (!vEastSign) then
+        rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) + ATTRIB DEPTH OF RLCAGE - ATTRIB WIDTH OF RLCAGE / 2  - SQRT( ( ATTRIB WIDT OF RLCAGE  * ATTRIB WIDT OF RLCAGE ) / 4 - ( ATTRIB WIDT OF RLADDR / 2 + $!vEastDefault ) * (- ATTRIB WIDT OF RLADDR  / 2 + $!vEastDefault )  ) ) $
+        E ( ATTRIB WIDT OF RLADDR  / 2 + $!vEastDefault )   )
+    else
+        rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) + ATTRIB DEPTH OF RLCAGE - ATTRIB WIDTH OF RLCAGE / 2  - SQRT( ( ATTRIB WIDT OF RLCAGE  * ATTRIB WIDT OF RLCAGE ) / 4 - (- ATTRIB WIDT OF RLLADDR  / 2 + $!vEastDefault ) * (- ATTRIB WIDT OF RLADDR / 2 + $!vEastDefault )  ) ) $
+        W ( ATTRIB WIDT OF RLADDR  / 2 + $!vEastDefault )   )
+    endif
+endif
+!!ce = !vRefe
+
+endmethod
+---------------------------------------------
+define method .setRuleByAngle(!aRwidth is REAL, !aPoint is DBREF, !aCageDepth is REAL, !aCircle is ARC)
+-- set rule with Easting and Northing given by position on circle
+if (!this.mNoRules) then
+    return
+endif
+!vAngle = !aCircle.near(!aPoint.position)
+!vRefe = !!ce
+-- Set rule on bar position
+!!ce = !aPoint
+rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) + ATTRIB DEPTH OF RLCAGE  - ATTRIB WIDT OF RLCAGE  / 2 + ATTRIB WIDT OF RLCAGE  / 2 * SIN ( $!vAngle  ) ) E ( ATTRIB WIDT OF RLCAGE  / 2 * COS ( $!vAngle  ) )   )
+!!ce = !vRefe
+
+endmethod
+---------------------------------------------
+define method .setRuleByWidth(!aStringer is DBREF, !aRwidth is REAL, !aPoint is DBREF, !aCageDepth is REAL, !aOrigin is DBREF)
+-- set rule with Easting and Northing given by offset from ladder
+if (!this.mNoRules) then
+    return
+endif
+!vDkeys = !aStringer.prls
+!vValues = !this.getValues( !aStringer, !vDkeys)
+-- Find rule for Easting
+!vEastFactor = object REAL()
+!vEastSign = object BOOLEAN()
+!vEast = !aPoint.position.wrt(!aOrigin).east
+!vDkeyEast = !this.findEasting(!vDkeys, !vValues, !aRwidth, !vEast, !vEastFactor, !vEastSign)
+
+!vEastDefault = !vEast - !aRwidth / 2
+-- Find rule for northing
+!vDkeyNorth = object STRING()
+!vNorthFactor = 1
+!vNorthSign = true
+!vNorth = !aPoint.position.wrt(!aOrigin).north
+do !vIndex indices !vValues
+-- Cycle through valid values
+    skip if (!vValues[!vIndex].unset() )
+-- try positive value
+    !vDeltaNorth =  !vValues[!vIndex] - !vNorth
+    if (!vDeltaNorth.abs() lt 1mm ) then
+        !vDkeyNorth = !vDkeys[!vIndex]
+        break
+    else
+-- try negative value
+        !vDeltaNorth =  !vValues[!vIndex] + !vNorth
+        if (!vDeltaNorth.abs() lt 1mm ) then
+            !vDkeyNorth = !vDkeys[!vIndex]
+            !vNorthSign = false
+            break
+        else
+-- try half positive value
+            !vDeltaNorth =  !vValues[!vIndex] / 2 - !vNorth
+            if (!vDeltaNorth.abs() lt 1mm ) then
+                !vDkeyNorth = !vDkeys[!vIndex]
+                !vNorthFactor = 2
+                break
+            else
+-- try half negative value
+                !vDeltaNorth =  !vValues[!vIndex] / 2 + !vNorth
+                if (!vDeltaNorth.abs() lt 1mm ) then
+                    !vDkeyNorth = !vDkeys[!vIndex]
+                    !vNorthFactor = 2
+                    !vNorthSign = false
+                    break
+                endif
+            endif
+        endif
+    endif
+enddo
+!vRefe = !!ce
+-- Set rule on hoop point position
+!!ce = !aPoint
+if (!vDkeyNorth.set() ) then
+    if (!vDkeyEast.set() ) then
+        if (!vNorthSign) then
+            if (!vEastSign) then
+                rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) + ATTRIB RPRO $!vDkeyNorth OF GENSEC 1 of LDRSTR 1 of RLADDR / $vNorthFactor ) E ( ATTRIB WIDT OF RLADDR  / 2 + ATTRIB RPRO $!vDkeyEast OF GENSEC 1 of LDRSTR 1 of RLADDR / $!vEastFactor )   )
+            else
+                rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) + ATTRIB RPRO $!vDkeyNorth OF GENSEC 1 of LDRSTR 1 of RLADDR / $vNorthFactor ) W ( ATTRIB WIDT OF RLADDR  / 2 + ATTRIB RPRO $!vDkeyEast OF GENSEC 1 of LDRSTR 1 of RLADDR / $!vEastFactor )   )
+            endif
+        else
+            if (!vEastSign) then
+                rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) - ATTRIB RPRO $!vDkeyNorth OF GENSEC 1 of LDRSTR 1 of RLADDR / $vNorthFactor ) E ( ATTRIB WIDT OF RLADDR  / 2 + ATTRIB RPRO $!vDkeyEast OF GENSEC 1 of LDRSTR 1 of RLADDR / $!vEastFactor )   )
+            else
+                rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) - ATTRIB RPRO $!vDkeyNorth OF GENSEC 1 of LDRSTR 1 of RLADDR / $vNorthFactor ) W ( ATTRIB WIDT OF RLADDR  / 2 + ATTRIB RPRO $!vDkeyEast OF GENSEC 1 of LDRSTR 1 of RLADDR / $!vEastFactor )   )
+            endif
+        endif
+    else
+        if (!vNorthSign) then
+            if (!vEastSign) then
+                rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) + ATTRIB RPRO $!vDkeyNorth OF GENSEC 1 of LDRSTR 1 of RLADDR / $vNorthFactor ) E ( ATTRIB WIDT OF RLADDR  / 2 + $!vEastDefault )   )
+            else
+                rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) + ATTRIB RPRO $!vDkeyNorth OF GENSEC 1 of LDRSTR 1 of RLADDR / $vNorthFactor ) W ( ATTRIB WIDT OF RLADDR  / 2 + $!vEastDefault )   )
+            endif
+        else
+            if (!vEastSign) then
+                rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) - ATTRIB RPRO $!vDkeyNorth OF GENSEC 1 of LDRSTR 1 of RLADDR / $vNorthFactor ) E ( ATTRIB WIDT OF RLADDR  / 2 + $!vEastDefault )   )
+            else
+                rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) - ATTRIB RPRO $!vDkeyNorth OF GENSEC 1 of LDRSTR 1 of RLADDR / $vNorthFactor ) W ( ATTRIB WIDT OF RLADDR  / 2 + $!vEastDefault )   )
+            endif
+        endif
+    endif
+elseif (!vDkeyEast.set() ) then
+    if (!vEastSign) then
+        rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) + $!vNorth ) E ( ATTRIB WIDT OF RLADDR  / 2 + ATTRIB RPRO $!vDkeyEast OF GENSEC 1 of LDRSTR 1 of RLADDR / $!vEastFactor )   )
+    else
+        rule set pos (  S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) + $!vNorth ) W ( ATTRIB WIDT OF RLADDR  / 2 + ATTRIB RPRO $!vDkeyEast OF GENSEC 1 of LDRSTR 1 of RLADDR / $!vEastFactor )   )
+    endif
+endif
+
+!!ce = !vRefe
+
+endmethod
+---------------------------------------------
+define method .setBarRuleByAngle( !aBar is DBREF, !aPosition is POSITION, !aCircle is ARC)
+-- set rule with Easting and Northing given by position on circle
+if (!this.mNoRules) then
+    return
+endif
+!vAngle = !aCircle.near(!aPosition)
+-- !aBar.firesistance = $!vAngle
+!vRefe = !!ce
+-- Set rule on bar position
+!!ce = !aBar
+-- rule set pos ( U ( - ATTRIB HDIST OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) ) S ( ATTRIB HEIG OF RLADDR  * COS ( ATTRIB LPITCH OF RLADDR  ) + ATTRIB DEPTH OF RLCAGE  - ATTRIB WIDT OF RLCAGE  / 2 - ATTRIB WIDT OF RLCAGE  / 2 * COS ( $!vAngle  ) ) E ( ATTRIB WIDT OF RLCAGE  / 2 * SIN ( $!vAngle  ) )   )
+rule set pos ( S ( ( ATTRIB DEPTH OF RLCAGE  - ATTRIB WIDT OF RLCAGE  / 2 * ( COS ( $!vAngle ) + 1 ) ) * SIN ( ATTRIB LPITCH OF RLADDR  ) ) E ( ATTRIB WIDT OF RLCAGE  / 2 * SIN ( $!vAngle  ) ) U ( ( ATTRIB DEPTH OF RLCAGE  - ATTRIB WIDT OF RLCAGE  / 2 * ( COS ( $!vAngle  ) + 1 ) ) * COS ( ATTRIB LPITCH OF RLADDR  ) ) )
+rule set ori ( X IS E AND Z IS N ( ATTRIB LPITCH OF RLADDR  ) U )
+!vPoints = !this.getPoints(!aBar)
+-- Only two points
+if (!vPoints.size() eq 2) then
+    if (!vPoints[1].position.wrt(WORLD).up gt !vPoints[2].position.wrt(WORLD).up ) then
+        !vTopPoint = !vPoints[1]
+        !vBottomPoint = !vPoints[2]
+    else
+        !vTopPoint = !vPoints[2]
+        !vBottomPoint = !vPoints[1]
+    endif
+-- Set rules on start and end positions
+    !!ce = !vTopPoint
+    rule set pos ( E ( 0 ) N ( 0 ) U ( ATTRIB ENDELE OF CAGSEG  - ATTRIB HEIG OF RLADDR ) )
+    !!ce = !vBottomPoint
+    rule set pos ( E ( 0 ) N ( 0 ) U ( ATTRIB STAELE OF CAGSEG  - ATTRIB HEIG OF RLADDR ) )
+endif
+!!ce = !vRefe
+
+endmethod
+---------------------------------------------
+define method .findEasting(!aDkeys is ARRAY, !aValues is ARRAY, !aRwidth is REAL, !aEast is REAL, !rFactor is REAL, !rSign is BOOLEAN) is STRING
+-- finding dkey that corresponds to Easting value
+!rDkeyEast = object STRING()
+!rFactor = 1
+!rSign = true
+do !vIndex indices !aValues
+-- Cycle through valid values
+    skip if (!aValues[!vIndex].unset() )
+-- try whole number
+    !vDeltaEast = !aRwidth / 2 + !aValues[!vIndex] - !aEast
+    if (!vDeltaEast.abs() lt 1mm ) then
+        !rDkeyEast = !aDkeys[!vIndex]
+        break
+    else
+-- try negative
+        !vDeltaEast = - !aRwidth / 2 - !aValues[!vIndex] / 2 - !aEast
+        if (!vDeltaEast.abs() lt 1mm ) then
+            !rDkeyEast = !aDkeys[!vIndex]
+            !rSign = false
+            break
+        else
+-- try half number
+            !vDeltaEast = !aRwidth / 2 + !aValues[!vIndex] / 2 - !aEast
+            if (!vDeltaEast.abs() lt 1mm ) then
+                !rDkeyEast = !aDkeys[!vIndex]
+                !rFactor = 2
+                break
+            endif
+        endif
+    endif
+enddo
+
+return !rDkeyEast
+
+endmethod
+---------------------------------------------
+define method .getValues( !aStringer is DBREF, !aDkeys is ARRAY) is ARRAY
+-- Find possible parameter values
+!rValues = object ARRAY()
+do !vDkey values !aDkeys
+    !vValue = !aStringer.rpro.$!vDkey
+    !vType = !vValue.dimension().string()
+    if (!vType eq 'Length' or !vType eq 'NONE' and !vValue gt 0) then
+        !rValues.append(!vValue)
+    else
+        !rValues.append(object REAL() )
+    endif
+    !vValue.delete()
+enddo
+
+return !rValues
+
+endmethod

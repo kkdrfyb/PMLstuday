@@ -1,0 +1,296 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdsdeletesupportobject.pmlobj
+--    Type:          Object Definition
+--    Group:         Multi Discipline Supports Application
+--      Keyword:     MDS
+--    Module:        DESIGN
+--  Author:          Jaehun Choi(Daniel)
+--  Created:         04 December 2013
+--
+--  Description:     object for deleting support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  deleteSupports(ARRAY)            -                   delete supports
+--  edgCallback()                    -                   The method to call from EDG
+--  execute()                        -                   executes the delete support operation
+--  mdsDeleteSupportObject()         -                   constructor
+--  tidy()                           -                   tidy
+--
+------------------------------------------------------------------------
+-- Define object
+define object MDSDELETESUPPORTOBJECT
+  member .checkDBwrite is COMCHECKDBWRITE
+  member .findSupports is MDSFINDSUPPORTS
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsDeleteSupportObject
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsDeleteSupportObject()
+  !this.checkDBwrite.showAlert = false
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      execute
+-- Description: executes the delete support operation
+--
+------------------------------------------------------------------------
+define method .execute()
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.find(false, 'DELETE', !edgCallbackObject)
+endmethod
+-- End of method
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG
+--
+----------------------------------------------------------------------
+define method .edgCallback()
+  if (!!findSupports.selectedSupports.size().eq(0)) then
+    return
+  endif
+
+  !selectedSupports = !!findSupports.selectedSupports
+  !this.deleteSupports(!selectedSupports)
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      deleteSupports
+-- Description: delete supports
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .deleteSupports(!selectedSupports is ARRAY)
+
+  !referenceSupports   = object ARRAY()
+
+  !unDeletableSupports = object ARRAY()
+
+  -- if selected supports have reference support, the confirm message will not be shown
+  !checkedReferenceSupports = false
+
+  do !i index !selectedSupports
+    !supportRef   = !selectedSupports[!i]
+    if (!!mdsSupportEditor.shown()) then
+      if (!supportRef.eq(!!mdsSupportEditor.support.datum.own.own)) then
+        if (!selectedSupports.size().gt(1)) then
+          -- Support not selected for deletion as it is currently being edited with Support Editor form
+          !!alert.error('Support $!supportRef.namn not selected for deletion as it is currently being modified using Support Editor form, please complete support creation/modification before deleting')
+          unenhance $!<supportRef>
+          skip
+        else
+          -- Support cannot be deleted as it is currently being edited with Support Editor form
+          !!alert.error('Unable to delete support as it is currently being modified using the Support Editor form, please complete support creation/modification before deleting')
+          !this.tidy()
+          return
+        endif
+      endif
+    endif
+
+
+    !structureRef = STRU 1 of $!supportRef
+    handle (2,113)
+      !collect = object COLLECTION()
+      !collect.type('ANCI')
+      !collect.scope(!supportRef)
+      !ancillaries = !collect.results()
+
+      do !ancillaryRef values !ancillaries
+        !reference = !ancillaryRef.dassci
+        skip if (!reference.unset())
+
+        -- check whether reference is in the selected supports
+        !existFlag = false
+        do !j from !reference.size() to 1 by -1
+          !checkRef     = !reference[!j]
+          if (!checkRef.badRef()) then
+            !reference.remove(!j)
+          endif
+
+          !checkSuppRef = support of $!<checkRef>
+          handle any
+            skip
+          endhandle
+
+          skip if (!selectedSupports.findFirst(!checkSuppRef).unset())
+
+          !existFlag = true
+          !checkedReferenceSupports = true
+          break
+        enddo
+
+        skip if (!existFlag or !reference.unset())
+
+        unenhance $!<supportRef>
+
+        do !ref values !reference
+          !table = object ARRAY()
+          !table.append(!supportRef.name)
+          !table.append('Cannot be deleted as it belongs to frame ' & !ref.name)
+          !unDeletableSupports.append(!table)
+        enddo
+
+        !selectedSupports.remove(!i)
+      enddo
+      skip
+    endhandle
+
+    !reference = !structureRef.dassci
+    skip if (!reference.unset())
+
+    do !ref values !reference
+      !suppRef = support of $!<ref>
+      handle (2,107)
+        skip
+      endhandle
+      !referenceSupports.append(!suppRef)
+    enddo
+  enddo
+
+  if (!referenceSupports.set() and !checkedReferenceSupports.not()) then
+    if (!!alert.confirm('Do you want to include reference supports?') eq 'YES') then
+      do !ref values !referenceSupports
+        enhance $!<ref> colour $!!<gphColOpt.highlight.code>
+      enddo
+
+      !selectedSupports.appendArray(!referenceSupports)
+    else
+      do !ref values !referenceSupports
+        unenhance $!<ref>
+
+        !index = !selectedSupports.findFirst(!ref)
+        skip if (!index.unset())
+
+        !selectedSupports.remove(!index)
+      enddo
+    endif
+  endif
+
+  if (!!alert.confirm('Are you sure you want to delete highlighted support(s)?') eq 'NO') then
+    !this.tidy()
+    return
+  endif
+
+  !undoObj = object UNDOABLE()
+  !undoObj.description('mdsDeleteSupport')
+  !undoObj.add()
+
+
+  do !supportRef values !selectedSupports
+    if (!this.checkDBwrite.checkDBwrite(!supportRef).not()) then
+      !table = object ARRAY()
+      !table.append(!supportRef.name)
+      !table.append(!this.checkDBwrite.errorMessage.replace('modify','delete'))
+      !unDeletableSupports.append(!table)
+    endif
+
+    !supportType = STRING()
+
+    -- remove associations
+    !structureRef = STRU 1 of $!<supportRef>
+    handle any
+    elsehandle none
+      !supportType = !structureRef.:mdsSuppType
+      !associationObj = object MDSASSOCIATION(!structureRef)
+      !associationObj.remAssociations()
+    endhandle
+
+    -- remove guide references
+    !collect = object COLLECTION()
+    !collect.type('ANCI')
+    !collect.scope(!supportRef)
+    !ancillaries = !collect.results()
+
+    do !ancillaryRef values !ancillaries
+      if (!ancillaryRef.:mdsLinkRef.set()) then
+        do !mdsLinkRef values !ancillaryRef.:mdsLinkRef
+          if !mdsLinkRef.badRef().not() then
+            !!mdsLinkRefEdit(!mdsLinkRef,!ancillaryRef,FALSE)
+          endif
+        enddo
+      endif
+    enddo
+
+    if !supportType.set() then
+      if !supportType.eq('FT61') then
+        --try to delete TEE/OLET
+        !lugName = !structureRef.name.before('STRU') & 'LUG1'
+        $!lugName
+        handle ANY
+        elsehandle NONE
+          !type = !!ce.type
+          delete $!type
+          handle ANY
+          endhandle
+        endhandle
+      endif
+    endif
+
+    !!ce  = !supportRef
+    !type = !supportRef.type
+
+    delete $!type
+    handle any
+    endhandle
+
+  enddo
+
+  if (!unDeletableSupports.empty().not()) then
+    if (undefined(!!mdsUndeletableSupport)) then
+      pml load form !!mdsUndeletableSupport
+    endif
+
+    !!mdsUndeletableSupport.populateList(!unDeletableSupports)
+    show !!mdsUndeletableSupport at xr0.5 yr0.3
+  endif
+
+  !undoObj.endUndoable()
+  !this.tidy()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      tidy
+-- Description: tidy
+--
+------------------------------------------------------------------------
+define method .tidy()
+  if (defined(!!findSupports)) then
+    !!findSupports.delete()
+    handle any
+    endhandle
+  endif
+
+  unenhance all
+endmethod

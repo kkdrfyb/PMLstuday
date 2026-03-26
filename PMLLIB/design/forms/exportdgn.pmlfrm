@@ -1,0 +1,650 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            exportdgn.pmlfrm
+--    Type:          Form Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Mon Oct  1 20:07:36 2012
+--
+--  Description:     Export model in DGN format
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  browser(STRING)                  -                   Browse method
+--  cancel()                         -                   cancel callback
+--  clearList()                      -                   clear list
+--  drawlist()                       -                   get drawlist
+--  exportDGN()                      -                   Constructor
+--  goto()                           -                   navigate to selected element
+--  graphicalSelection()             -                   Get current graphical selection
+--  highlight(BOOLEAN)               -                   Control highlight of selected items
+--  highlight(BOOLEAN,ARRAY)         -                   Control highlight of given items
+--  init()                           -                   Init method
+--  list()                           -                   Select List
+--  ok()                             -                   run export function
+--  populateList()                   -                   update element list
+--  removeSelected()                 -                   Remove selected from list
+--  selectCurrentElement()           -                   Select current element
+--  selectCurrentElementMembers()    -                   Select current elements members
+--  zoom()                           -                   zoom to selected item
+--
+layout form !!exportDGN dialog docking
+
+  -- Selection from User
+  frame .frameList 'Element List' at xmin ymin anchor all
+    button .ce        'CE'               at x1           ymax      width 10
+    path right
+    hdist 0.25
+    button .mem       'CE MEM'           width 10
+    button .dList     'Drawlist'         width 10
+    button .sele      'Selection'        width 10
+    button .list      'Current Collection'     width 12
+    list   .eleList                      at x1           ymax+.2   anchor all multiple columns width 64 height 13
+    button .clear     'Clear All'        at xmin.eleList ymax+.2   anchor b+l width 12
+    button .rem       'Clear Selection'                            anchor b+l width 12
+    text   .listCount 'Element Count:'   at xmax.rem+22  ymin      anchor b+r tagwidth 11  width 6 is REAL
+  exit
+
+  -- Seed file
+  frame .frameSeed 'Seed File'      at xmin.frameList ymax+.5 width.frameList
+    text   .seedFile                at x1         ymax anchor b+l+r width 62 is STRING
+    button .browseSeedfile 'Browse' at xmax+.5    ymin pixmap anchor b+r   width 16 height 16
+  exit
+
+  -- Configuration file
+  frame .frameConfig  'Configuration File' at xmin.frameSeed ymax anchor b+l+r width.frameSeed
+     text  .configFile                at x1       ymax        anchor b+l+r width 62 is STRING
+    button .browseConfigfile 'Browse' at xmax+.5  ymin pixmap anchor b+r   width 16 height 16
+  exit
+
+  -- Output options
+  frame .frameOutput  'Output'       at xmin.frameConfig ymax.frameConfig anchor b+l+r width.frameConfig
+    text   .outfile                  at x1        ymax        anchor b+l+r width 62 is STRING
+    button .browseOutfile  'Browse'  at xmax+.5   ymin pixmap anchor b+r   width 16 height 16
+  exit
+
+  -- OK and cancel
+  frame .frameApply    panel    at xmin.frameOutput ymax.frameOutput anchor b+l+r width.frameOutput
+    button .ok         'OK'     at xmax form-18 y0                   anchor b+r width 8 ok
+    button .cancel     'Cancel' at xmax.ok+.25  ymin                 anchor b+r width 8 cancel
+  exit
+
+  member .elements       is ARRAY
+  -- manage enhanced item list
+  member .enhanced       is COMENHANCE
+
+exit
+------------------------------------------------------------------------
+--
+-- Method:      .exportDGN()
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+--
+define method .exportDGN()
+
+  !this.formtitle  = 'DGN Export'
+  !this.initcall   = '!this.init()'
+  !this.okcall     = '!this.ok()'
+  !this.cancelcall = '!this.cancel()'
+
+  -- Callbacks
+  !this.clear.callback  = '!this.clearList()'
+  !this.rem.callback    = '!this.removeSelected()'
+  !this.ce.callback     = '!this.selectCurrentElement()'
+  !this.mem.callback    = '!this.selectCurrentElementMembers()'
+  !this.list.callback   = '!this.list()'
+  !this.sele.callback   = '!this.graphicalSelection()'
+  !this.dList.callback  = '!this.drawlist()'
+  !this.browseSeedfile.callback = '!this.browser(|SEED|)'
+  !this.browseConfigfile.callback = '!this.browser(|CONFIG|)'
+  !this.browseOutfile.callback = '!this.browser(|OUTPUT|)'
+  !this.ok.callback     = '!this.ok()'
+
+  -- Tooltips
+  !this.clear.setTooltip('Clear the list')
+  !this.rem.setTooltip('Remove selected element')
+  !this.ce.setTooltip('Add current element')
+  !this.mem.setTooltip('Add current elements members')
+  !this.list.setTooltip('Add current collection')
+  !this.sele.setTooltip('Add graphically selected elements')
+  !this.dList.setTooltip('Add drawlist')
+  !this.browseSeedfile.setTooltip('Browse...')
+  !this.browseConfigfile.setTooltip('Browse...')
+  !this.browseOutfile.setTooltip('Browse...')
+
+  -- Pixmap
+  !this.browseSeedfile.addPixmap(!!pml.getPathName('ad_t_012.png'))
+  !this.browseConfigfile.addPixmap(!!pml.getPathName('ad_t_012.png'))
+  !this.browseOutfile.addPixmap(!!pml.getPathName('ad_t_012.png'))
+
+  -- Set text field inactive
+  !this.listCount.active    = FALSE
+
+  -- List heading
+  !header = ARRAY()
+  !header.append('TYPE')
+  !header.append('NAME')
+  !this.eleList.setheadings(!header)
+
+  -- Right click in List
+  !menu   =   !this.newMenu('displayOptions')
+  !menu.add('callback','Navigate to','!this.goto()')
+  !menu.add('callback','Zoom to','!this.zoom()')
+  !menu.add('callback','Highlight','!this.highlight(true)')
+  !menu.add('callback','Clear highlight','!this.highlight(false)')
+  !this.eleList.setPopup(!menu)
+
+  -- default output file
+  !folders = !!evarSplit('AVEVA_DESIGN_USER')
+  !this.outfile.val = !folders[1] + '\ExportedModels\dgnoutput'
+
+  -- default configuration file
+  !configDefault = !!evarSplit('EXPLANT_CONFIGURATION')
+  if( !configDefault.empty().not() ) then
+    -- configuration variable set
+    !this.configFile.val = !configDefault[1]
+  endif
+
+  -- default seed file
+    -- look in %SEED3D_DIR%
+  !seedFile = object FILE('%SEED3D_DIR%\seed3d.dgn')
+  if( !seedFile.exists() ) then
+    !this.seedFile.val = !seedFile.fullName()
+  else
+    !seedFile = object FILE('%AVEVA_DESIGN_EXE%\seed3d.dgn')
+    if( !seedFile.exists() ) then
+      !this.seedFile.val = !seedFile.fullName()
+    endif
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .init()
+--
+-- Description: Init method
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .init()
+
+  !this.clearList()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .browser()
+--
+-- Description: Browse method
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .browser(!type is STRING)
+
+  if (!type eq 'SEED') then
+
+    -- File select
+    !folders = !!evarSplit('AVEVA_DESIGN_USER')
+    !!filebrowser(!folders[1],'*.dgn','Select File',true,'')
+
+    -- Filename in Form
+    !this.seedFile.val = !!filebrowser.file.string() 	
+  	
+  elseif (!type eq 'CONFIG') then
+
+    -- File select
+    !folders = !!evarSplit('AVEVA_DESIGN_USER')
+    !!filebrowser(!folders[1],'*.*','Select File',true,'')
+
+    -- Filename in Form
+    !this.configFile.val = !!filebrowser.file.string()
+  	
+  elseif (!type eq 'OUTPUT') then		
+
+    -- File select
+    !folders = !!evarSplit('AVEVA_DESIGN_USER')
+    !!filebrowser(!folders[1],'*.dgn','Select File',false,'')
+
+    -- Filename in Form
+    !this.outfile.val = !!filebrowser.file.string()
+
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .selectCurrentElement()
+--
+-- Description: Select current element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .selectCurrentElement()
+
+  !this.elements.append(!!ce)
+  !this.populateList()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .selectCurrentElementMembers()
+--
+-- Description: Select current elements members
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .selectCurrentElementMembers()
+
+  !this.elements.appendArray(!!ce.members)
+  !this.populateList()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .list()
+--
+-- Description: Select List
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .list()
+
+  !list = !!lstCurrentList()
+  if (!list.empty()) then
+    !!alert.message('No current list selected')
+  else
+    do !item values !list
+      !itemRef = !item.dbref()
+      handle any
+        skip
+      endhandle
+      !this.elements.append(!itemRef)
+    enddo
+    !this.populateList()
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .graphicalSelection()
+--
+-- Description: Get current graphical selection
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .graphicalSelection()
+
+  !selection = object SELECTION()
+  !selection.getCurrent()
+    -- Populate list from graphical selection
+  !list      = !selection.getSelection()
+
+  if (!list.empty()) then
+    return
+  else
+    !this.elements.appendArray(!list)
+    !this.populateList()
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .drawlist()
+--
+-- Description: get drawlist
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .drawlist()
+
+  -- get drawlist for current view
+  !fmSystem   = object FMSYS()
+  !form      = !fmSystem.currentDocument()
+  !drawlist  = !!gphDrawlists.drawlist(!form.view)
+  !list      = !drawlist.members()
+
+  -- append drawlist string references
+  if (!list.empty()) then
+    return
+  else
+    !this.elements.appendArray(!list)
+    !this.populateList()
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .removeSelected()
+--
+-- Description: Remove selected from list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .removeSelected()
+
+  !seleList = !this.eleList.selection()
+
+  do !x val !seleList
+    !index  = !this.elements.findFirst(!x.dbref())
+    skip if(!index.unset())
+    !this.elements.remove(!index)
+  enddo
+
+  !this.highlight(false,!seleList)
+
+  !this.populateList()
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .clearList()
+--
+-- Description: clear list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .clearList()
+
+  !this.elements.clear()
+  !this.eleList.clear()
+  !this.enhanced.clear()
+
+  !this.listCount.val = 0
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .populateList()
+--
+-- Description: update element list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .populateList()
+
+  !dtext = ARRAY()
+  !rtext = ARRAY()
+
+  -- delete duplicate elements
+  !this.elements.unique()
+
+  do !i indices !this.elements
+     !dtext[!i][1] = !this.elements[!i].type
+     !dtext[!i][2] = !this.elements[!i].fullName
+     !rtext[!i]    = !this.elements[!i].string()
+  enddo
+
+  !this.eleList.setrows(!dtext)
+  !this.eleList.rtext = !rtext
+
+  !this.listCount.val = !this.eleList.count
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .goto()
+--
+-- Description: navigate to selected element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .goto()
+
+  !goto    = !this.eleList.rtext[!this.eleList.pickedfield]
+  handle any
+    return
+  endhandle
+  !gotoRef = !goto.dbref()
+  handle any
+    return
+  endhandle
+  !!ce = !gotoRef
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .zoom()
+--
+-- Description: zoom to selected item
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .zoom()
+
+  !zoom    = !this.eleList.rtext[!this.eleList.pickedfield]
+  handle any
+    return
+  endhandle
+  !zoomRef = !zoom.dbref()
+  handle any
+    return
+  endhandle
+
+  --Set the limits
+  !fmSystem = object FMSYS()
+  !form     = !fmSystem.currentDocument()
+  !!gphViews.limits(!form.view,!zoomRef)
+  !drawlist = !!gphDrawlists.drawlist(!form.view)
+  !drawlist.add(!zoomRef)
+  handle any
+  endhandle
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .highlight()
+--
+-- Description: Control highlight of selected items
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      BOOLEAN     true to highlight - false to unhighlight
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .highlight(!on is BOOLEAN)
+
+  !selection = !this.eleList.selection()
+  !this.highlight(!on, !selection)
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .highlight()
+--
+-- Description: Control highlight of given items
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      BOOLEAN     true to highlight - false to unhighlight
+--    2   R      ARRAY       array of string references
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .highlight(!on is BOOLEAN, !list is ARRAY)
+
+  if( !list.empty() ) then
+    return
+  endif
+
+  do !item values !list
+    !itemRef = !item.dbref()
+    handle any
+      skip
+    endhandle
+    if( !on ) then
+      !this.enhanced.addItem(!itemRef)
+    else
+      !this.enhanced.removeItem(!itemRef)
+    endif
+  enddo
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .ok()
+--
+-- Description: run export function
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+--
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .ok()
+
+  if (!this.outfile.val eq '') then
+    !!alert.error(|Output is empty|)
+    return
+  endif
+
+  !exportCommands = ARRAY()
+--  !drawlist       = !!gphDrawlists.drawlist(!!fmsys.currentDocument().view)
+--  handle any
+--    !drawlist = object DRAWLIST()
+--    !drawlist.globalDrawlist()
+--  endhandle
+
+  -- write the file content
+  !exportCommands.append('export system /explant')
+  !exportCommands.append('export file "' + '$!this.outfile.val"' + ' over')
+  if (!this.seedFile.val.empty().not()) then
+    !exportCommands.append(|export option 'seedfile' '| + !this.seedFile.val + |'|)
+  endif
+  if (!this.configFile.val.empty().not()) then
+    !exportCommands.append(|export option 'configuration' '| + !this.configFile.val + |'|)
+  endif
+  !exportCommands.append('export holes on')
+  -- loop through elements to output
+  do !item values !this.elements
+--    !colour = !drawlist.colour(!item)
+--    handle any
+--      !colour = 0
+--    endhandle
+--    !noColour = false
+--    if( !colour lt 1 or !colour gt 63 ) then
+--      -- try auto colour if out of export colour range
+--      VAR !sColour AUTOCOLOUR FOR $!item
+--      handle any
+--        !sColour    = 'none'
+--      endhandle
+--      !colour = !sColour.real()
+--      handle any
+--        !noColour   = true
+--      endhandle
+--    endif
+--    if( !noColour ) then
+      !exportCommands.append('export ' + !item.string())
+--    else
+--      !exportCommands.append('export ' + !item.string() + ' colour ' + !colour.string())
+--    endif
+  enddo
+  !exportCommands.append('export finish')
+
+  do !command values !exportCommands
+    !!command(!command)
+  enddo
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .cancel()
+--
+-- Description: cancel callback
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .cancel()
+
+  !this.enhanced.clear()
+
+endmethod

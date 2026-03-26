@@ -1,0 +1,218 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-------------------------------------------------------------------
+--
+--   File:      MdsNewWeld.pmlfrm
+--   Type:      Form Definition
+--   Group:     Multi Discipline Supports Application
+--   Keyword:   MDS
+--   Module:    design
+--   Replaces:
+--
+-- Author:  T.martin
+-- Created: 17/05/04
+--
+--
+-- Description:
+-- Multi Discipline support Form
+-- Purpose to build a weld for a single element or a list of elements
+-- it starts up by getting a list of available welds and displaying them
+-- the user then selects the items he wants to modify
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  fillForm()                       -
+--  init()                           -
+--  ok()                             -
+--  resetList()                      -
+--  selectArea()                     -
+--  selectWeld()                     -
+--
+
+setup form !!mdsNewWeld
+
+  title ' Select Standard Weld '
+  init '!this.init()'
+
+  path down
+
+  frame .stds 'Weld Standard Categories'
+
+    option .areaList 'Existing Areas ' call '!this.resetList()' width 35
+
+  exit
+
+  frame .welds 'Weld Items'
+
+    list .weldList  'Existing Welds'  call '!this.selectWeld()' width 49 height 6
+    path down
+
+    para .pdtsen at xmin ymax text          'Name:        '
+    para .dtsen at xmax ymin width 40 lines 1
+    para .psymbol at xmin.pdtsen ymax text  'Symbol Name: '
+    para .symbol at xmax ymin width 40   lines 1
+    para .pdesc  at xmin.pdtsen ymax  text  'Description: '
+    para .desc at xmax ymin width 40  lines 1
+
+  exit
+
+  button .apply ' Apply '  call |!this.ok()| ok
+  button .dismiss ' Dismiss ' at xmax form -size ymin cancel
+
+  member .source is DBREF
+  member .destination is DBREF
+  member .existingStds is ARRAY
+  member .cstds is ARRAY
+  member .currentStd is MDSWELD
+  member .edit is MDSWELD
+  member .allWeldList is MDSWELDLIST
+  member .form is FORM
+  member .context is STRING
+
+  !this.context = 'std'
+
+exit
+-------------------------------------------------------------------------
+
+-------------------------------------------------------------------------
+define method .init()
+
+  !this.source = /MDS/STD/WELDS
+
+  -- load the standard welds
+  var !std coll all ddar for $!this.source
+  var !names eval name for all from !std
+  !this.areaList.dtext = !names
+  !this.areaList.rtext = !std
+
+  -- load the default welds and the existing standards
+  !this.destination = /MDS/DES/WELDS
+
+  -- first load the standard welds available
+  !this.resetList()
+
+endmethod
+-------------------------------------------------------------------------
+
+-------------------------------------------------------------------------
+define method .resetList()
+
+  var !std coll all ddse for $!this.areaList
+  var !names eval name for all from !std
+  !this.weldList.dtext = !names
+  !this.weldList.rtext = !std
+  !this.selectArea()
+
+endmethod
+-------------------------------------------------------------------------
+
+-------------------------------------------------------------------------
+define method .selectArea()
+
+  !current = !this.weldList.selection().dbref()
+
+  if !current.unset() then
+    !this.currentStd = object MDSWELD()
+  else
+    !this.currentStd = object MDSWELD(!current)
+  endif
+
+  !this.fillForm()
+
+endmethod
+--------------------------------------------------------------------------
+
+--------------------------------------------------------------------------
+define method .selectWeld()
+
+  !current = !this.weldList.selection().dbref()
+  !this.currentStd = object MDSWELD(!current)
+  !this.fillForm()
+
+endmethod
+---------------------------------------------------------------------------
+
+---------------------------------------------------------------------------
+define method .fillForm()
+
+  !this.dtsen.val = !this.currentStd.dtse.name
+  handle ANY
+    !this.dtsen.val = 'unset'
+  endhandle
+
+  !this.symbol.val = !this.currentStd.symbolData.ddprop.replace(|(|,||).replace(|)|,||).replace(|'|,||).trim()
+  handle ANY
+    !this.symbol.val = 'unset'
+  endhandle
+
+  !this.desc.val = !this.currentStd.dtse.description
+  handle ANY
+    !this.desc.val = 'unset'
+  endhandle
+
+endmethod
+
+--------------------------------------------------------------------------------
+define method .ok()
+
+  --if this.form is MDSFRAMEWELDS deactivate the save button if there is no weld data to save otherwise activate it
+  if !this.form.name().upcase().eq('MDSFRAMEWELDS') OR !this.form.name().upcase().eq('MDSANCILWELDS') then
+    if !this.currentStd.unset() then
+      --deactivate the save button since we will not be able to save any data
+      !this.form.save.active = FALSE
+    else
+      !this.form.save.active = TRUE
+    endif
+  endif
+
+  if !this.context eq 'NEW' then
+
+    !this.form.currentStd = !this.currentStd
+    !this.form.currentStd.designItem = !this.form.memberList.selection().dbref()
+    handle (2,759) $* the host form does not have a memberlist so it must be a cata ancil
+      !cateName = '/ATTA-' & !!mdsAncilWelds.standard.selection()
+      !category = !cateName.dbref()
+      handle (2,109)
+        !!alert.error('Cannot Find Category $!cateName')
+        !this.form.save.active = FALSE
+        return
+      endhandle
+      !this.form.currentStd.designItem = !category
+      !this.form.currentStd.name = !this.form.currentStd.getWeldName(!this.form.standard.selection(), 'STD', 'NEW')[1]
+    elsehandle NONE
+      -- !type 'GENERIC' returns a weld based on the catref 'STD' returns a name based on the template
+      -- !gtype is 'AREA' or 'STD' if its an area it returns a DDAR name to hold the DDSE
+      -- !mode is 'OLD' or 'NEW' and defines if a new or existing name is returned
+      !this.form.currentStd.name = !this.form.currentStd.getWeldName(!this.form.joints.selection(), 'STD', 'NEW')[1]
+    endhandle
+
+  else
+
+    !this.form.currentStd.symbol = !this.currentStd.symbol
+    !this.form.currentStd.description = !this.currentStd.description
+    !this.context = 'NEW'
+
+  endif
+
+  if !this.form.currentStd.designItem.type inset('CATE','SJOI','PJOI','FITT','FIXING') then
+    -- get the ppoints
+    !this.form.currentStd.setPPointString(!this.form.ppointList.selection())
+    !this.form.currentStd.function = !this.form.joints.selection()
+    handle any
+    endhandle
+  endif
+
+  !this.form.currentStd.fillForm(!this.form)
+
+  --can only reselect the weld type if we are modifying a weld or creating a new one
+  if (defined(!this.form.resel)) then
+    !this.form.resel.active = true
+  endif
+
+endmethod

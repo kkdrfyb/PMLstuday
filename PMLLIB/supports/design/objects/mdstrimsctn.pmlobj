@@ -1,0 +1,607 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+--   File:      mdstrimsctn.pmlobj
+--   Type:      Object Definition
+--   Group:     Multi Discipline Supports Application
+--   Keyword:   MDS
+--   Module:    design
+--   Replaces:
+--
+-- Author:    Tony Martin
+-- Created:   09/04/2005 10:53
+--
+--
+-- Description:
+-- Multi Discipline support object for cutting sections back to plate surfaces
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  actionTrimSectionEnd()           -                   called after picking section and surface is completed
+--  closeTrimSectionEnd()            -                   called when an EDG process for trimming section end is closed
+--  getModifiedDimensions()          ARRAY               return an array of modified dimension values after trimming
+--  reinstateAutoPad(ARRAY)          -                   reinstate the rules and cutbacks that were removed previously for an auto pad joints before a trim
+--  removeAutoPad()                  ARRAY               capture the rules and cutbacks that exist on an auto pad joint so that they can be removed
+--  run()                            -                   kick off an EDG pick
+--  sectionSelected(ARRAY)           ANY                 called when a section is selected during EDG session
+--  surfaceSelected(ARRAY)           ANY                 called when a surface is selected during EDG session
+--  trimSectionEnd()                 -                   trim a section end to a surface
+--
+------------------------------------------------------------------------
+
+-- Define Object
+define object MDSTRIMSCTN
+
+  -- plane surface to be cut back to
+  member .plane is PLANE
+
+  -- Section to be trimmed
+  member .section  is DBREF
+
+  -- end of section to be trimmed (defined by first pick)
+  member .end   is STRING
+
+  member .undo  is UNDOABLE
+
+endobject
+-- End object
+
+--------------------------------------------------------------------------------
+--
+-- Method:      run
+--
+-- Description: start an EDG session to select a section to be trimmed and a surface
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .run()
+
+  -- first we use a conventional pick to get the section end we want to trim
+  -- identify a section end
+
+  if (defined(!!mdsSupportEditor)) then
+    !!mdsSupportEditor.setActive(false)
+  endif
+
+  !this.plane = object PLANE()
+  !this.section = object DBREF()
+
+  !!edgCntrl.remove('MDS Trim Section End')
+
+  !packet = object EDGPACKET()
+  !packet.description = 'MDS Trim Section End'
+  !packet.action = |!!mdsTrimSctn.actionTrimSectionEnd()|
+  !packet.close = |!!mdsTrimSctn.closeTrimSectionEnd()|
+  !packet.remove = false
+
+  !packet.pickPacket.picks.append(object EDGPICKTYPE())
+  !packet.pickPacket.picks.append(object EDGPICKTYPE())
+
+  !packet.pickPacket.picks[1].stdElement('Identify Section or <ESC> to finish')
+  !packet.pickPacket.picks[1].action = '!!mdsTrimSctn.sectionSelected(!this.return)'
+  !packet.pickPacket.picks[1].pick.input[3] = |TYPE EQ 'GENSEC'|
+  !packet.pickPacket.picks[1].pick.modifiable = false
+
+  !packet.pickPacket.picks[2].stdGraphics('Pick a Surface to Align With or <ESC> to finish')
+  !packet.pickPacket.picks[2].action = '!!mdsTrimSctn.surfaceSelected(!this.return)'
+  !packet.pickPacket.picks[2].pick.input[6] = 'FACET'
+  !packet.pickPacket.picks[2].pick.modifiable = false
+
+  !!edgCntrl.add(!packet)
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      sectionSelected
+--
+-- Description: called when a section is selected during EDG session for trimming
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .sectionSelected(!data is ARRAY) is ANY
+
+  !sctnRef = !data[1].item
+  !restRef = SUPPORT OF $!sctnRef
+  handle ANY
+    !!alert.error('Selected element does not belong to a support.')
+    return
+  endhandle
+
+  --!supportName = !!mdsGetSuppName(!restRef)
+  --if !supportName.eq('ABORT') then
+  --  return
+  --endif
+
+  -- get end (0 : start, 1 : end)
+  !sctnLine = object LINE()
+  !sctnLine.startPosition = !sctnRef.poss
+  !sctnLine.endPosition   = !sctnRef.pose
+
+  !intersectionPosition = !data[1].pickLine.intersection(!sctnLine)
+  !distToStart = !intersectionPosition.distance(!sctnLine.startPosition)
+  !distToEnd = !intersectionPosition.distance(!sctnLine.endPosition)
+  if (!distToStart.leq(!distToEnd)) then
+    !this.end = 'START'
+  else
+    !this.end = 'END'
+  endif
+
+  !this.section = !sctnRef
+
+  !!ce = !this.section
+
+  return !data[1]
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      surfaceSelected
+--
+-- Description: called when a surface is selected during EDG process
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--    1    R      ARRAY       EDG pick data
+-- Return:
+--   [Data Type] [Description]
+--    ANY         EDG pick data
+--------------------------------------------------------------------------------
+define method .surfaceSelected(!data is ARRAY) is ANY
+
+  -- save plane to member variable
+  !this.plane = !data[1].positionData().plane
+
+  return !data[1]
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      closeTrimSectionEnd
+--
+-- Description: called when an EDG process for trimming section end is closed
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .closeTrimSectionEnd()
+
+  -- activate mdsSupportEditor form
+  if (defined(!!mdsSupportEditor)) then
+    !!mdsSupportEditor.setActive(true)
+  endif
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      actionTrimSectionEnd
+--
+-- Description: called when the EDG picking is completed
+--              do trimming section end with undo facility
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .actionTrimSectionEnd()
+
+  !this.undo.description('MDS Trim Section End')
+  !this.undo.add()
+
+  !this.trimSectionEnd()
+  handle ANY
+    !!alert.error(!!error.text)
+  endhandle
+
+  !this.undo.endUndoable()
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      trimSectionEnd
+--
+-- Description: method extends the current section and sets the end direction to suit the identified plane
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .trimSectionEnd()
+
+  -- get auto pad information
+  !padArray = !this.removeAutoPad()
+
+  !cutDirection = !this.plane.direction()
+
+  if (!this.section.type.eq('GENSEC')) then
+
+    !gensec = object MDSGENSEC(!this.section)
+
+    if (!this.end.eq('START')) then
+      !sectionLine = !gensec.lineStart
+    else
+      -- extend end
+      !sectionLine = !gensec.lineEnd
+    endif
+  else
+    -- this must not happen
+    return
+  endif
+
+  !intersectionPos = !sectionLine.intersection(!this.plane)
+  handle ANY
+    !!alert.error(!!error.text)
+    return
+  endhandle
+
+  if (!this.end.eq('START')) then
+    -- extend the start
+    !this.section.poss = !intersectionPos
+    !this.section.drns = !cutDirection
+  else
+    -- extend the end
+    !this.section.pose = !intersectionPos
+    !this.section.drne = !cutDirection
+  endif
+
+  -- now go and reset the form dimensions
+  !modifiedDimensions = !this.getModifiedDimensions()
+
+  --now reset any rules that were turned off for the auto pads
+  if (!padArray.set()) then
+    !this.reinstateAutoPad(!padArray)
+  endif
+
+  !struRef = STRU OF $!<this.section>
+
+  -- save new dimensions to DESP attribute
+  !dimensions = !struRef.desp
+  do !i indices !modifiedDimensions
+    !dimensions[!i] = !modifiedDimensions[!i]
+  enddo
+  do !i from 1 to !dimensions.maxIndex()
+    if (undefined(!dimensions[!i])) then
+      !dimensions[!i] = 0
+    endif
+  enddo
+
+  !struRef.desp = !dimensions
+  handle ANY
+    !!alert.error(!!error.text)
+  endhandle
+
+  -- update view dimensions in the graphical view if it is activated
+  if (defined(!!mdsGraphicalDim) and !!mdsGraphicalDim.eq(true)) then
+    !restRef = SUPPORT OF $!<this.section>
+    handle ANY
+      -- this must not happen
+    elsehandle NONE
+      !!mdsShowDim(!restRef)
+    endhandle
+  endif
+
+  -- update editor form
+  if (defined(!!mdsSupportEditor)) then
+    -- test if the selected support is the current support
+    do !i indices !!mdsSupportEditor.dimContDbRef
+      if (!struRef.eq(!!mdsSupportEditor.dimContDbRef[!i])) then
+        do !j indices !modifiedDimensions
+          !mmValue = !!comConvertUnknownValue(!modifiedDimensions[!j], 'MM')
+          !!mdsSupportEditor.dimCont$!<i>.setDimensionValueById('dimension$!j',!mmValue)
+        enddo
+        break
+      endif
+    enddo
+  endif
+
+  -- reset member variables
+  !this.section  = object DBREF()
+  !this.plane = object PLANE()
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      removeAutoPad
+--
+-- Description: capture the rules and cutbacks that exist on an auto pad joint so that they can be removed
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY       returns an array that contains the following
+--                [1] the name of the pjoint being captured
+--                [2] the npos rule that is stored for the owning PNOD
+--                [3] the cutback amount
+--------------------------------------------------------------------------------
+define method .removeAutoPad() is ARRAY
+
+  !padArray = object ARRAY()
+
+  !pjoiRefs = !!collectAllFor('PJOI', |CREF EQ $!this.section|, !this.section.owner)
+
+  do !pjoiRef values !pjoiRefs
+
+    if (!pjoiRef.gtype.eq('APAD')) then
+
+      --first check that the end of the section being trimmed is the same as the one that the auto pad is located at
+      --get dist from node point to each end of the section
+      !pnodPos = !pjoiRef.position
+
+--      !joiningLine = !pjoiRef.jline
+--      if !joiningLine.unset() or !joiningLine.empty() then
+--        !joiningLine = 'NA'
+--      endif
+--
+--      !pnodToStartDist = !pnodPos.distance(!this.section.plst.$!<joiningLine>)
+--      !pnodToEndDist = !pnodPos.distance(!this.section.plen.$!<joiningLine>)
+
+      !pnodToStartDist = !pnodPos.distance(!this.section.poss)
+      !pnodToEndDist = !pnodPos.distance(!this.section.pose)
+      if (!pnodToStartDist.lt(!pnodToEndDist)) then
+        !pnodLocation = 'START'
+      else
+        !pnodLocation = 'END'
+      endif
+
+      --if the section end and pnod location match then perform the rule stripping operation
+      if (!pnodLocation.eq(!this.end)) then
+
+        --now add details to the temp array
+        !ce = !!ce
+        !!ce = !pjoiRef.owner
+        var !rule RULE
+        !!ce = !ce
+
+        !padData = object ARRAY()
+        !padData.append(!pjoiRef)
+        !padData.append(!rule)
+        !padData.append(!pjoiRef.cutback)
+
+        !padArray.append(!padData)
+
+        --now set the cutback value to 0 so we can trim the section
+        !pjoiRef.cutback = 0
+
+      endif
+    endif
+  enddo
+
+  return !padArray
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      reinstateAutoPad
+--
+-- Description: reinstate the rules and cutbacks that were removed previously for an auto pad joints before a trim
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--    1    R      ARRAY       an array from removePad() method
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .reinstateAutoPad(!padArray is ARRAY)
+
+  do !padData values !padArray
+
+    --navigate to the owning pnod and delete the rule set there
+
+    !pjoiRef = !padData[1]
+    !rule    = !padData[2]
+    !cutback = !padData[3]
+
+    !pnodRef = !pjoiRef.owner
+
+    !!ce = !pnodRef
+    RULE DELETE ALL
+
+    --now set the cutback on the pjoi
+    !pjoiRef.cutback = !cutback
+    !!ce = !pjoiRef
+    RECONN
+
+    --finally reset the dynamic npos rule on the pnod
+    if (!rule.trim().neq('none')) then
+      !!ce = !pnodRef
+      RULE SET $!rule
+    endif
+
+  enddo
+
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:      getModifiedDimensions
+--
+-- Description: return an array of modified dimension values after trimming
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY       an array of modified dimensions
+--                the array index is the index of the modified dimension
+--                the array value is a new modified dimension value
+--------------------------------------------------------------------------------
+define method .getModifiedDimensions() is ARRAY
+
+  !dimensions = object ARRAY()
+
+  !struRef = STRU OF $!<this.section>
+  !restRef = !struRef.owner
+  !suppRefs = !!collectAllFor('ANCI', '', !restRef)
+  if (!suppRefs.empty()) then
+    return !dimensions
+  endif
+
+  !datum = !suppRefs.first()
+
+  !supportType = !struRef.:MDSSuppType
+
+  !sctnName = !this.section.name
+
+  if (!supportType.eq('FT03')) then
+    if (!sctnName.match('V1').gt(0)) then
+      !dimensions[2] = !!mdsGetOverDim(!datum, !this.section, 0)
+    endif
+  elseif (!supportType.eq('FT04')) then
+    if (!sctnName.match('V1').gt(0)) then
+      !dimensions[2] = !!mdsGetOverDim(!datum, !this.section, 1)
+    endif
+  elseif (!supportType inset ('FT05', 'FT06')) then
+    if (!sctnName.match('BAR-1').gt(0)) then
+      !dimensions[1] = !!mdsGetOverDim(!datum, !this.section, 1)
+    elseif (!sctnName.match('V1').gt(0)) then
+      !dimensions[2] = !!mdsGetOverDim(!datum, !this.section, 0)
+    endif
+  elseif (!supportType.eq('FT07')) then
+    !dimensions[1] = !!mdsGetOverDim(!datum, !this.section, 3)
+  elseif (!supportType.eq('FT08')) then
+    if (!sctnName.match('V2').gt(0)) then
+      !dimensions[3] = !!mdsGetOverDim(!datum, !this.section, 0)
+    elseif (!sctnName.match('V1').gt(0)) then
+      !dimensions[4] = !!mdsGetOverDim(!datum, !this.section, 0)
+    endif
+  elseif (!supportType.eq('FT09')) then
+    if (!sctnName.match('V2').gt(0)) then
+      !dimensions[3] = !!mdsGetOverDim(!datum, !this.section, 1)
+    elseif (!sctnName.match('V1').gt(0)) then
+      !dimensions[4] = !!mdsGetOverDim(!datum, !this.section, 1)
+    endif
+  elseif (!supportType.eq('FT10')) then
+    if (!sctnName.match('BAR-1').gt(0)) then
+      !dimension2 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension2')
+      !dimensions[1] = !!mdsGetOverDim(!datum, !this.section, 3) + !dimension2
+    elseif (!sctnName.match('V1').gt(0)) then
+      !dimensions[3] = !!mdsGetOverDim(!datum, !this.section, 0)
+    endif
+  elseif (!supportType.eq('FT11')) then
+    if (!sctnName.match('BAR-1').gt(0)) then
+      !dimension2 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension2')
+      !dimensions[1] = !!mdsGetOverDim(!datum, !this.section, 3) + !dimension2
+    elseif (!sctnName.match('V1').gt(0)) then
+      !dimensions[3] = !!mdsGetOverDim(!datum, !this.section, 1)
+    endif
+  elseif (!supportType.eq('FT12')) then
+    if (!sctnName.match('V2').gt(0)) then
+      !dimensions[3] = !!mdsGetOverDim(!datum, !this.section, 0)
+    elseif (!sctnName.match('V1').gt(0)) then
+      !dimensions[4] = !!mdsGetOverDim(!datum, !this.section, 0)
+    endif
+  elseif (!supportType.eq('FT14')) then
+    !dimensions[1] = !!mdsGetOverDim(!datum, !this.section, 3)
+  -- FT15
+  elseif (!supportType.eq('FT17')) then
+    !dimensions[4] = !!mdsGetOverDim(!datum, !this.section, 0)
+  elseif (!supportType.eq('FT18')) then
+    !dimensions[2] = !!mdsGetOverDim(!datum, !this.section, 0)
+  elseif (!supportType.eq('FT19')) then
+    !dimensions[2] = !!mdsGetOverDim(!datum, !this.section, 1)
+  elseif (!supportType.eq('FT23')) then
+    !dimensions[1] = !!mdsGetOverDim(!datum, !this.section, 0)
+  elseif (!supportType inset ('FT31', 'FT32')) then
+    !dimensions[2] = !!mdsGetOverDim(!datum, !this.section, 1)
+  -- FT33
+  -- FT34
+  elseif (!supportType.eq('FT35')) then
+    if (!sctnName.match('V2').gt(0)) then
+      !dimensions[3] = !!mdsGetOverDim(!datum, !this.section, 0)
+    elseif (!sctnName.match('V1').gt(0)) then
+      !dimensions[4] = !!mdsGetOverDim(!datum, !this.section, 0)
+    endif
+  elseif (!supportType.eq('FT40')) then
+    if (!sctnName.match('V1').gt(0)) then
+      !dimensions[4] = !!mdsGetOverDim(!datum, !this.section, 0)
+    endif
+  elseif (!supportType.eq('FT41')) then
+    if (!sctnName.match('V1').gt(0)) then
+      !dimensions[1] = !!mdsGetOverDim(!datum, !this.section, 0)
+    endif
+  elseif (!supportType.eq('FT48')) then
+    if (!sctnName.match('V1').gt(0)) then
+      !dimensions[1] = !!mdsGetOverDim(!datum, !this.section, 0)
+    endif
+  elseif (!supportType.eq('FT51')) then
+    if (!sctnName.match('V1').gt(0)) then
+      !dimension1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+      !dimension2 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension2')
+      !dimensions[3] = !!mdsGetOverDim(!datum, !this.section, 0)
+      !dimensions[5] = !!mdsGetOverDim(!datum, !this.section, 3) - (!dimension1 - !dimension2)
+    elseif (!sctnName.match('V2').gt(0)) then
+      !dimension2 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension2')
+      !dimensions[4] = !!mdsGetOverDim(!datum, !this.section, 0)
+      !dimensions[6] = !!mdsGetOverDim(!datum, !this.section, 2) - !dimension2
+    endif
+  elseif (!supportType.eq('FT52')) then
+    --DESPAR $!!mdsFT52.dim1.val $!!mdsFT52.dim2.val
+  elseif (!supportType.eq('FT57')) then
+    !dimensions[1] = !!mdsGetOverDim(!datum, !this.section, 0)
+  elseif (!supportType.eq('FT61')) then
+    !dimensions[1] = !!mdsGetOverDim(!datum, !this.section, 0)
+
+  --revisit
+  -- Is the resetDims() method needed for type GT02?
+
+--  elseif !supportType.eq('GT02') then
+--     !this.clearance.val = !this.support.datum.prop.clr.real()
+--     !this.height.val = !this.support.datum.prop.hei.real()
+--     if (!this.support.softType inset('GT02','GT45')) then
+--       !this.length.val = !this.support.datum.prop.len.real()
+--      --Mar2008 Dun1119 - To allow for guides where offset does not apply
+--     elseif (!this.support.softType inset('GT61','GT83')) then
+--     else
+--       !this.length.val = !this.support.datum.prop.offs.real()
+--     endif
+  endif
+
+  return !dimensions
+
+endmethod

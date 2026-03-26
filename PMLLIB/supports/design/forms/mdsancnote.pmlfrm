@@ -1,0 +1,753 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:          mdsancnote.pmlfrm
+-- Type:          Form
+-- Group:         Multi Discipline Supports Application
+-- Keyword:       MDS
+-- Module:        Design
+-- Replaces:
+--
+-- Author:        Martin Wright
+-- Created:       Monday 14th January 2002
+--
+--
+--
+-- Description:
+-- Form Definition for notes to a support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  apply()                          -                   set a note
+--  cancel()                         -                   cancel and close this form
+--  edgCallback()                    -                   The method to call from EDG
+--  enhance()                        -                   highlight the selected member
+--  identifyByCursor()               -                   identify a support by picking
+--  mdsAncNote()                     -                   constructor
+--  moveNote()                       -                   move the position of the selected note to new position
+--  populateMembers()                -                   populate members which can have a note
+--  removeNote()                     -                   remove the currently selected note
+--  selectCE()                       -                   select a support from CE
+--  selectMember()                   -                   highlight the selected member and display the note
+--  setSupport(DBREF)                -                   set the given support to the current support
+--  undoEvent()                      -                   refresh this form with the selected ancillary
+--  unenhance()                      -                   highlight the selected member off
+--  validateName()                   -                   validate the name given by user
+--
+-------------------------------------------------------------------------
+--
+-- Kill existing form definition
+kill !!mdsAncNote
+
+-- Define form
+setup form !!mdsAncNote
+
+  !this.formTitle   = 'Notes'
+  !this.quitCall    = '!this.cancel()'
+
+  -- Display Support Name
+  frame .supportFrame 'Support' wid 68
+    path right
+    button .selectCE 'CE' call '!this.selectCE()'
+    text   .name '' tagwid 0 callback '!this.validateName()' wid 30 is STRING
+    button .identify 'Identify By Cursor' call '!this.identifyByCursor()' at xmax.name + 12
+  exit
+
+  path down
+  -- Selection Frame
+  frame .noteFrame 'Note'
+
+    -- List of Ancillaries on the Support
+    list .members 'Members' call |!this.selectMember()| single width 25 height 10
+
+    path right
+    -- List of Available Notes
+    textpane .note 'Note' width 40 height 11.5
+
+    -- Button to modify position
+    path down
+    button .apply  'Apply Note'   at xmin.members call |!this.apply()|
+    path right
+    button .remove 'Remove Note' call '!this.removeNote()'
+    button .position 'Modify Note Position...' call '!this.moveNote()'
+
+  exit
+
+  path down
+  button .cancel 'Cancel' at xmax form-size wid 8 call |!this.cancel()| cancel
+
+  -- member variables
+
+  -- current SUPPORT element
+  member .restRef   is DBREF
+
+  member .undo      is UNDOABLE
+
+  member .aidNo     is REAL
+
+  member .originName is STRING
+
+exit
+-- Exit form definition
+
+--------------------------------------------------------------------------------
+--
+-- Method:      mdsAncNote
+--
+-- Description: constructor
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .mdsAncNote()
+
+  -- setup undo operation
+  !this.undo.description('MDS Note')
+  !this.undo.undoAction(|!!mdsAncNote.undoEvent()|)
+  !this.undo.redoAction(|!!mdsAncNote.undoEvent()|)
+  !this.apply.setUndoable(!this.undo)
+  !this.remove.setUndoable(!this.undo)
+
+  -- get AID number
+  do !i indices !!aidNumbers.numbers
+    if !!aidNumbers.get(!i).eq('MDS Note') then
+      !this.aidNo = !i
+      break
+    endif
+  enddo
+  if !this.aidNo.unset() then
+    !this.aidNo = !!aidNumbers.add('MDS Note')
+  endif
+
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:      populateMembers
+--
+-- Description: populate the member list gadget with members which can have a note
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .populateMembers()
+
+  !members = object ARRAY()
+  if !this.restRef.badref().not() then
+
+    --revisit
+    -- Need to be replaced with a common function which return the support type
+
+    -- get support type
+    !supportType = ''
+
+    !struRef = object DBREF()
+
+    !struRefs = !!collectAllFor('STRU', '', !this.restRef)
+    if !struRefs.empty() then
+      -- get support type from datum
+      !suppRefs = !!collectAllFor('ANCI TRANCI LUANCI', '', !this.restRef)
+      if !suppRefs.empty().not() then
+        !supportType = !suppRefs[1].:MDSSuppType
+      endif
+    else
+      !struRef = !struRefs.first()
+      !supportType = !struRef.:MDSSuppType
+    endif
+
+    -- collect ANCI elements under the current SUPPORT element if it is not a lighting support
+    if undefined(!!mdsLSuppDefs) or !supportType.neq(!!mdsLSuppDefs.type) then
+      !suppRefs = !!collectAllFor('ANCI TRANCI LUANCI', '', !this.restRef)
+      !members.appendArray(!suppRefs)
+    endif
+
+    if !struRef.badref().not() then
+      -- collect SUPPORT elements from the associated REST element
+      do !suppRef values !struRef.dassci
+        skip if (!suppRef.badref() or !suppRef.type.neq('ANCI'))
+        !members.append(!suppRef)
+      enddo
+
+      -- collect all sections for owning STRU for the support frame.
+      !sections = !!collectAllFor('GENSEC SCTN', '', !struRef)
+      !members.appendArray(!sections)
+    endif
+  endif
+
+  !dtext = object ARRAY()
+
+  do !member values !members
+    skip if (!member.name.match('/MAKEUP').gt(0))
+    skip if (!member.name.match('/NOTE1').gt(0))
+    skip if (!member.name.match('/NOTE2').gt(0))
+    skip if (!member.name.match('/NOTE3').gt(0))
+    !dtext.append(after(!member.name, '/'))
+  enddo
+
+  !this.members.dtext = !dtext
+  !this.members.rtext = !dtext
+
+  -- enhance the first element in the list.
+  !this.selectMember()
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      selectMember
+--
+-- Description: called when the selection of the member list is changed
+--              highlight the selected member and display note information
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .selectMember()
+
+  -- clear note text
+  !this.note.clear()
+
+  -- clear note position
+  AID CLEAR SPHERE $!<this.aidNo>
+  handle ANY
+  endhandle
+
+  !index = !this.members.val
+
+  !name  = '/' & !this.members.selection()
+
+  !this.enhance()
+
+  !validNote = false
+
+  if !index.gt(0) then
+
+    !member = !name.dbref()
+
+    -- move to the selected member
+    !!ce = !member
+
+    -- Enhance ONLY the Selected Ancillary in RED and mark it
+    ENHANCE $!member COL RED
+    handle ANY
+    endhandle
+
+    MARK WITH '$!member.namn' $!member
+    handle ANY
+    endhandle
+
+    -- set note to textpane
+    !note = !member.:MDSNote.trim()
+    !this.note.val = !note.split(';')
+
+    --If the note is set then highlight the position
+    !validNote = !note.empty().not() and !note.neq('unset')
+
+    if !validNote then
+
+      -- set note text array
+      !position = !member.:MDSNotePos
+      !isValid = !position.east.set() and !position.north.set() and !position.up.set() and !position.origin.set()
+      if !isValid.not() then
+        !position = !member.poss
+        handle ANY
+          !position = !member.pos
+        endhandle
+      endif
+
+      -- display note position by AID
+      AID SPHERE NUM $!<this.aidNo> $!position DIAM 100mm
+
+    endif
+
+  endif
+
+  -- enable/disable buttons
+  !this.position.active = !validNote
+  !this.remove.active = !validNote
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      unenhance
+--
+-- Description: highlight the current support off
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .unenhance()
+
+  -- Unenhance ALL Ancillaries
+  !members = !this.members.dtext
+  do !member values !members
+    !name = '/' & !member
+    UNENHANCE $!name
+    handle ANY
+    endhandle
+
+    UNMARK $!name
+    handle ANY
+    endhandle
+
+  enddo
+
+  if !this.restRef.badref().not() then
+    UNENHANCE $!<this.restRef>
+    handle ANY
+    endhandle
+  endif
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      unenhance
+--
+-- Description: highlight the current support off
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .enhance()
+
+  !this.unenhance()
+
+  -- Enhance ALL Ancillaries in the set Graphical Highlight Colour
+  !members = !this.members.dtext
+
+  do !member values !members
+    !name = '/' & !member
+    ENHANCE $!name COL $!!gphcolopt.highlight.code
+    handle ANY
+    endhandle
+  enddo
+
+  -- Enhance Support STRUCTURE if one Exists or Redoes the Single ATTA support
+  if !this.restRef.badref().not() then
+    ENHANCE $!<this.restRef> COL $!!gphcolopt.highlight.code
+    handle ANY
+    endhandle
+  endif
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      apply
+--
+-- Description: save the note text and position
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .apply()
+
+  -- Set the Ancillary UDA :MDSNote
+  if !this.members.val.eq(0) then
+    !!alert.message('Select a member!')
+    return
+  endif
+
+    -- Check and abort the MDS creation procedure if the there is a problem with the MDS Default zone.
+  !zoneCheck = !!mdsZoneCheck()
+  if !zoneCheck.not() then
+    return
+  endif
+
+  !name = '/' & !this.members.selection()
+  !member = !name.dbref()
+
+  !lines = !this.note.val
+  !note = ''
+  do !i indices !lines
+    if !i.gt(1) then
+      !note = !note & ';'
+    endif
+    !note = !note & !lines[!i]
+  enddo
+
+  -- Set the attribute on the current ancillary or frame element.
+
+
+  !member.:MDSNote = !note
+  handle (2, 9)
+    !!alert.error('Too many characters (max 120) to store on UDA :MDSNote')
+  elsehandle ANY
+    !!alert.error(!!error.text)
+  elsehandle NONE
+
+    -- Set the default position to start or position
+    !position = !member.:MDSNotePos
+    if !position.east.unset() or !position.north.unset() or !position.up.unset() or !position.origin.unset() then
+      !position = !member.poss
+      handle ANY
+        !position = !member.pos
+      endhandle
+
+      if !position.set() then
+        !member.:MDSNotePos = !position
+        handle ANY
+          !!alert.error(!!error.text)
+        endhandle
+      endif
+    endif
+
+  endhandle
+
+  !!mdsCustomerCode(!this.restRef is DBREF)
+  handle any
+  endhandle
+
+  !!ce = !this.restRef
+
+  -- Unenhance and Return to the Set Highlight Colour
+  !this.selectMember()
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      cancel
+--
+-- Description: close this form
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .cancel()
+
+  !!edgCntrl.remove('Pick Support')
+
+  -- Unenhance ALL Ancillaries and Return to the Set Highlight Colour
+  !this.unenhance()
+
+  AID CLEAR SPHERE $!<this.aidNo>
+  handle ANY
+  endhandle
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      removeNote
+--
+-- Description: remove the currently selected note
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .removeNote()
+
+  if !this.members.val.eq(0) then
+    !!alert.message('Select a member!')
+    return
+  endif
+
+  -- Check and abort the MDS creation procedure if the there is a problem with the MDS Default zone.
+  !zoneCheck = !!mdsZoneCheck()
+  if !zoneCheck.not() then
+    return
+  endif
+
+  !name = '/' & !this.members.selection()
+  !member = !name.dbref()
+  handle ANY
+    !!alert.error('Cannot get the selected member ' & !name & '!')
+    return
+  endhandle
+
+  -- move to the member
+  !!ce = !member
+
+  !note = !member.:MDSNote
+  if !note.empty() or !note.eq('unset') then
+    !!alert.error('No note to remove!')
+    return
+  endif
+
+  !answer = !!alert.confirm('Are you sure you want to remove the note from ' & !name & '?')
+  if !answer.eq('YES') then
+
+
+    -- delete note text
+    :MDSNote default
+    handle ANY
+      !!alert.error(!!error.text)
+    elsehandle NONE
+      -- delete note position
+      :MDSNotePos default
+      handle ANY
+        !!alert.error(!!error.text)
+      endhandle
+    endhandle
+
+
+  endif
+
+  !!ce = !this.restRef
+  !this.selectMember()
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      setSupport
+--
+-- Description: set the given support to the current support
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--    1    R      DBREF       a support element
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .setSupport(!restRef is DBREF)
+
+  !this.unenhance()
+  !this.restRef = !restRef
+
+  !valid = !this.restRef.badref().not()
+
+  if !valid then
+    !this.name.val = after(!this.restRef.name, '/')
+  else
+    !this.name.val = !this.originName
+  endif
+
+  !this.populateMembers()
+
+  !this.noteFrame.active = !valid
+  !this.apply.active = !valid
+  !this.originName = !this.name.val
+
+  !this.selectMember()
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      selectCE
+--
+-- Description: select a support from CE
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--    1    R      BOOLEAN     true to show a message dialog when the CE element is not a valid support
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .selectCE()
+
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.find(true, 'MODIFY', !edgCallbackObject, true, false, true, '')
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      validateName
+--
+-- Description: validate the name given by user and set it to the current support if it is a valid support
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .validateName()
+
+  !!findSupports = object MDSFINDSUPPORTS()
+  !restRef = !!findSupports.findByName(!this.name.val, 'MODIFY', false)
+  if !restRef.badref() then
+    !this.name.val = !this.originName
+    return
+  endif
+
+  !this.setSupport(!restRef)
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method:      identifyByCursor
+--
+-- Description: start an EDG process to identify a support by picking in 3D view
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .identifyByCursor()
+
+  !this.unenhance()
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.find(true, 'MODIFY', !edgCallbackObject, true, true, false, '')
+
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG
+--
+----------------------------------------------------------------------
+define method .edgCallback()
+
+  if (!!findSupports.selectedSupports.size().eq(0)) then
+    return
+  endif
+
+  !selectedSupport = !!findSupports.selectedSupports[1]
+
+  if !selectedSupport.badref() then
+    !!alert.error('Selected element is not a support.')
+     return
+  endif
+
+  !this.setSupport(!selectedSupport)
+
+  if (!this.shown() neq TRUE) then
+      !this.show('FREE')
+  endif
+
+
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:      moveNote
+--
+-- Description: show the position modification form to move the position of the currently selected note
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .moveNote()
+
+  if !this.members.val.eq(0) then
+    !!alert.error('Select a member to modify!')
+    return
+  endif
+
+  !name = '/' & !this.members.selection()
+  !member = !name.dbref()
+  handle ANY
+    !!alert.error('Cannot get the selected member ' & !name & '!')
+    return
+  endhandle
+
+  !note = !member.:MDSNote
+  if !note.empty() or !note.eq('unset') then
+    !!alert.error('Cannot modify the note position as there is no note!')
+    return
+  endif
+
+  -- Check and abort the MDS creation procedure if the there is a problem with the MDS Default zone.
+  !zoneCheck = !!mdsZoneCheck()
+  if !zoneCheck.not() then
+    return
+  endif
+
+  -- Load form before using for first time
+  if undefined(!!note3dExplicit) then
+    pml load form !!note3DExplicit
+  endif
+
+  !!note3DExplicit.note3DExplicit()
+  !!note3DExplicit.edit(!member)
+
+endmethod
+
+
+--------------------------------------------------------------------------------
+--
+-- Method:      undoEvent
+--
+-- Description: refresh this form with the selected ancillary
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#]  [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+--------------------------------------------------------------------------------
+define method .undoEvent()
+
+  !this.setSupport(!this.restRef)
+
+endmethod

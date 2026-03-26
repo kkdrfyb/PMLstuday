@@ -1,0 +1,171 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            chkHandrailRadius.pmlfnc
+--   Type:          Function Definition
+--   Group:         Checking routines
+--     Keyword:     CHECK
+--   Module:        design
+--   Replaces:
+--
+-- Author:          S.Bentley
+-- Created:         Tue Mar 27 09:00:00 BST 2012
+--
+--
+-- Description:
+-- Check Handrail Rail Bend Radius.
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element to be checked
+--    2   R      CHECK       Check object
+-- Return:
+--   [Data Type] [Description]
+--    CHECKRETURN Return data from check function.
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!chkHandrailRadius (!element is DBREF, !dummyCheck is CHKDEFINITION) is CHKRETURN
+
+  -- Are the Handrail Rail Bend Radius valid for Standard?
+
+  -- Initialise Variables
+  !return             = object CHKRETURN()
+  !return.passed      = true
+  !found = false
+
+  !elements = !element.members
+  do !i indices !elements
+    if(!elements[!i].type inset('HRPNSE', 'HRKPSE', 'RAILSE', 'POSTSE') ) then
+      !found = true
+      break
+    endif
+  enddo
+
+  -- Calculations
+  -- What is the Standard value (Valid Values or Max Min or No Max or No Min)
+    !standard = !element.aslStandard
+    if (!standard.unset() or !standard.badref()) then
+      !return.messages.append(|The Standard is not Valid|)
+      !return.passed = false
+      return !return
+    endif
+
+    -- Get the exact Standard Criteria 'RADI'
+    var !collect COLLECT ALL DDAT with (DKEY eq 'RADI' and PURP OF OWNER eq 'SLH' and FUNC OF OWNER eq 'HANDRA' and PURP OF APPLDA eq 'STAN') for $!standard
+    if (!collect.size() eq 0) then
+      !return.messages.append(|The Standard has no entry for Rail Bend Radius|)
+      !return.passed = false
+      return !return
+    endif
+
+    -- We have the exact Standard Criteria 'RADI'
+    !bendRadiusStandard = !collect[1].dbref()
+    -- Are we dealing with Valid Values?
+    !validValues = ARRAY()
+    !maxMin = ARRAY()
+    if (!bendRadiusStandard.mcount('vvalue') gt 0) then
+      -- Get the valid values
+      var !validElements collect all vvalue for $!bendRadiusStandard
+      do !i indices !validElements
+        !validValues.append(!validElements[!i].validValue)
+      enddo
+    else
+      !maxMin = !bendRadiusStandard.maxMin
+      if (!maxMin.unset()) then
+        -- There is no limits
+        !maxMin[1] = 100000mm
+        !maxMin[2] = -100000mm
+      elseif (!maxMin.size().neq(2)) then
+        -- ???? Problem
+        !maxMin[1] = 100000mm
+        !maxMin[2] = -100000mm
+      elseif (!maxMin[1] eq 0 and !maxMin[2] gt !maxMin[1]) then
+        -- No Limit on Maximum
+        !maxMin[1] = 100000mm
+      else
+        -- Expect to be the normal
+      endif
+    endif
+
+
+  !bendRadiusString = $!element.bRad mm
+  -- BRAD is a dumb number (assume mm)
+  !bendRadius = !bendRadiusString.real()
+  var !collect collect all pointr with (type of owner eq 'RPATH') for $!element
+  do !i indices !collect
+    if (!collect[!i].dbref().fradius.gt(!bendRadius)) then
+      !bendRadius = !collect[!i].dbref().fradius
+    endif
+  enddo
+
+  -- Layout mode
+  if (!found.not()) then
+
+    -- Check Radius against Valid Values
+    if (!validValues.size() gt 0) then
+      -- Radius must match one of these valid values
+      !find = false
+      do !m indices !validValues
+        !find = !validValues[!m].eq(!bendRadius)
+      enddo
+      if (!find.not()) then
+        !return.messages.append(!bendRadius.string(!!distanceFmt) & | for this Layout Handrail does not match the Standard list of Valid Values|)
+        !return.passed = false
+      endif
+    -- Check Radius against Max Min
+    else
+      if (!bendRadius.between(!maxMin[2], !maxMin[1]).not()) then
+        !return.messages.append(!bendRadius.string(!!distanceFmt) & | for this Layout Handrail is not within the Standard range | & !maxMin[2].string(!!distanceFmt) & | to | & !maxMin[1].string(!!distanceFmt))
+        !return.passed = false
+      endif
+    endif
+
+  -- Detail mode
+  else
+    -- Check Radius against Valid Values
+    if (!validValues.size() gt 0) then
+      -- Radius must match one of these valid values
+      !find = false
+      do !m indices !validValues
+        !find = !validValues[!m].eq(!bendRadius)
+      enddo
+      if (!find.not()) then
+        !return.messages.append(!bendRadius.string(!!distanceFmt) & | for this Detailed Handrail does not match the Standard list of Valid Values|)
+        !return.passed = false
+      endif
+    -- Check Radius against Max Min
+    else
+      if (!bendRadius.between(!maxMin[2], !maxMin[1]).not()) then
+        !return.messages.append(!bendRadius.string(!!distanceFmt) & | for this Detailed Handrail is not within the Standard range | & !maxMin[2].string(!!distanceFmt) & | to | & !maxMin[1].string(!!distanceFmt))
+        !return.passed = false
+      endif
+    endif
+    var !collect collect all rail for $!element
+    !radSetFlag = true
+    do !i indices !collect
+      !radSetFlag = !collect[!i].dbref().radSetFlag
+      if (!radSetFlag) then
+        !newBendRadius = !bendRadius + !collect[!i].dbref().xOffset.abs()
+        if (!newBendRadius.gt(!bendRadius)) then
+          !bendRadius = !newBendRadius
+          if (!radSetFlag) then
+            !return.messages.append(|Warning - Detailed Handrail attribute RADSETFLAG TRUE increases the Actual Radius to (Radius + Xoffset) i.e. | & !bendRadius.string(!!distanceFmt) )
+            !return.passed = false
+            break
+          endif
+        endif
+      endif
+    enddo
+
+  endif
+
+  return !return
+
+endfunction
+-- End of function definition for !!chkHandrailRadius

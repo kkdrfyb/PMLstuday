@@ -1,0 +1,519 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-------------------------------------------------------------------------------
+--
+-- File:       Mdsrotan.pmlfrm
+-- Type:       Form Definition
+-- Group:      Multi Discipline Supports Application
+-- Keyword:    MDS
+-- Module:     Design
+-- Replaces:
+--
+-- Author:     I.Osborne
+-- Created:    Tue July 22
+--
+--
+-- Description:
+-- Rotate anci's
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  init(FORM)                       -
+--  rotateAllComponentsAT(BOOLEAN,BOOLEAN,BOOLEAN) -
+--  rotateAllComponentsFT(BOOLEAN,BOOLEAN) -
+--  rotateAllComponentsFT90Deg()     -
+--  rotateAllComponentsTT()          -
+--  rotateAllFT21Components()        -
+--  rotateSuppo()                    -
+--  setCallBack()                    -
+--
+
+Kill !!mdsRotan
+
+setup form  !!mdsRotan
+
+  !!mdsRotan.formtitle    = |Rotate All Components|
+  !!mdsRotan.icontitle    = ||
+  !!mdsRotan.callBack     = ||
+  !!mdsRotan.formrevision = | $Revision: 1.1.19.1 $ |
+
+  -- Body of Form
+  para .nameLabel text 'Name:'
+  para .name at xmax.nameLabel+0.5 ymin width 24 lines 1
+
+  para .angleLabel at x0 Ymax+0.25 text 'Angle:'
+  text .angle  at xmin.name ymin.angleLabel width 24 is REAL
+
+  -- Bottom Line
+  button .ok     |Apply|  at xmax form-10-size ymax+0.5 width 8 call ||
+  button .cancel |Cancel| at xmax+1 ymin width 8 CANCEL
+
+  -- Members
+  member .form is FORM
+  member .callBackObject is MDSROTATEALLCOMPCALLBACKS
+
+exit
+
+define method .init(!form is FORM)
+
+  !this.form = !form
+
+  --re-active angle gadget
+  !this.angle.active = TRUE
+
+  -- Does datum exist yet
+  if (!this.form.support.datum.set().not())then
+    !!alert.message('Unable to rotate ancillaries as none have been created')
+    return
+  endif
+
+  -- Cannot rotate all anci if a trunnion type exists
+  if (!!mdsCheckTrun(!this.form,'ALL')) then
+    !!alert.message('Unable to rotate ancillaries when a trunnion type support exists')
+    return
+  endif
+
+  -- If a HVAC special then cannot rotate anci
+  if (!this.form.support.datum.styp.eq('HVAC-REST')) then
+    !!alert.message('HVAC support ancillaries cannot be rotated')
+    return
+  endif
+
+  -- Can we move all components of the support
+  if (!!mdsCheckAccess(!this.form,'DACMOD','POS').not()) then
+    !!ce = !this.form.support.datum
+    handle any
+    endhandle
+    return
+  endif
+
+  !this.name.val = !this.form.support.datum.owner.owner.name
+
+  if (!this.form.support.type eq 'FT21') then
+    !this.angle.val = 180
+  else
+    !this.angle.val = 90
+  endif
+
+  !this.setCallBack()
+
+  !this.show()
+
+endmethod
+
+define method .rotateAllComponentsFT(!verticalOnly is BOOLEAN, !createLugs is BOOLEAN)
+
+  -- Initialise variables
+  !support = !this.form.support
+  !angle   = !!mdsRotan.angle.val.real()
+
+  -- Do nothing if Angle is '0'
+  if (!angle eq 0) then
+    return
+  endif
+
+  -- Check that Datum anci has been created
+  if (!support.datum.set().not()) then
+    !!alert.message('Datum support ancillary has not been created')
+    return
+  endif
+
+  -- Only rotate if pa or pl is u or d
+  if (!verticalOnly) then
+    if (!support.paDir neq U and !support.plDir neq U) then
+      !!alert.message('Can only rotate if pipe is vertical')
+      return
+    endif
+  endif
+
+  -- Check that support structure has not been created for FT28
+  if ((!support.stru.mcount gt 0) and (!support.type eq 'FT28')) then
+    !!alert.message('Support structure has been created - Unable to rotate this type of framework.')
+    return
+  endif
+
+  -- Rotate all ancis
+
+  do !v values !support.atta
+    !!ce = !v
+    ROTATE THROUGH CE ABOUT PL OF $!support.datum BY $!angle
+
+    -- Update the STEX to contain the ORIENTATION to be output on the Isometric Drawing
+    !supportMembers = object MDSSUPPORTMEMBERS(!v)
+    !suppName = !supportMembers.supp[1].name
+    !!mdsTransport(!v, !suppName)
+    if (!createLugs) then
+      !!mdsCreateLugs()
+    endif
+  enddo
+
+  -- Update Support Data
+  !!ce = !support.datum
+  !support.paDir  = Pa Dir wrt world
+  !support.plDir  = Pl Dir wrt world
+  !support.p9Dir  = P9 Dir wrt world
+  !support.p10Dir = P10 Dir wrt world
+  !support.p11Dir = P11 Dir wrt world
+  !oldDeg = !support.rotated
+  !newDeg = !oldDeg + !angle
+
+  if (!newDeg geq 360)then
+    !newDeg = !newDeg - 360
+  endif
+
+  !support.rotated = !newDeg
+
+  !this.form.support = !support
+
+  --since we have definitely updated the datum atta, regenerate the frame
+  !createByDimension = false
+  do !dim values !this.form.dimcont1.getDimensionNames()
+    if (!dim.neq('distance') AND !this.form.dimcont1.getdimensionactive(!dim)) then
+      !createByDimension = true
+    endif
+  enddo
+  if (!createByDimension) then
+    !!mdsCreateFt(!support.softType, 'DIMENSION')
+  endif
+
+  -- Update Graphical Aid Text
+  !!mdsAidText(!this.form)
+
+  -- Navigate to stru
+  !!ce = !support.stru
+
+endmethod
+
+define method .rotateAllComponentsFT90Deg()
+
+  -- Initialise variables
+  !support = !this.form.support
+  !angle   = 90
+  !axis    = D
+
+  -- Check that framework has been created
+  if (!support.stru.mcount() eq 0)then
+    !!alert.error('Create framework before rotating.')
+    return
+  endif
+
+  -- Rotate framework
+
+  !!ce = !support.stru
+  ROTATE THROUGH CE ABOUT $!axis BY $!angle
+
+  -- Update Support Data
+  !oldDeg = !support.rotated
+  !newDeg = !oldDeg + !angle
+
+  if (!newDeg geq 360)then
+    !newDeg = !newDeg - 360
+  endif
+
+  !support.rotated = !newDeg
+
+  !this.form.support = !support
+
+  -- Update Graphical Aid Text
+  !!mdsAidText(!this.form)
+
+endmethod
+
+define method .rotateAllFT21Components()
+
+  -- Initialise variables
+  !support = !this.form.support
+  !angle   = !this.angle.val.real()
+
+  -- Check that Datum anci has been created
+  if (!support.datum.set().not())then
+    !!alert.message('Datum support ancillary has not been created')
+    return
+  endif
+
+  -- If more than ONE Support anci on *-BAR-1
+  -- Angle may ONLY be '180'
+  if (!support.bars[1].size().gt(1) ) then
+    if (!this.angle.val.real() neq 180) then
+      if (!this.angle.val.real() neq 0) then
+        !!alert.message('Angle of Rotation may only be 180 degrees if more than one pipe is being supported on the cross bar')
+        !this.angle.val = 0
+        return
+      endif
+    endif
+    -- If Only ONE anci is currently on Cross Bar the Angle of Rotation may be '0' to '180'
+  endif
+
+  -- Rotate all ancis
+  do !v values !support.atta
+    !!ce = !v
+    rotate through ce about pa by $!angle
+
+    -- Update the STEX to contain the ORIENTATION to be output on the Isometric Drawing
+    !supportMembers = object MDSSUPPORTMEMBERS(!v)
+    !suppName = !supportMembers.supp[1].name
+    !!mdsTransport(!v, !suppName)
+  enddo
+
+  -- Update Support Data
+  !!ce = !support.datum
+  !support.paDir  = pa dir wrt world
+  !support.plDir  = pl dir wrt world
+  !support.p9dir  = p9 dir wrt world
+  !support.p10dir = p10 dir wrt world
+  !support.p11dir = p11 dir wrt world
+  !oldDeg = !support.rotated
+  !newDeg = !oldDeg + !angle
+
+  if (!newDeg geq 360)then
+    !newDeg = !newDeg - 360
+  endif
+
+  !support.rotated = !newDeg
+  !!mdsSupportEditor.support = !support
+
+  -- Navigate to stru
+  !!ce = !support.stru
+
+  pin1 copy p10 of $!support.datum
+  pin 1 at p0 of $!support.datum
+
+  -- Rotate Cross Bar if it exists
+  !name = '$!support.stru.name' & '-BAR-1'
+
+  !!ce = !name.dbref()
+  handle none
+    if (!support.bars[1].size().gt(1) ) then
+      var !midp deri midp
+      pin 1 plane pin1 thro $!midp
+      pin 1 dire $!support.paDir
+      rotate through pin 1 about pin1 by $!angle
+    else
+      !posi = !support.datum.position.wrt(worl)
+      !dir  = !support.paDir
+      stru
+      rotate through $!posi about $!dir by $!angle
+    endif
+  elsehandle (2,109) $* Undefined Name
+    -- Cross Bar has NOT yet been created
+  endhandle
+
+  -- Update Graphical Aid Text
+  !!mdsAidText(!this.form)
+
+  !!mdsResetPins(1,1)
+
+endmethod
+
+define method .rotateAllComponentsAT(!lugs is BOOLEAN, !guides is BOOLEAN, !pads is BOOLEAN)
+
+  -- Initialise variables
+  !support = !this.form.support
+  !angle   = !this.angle.val.real()
+
+  -- Check that Datum atta has been created
+  if (!support.datum.set().not())then
+    !!alert.message('Datum support ancillary has not been created')
+    return
+  endif
+
+  -- Rotate all attas
+  do !v values !support.atta
+
+    --revisit Maybe it needs also ST
+    -- skip in case when guides are not allowed to be rotated
+    skip if (!guides.eq(FALSE) and !v.:MDSSuppType.subString(1,2) inset ('GT'))
+    !!ce = !v
+    rotate through ce about pl by $!angle
+
+    -- Update the STEX to contain the ORIENTATION to be output on the Isometric Drawing
+    !!mdsTransport(!v, !v.name)
+
+    if (!pads) then
+      -- Rotate the Associated SHOE/PAD if the :MDSSREF is set and it is valid
+      if (!!ce.:mdssref.badref().not()) then
+        !!ce = !!ce.:mdssref
+        rotate through ce about pl by $!angle
+
+        -- For AT65 ONLY
+        -- Determine the ANGLE of PPOINT P10 ** FROM **:-
+        -- (a) -- the UP Direction for Horizontal Pipes  i.e. The default of 90 degrees is ALWAYS a default direction of WEST
+        -- (b) -- the NORTH Direction for Vertical Pipes i.e. The default of 90 degrees is ALWAYS a default direction of WEST
+        !!ce = !v
+        pin 1 at p0
+        if (!!ce.prop.desc inset ('AT65')) then
+          !ldir = !!ce.ldir.wrt(/* )
+          if ((!ldir.up.eq(1)) or (!ldir.up.eq(-1))) then
+            -- Vertical Pipe
+            pin 1 dir NORTH
+          else
+            -- Horizontal Pipe
+            pin 1 dir UP
+          endif
+          pin 1 dist ( param 2 / 2 )
+          var !pin1str pin1 dir
+          !pin1dir = !pin1str.direction()
+          !p10dir  = !!ce.pdir[10]
+          !xangle  = !pin1dir.angle(!p10dir)
+          -- Check if P10 Direction is WEST(East -xxx) or EAST(East xxx) and Set DESPAR NUM 7
+          if (!p10dir.east.lt(0)) then
+            -- P10 direction is ON the WEST Side of UP or NORTH
+            !!ce.desp[7] = !xangle
+          else
+            -- P10 direction is ON the EAST Side of UP or NORTH
+            !xangle      = 180 - !xangle
+            if (!xangle.eq(180)) then
+              !xangle = 0
+            endif
+            !!ce.desp[7] = !xangle
+          endif
+        endif
+
+        -- Update the STEX to contain the ORIENTATION to be output on the Isometric Drawing
+        !!mdsTransport(!!ce, !!ce.name)
+      endif
+      !!ce = !v
+    endif
+  enddo
+
+  -- Update Support Data
+  !!ce = !support.datum
+  !support.paDir  = Pa Dir wrt world
+  !support.plDir  = Pl Dir wrt world
+  !support.p9Dir  = P9 Dir wrt world
+  ---
+  if (unset(!support.rotated)) then
+    !support.rotated = 0
+  endif
+  !oldDeg = !support.rotated
+  !newDeg = !oldDeg + !angle
+  if (!newDeg geq 360)then
+    !newDeg = !newDeg - 360
+  endif
+  !support.rotated = !newDeg
+
+  !this.form.support = !support
+
+  -- Update Graphical Aid Text
+  !!mdsAidText(!this.form)
+
+  -- do not rotate guides as it is rotate as atta element
+  $(if (!guides) then
+  -- If the shoe has a :MDsGuideref make sure it rotates with it
+  if (!!ce.:MDSGuideRef.badref().not()) then
+    goto :MDSGuideRef
+    --rotate through ce about pl by 90
+    -- Update the STEX to contain the ORIENTATION to be output on the Isometric Drawing
+    !!mdsTransport(!!ce, !!ce.name)
+  endif
+  endif $)
+
+  if (!lugs) then
+    !anciName = !this.form.support.datum.name
+    do !loop from 1 to 4
+      $!anciName$n/LUG$!loop
+      handle NONE
+        rotate about pl by $!angle
+      elsehandle ANY
+      endhandle
+    enddo
+    !!ce = !this.form.support.datum
+  endif
+
+
+endmethod
+
+define method .rotateAllComponentsTT()
+  -- Initialise variables
+  !support = !this.form.support
+  !angle   = !this.angle.val.real()
+
+  -- Check that datum tranci has been created
+  if (!support.datum.set().not())then
+    !!alert.message('Trunnion support TRANCI has not been created')
+    return
+  endif
+
+  -- Rotate all attas
+  do !v values !support.atta
+    skip if (!v.type.neq('PLAT'))
+    !!ce = !v
+    rotate through ce about pl by $!angle
+    !!ce.:mdsrotdir = !!ce.pdir[3]
+    !!ce.:mdsrotated = true
+  enddo
+
+  -- Update Support Data
+  !!ce = !support.datum
+  !oldDeg = !support.rotated
+  !newDeg = !oldDeg + !angle
+  if (!newDeg geq 360)then
+    !newDeg = !newDeg - 360
+  endif
+  !support.rotated = !newDeg
+
+  !this.form.support = !support
+endmethod
+
+-- Rotate a riser clamp about its ANCI
+define method .rotateSuppo()
+
+  !support = !this.form.support
+  !rotatePosition = !support.datum.position.wrt(/* )
+  !rotateAbout = !support.datum.ldir.wrt(/* )
+  !rotateBy = !this.angle.val.real()
+  !supportMembers = object MDSSUPPORTMEMBERS(!support.datum)
+  !!ce = !supportMembers.supp[1]
+  ROTATE THROUGH $!rotatePosition ABOUT $!rotateAbout BY $!rotateBy
+  handle any
+    !!alert.error(!!error.text)
+  endhandle
+
+  -- If we're rotating a hanger then we need to reset the connection offset or it will fail the health checker
+  if (!support.mdshangersupportobject.set()) then
+    do !hang values !support.mdshangersupportobject.hangers
+      if (!hang.hanci.empty().not()) then
+        !hang.resetHanciOffsets()
+        handle ANY
+        endhandle
+      endif
+    enddo
+  endif
+
+endmethod
+
+
+define method .setCallBack()
+
+  if (undefined(!this.callBackObject)) then
+    !this.callBackObject = object MDSROTATEALLCOMPCALLBACKS()
+  endif
+
+  if (!this.form.support.mdshangersupportobject.currentmdsHangerConfiguration.riserClamp.set()) then
+    !riserClamp = !this.form.support.mdshangersupportobject.currentmdsHangerConfiguration.riserClamp
+  else
+    !riserClamp = FALSE
+  endif
+
+  if (!this.form.support.softType.subString(1, 2) inset('AN','LT','TT')) then
+    !this.ok.callBack = !this.callBackObject.getCallBack(!this.form.support.softType.subString(1, 2))
+  elseif (!riserClamp) then
+    !this.ok.callBack = !this.callBackObject.getCallBack('riserclamp')
+  else
+    !this.ok.callBack = !this.callBackObject.getCallBack(!this.form.support.softType)
+    handle ANY
+      --If the softtype doesn't have a command, check the hard type
+      !this.ok.callBack = !this.callBackObject.getCallBack(!this.form.support.type)
+    endhandle
+
+    if (!this.ok.callBack.match('!!mdsRotan.rotateAllComponents90Deg').gt(0)) then
+      !this.angle.active = FALSE
+    endif
+  endif
+endmethod

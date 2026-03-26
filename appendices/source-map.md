@@ -23,6 +23,7 @@
 | 19 | Reports 实战 | `Reporting Reference Manual` 1-6 |
 | 20 | QUERY 与 Publisher | `Query Reference Manual` 1-3, `PML Publisher User Guide` 1-3 |
 | 21 | 综合项目与结课考试 | 前 20 天全部内容，重点回用 `Software Customisation Guide`、`Database Management Reference Manual`、`Reporting Reference Manual` |
+| 22 | 管理员命令与项目维护 | `Administrator Command Reference Manual` |
 
 ## 使用建议
 

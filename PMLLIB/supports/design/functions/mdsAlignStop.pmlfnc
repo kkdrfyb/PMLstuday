@@ -1,0 +1,233 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:  mdsAlignStop.pmlfnc
+--   Type:  Function Definition
+--   Group:  Multi Discipline Supports Application
+--   Keyword:  MDS
+--   Module:  design
+--   Replaces:
+--
+-- Author:  Robert Tymcio
+-- Created:  04/02/2015
+--
+--
+-- Description:
+-- Align Stop to SteelWork
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsAlignStop(!stop is DBREF, !steelwork is DBREF) is BOOLEAN
+
+  do
+    if(!steelwork.badref()) then
+
+      !!mdsIdPick = object MDSIDPICK()
+      !picked = !!mdsIdPick.pick(2, 'Identify steelwork to guide from')
+      if (unset(!picked)) then
+        return false
+      endif
+    else
+      !!ce = !steelwork
+    endif
+
+    !steel = !!ce
+
+    --If this is framework steel so no need to do checks
+    break if !!ce.ahlist.findfirst('SUPPO').set()
+
+    pin 10 at ppline CGEO
+    handle any
+      pin 10 at ppline CMID
+      handle any
+        pin 10 at ppline NA
+      endhandle
+    endhandle
+
+    !poss = poss
+    !pose = pose
+    !seDir = !poss.direction(!pose)
+
+    pin 10 dir $!seDir
+
+    pin 9 at poss
+    pin 8 at pose
+    pin 9 dir u wrt /*
+    pin 9 dir from pin 9 to pin 8
+    pin 7 copy pin 9
+    pin 7 plane pin 7 thro $!stop
+    pin 6 copy pl of $!stop
+    pin 6 dist 100mm
+    pin 9 dir u wrt /*
+    pin 8 dir u wrt /*
+    pin 7 dir u wrt /*
+    pin 6 dir u wrt /*
+    pin 8 plane pin 8 thro pin 9
+    pin 7 plane pin 7 thro pin 9
+    pin 6 plane pin 6 thro pin 9
+    pin 10 plane pin 10 thro pin 6
+    if (!!kStrReal('const angle pin 9 to pin 7 to pin 6').neq(90)) then
+      !!mdsResetPins(6,9)
+      !!alert.error('Identified steelwork is not perpendicular to pipe! Please select valid steelwork.')
+      skip
+    endif
+
+    !!ce = !stop
+    if (!stop.stype inset('GT85','GT86A','GT86B','GT87A','GT87B','GT87C','GT87D')) then
+      plane pl thro poss of $!steel
+    else
+      !!ce = !stop
+      plane pl thro pin 10
+    endif
+
+    pin 6 copy pl of $!stop
+    pin 10 dir from pin 10 to pin 6
+    pin 5 copy p3 of $!stop
+    -- move pin 5 to avoid it be the same as pin 6 pos
+    pin 5 dist 100mm
+
+    !validAngle = 0
+
+    --    if(not (!stop.stype inset ('GT85','GT86A','GT86B','GT87A','GT87B','GT87C','GT87D'))) then
+    if (!!kStrReal('const angle pin 10 to pin 6 to pin 5').neq(!validAngle)) then
+      !!mdsResetPins(5,9)
+      !!alert.error('Identified steelwork is invalid orientated to support! Please select valid steelwork.')
+      skip
+    endif
+    --    endif
+
+    if(!!ce.supvfa[4].not()) then
+      !!mdsResetPins(5,9)
+      !!alert.error('The steelwork position does not lie within the existing tube start and end. Please select valid steelwork.')
+      plane pl thro pin 6
+      skip
+    endif
+
+    break
+  enddo
+
+  --Correctly position SUPC element in relation to ancillary
+  SUPC of $!stop
+  pos ph at pa of 1
+  pos pt at pl of 1
+  ---------------------------------------------
+  -- set length and width of the beam to stop
+  ---------------------------------------------
+
+  !!ce = !stop
+  !std = !!mdsGetStdNum(!stop.type)
+  pin 9 copy pl
+  pin 8 copy pin 9
+
+
+  if (!steel.type.eq('GENSEC') and !!mdssupporteditor.support.softtype.substring(1,2).eq('FT')) then
+    !ce = !!ce
+    !!ce = !steel
+    new gensec copy prev
+    do !mem values !!ce.members
+      if (!mem.type.eq('JLDATU')) then
+        !!ce = !mem
+        delete $!!ce.type
+      endif
+    enddo
+    !gensec = object MDSGENSEC(!!ce)
+    !gensec.deleteJldatum()
+
+    pin 9 plane pin 9 clear 0 beh $!!ce
+    pin 8 plane pin 8 clear 0 inf $!!ce
+    delete gensec
+    !!ce = !ce
+  else
+    pin 9 plane pin 9 clear 0 beh $!steel
+    pin 8 plane pin 8 clear 0 inf $!steel
+  endif
+
+  !dist = !!kStrReal('const dist pin 9 to pin 8')
+
+  !dpName = 'LEN'
+  if (!stop.styp.eq('ST12')) then
+    !dpName = 'SBWD'
+  elseif ((!std[1].eq('ST') and (!std[2].real().geq(570) and !std[2].real().leq(639)))) then
+    !dpName = 'SBFW'
+  elseif (!stop.styp inset ('ST20')) then
+    !dpName = 'SBFW'
+  elseif (!stop.styp inset('ST43','ST44','ST57','ST58')) then
+    !dpName = 'WID'
+  elseif (!stop.styp inset('GT86A','GT86B','GT87A','GT87B','GT87C','GT87D')) then
+    -- do not set width
+    !dpName = ''
+  else
+    !dpName = 'LEN'
+  endif
+
+  !!mdsResetPins(1,10)
+
+  !dpnum = !!mdsGetDesp(!dpName)
+  if (!dpnum.gt(0)) then
+    !!mdsSetDesPar(!!ce, !dpnum, !dist, true)
+    -- update dimension control value
+    do !i indices !!mdsSupportEditor.dimContDbref
+      if (!!ce.eq(!!mdsSupportEditor.dimContDbref[!i])) then
+        !len = !!ce.desp[!dpnum]
+        !!mdsSupportEditor.dimCont$!<i>.setDimensionValueById(!dpName.lowCase(), !len)
+        handle any
+          -- handle if there is no dimension value on dimension control
+        endhandle
+        break
+      endif
+    enddo
+  endif
+
+  --Special case for ST09A/B where the attached u-bolts need to be re-positioned as well
+  if (!stop.styp inset ('ST09A','ST09B') and !stop.:mdslinkref.set()) then
+    !bolts = false
+    do !linkref values !stop.:mdslinkref
+      if (!linkref.stype.substring(1,2) inset ('BT')) then
+        !bolts = true
+      else
+        !bolts = false
+        break
+      endif
+    enddo
+    if (!bolts) then
+      !!ce = !stop.:mdslinkref[1]
+      !pos = p4 pos of $!stop
+      !b1 = !pos.midpoint(p5 pos of $!stop)
+      pin1 at $!b1
+      pos p9 at $!b1
+      move p0 thr pa of $!stop
+      SUPC
+      pos ph at pa of 1
+      pos pt at pl of 1
+      if (defined(!stop.:mdslinkref[2]) ) then
+        !!ce = !stop.:mdslinkref[2]
+        !pos = p6 pos of $!stop
+        !b2 = !pos.midpoint(p7 pos of $!stop)
+        pos p9 at $!b2
+        move p0 thr pa of $!stop
+        SUPC
+        pos ph at pa of 1
+        pos pt at pl of 1
+      endif
+      !!ce = !stop
+    endif
+    !!mdsAidText(!!mdsSupportEditor)
+  endif
+
+  !!mdsResetPins(1,10)
+
+  return true
+
+endfunction

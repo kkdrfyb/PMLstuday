@@ -1,0 +1,950 @@
+-------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdsElementToSupport.pmlobj
+--  Type:            Object Definition
+--  Group:           Multi Discipline Supports Application
+--  Keyword:         MDS
+--  Module:          design
+--  Replaces:        mdsElementToSupport.pmlfnc
+--
+--  Author:          Neale Morris, Sylwia Konieczka (object ver.)
+--  Created:         Tuesday 6th April 2013
+--
+--  Description:     Find an element to attach support to.
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addElement(DBREF,BOOLEAN)        BOOLEAN             Add element to the final results collection
+--  addPickedElement(EDGPICKDATA)    -                   Handles response from EDG pick.
+--  elementTypeFromSoftType(STRING)  STRING              Get a required element type based on support soft type.
+--  escapeEDG()                      -                   Finalize EDG pick.
+--  find(BOOLEAN,STRING,ARRAY)       -                   Identify the element or elements to attach support to.
+--  find(BOOLEAN,STRING,ARRAY,STRING) -                   Identify the element or elements to attach support to.
+--  find(STRING)                     ARRAY               Identify the element to attach support to (ID@ used and elements returned directly).
+--  findFT30()                       ARRAY               Method used to find elements with FT30 type.
+--  findToAdd(ARRAY,STRING,STRING)   -                   Identify the element or elements to attach support to for adding to existing support.
+--  getPurpAndPrompt(STRING)         -                   Set purpose and prompt in the object depending on element type.
+--  initialiseFind()                 -                   Initialises the find method, clearing down all previous search results
+--  isValidElement(DBREF)            BOOLEAN             Checks if given element can be used for support.
+--  mdsElementToSupport()            -                   Constructor method.
+--  pickElements(STRING)             -                   Pick elements to support by EDG pick.
+--  resetAcceptFlags()               -                   Reset accept flags to default values.
+--
+define object MDSELEMENTTOSUPPORT
+  -- object members
+
+  -- FALSE if selected element must be a branch or lower, TRUE if pipe can be selected
+  member .acceptPipe          is BOOLEAN
+  -- TRUE if for 'PIPE' request, trunni can be selected. False if not accepted
+  member .acceptTrunni        is BOOLEAN
+  -- A place to save CE for the picking time
+  member .ce                  is DBREF
+  -- A callback where the execution continues after picking method (if EDG used)
+  member .edgCallbackObject   is ARRAY
+  -- A find result - an array of references to elements selected to attach support to.
+  member .elements    is ARRAY
+  -- List of errors found when verifying the elements
+  member .errorTexts          is ARRAY
+  -- Prompt used when picking.
+  member .prompt is STRING
+  -- Purpose tested  when verifying.
+  member .purp is ARRAY
+  -- TRUE if single selection, false if multiple selection.
+  member .singleSelection is BOOLEAN
+  -- A find result - an array of EDG pick data to elements selected
+  member .pickData    is ARRAY
+
+  member .softType is STRING
+
+  -- Set to FALSE to skip straight to the prompt and don't use CE first when performing a find
+  member .useCE is BOOLEAN
+
+  -- Function name, which is used for applying filter on elements
+  -- Example of use:
+  -- It should be set by:
+  --      !!elementToSupport.filterFunction = = '!!object.filter'
+  --   Method has to be defined like:
+  --      define method .filter(!elem is DBREF) is BOOLEAN
+  --    where elem is tested DBREF with type that can be TUBI for tubes and rods
+  --    RESULT: TRUE if valid element
+  -- THe method can be given as the argument to
+  member .filterFunction      is STRING
+
+endobject
+
+----------------------------------------------------------------------
+--
+-- Method:      mdsElementToSupport
+--
+-- Description: Constructor method.
+--
+----------------------------------------------------------------------
+define method .mdsElementToSupport()
+  !this.resetAcceptFlags()
+  !this.useCE = TRUE
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      initialiseFind
+--
+-- Description: Initialises the find method, clearing down all previous search results
+--
+----------------------------------------------------------------------
+define method .initialiseFind()
+  !this.elements = ARRAY()
+  -- save CE
+  !this.ce = !!ce
+  !this.errorTexts = ARRAY()
+  !this.pickData = ARRAY()
+  !this.edgCallbackObject = ARRAY()
+  if (!this.softType.set() and (!this.softType.substring(1,2) inset('AT','LT'))) then
+    !this.acceptTrunni = false
+  endif
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      resetAcceptFlags
+--
+-- Description: Reset accept flags to default values.
+--
+----------------------------------------------------------------------
+define method .resetAcceptFlags()
+  !this.acceptPipe = false
+  !this.acceptTrunni = true
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      elementTypeFromSoftType
+--
+-- Description: Get a required element type based on support soft type.
+--
+----------------------------------------------------------------------
+define method .elementTypeFromSoftType(!softType is STRING) is STRING
+
+  if (!softType.substring(1,2).eq('FT')) then
+    return 'PIPE_SUPPO'
+  elseif (!softType.match('PIPE').gt(0)) then
+    return 'PIPE'
+  elseif (!softType.match('HVAC').gt(0)) then
+    return 'HVAC'
+  elseif (!softType.substring(1,2).eq('DT') OR !softType.match('HVAC').gt(0)) then
+    return 'HVAC_SUPPO'
+  elseif (!softType.match('RACK').gt(0)) then
+    return 'RACK'
+  elseif (!softType.substring(1,2).eq('CT') OR !softType.match('CA').gt(0)) then
+    return 'RACK_SUPPO'
+  elseif (!softType.substring(1,2) inset ('AT','AN','BT','LT','TT','GT','PR','SU','ST')) then
+    return 'PIPE_SUPPO'
+  elseif (!softType.substring(1,2) inset ('HT')) then
+    return 'PIPE'
+  elseif (!softType.substring(1,2).eq('RT')) then
+    return 'RESTS'
+  elseif (!softType.substring(1,2).eq('LG')) then
+    !message = 'Lighting supports are not available at this release.'
+    return error 1 '$!message'
+  elseif (!softType.substring(1,2).eq('SP')) then
+    !message = 'Spring supports are not available at this release.'
+    return error 1 '$!message'
+  elseif (!softType.substring(1,2).eq('BR')) then
+    !message = 'Branch Reinforcement supports are not available at this release.'
+    return error 1 '$!message'
+  else
+    !message = 'Unknown soft type $!softType was used with mdsElementToSupport call'
+    return error 1 '$!message'
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getPurpAndPrompt
+--
+-- Description: Set purpose and prompt in the object depending on element type.
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Element type to pick
+--
+------------------------------------------------------------------------
+define method .getPurpAndPrompt(!typeOfElement is STRING)
+
+  -- for 'CT' tubes must be searched first, if exactly one found then be happy with it
+  -- else (for other soft types and no tubi found) set purp
+  !this.purp.clear()
+  if (!typeOfElement eq 'PIPE_SUPPO') then
+    !this.prompt = 'Identify tube of datum pipe or support'
+    !this.purp.append('PIPE')
+    !this.purp.append('SUPPO')
+    !this.purp.append('PRELIM')
+    if (!this.softType inset('TT14','TT20')) then
+      !this.prompt = 'Identify elbow of datum pipe'
+    endif
+  elseif (!typeOfElement eq 'PIPE') then
+    !this.prompt = 'Identify tube of datum pipe'
+    !this.purp.append('PIPE')
+    if (!this.softType inset('TT14','TT20')) then
+      !this.prompt = 'Identify elbow of datum pipe'
+    endif
+  elseif (!typeOfElement eq 'HVAC') then
+    !this.prompt = 'Identify HVAC section of datum HVAC'
+    !this.purp.append('HVAC')
+  elseif (!typeOfElement eq 'HVAC_SUPPO') then
+    !this.prompt = 'Identify HVAC section of datum HVAC or support'
+    !this.purp.append('HVAC')
+    !this.purp.append('SUPPO')
+  elseif (!typeOfElement eq 'RACK') then
+    !this.prompt = 'Identify tray section of datum cable rack'
+    !this.purp.append('TRAY')
+  elseif (!typeOfElement eq 'RACK_SUPPO') then
+    !this.prompt = 'Identify tray section of datum cable rack or support'
+    !this.purp.append('TRAY')
+    !this.purp.append('SUPPO')
+  elseif (!typeOfElement eq 'ANCI') then
+    !this.prompt = 'Identify ancillary'
+    !this.purp.append('ANCI')
+  elseif (!typeOfElement eq 'RESTS') then
+    !this.prompt = 'Identify element you wish to support'
+    !this.purp.append('PIPE')
+    !this.purp.append('HVAC')
+    !this.purp.append('TRAY')
+    !this.purp.append('PRELIM')
+  else
+    !this.prompt = 'Identify element you wish to support'
+    !this.purp.append('')
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      isValidElement
+--
+-- Description: Checks if given element can be used for support.
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    RW     DBREF       Element to check
+--
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     TRUE if element is valid.
+--                If FALSE returned, element pick should be (re)run.
+--                ERROR thrown for some supports under development.
+--
+------------------------------------------------------------------------
+define method .isValidElement(!pickedElement is DBREF) is BOOLEAN
+
+  !!ce = !pickedElement
+  !pickedType = type
+  !identifiedType = ''
+  !prelimValid = false
+
+  -- Can we access one of the type we want
+  pipe
+  handle any
+  elsehandle none
+    -- We have identified a piping component but it may be a real pipe or a pseudo tray
+    !purpOfSpec = !!ce.pspe.purp
+    handle ANY
+      !purpOfSpec = ''
+    endhandle
+    if (!purpOfSpec.eq('PIPE')) then
+      !identifiedType = 'PIPE'
+    elseif (!purpOfSpec.eq('TRAY')) then
+      !identifiedType = 'TRAY'
+    else
+      !identifiedType = ''
+    endif
+  endhandle
+
+  hvac
+  handle any
+  elsehandle none
+    -- We have identified a HVAC component
+    !identifiedType = 'HVAC'
+  endhandle
+
+  cway
+  handle any
+  elsehandle none
+    -- We have identified a cable way component
+    !identifiedType = 'TRAY'
+  endhandle
+
+  !trunni = false
+  trunni
+  handle any
+  elsehandle none
+    -- We have identified a trunnion component
+    !trunni = true
+    !ce = !!ce
+    if (!pickedType.eq('TUBI')) then
+      !!ce = !pickedElement
+      previous
+      handle none
+        if (!!ce.type inset('TRREDU','BEND','PLAT')) then
+          !pickedElement = !!ce
+          return true
+        endif
+      elsehandle any
+        !!ce = !ce
+      endhandle
+    endif
+
+    if (!pickedType inset ('TRUNNI')) then
+      return FALSE
+    endif
+
+    if (!pickedType.eq('TRANCI')) then
+      -- Return if it is the datum
+      !suppMem = object MDSSUPPORTMEMBERS(!!ce)
+      if (!pickedElement.eq(!suppMem.datum)) then
+        return FALSE
+      endif
+    endif
+
+    if (!this.acceptTrunni) then
+      !identifiedType = 'PIPE'
+    endif
+  endhandle
+
+  anci
+  handle any
+  elsehandle none
+    -- We have identified an ancillary
+    if (!!ce.spref.badRef().not() and !!ce.spref.name.match('MDP/PR').gt(0)) then
+      !identifiedType = 'PRELIM'
+      !prelimValid = !this.purp.findFirst(!identifiedType).set()
+    else
+      !identifiedType = 'ANCI'
+    endif
+  endhandle
+
+  luanci
+  handle any
+  elsehandle none
+    -- We have identified an ancillary
+    !identifiedType = 'LUANCI'
+  endhandle
+
+  if (!this.purp.size().gt(1) and !this.purp[2].eq('SUPPO') and !prelimValid.not()) then
+    suppo
+    handle any
+    elsehandle none
+      -- We have identified an support
+      !supportMembers = object MDSSUPPORTMEMBERS(!!ce)
+      if (!supportMembers.datum.type inset ('ANCI','LUANCI')) then
+        !identifiedType = 'SUPPO'
+        !suppType = !!mdsGetSupportType(!!ce)
+        if ( !this.purp[1].eq('HVAC') and !suppType.substring(1,2).neq('DT')) then
+          return false
+        endif
+
+        if ( !this.purp[1].eq('TRAY') and !suppType.substring(1,2).neq('CT')) then
+          return false
+        endif
+
+        if ( !this.purp[1].eq('PIPE') and !suppType.substring(1,2) inset ('CT','DT')) then
+          return false
+        endif
+        !!mdsSupportEditor.previousSupport = !supportMembers.datum
+        !pickedElement = !supportMembers.datum.compref
+      endif
+    endhandle
+  endif
+
+  --Check that picked HVAC element is valid
+  if (!identifiedType eq 'HVAC') then
+    -- We are allowed to identify CADC HVAC element with the property desc set to STRA and type eq STRT, FTUB for HVAC
+    if (!pickedType eq 'STRT') then
+      !prop = !pickedElement.prop.desc
+      handle ANY
+        !prop = ''
+      endhandle
+      if (!prop neq 'STRA') then
+        return FALSE
+      endif
+    else
+      if (!pickedType neq 'FTUB') then
+        return FALSE
+      endif
+    endif
+
+    --Check that picked element (other than HVAC) is valid
+  else
+
+    --If a pipe was selected initially this is invalid as we need to be at a branch or lower
+    if (!pickedType.eq('PIPE') and !this.acceptPipe.not()) then
+      return FALSE
+    endif
+
+    if (!identifiedType.eq('PIPE')) then
+      --Check length of tubi
+      !confirmRequired = FALSE
+      !tubLen = itlength of il tube of $!pickedElement
+      handle(2,121)
+        --Are we creating a support on a trunnion baseplate?
+        if (!pickedElement.type inset('PLAT', 'TRANCI') and !trunni) then
+          !confirmRequired = FALSE
+        else
+          !confirmRequired = TRUE
+        endif
+      elsehandle any
+      elsehandle none
+        --Are we creating a support on a trunnion baseplate?
+        if (!tubLen.lt(50mm) and !pickedElement.type.neq('TRANCI')) then
+          !confirmRequired = TRUE
+        endif
+      endhandle
+      if (!confirmRequired) then
+        !answer = !!alert.confirm('Less than 50mm of tube length exists before next component.  Do you want to continue?')
+        if (!answer.boolean().not()) then
+          return FALSE
+        endif
+      endif
+    endif
+
+    --For CTs check that correct element has been selected
+    if ((!identifiedType eq 'TRAY') and (!pickedType neq 'FTUB') and (!pickedType neq 'TUBI') and (!pickedType neq 'CTRAY')) then
+      return FALSE
+    endif
+  endif
+
+  --Special case for BR03
+  if (defined(!!mdsBr03) and !!mdsBr03.support.softType eq 'BR03'and !pickedType eq 'FLAN') then
+    --revisit - special case for BR03, should either be a return or the element should be added to !arrayOfElements before the break
+    return error 1 'Under development - Check result for BR03'
+  endif
+
+  --Check that the identified element is of the correct type
+  if (!this.purp.empty().not()) then
+    if (!this.purp.findFirst(!identifiedType).unset()) then
+      return FALSE
+    endif
+  endif
+
+  if (set(!this.filterFunction) and !this.filterFunction.neq('')) then
+    if (!pickedType.eq('TUBI')) then
+      -- TUBI type is also used for rods
+      !call = !this.filterFunction & '(ileave tube of ' & !pickedElement.refno.string() & ')'
+    else
+      !call = !this.filterFunction & '(' & !pickedElement.refno.string() & ')'
+    endif
+    !isValid = $!call
+    handle any
+      !isValid = true
+    endhandle
+    if (!isValid.not()) then
+      !this.errorTexts.append('Custom filter validation failed.')
+      return FALSE
+    endif
+  endif
+
+  --Success
+  return TRUE
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      findFT30
+--
+-- Description: Identify the element or elements to attach FT30 support to.
+--
+----------------------------------------------------------------------
+define method .findFT30() is ARRAY
+
+  !arrayOfElements = ARRAY()
+  !pickedElement = !!ce
+
+  do from 1
+
+    if (!pickedElement.hardType.eq('ELBO')) then
+      !paDir = !pickedElement.aDir.wrt(world).string().before('WRT').trim()
+      !plDir = !pickedElement.lDir.wrt(world).string().before('WRT').trim()
+
+      if (not (!paDir inset('U','Z')) and not (!plDir inset('U','Z'))) then
+        --we need to id our elbow
+      else
+        --we don't need to id our elbow
+        !pickedElbow = !pickedElement
+        break
+      endif
+    endif
+
+    prompt off
+    prompt load escape 'Identify elbow to support'
+    !pickedElbow = ref of id elbo bend @
+    handle (61,528)
+      prompt on
+      return ARRAY()
+    endhandle
+
+    skip if (!pickedElbow.hardType ne 'ELBO')
+
+    !paDir = !pickedElbow.aDir.wrt(world).string().before('WRT').trim()
+    !plDir = !pickedElbow.lDir.wrt(world).string().before('WRT').trim()
+
+    if (not (!paDir inset('U','Z')) and not (!plDir inset('U','Z'))) then
+      !!alert.error('The identified elbow is not suitable for this support.')
+      skip
+    endif
+
+    prompt on
+    break
+  enddo
+
+  !arrayOfElements.append(!pickedElbow)
+
+  do !elementToCheck values !arrayOfElements
+    --DAC/Locked check on the element to support is required
+    !dacCheck = object MDSDAC(!elementToCheck, 'DACISS', '')
+    if (!dacCheck.result.not()) then
+      --If element has failed locked/DAC check then return
+      !!alert.error(!dacCheck.errorText)
+      return ARRAY()
+    endif
+  enddo
+
+  return !arrayOfElements
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      find
+--
+-- Description: Identify the element or elements to attach support to.
+--              The valid elements are first extracted from the current element/selection.
+--              If no elements found, the picking by ID@ is used.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Type of support attached to the picked element (for ex. 'FT').
+--                           Also 'PIPE','HVAC','RACK' strings can be used for selection.
+--
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY       A collection of picked elements.
+--
+----------------------------------------------------------------------
+define method .find(!softType is STRING) is ARRAY
+
+  !this.softType = !softType
+
+  -- When the user enters this function they may have selected an element to support
+  -- If they have then determine if these are valid or invalid selections
+  -- If nothing is selected then identify the element type required for the type passed
+
+  !this.initialiseFind()
+
+  !this.acceptPipe = false
+  !typeOfElement = !this.elementTypeFromSoftType(!softType)
+  handle any
+    --revisit Check if this error should be displayed here
+    !!alert.message(!!error.text)
+    !return = ARRAY()
+    return !return
+  endhandle
+
+  -- With some soft types use current selection
+  if (!softType inset ('PIPE','HVAC','RACK')) then
+    !selectedElements = object ARRAY()
+  else
+    !selectedElements = !!mdsGetSelected()
+  endif
+
+  -- Special treatment of FT30
+  if (!softType eq 'FT30') then
+    return !this.findFT30()
+  endif
+
+  !pickedElement = !!ce
+
+  -- If we have IL TUB selected, and only one then we have a tube selected and can continue with identifying the pipe
+  !found = 0
+  !counter = 1
+
+  if (!softType.substring(1,2).eq('CT')) then
+    do !findTube values !selectedElements
+      if (!findTube.string().matchwild('*TUB*')) then
+        !found = !found + 1
+        !firstFound = !counter
+      endif
+      !counter = !counter + 1
+    enddo
+  endif
+
+  if (!found.eq(1)) then
+    !ownerOfTube = !selectedElements[$!firstFound].name.after('ileave tube of ').dbref()
+    if (!ownerOfTube.set()) then
+      !this.addElement($!ownerOfTube, FALSE)
+    endif
+  else
+
+    -- Identify element to support. This needs to be either:
+    -- a valid piping component
+    -- a valid HVAC component
+    -- a valid Cable Tray component
+    -- a CableWay component
+    -- a valid ancillary
+    -- a preliminary support
+    !this.getPurpAndPrompt(!typeOfElement)
+
+    do !count from 1
+
+      if (!count.eq(1) and !this.useCE.not()) then
+        skip
+      endif
+
+      --First loop evaluates the current element
+      if (!count.neq(1)) then
+        prompt off
+        prompt load escape |$!this.prompt|
+
+        !pickedElement = ref of id @
+        handle (61,528)
+          --Exit because of user <ESC>
+          prompt on
+          return ARRAY()
+        endhandle
+        prompt on
+      endif
+
+      !isValid = !this.isValidElement(!pickedElement)
+      handle any
+        break
+      elsehandle none
+        if (!isValid) then
+          -- MDSDAC checked inside the method below
+          !this.addElement(!pickedElement, FALSE)
+          if (!this.elements.size().gt(0)) then
+            break
+          endif
+        endif
+      endhandle
+
+    enddo
+
+  endif
+
+  -- restore CE
+  !!ce = !this.ce
+
+  return !this.elements
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      find
+--
+-- Description: Identify the element or elements to attach support to.
+--              The valid elements are first extracted from the current element/selection.
+--              If no elements found, the picking by EDG is used.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     True if single selection required, false if multiple selection accepted
+--    2    R     STRING      Type of support attached to the picked element (for ex. 'FT').
+--                           Also 'PIPE' string can be used for pipe selection.
+--    3    R     ARRAY       Single Element Array containing an object that has an edgCallback method defined.
+--
+----------------------------------------------------------------------
+define method .find(!singleSelection is BOOLEAN, !softType is STRING, !edgCallbackObject is ARRAY)
+
+  !this.find(!singleSelection, !softType, !edgCallbackObject, '')
+
+endmethod
+----------------------------------------------------------------------
+--
+-- Method:      find
+--
+-- Description: Identify the element or elements to attach support to.
+--              The valid elements are first extracted from the current element/selection.
+--              If no elements found, the picking by EDG is used.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     True if single selection required, false if multiple selection accepted
+--    2    R     STRING      Type of support attached to the picked element (for ex. 'FT').
+--                           Also 'PIPE' string can be used for pipe selection.
+--    3    R     ARRAY       Single Element Array containing an object that has an edgCallback method defined.
+--    4    R     STRING      Prompt message text
+--
+----------------------------------------------------------------------
+define method .find(!singleSelection is BOOLEAN, !softType is STRING, !edgCallbackObject is ARRAY, !promptMessage is STRING)
+
+  -- When the user enters this function they may have selected an element to support
+  -- If they have then determine if these are valid or invalid selections
+  -- If nothing is selected then identify the element type required for the type passed
+
+
+  !this.initialiseFind()
+  !this.singleSelection = !singleSelection
+  !this.softType = !softType
+
+  !this.edgCallbackObject = !edgCallbackObject
+
+  !typeOfElement = !this.elementTypeFromSoftType(!softType)
+
+  handle any
+    --revisit Check if this error should be displayed here
+    !!alert.message(!!error.text)
+    return
+  endhandle
+
+  -- With some soft types use current selection
+  if (!softType inset ('PIPE','HVAC','RACK')) then
+    !selectedElements = object ARRAY()
+  else
+    !selectedElements = !!mdsGetSelected()
+  endif
+
+  --revisit - rewrite with EDG pick
+  -- Special treatment of FT30
+  --if (!softType eq 'FT30') then
+  --return !this.findFT30()
+  --endif
+
+  !pickedElement = !!ce
+
+  -- If we have IL TUB selected, and only one then we have a tube selected and can continue with identifying the pipe
+  !found = 0
+  !counter = 1
+
+  -- analyse CURRENT SELECTION for CT and search for tubes
+  if (!softType.substring(1,2).eq('CT')) then
+    do !findTube values !selectedElements
+      if (!findTube.string().matchwild('*TUB*')) then
+        !found = !found + 1
+        !firstFound = !counter
+      endif
+      !counter = !counter + 1
+    enddo
+  endif
+
+  !this.getPurpAndPrompt(!typeOfElement)
+
+
+  if (!found.eq(1)) then
+    !ownerOfTube = !selectedElements[$!firstFound].name.after('ileave tube of ').dbref()
+    if (!ownerOfTube.set()) then
+      !this.addElement($!ownerOfTube)
+    endif
+  else
+    -- test CE
+    !isValid = !this.isValidElement(!pickedElement)
+    handle any
+    elsehandle none
+      if (!isValid) then
+        !this.addElement(!pickedElement, TRUE)
+      endif
+    endhandle
+  endif
+
+  -- restore CE
+  !!ce = !this.ce
+
+  if (!this.elements.size().eq(0)) then
+    -- start picking
+    !this.pickElements(!promptMessage)
+  else
+    !this.escapeEDG()
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      findToAdd
+--
+-- Description: Identify the element or elements to attach support to when adding to existing support.
+--              The picking by EDG is used.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       Single Element Array containing an object that has an edgCallback method defined.
+--    2    R     STRING      Filter function for checking special conditions of the picked element (see member desc.)
+--    3    R     STRING      Prompt message to the user.
+--
+----------------------------------------------------------------------
+define method .findToAdd(!edgCallbackObject is ARRAY, !filterFunction is STRING, !promptMessage is STRING)
+
+  -- When the user enters this function they may have selected an element to support
+  -- If they have then determine if these are valid or invalid selections
+  -- If nothing is selected then identify the element type required for the type passed
+
+  !this.initialiseFind()
+  !this.singleSelection = true
+  !this.softType = ''
+  !this.filterFunction = !filterFunction
+
+  !this.edgCallbackObject = !edgCallbackObject
+
+  --!this.getPurpAndPrompt(!typeOfElement)
+  !this.prompt = !promptMessage
+  !this.purp.clear()
+
+  if (!this.elements.size().eq(0)) then
+    -- start picking
+    !this.pickElements('')
+  else
+    !this.escapeEDG()
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      addElement
+--
+-- Description: Add element to the final results collection
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Element to check access and add to the selected collection
+--    2    R     BOOLEAN     TRUE if error messages should not be displayed
+--
+--
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN      TRUE if element added successfully
+--
+----------------------------------------------------------------------
+define method .addElement(!pickedElement is DBREF, !silentMode is BOOLEAN) is BOOLEAN
+
+  --DAC/Locked check on the element to support is required
+  !dacCheck = object MDSDAC(!pickedElement, 'DACISS', '')
+  if (!dacCheck.result.not()) then
+    --If element has failed locked/DAC check then return
+    !this.errorTexts.append(!dacCheck.errorText)
+    if (!silentMode.not()) then
+      !!alert.error(!dacCheck.errorText)
+    endif
+    return false
+  endif
+
+  !this.elements.append(!pickedElement)
+  return true
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      pickElements
+--
+-- Description: Pick elements to support by EDG pick.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Prompt message
+--
+----------------------------------------------------------------------
+define method .pickElements(!promptMessage is STRING)
+
+  unenhance all
+  -- define packet for group elements
+  !packet             = object EDGPACKET()
+  !description = 'Pick Element'
+
+  !packet.description = !description
+  !packet.priority    = 1
+  !packet.action      = '!!elementToSupport.addPickedElement(!this.return[1])'
+  !packet.remove      = false
+
+  if (!promptMessage.neq('')) then
+    !message = !promptMessage
+  else
+    !message = !this.prompt
+  endif
+
+  !packet.pickPacket.stdElement(!message)
+
+  !tubingOwners = '|BRAN|,|CTSTRA|'
+
+  -- Element filter
+  !packet.pickPacket.picks[1].pick.input[3] = '((type of owner) inset ($!tubingOwners))'
+  -- Tubing filter
+  --!tubingOwners = '|BRAN|'
+  !packet.pickPacket.picks[1].pick.input[5] = '((type of owner) inset($!tubingOwners))'
+
+
+  !packet.escape = |!!elementToSupport.escapeEDG()|
+
+  -- Add event to system
+  !!edgCntrl.add(!packet)
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      escapeEDG
+--
+-- Description: Finalize EDG pick.
+--
+----------------------------------------------------------------------
+define method .escapeEDG()
+
+
+  !!edgCntrl.escape()
+
+  if (!this.edgCallbackObject.size().eq(0)) then
+    !!alert.message('Need to define EDG Escape object with edgCallback() method')
+    return
+  endif
+
+
+  !this.elements.unique()
+  !!ce = !this.ce
+  !this.edgCallbackObject[1].edgCallback()
+
+endmethod
+
+
+----------------------------------------------------------------------
+--
+-- Method:      addPickedElement
+--
+-- Description: Handles response from EDG pick.
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW]  [Data Type]      [Description]
+--    1    R     EDGPICKDATA     Pick result from EDG.
+--
+----------------------------------------------------------------------
+define method .addPickedElement(!pickData is EDGPICKDATA)
+
+  !pickedElement = !pickData.item
+  !isValid = !this.isValidElement(!pickedElement)
+  if (!isValid.not()) then
+    return
+  endif
+
+  if (!this.addElement(!pickedElement, FALSE)) then
+    !this.pickData.append(!pickData)
+  endif
+
+  if (!this.singleSelection and !this.elements.size().gt(0)) then
+    !!edgCntrl.escape()
+  endif
+
+endmethod

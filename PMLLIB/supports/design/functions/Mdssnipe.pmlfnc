@@ -1,0 +1,99 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:      Mdssnipe.pmlfnc
+-- Type:      Function Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    DESIGN
+-- Replaces:
+--
+-- Author:    K.Pleschner
+-- Created:   06/03/2007 10:52
+--
+--
+-- Description:
+-- Handle snipes of all sections below passed db position that have a connection set
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--    1     R        DBREF         Db position
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+define function !!mdssnipe(!id is DBREF)
+  -- get list of all sections that could have snipe
+  !session = current session
+
+  !angleList = object ARRAY()
+  !collection = object COLLECTION()
+  !collection.scope(!id)
+
+  if (!session.module().upcase().match(|DESIGN|).gt(0)) then
+    !collection.type(|GENSEC|)
+    !collection.filter(object EXPRESSION(|(gType of catRef eq 'ANG' or gType of catRef eq 'ANGL') and (not(badref(JOIE)) or not(badref(JOIS)))|))
+    !angleList = !angleList.union(!collection.results())
+  else
+    !collection.type(|GENSEC|)
+    !collection.addType(|HSTIFF|)
+    !collection.filter(object EXPRESSION(|(gType of catRef eq 'ANG' or gType of catRef eq 'ANGL') and (not(badref(JOIE)) or not(badref(JOIS)))|))
+    !angleList = !angleList.union(!collection.results())
+
+    -- Append to the Collection ARRAY !allangl ALL HSTIFF with GTYP eq to 'EANG' or 'UEAN'
+    !collection = object COLLECTION()
+    !collection.scope(!id)
+    !collection.type(|HSTIFF|)
+    !collection.filter(object EXPRESSION(|(gType of catRef eq 'EANG' or gType of catRef eq 'UEAN') and (not(badref(JOIE)) or not(badref(JOIS)))|))
+    !angleList = !angleList.union(!collection.results())
+  endif
+
+  -- exit if non of above found
+  if (!angleList.unset()) then
+    return
+  endif
+
+  !saveCE = !!ce
+
+  -- process sections
+  do !i indices !angleList
+    !angleRef = !angleList[!i]
+
+    --Find supporting steel if it exists
+    if (!angleRef.jois.badref().not() and !angleRef.jois.owner.type.eq('ENDATU')) then
+      !conn = !angleRef.jois.owner.ownref
+    elseif (!angleRef.joie.badref().not() and !angleRef.joie.owner.type.eq('ENDATU')) then
+      !conn = !angleRef.joie.owner.ownref
+    else
+      skip
+    endif
+    !snipe = object MDSSNIPE(!angleRef, !conn)
+    handle ANY
+      skip
+    endhandle
+
+    !snipe.resolve()
+    handle ANY
+      skip
+    endhandle
+  enddo
+
+  -- Ensure that ALL the ATTRIBUTE RULES are EXECUTED for all SNIPE FITTINGS on a MDS STRUCTURE
+  if (!id.type.eq(|STRU|)) then
+    !!ce = !id
+    RULE EXECUTE ALL ON ALL JLDATU FOR $!<id>
+    handle ANY
+      -- "handle any" and so on... added here when NO SNIPES EXIST - ERROR found during fixing of Defect No. P-2386
+    endhandle
+  endif
+
+  !!ce = !saveCE
+
+endfunction

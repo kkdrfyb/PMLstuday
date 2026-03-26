@@ -1,0 +1,526 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-------------------------------------------------------------------------------
+--
+--   File:    mdsSSREFE.pmlobj
+--   Type:    Object Definition
+--   Group:   Multi Discipline Supports Application
+--   Keyword: SUPPORTS
+--   Module:  MODEL
+--
+-- Author:    Carl Purseglove
+-- Created:   22nd July 2014
+--
+--
+-------------------------------------------------------------------------------
+-- Description: Object for controlling the structural reference object SSREFE
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  getStyp(STRING,STRING)           STRING              Get the styp based on a softtype
+--  mdsSSREFE()                      -                   Null Constructor
+--  mdsSSREFE(DBREF)                 -                   Constructor
+--  mdsSSREFE(DBREF,STRING)          -                   Constructor for initial SSREFE Creation
+--  mdsSSREFE(DBREF,STRING,STRING,STRING) BOOLEAN             Constructor for initial SSREFE Creation for frame bracing
+--  selectSPREF(STRING)              BOOLEAN             select the spref from the spec and update the SSREFE
+--  setDespar(ARRAY)                 -                   Set despar of SSREFE
+--  setSpref(DBREF)                  -                   Set spref of SSREFE
+--  trunBoreSSREFE(DBREF)            BOOLEAN
+--  writeAll()                       -                   Write all values in object to database
+--
+
+define object MDSSSREFE
+
+  member .ssrefe is DBREF
+
+  member .anci is DBREF
+
+  member .spref is DBREF
+
+  member .despar is ARRAY
+
+  member .errorMsg is STRING
+
+  member .spec is DBREF
+
+  member .softType is STRING
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsSSREFE
+--
+-- Description: Null Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsSSREFE()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsSSREFE
+--
+-- Description: Constructor for initial SSREFE Creation for frame bracing
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsSSREFE(!anci is DBREF,!softType is STRING,!braceori is STRING,!styp is STRING) is BOOLEAN
+
+  -- If we're not provided an ANCI then just return
+  if (!anci.type.neq('ANCI') AND !anci.type.neq('TRANCI')) then
+    return
+  endif
+
+  !this.anci = !anci
+
+  -- Save the current element
+  !origin = !!ce
+
+  !this.softType = !softType
+
+  --Get the name of the support
+  !name = !anci.owner.owner.name
+  --Get the number for the new SSREFE element
+  !num = !anci.members.size()
+
+  -- Navigate to the ANCI and create the SSREFE
+  !!ce = !anci
+  last mem
+  handle any
+  endhandle
+  new SSREFE $!name/SREF/BR$!num
+
+  :mdscp3 '$!braceori'
+
+  -- Set the ssrefe on this object
+  !this.ssrefe = !!ce
+
+  -- Set the spec
+
+  !this.spec = /MDF-Structures
+
+  !!ce = !this.ssrefe.owner
+
+  !select = SELECT SPEC $!<this.spec.name> WITH STYP '$!<styp>'
+  !this.spref = !select[1]
+  !this.writeAll()
+  -- reset the current element
+  !!ce = !origin
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsSSREFE
+--
+-- Description: Constructor for initial SSREFE Creation
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsSSREFE(!anci is DBREF, !softType is STRING)
+
+  -- If we're not provided an ANCI then just return
+  if (!anci.type.neq('ANCI') AND !anci.type.neq('TRANCI') AND !anci.type.neq('LUANCI')) then
+    return
+  endif
+
+  !this.anci = !anci
+
+  -- Save the current element
+  !origin = !!ce
+
+  !this.softType = !softType
+
+  --Get the name of the support
+  !name = !anci.owner.owner.name
+  --Get the number for the new SSREFE element
+  !num = !anci.members.size() + 1
+
+  -- Navigate to the ANCI and create the SSREFE
+  !!ce = !anci
+  new SSREFE $!name/SREF.$!num
+
+  -- Set the ssrefe on this object
+  !this.ssrefe = !!ce
+
+  -- Set the spec
+  if (!anci.type.eq('ANCI')) then
+    !this.spec = /MDF-Structures
+  elseif (!anci.type.eq('TRANCI')) then
+    !this.spec = /MDS-Ancillaries
+  else
+    --revisit what do we do for bracing srefs?
+  endif
+
+  -- reset the current element
+  !!ce = !origin
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      mdsTrunBoreSSREFE
+--
+-- Description: Set trunnion bore correctly on SSREFE (bore after TRREDU)
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .trunBoreSSREFE(!trredu is DBREF) is BOOLEAN
+
+  -- Save the current element
+  !origin = !!ce
+  !storeMainTranci = !this.anci
+
+  !!ce = !trredu
+  !bore= !!ce.lbore
+  !mainbore = !!ce.abore
+  new tranci
+  select spref with styp 'PIPE-REST' spec /MDS-Ancillaries
+  select lstu
+
+  !this.anci = !!ce
+
+  -- if it fails here its because it cannot find a suitable specom
+  -- its looking for a spcom of type TRANCI with an stype of say 'TT10' using the leave bore of the passed trredu
+  !select = SELECT SPEC $!<this.spec.name> WITH STYP '$!<this.softType>'
+  handle any
+    --if there is no spcom for this size return an error
+    !bores = !mainbore & 'x' & !bore
+    !!alert.error('This support type is not available at sizes $!bores Bore')
+    return FALSE
+  endhandle
+
+   !this.setSpref(!select[1])
+
+  delete tranci
+
+  --reset this.anci to tranci
+
+  !this.anci = !storeMainTranci
+
+  -- reset the current element
+  !!ce = !origin
+
+  return TRUE
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      mdsSSREFE
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsSSREFE(!ssrefe is DBREF)
+
+  if (!ssrefe.type.neq('SSREFE')) then
+    return
+  endif
+
+  if (!ssrefe.owner.type.eq('ANCI')) then
+    !members = object MDSSUPPORTMEMBERS(!ssrefe)
+    !this.softType = !members.stru[1].:MDSSuppType
+    !this.spec = /MDF-Structures
+  elseif (!ssrefe.owner.type.eq('TRANCI')) then
+    !this.softType = !ssrefe.:MDSSuppType
+    !this.spec = /MDS-Ancillaries
+  elseif (!ssrefe.owner.type.eq('LUANCI')) then
+    !members = object MDSSUPPORTMEMBERS(!ssrefe)
+    !this.softType = !members.stru[1].:MDSSuppType
+    handle any
+      !this.softType = !ssrefe.:MDSSuppType
+      !this.spec = /MDS-Ancillaries
+    elsehandle none
+      !this.spec = /MDF-Structures
+    endhandle
+  else
+    --revisit what do we do for bracing SREFS?
+  endif
+
+  !this.ssrefe = !ssrefe
+  !this.spref = !ssrefe.spref
+  !this.despar = !ssrefe.despar
+  !this.anci = !ssrefe.owner
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setSpref
+--
+-- Description: Set spref of SSREFE
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setSpref(!spref is DBREF)
+
+  !this.spref = !spref
+  !this.writeAll()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setDespar
+--
+-- Description: Set despar of SSREFE
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setDespar(!despar is ARRAY)
+
+  !this.despar = !despar
+  !this.writeAll()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      writeAll
+--
+-- Description: Write all values in object to database
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .writeAll()
+
+  !this.ssrefe.spref = !this.spref
+  !ref = !!ce
+  !!ce = !this.ssrefe
+
+  do !i indices !this.despar
+    !temp.delete()
+    handle any
+    endhandle
+    !temp = !this.despar[!i]
+    desp num $!i $!temp
+  enddo
+  !!ce = !ref
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getStyp
+--
+-- Description: Get the styp based on a softtype
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getStyp(!softType is STRING, !selection is STRING) is STRING
+
+  !hardType = !!mdsSoftTypeList(!softType)
+  !config = !!mdsSupportEditor.support.config
+
+  if (!hardType inset('FT30') OR !softType inset('DT01')) then
+    !styp = !softType + '-1'
+  elseif (!softType inset('DT04')) then
+    !styp = !softType + '-C-1'
+  elseif (!hardType inset('FT08','FT09','FT18','FT19','FT42','FT43','FT49','FT51') OR !softType inset('FT62','FT63','FT68')) then
+    !styp = !softType + '-1-' + !selection
+  elseif (!hardType inset('FT03','FT04','FT05','FT06')) then
+    !styp = !softType + '-C-1-' + !selection
+  elseif (!hardType inset('FT07','FT10') OR !softType inset('FT11')) then
+    !styp = !softType + '-C-' + !selection
+  elseif (!hardType inset('FT12','FT17','FT21','FT28','FT29','FT33','FT34A','FT34B','FT34C','FT35','FT40','FT47','FT48','FT50','FT52','FT54','FT55','FT57','FT61','FT69','FT70') OR !softType inset('FT38','FT39','DT02')) then
+    !styp = !softType + '-' + !selection
+  elseif (!hardType inset('FT13')) then
+    !styp = !softType + '-A-' + !selection
+  elseif (!hardType inset('FT14')) then
+
+    if (!softType inset('FT14','CT06','CT09')) then
+
+      if (!config.eq(1) or !config.eq(7))then
+        !styp = 'L'
+      elseif (!config.eq(2) or !config.eq(3) or !config.eq(6))then
+        !styp = 'M'
+      elseif (!config.eq(4))then
+        !styp = 'N'
+      elseif (!config.eq(5) or !config.eq(8))then
+        !styp = 'P'
+      elseif (!config.eq(9)) then
+        !styp = 'L'
+      endif
+    elseif (!softType eq 'DT03') then
+      if (!config.eq(1))then
+        !styp = 'A'
+      elseif (!config.eq(2) or !config.eq(3))then
+        !styp = 'B'
+      elseif (!config.eq(4))then
+        !styp = 'C'
+      elseif (!config.eq(5))then
+        !styp = 'D'
+      endif
+    endif
+
+    !stypFull = !softType + '-' + !styp + '-' + !selection
+    handle (42,64) (42,66) (46,28) (2,751)
+      !stypFull = 'DT03-A-$!selection'
+    endhandle
+    !styp = !stypFull
+  elseif (!hardType inset('FT15')) then
+
+    if (!config.eq(1))then
+      !styp = 'N'
+    elseif (!config.eq(2))then
+      !styp = 'P'
+    elseif (!config.eq(3))then
+      !styp = 'R'
+    elseif (!config.eq(4))then
+      !styp = 'S'
+    endif
+    !styp = !softType + '-' + !styp + '-' + !selection
+
+  elseif (!hardType inset('FT24')) then
+    !template = !selection.substring(1,1)
+    !size = !selection.substring(2,1)
+    !styp = !softType + '-' + !template + '-' + !size
+  elseif (!hardType inset('FT25')) then
+
+    !type = !!mdsSupportEditor.selectA.selection('RTEXT').string()
+    !size = !!mdsSupportEditor.selectB.val.string()
+
+    if (!type.eq('0') or !size.eq('0')) then
+      --Just created an FT25 so the boxes are blank, set it to the first possible options
+      !type = 'A'
+      !size = '1'
+    endif
+
+    !styp = !softType + '-' + !type + '-' + !size
+
+  elseif (!hardType inset('FT31','FT32')) then
+    !styp = !softType
+  elseif (!hardType inset('FT44','FT45','FT46')) then
+    !styp = !softType + '-1'
+  elseif (!hardType inset('FT23','FT41')) then
+    --revisit need to look at this again for Framatome templates, which don't have caps
+    !cap = !!mdsSupportEditor.selectA.selection('Rtext')
+    !capCode = !!kNumberLetter(!cap.real())
+    !styp = !softType + '-' + !selection + '-' + !capCode
+  elseif (!hardType inset ('GT05')) then
+
+    !oldCe = !!ce
+    !!ce = !this.anci
+
+    if (!this.anci.compref.badref().not()) then
+      !!ce = !this.anci.compref
+    endif
+    var !insu insu
+
+    !!ce = !oldCe
+
+    if (!insu.real() eq 0) then
+      !styp = !softType + '-B-' + !selection
+    else
+      !styp = !softType + '-A-' + !selection
+    endif
+  elseif (!hardType inset ('GT09')) then
+    !styp = !softType + '-C-' + !selection
+  elseif (!hardType inset ('GT10')) then
+    !styp = 'GT10-C-' + !selection
+  endif
+
+  return !styp
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      selectSPREF
+--
+-- Description: select the spref from the spec and update the SSREFE
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .selectSPREF(!selection is STRING) is BOOLEAN
+
+  -- Get the Styp for the selection
+  !styp = ''
+  if (!this.anci.type.eq('ANCI')) then
+    !styp = !this.getStyp(!this.softType, !selection)
+  elseif (!this.anci.type.eq('TRANCI')) then
+    !styp = !this.softType
+  elseif (!this.anci.type.eq('LUANCI')) then
+    !styp = !this.getStyp(!this.softType, !selection)
+  else
+    --revisit what do we do for bracing srefs?
+  endif
+
+  -- Need to navigate to the anci to do the selection as the ANCI has a bore size
+  !!ce = !this.ssrefe.owner
+
+
+  if (!this.anci.type.eq('LUANCI')) then
+    !select = SELECT SPEC $!<this.spec.name> WITH TYPE 'ANCI' STYP '$!<styp>'
+    handle ANY
+      -- We were unable to retrieve the spref, set the error
+      !this.errorMsg = 'Unable to select SPREF from Specification $!<this.spec.name> with STYP $!<styp>'
+    elsehandle NONE
+      -- We've found a valid spref, so set it on the SSREFE
+      !this.setSpref(!select[1])
+    endhandle
+  else
+    !select = SELECT SPEC $!<this.spec.name> WITH STYP '$!<styp>'
+    handle ANY
+      -- We were unable to retrieve the spref, set the error
+      !this.errorMsg = 'Unable to select SPREF from Specification $!<this.spec.name> with STYP $!<styp>'
+    elsehandle NONE
+      -- We've found a valid spref, so set it on the SSREFE
+      !this.setSpref(!select[1])
+    endhandle
+  endif
+
+endmethod

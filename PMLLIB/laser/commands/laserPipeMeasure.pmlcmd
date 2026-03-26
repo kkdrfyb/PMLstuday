@@ -1,0 +1,430 @@
+-----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            laserPipeMeasure.pmlcmd
+--   Type:          command
+--   Group:         Laser
+--
+--   Keyword:       laser
+--   Module:        design
+--   Replaces:
+--
+--  Author:          Graham Miatt
+--  Created:         Fri Jul 27 10:31:27 2012
+
+--
+--  Description:     Command object for the laser pipe measurement commands
+--
+------------------------------------------------------------------------
+
+setup command !!laserPipeMeasure
+  member .tempAid            is REAL
+  member .centres            is ARRAY
+
+  member .aidX               is REAL
+  member .aidY               is REAL
+  member .aidZ               is REAL
+exit
+
+------------------------------------------------------------------------
+-- Method:      laserPipeMeasure
+-- Description: Constructor
+------------------------------------------------------------------------
+define method .laserPipeMeasure()
+  -- initialise events and command key
+  !this.key               = 'AVEVA.Laser.PipeMeasure'
+  !this.execute           = 'execute'
+
+endmethod
+
+------------------------------------------------------------------------
+-- Method:      execute
+-- Description: Execute event
+------------------------------------------------------------------------
+define method .execute(!args is ARRAY)
+
+   if (unset(!this.aidX)) then
+      !this.aidX              = !!aidNumbers.add('AVEVA Laser temporary aid for pipe pick X')
+      !this.aidY              = !!aidNumbers.add('AVEVA Laser temporary aid for pipe pick Y')
+      !this.aidZ              = !!aidNumbers.add('AVEVA Laser temporary aid for pipe pick Z')
+   endif
+
+   if (!args.size() ne 1) then
+      return
+   endif
+   if     (!args[0] eq 'pipe') then
+      !packet                     = object EDGPACKET()
+      !packet.definePosition('Pipe diameter:')
+      !packet.pickPacket.picks[1].stdExternal('Click on tubi of branch')
+
+      !packet.action              = '!!laserPipeMeasure.edgPickMeasurePipe(!this.return[1])'
+      !packet.escape              = '!!laserPipeMeasure.edgPickEscape()'
+      !packet.remove              = false
+
+      -- Start EDG
+      !!edgCntrl.add(!packet)
+
+   elseif (!args[0] eq 'pipeTwoPointPick') then
+      !packet                     = object EDGPACKET()
+      !packet.definePosition('Pipe diameter: ')
+      !packet.pickPacket.picks[1].stdExternal('Start')
+      !packet.pickPacket.picks[2] = !packet.pickPacket.picks[1]
+      !packet.pickPacket.picks[2].stdExternal('End')
+
+      !packet.action              = '!!laserPipeMeasure.edgPickMeasurePipe(!this.return[1])'
+      !packet.escape              = '!!laserPipeMeasure.edgPickEscape()'
+      !packet.remove              = false
+
+      -- Start EDG
+      !!edgCntrl.add(!packet)
+
+   elseif (!args[0] eq 'interPipe') then
+      !packet                     = object EDGPACKET()
+      !packet.definePosition('Inter pipe distance:')
+      !packet.pickPacket.picks[1].stdExternal('Click on tubi of branch')
+
+      !packet.action              = '!!laserPipeMeasure.edgPickMeasurePipeInter(!this.return[1])'
+      !packet.escape              = '!!laserPipeMeasure.edgPickEscape()'
+      !packet.remove              = false
+
+      -- Start EDG
+      !!edgCntrl.add(!packet)
+
+   endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .edgPickEscape()
+--
+-- Description:
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .edgPickEscape()
+
+   AID CLEAR ALL  $!<this.tempAid>
+
+   AID CLEAR ALL  $!<this.aidX>
+   AID CLEAR ALL  $!<this.aidY>
+   AID CLEAR ALL  $!<this.aidZ>
+
+   do !aid indices !this.centres
+      AID CLEAR ALL  $!<aid>
+   enddo
+   !this.centres.clear()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .edgPickMeasurePipe
+--
+-- Description: Blank method to test interface
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .edgPickMeasurePipe(!data          is ANY)
+
+   if (!data.objectType() eq 'ARRAY') then
+      !pipeCentre              = !this.laserPipeCentre(!data[1].position, !data[2].position)
+      handle ANY
+         !!alert.warning('Unable to fit cylinder to data')
+         return
+      endhandle
+   else
+      !pipeCentre              = !this.laserPipeCentre(!data.position)
+      handle ANY
+         !!alert.warning('Unable to fit cylinder to data')
+         return
+      endhandle
+   endif
+
+   !position                   = !pipeCentre[1]
+   !diameter                   = !pipeCentre[2]
+   !orientation                = !pipeCentre[3]
+
+   if (!this.tempAid.unset()) then
+      -- Aid graphic numbers
+      !this.tempAid            = !!aidNumbers.add('AVEVA Laser temporary aid for pipe')
+   else
+      -- AID CLEAR ALL $!<this.tempAid>
+   endif
+
+   !this.pipeCentreDisplay(!this.tempAid, !position, !orientation, !diameter.real())
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .edgPickMeasurePipeInter
+--
+-- Description: Blank method to test interface
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .edgPickMeasurePipeInter(!data          is ANY)
+
+   -- Go and find a pipe
+   !pipeCentre                 = !this.laserPipeCentre(!data.position)
+   handle ANY
+      !!alert.warning('Unable to fit cylinder to data')
+      return
+   endhandle
+
+   !position                   = !pipeCentre[1]
+   !diameter                   = !pipeCentre[2]
+   !orientation                = !pipeCentre[3]
+
+   -- Hold onto all the information on the point picked for chain picks
+   !pickInfo                   = object ARRAY()
+
+   -- On second and subsequent picks try and align them about the first pick
+   if (!this.centres.size() gt 0) then
+      !datumRow                = !this.centres.first()
+      !datumPoint              = !datumRow[1]
+      !datumOrientation        = !datumRow[3]
+      !plane                   = object PLANE(!datumPoint, !datumOrientation)
+      !pointVector             = object POINTVECTOR(!position, !orientation.zDir())
+
+      !newPoint                = !pointVector.intersection(!plane)
+      !newLine                 = object LINE(!newPoint, !datumPoint)
+
+      -- Ignore dimension that are very large as chances are the pipe are not parallel
+      if (!newLine.length() gt (200 * !diameter.real())) then
+         return
+      endif
+
+      !pickInfo.append(!newPoint)
+      !pickInfo.append(!diameter)
+      !pickInfo.append(!orientation)
+   else
+      !pickInfo.append(!position)
+      !pickInfo.append(!diameter)
+      !pickInfo.append(!orientation)
+   endif
+
+   !currentAid                 = !!aidNumbers.add('AVEVA Laser temporary aid for inter pipe measure')
+   !this.centres[!currentAid]  = !pickInfo
+   !this.pipeCentreDisplay(!currentAid, !pickInfo[1], !pickInfo[3], !diameter.real())
+
+   -- If more than one pipe centre show the offsets
+   if (!this.centres.size() gt 1) then
+      !indices                 = !this.centres.indices()
+
+      !xDirection              = object DIRECTION('EAST  WRT /*')
+      !yDirection              = object DIRECTION('NORTH WRT /*')
+      !zDirection              = object DIRECTION('UP    WRT /*')
+
+      -- Loop over the indices find the distances between them
+      do !index from 2 to !indices.size()
+         !previous             = !this.centres[!indices[!index - 1]]
+         !previousOD           = !previous[2].real()
+         !previousRadius       = !previousOD / 2
+         !current              = !this.centres[!indices[!index]]
+         !currentOD            = !current[2].real()
+         !currentRadius        = !currentOD / 2
+
+         !delta                = !current[1].east  - !previous[1].east
+         if (abs(!delta) gt !diameter.real()) then
+            !this.interPipeDimension(!current, !previous, !delta, !xDirection, !this.aidX, 'X: ')
+         endif
+
+         !delta                = !current[1].north - !previous[1].north
+         if (abs(!delta) gt !diameter.real()) then
+            !this.interPipeDimension(!current, !previous, !delta, !yDirection, !this.aidY, 'Y: ')
+         endif
+
+         !delta                = !current[1].up    - !previous[1].up
+         if (abs(!delta) gt !diameter.real()) then
+            !this.interPipeDimension(!current, !previous, !delta, !zDirection, !this.aidZ, 'Z: ')
+         endif
+      enddo
+   endif
+   !this.centres[!currentAid]  = !pickInfo
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .interPipeDimension
+--
+-- Description: Utility method to draw inter pipe distance
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .interPipeDimension(!current     is ARRAY,       $
+                                  !previous    is ARRAY,       $
+                                  !delta       is REAL,        $
+                                  !axis        is DIRECTION,   $
+                                  !aid         is REAL,        $
+                                  !prefix      is STRING)
+
+   !previousOD        = !previous[2].real()
+   !previousRadius    = !previousOD / 2
+   !currentOD         = !current[2].real()
+   !currentRadius     = !currentOD / 2
+
+   !vector            = object POINTVECTOR(!previous[1], !axis)
+
+   !separation        = abs(!delta) - ( !currentOD + !previousOD ) / 2.0
+   if (!delta lt 0) then
+      !line           = object LINE(!vector.offset( - !previousRadius).position, $
+                                    !vector.offset(!delta + !currentRadius).position)
+   else
+      !line           = object LINE(!vector.offset(!previousRadius).position, $
+                                    !vector.offset(!delta - !currentRadius).position)
+   endif
+   !direction         = !line.direction()
+
+   !description       = !prefix + string(abs(!separation), !!distanceFmt)
+
+   -- Cannot use GPHLINE to draw the dimension line as we are using the same AID number for all axis lines
+   !height            = !line.length() / 2 - 50mm
+   if (!height lt 50) then
+      !height         = !line.length() / 2
+   endif
+   !arrowProp         = 32mm / !height
+   !arrowVector       = object POINTVECTOR(!line.startPosition, !direction)
+   !arrowStartVector  = !arrowVector.offset(!height)
+   !arrowStart        = !arrowStartVector.position
+   !arrowDirection    = !direction.opposite()
+
+   !midPoint          = !line.proportion(0.5)
+   AID TEXT  NUMBER $!aid |$!description| AT $!midPoint
+
+   !arrowSize         = !arrowProp
+   AID ARROW NUMBER $!aid AT $!arrowStart DIR $!arrowDirection HEIGHT $!height PROP $!arrowSize
+
+   !arrowVector       = object POINTVECTOR(!line.endPosition, !direction.opposite())
+   !arrowStartVector  = !arrowVector.offset(!height)
+   !arrowStart        = !arrowStartVector.position
+
+   AID ARROW NUMBER $!aid AT $!arrowStart DIR $!direction HEIGHT $!height PROP $!arrowSize
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .pipeCentreDisplay
+--
+-- Description: Utility method to draw the pipe centre
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .pipeCentreDisplay(!aid         is REAL,        $
+                                 !position    is POSITION,    $
+                                 !orientation is ORIENTATION, $
+                                 !diameter    is REAL)
+
+   !prop                   = 0.25
+   !direction              = !orientation.zDir()
+
+   !message                = 'O/D: ' + !diameter.real().string(!!boreFmt)
+
+   if (false) then
+      !height              = !diameter.real() * 3
+      AID ARROW    NUMBER $!<aid> AT $!position DIRECTION   $!direction                       HEIGHT $!height PROP $!prop
+   else
+      !height              = !diameter.real()
+      AID CYLINDER NUMBER $!<aid> AT $!position ORIENTATION $!orientation DIAMETER $!diameter HEIGHT $!height FILLED ON
+   endif
+
+   AID TEXT        NUMBER $!<aid> |$!message| AT $!position
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .laserPipeCentre
+--
+-- Description: Wrapper to the LFM extension interface to find a pipe centre.
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .laserPipeCentre(!position   is POSITION) is ARRAY
+   !east                   = !position.east.convertUnits('mm').string().before('mm')
+   !north                  = !position.north.convertUnits('mm').string().before('mm')
+   !up                     = !position.up.convertUnits('mm').string().before('mm')
+
+   -- Go and find a pipe
+   VAR !result LMI DRIVER 'aveva' EXT 'fitPipe $!east $!north $!up 20'
+
+   !point                  = object POSITION(!result.after('POS').before('ORI').replace('X', 'E').replace('Y', 'mm N').replace('Z', 'mm U') & 'mm WRT /*')
+   !orientation            = object ORIENTATION(!result.after('ORI').before('DIAM'))
+   !diameter               = !result.after('DIAM').before('HEIG') & 'mm'
+
+   !pointVector            = object POINTVECTOR(!point, !orientation.zDir())
+   !plane                  = object PLANE(!position, !orientation)
+
+   !newPoint               = !pointVector.intersection(!plane)
+
+   !returnArray            = object ARRAY()
+   !returnArray.append(!newPoint)
+   !returnArray.append(!diameter)
+   !returnArray.append(!orientation)
+
+   return !returnArray
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .laserPipeCentre
+--
+-- Description: Wrapper to the LFM extension interface to find a pipe centre
+--
+-- Method Type: Procedure
+-- Arguments: None
+-- Return: None
+--
+------------------------------------------------------------------------
+define method .laserPipeCentre(!positionOne        is POSITION, $
+                               !positionTwo        is POSITION) is ARRAY
+
+   !oneX                   = !positionOne.east.convertUnits('mm').string().before('mm')
+   !oneY                   = !positionOne.north.convertUnits('mm').string().before('mm')
+   !oneZ                   = !positionOne.up.convertUnits('mm').string().before('mm')
+
+   !twoX                   = !positionTwo.east.convertUnits('mm').string().before('mm')
+   !twoY                   = !positionTwo.north.convertUnits('mm').string().before('mm')
+   !twoZ                   = !positionTwo.up.convertUnits('mm').string().before('mm')
+
+   VAR !bubbleEntityID  LMI DRIVER 'aveva' EXT 'LPB'
+   VAR !result          LMI DRIVER 'aveva' EXT 'fitPipeDetailed $!oneX $!oneY $!oneZ $!twoX $!twoY $!twoZ $!bubbleEntityID'
+
+   !point                  = object POSITION(!result.after('POS').before('ORI').replace('X', 'E').replace('Y', 'mm N').replace('Z', 'mm U') & 'mm WRT /*')
+   !orientation            = object ORIENTATION(!result.after('ORI').before('DIAM'))
+   !diameter               = !result.after('DIAM').before('HEIG') & 'mm'
+
+   !pointVector            = object POINTVECTOR(!point, !orientation.zDir())
+   !plane                  = object PLANE(!position, !orientation)
+
+   !newPoint               = !pointVector.intersection(!plane)
+
+   !returnArray            = object ARRAY()
+   !returnArray.append(!newPoint)
+   !returnArray.append(!diameter)
+   !returnArray.append(!orientation)
+
+   return !returnArray
+endmethod

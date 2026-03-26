@@ -1,0 +1,1994 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:      mdscreateftseventeen.pmlobj
+-- Type:      Function Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    design
+-- Replaces:  MPS141
+--
+-- Author:    Wayne Dodwell
+-- Created:   August 1st 1997
+--
+--
+-- Description:
+-- object to create support frame type 17
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createByClearance()              BOOLEAN             Create by clearance
+--  createByCursor()                 BOOLEAN             Create by cursor
+--  createByDimension()              BOOLEAN             Create by dimension
+--  createFt17(STRING)               BOOLEAN             Create FT17 framework support
+--  mdsCreateFtSeventeen()           -                   Constructor
+--  pick1Cursor()                    BOOLEAN             Pick for create by cursor
+--  pick3Clearance()                 BOOLEAN             Pick for create by clearance
+--
+--------------------------------------------------------------------------------
+define object MDSCREATEFTSEVENTEEN
+
+  member .softType           is STRING
+
+  member .pick1           is DBREF
+  member .pick2           is DBREF
+  member .pick3           is DBREF
+
+  member .support         is MDSSUPPORT
+  member .overlap         is REAL
+  member .selection       is STRING
+  member .datum           is DBREF
+  member .stru            is DBREF
+  member .name            is STRING
+
+  member .p10Dir          is DIRECTION
+  member .p11Dir          is DIRECTION
+  member .pLDir           is DIRECTION
+  member .pADir           is DIRECTION
+  member .uDir            is DIRECTION
+  member .dDir            is DIRECTION
+
+  member .supportMembers  is MDSSUPPORTMEMBERS
+
+  member .idType          is REAL
+
+  member .clearance       is REAL
+
+  member .vertLeg         is BOOLEAN
+
+  member .jointAtts       is ARRAY
+
+  member .suppArray       is ARRAY
+
+  member .currentUnits    is COMUNITS
+
+  member .testCe          is ARRAY
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsCreateFtSeventeen
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsCreateFtSeventeen()
+  --constructor
+
+  !this.softType           = STRING()
+  !this.pick1           = object DBREF()
+  !this.pick2           = object DBREF()
+  !this.pick3           = object DBREF()
+
+  !this.support         = object MDSSUPPORT()
+
+  !this.overlap         = REAL()
+  !this.selection       = STRING()
+  !this.datum           = object DBREF()
+  !this.stru            = object DBREF()
+  !this.name            = object STRING()
+  !this.p10Dir          = object DIRECTION()
+  !this.p11Dir          = object DIRECTION()
+  !this.pLDir           = object DIRECTION()
+  !this.pADir           = object DIRECTION()
+  !this.uDir            = object DIRECTION()
+  !this.dDir            = object DIRECTION()
+  !this.supportMembers  = object MDSSUPPORTMEMBERS()
+
+  !this.idType          = REAL()
+  !this.clearance       = REAL()
+  !this.vertLeg         = BOOLEAN()
+
+  !this.suppArray       = ARRAY()
+
+  !this.currentUnits    = object COMUNITS()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createFt17
+--
+-- Description: Create FT17 framework support
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      creation method, one of 'DIMENSION', 'CURSOR' & 'CLEARANCE'
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createFt17(!method is STRING) is BOOLEAN
+
+  !this.support = !!mdsSupportEditor.support
+
+
+
+  -- Check that Datum atta has been created
+  if (!this.support.datum.set().not()) then
+    !!alert.message('Datum support atta has not been created')
+    return false
+  endif
+
+  -- Does the support have attached/Associated supports
+  if (!!mdsGetConnectedSupp(!this.support.stru)) then
+    return false
+  endif
+
+  -- Find current units and set the distance unit to metric
+  !this.currentUnits = !!kGetSetUnits()
+
+  -- Initialise variables
+  call !!mdsResetPins(1,9)
+
+  !this.idType = 8
+  !this.overlap   = !!mdsOptions.overlap.val
+  !this.selection = !!mdsSetSteel.size.selection('Rtext')
+  !this.datum     = !this.support.datum
+  !this.stru      = !this.support.stru
+  !this.name      = !this.stru.name
+  !this.p10Dir    = !this.support.p10Dir
+  !this.p11Dir    = !this.support.p11Dir
+  !this.pLDir     = !this.support.pLDir
+  !this.pADir     = !this.support.pADir
+  !this.softType     = !this.support.type
+  !connectionGensecs = ARRAY()
+  !connect           = ARRAY()
+
+  --get all anci objects associated with this support
+  !this.supportMembers = object MDSSUPPORTMEMBERS(!this.datum)
+
+  -------------------------------------------------------------------------------------------------------
+  --Find an appropriate template which is valid for the dimensions of the support and bore of the pipe
+  !continue = !!mdsSelectTemplate(!this.selection, !this.currentUnits)
+  if (!continue[3] eq FALSE) then
+    --If a template could not be found, display the error message and return
+    !!alert.error(!continue[2])
+    !!mdsSupportEditor.restoreDims()
+    return FALSE
+  endif
+  --Set the same template if it is valid, or set the new template if a new valid template was found.
+  !this.selection = !continue[1]
+  -------------------------------------------------------------------------------------------------------
+
+  --get clearance
+  !datumDflts = object MDSANCGEOMDFLTS(!this.datum)
+  !this.clearance = !datumDflts.cend
+
+  --check if pad exists
+  var !fixingColl coll all FIXING with gtyp eq 'APAD' for $!<this.stru>
+  if (!fixingColl.size().neq(0)) then
+    !padsExist = true
+  else
+    !padsExist = false
+  endif
+
+  !form = !!mdsSupportEditor
+
+  -- UPDATE the local !this.support object variable with the latest section data for pads
+  !!mdsSupportSCTNS(!form)
+  !this.support.mdsSCTNS = !form.support.mdsSCTNS
+
+  -- Retrieve an array with all supports and reference supports in
+  !this.suppArray = object ARRAY()
+  !this.suppArray.appendArray(!this.supportMembers.anci)
+  !this.suppArray.appendArray(!this.supportMembers.refSupp)
+
+  -- Check which anci elements to work from
+  if (!this.support.bars.size().leq(1)) then
+    !suppRefs = !this.suppArray
+  else
+    !suppRefs = !this.support.bars[1]
+  endif
+
+  -- Set Dimension Gadgets to ZERO if Creation is by CURSOR or CLEARANCE
+  if ((!method.eq('CURSOR')) or (!method.eq('CLEARANCE'))) then
+    !form.dimCont1.setDimensionValueById('dimension1', 0mm)
+    !form.dimCont1.setDimensionValueById('dimension2', 0mm)
+    !form.dimCont1.setDimensionValueById('dimension3', 0mm)
+    !form.dimCont1.setDimensionValueById('dimension4', 0mm)
+  endif
+
+  --------------------------------------------------------------------------------
+  -- For Vertical Pipes, Sloping and True Horizontal Pipes
+  !directions = !!mdsRemoveGrad(!this.datum)
+  !this.support.datumOrthDirs = !directions
+
+  !this.uDir    = !directions[4]
+  !this.dDir    = !directions[3]
+  !this.p10Dir  = !directions[5]
+  !this.p11Dir  = !directions[6]
+  !this.pLDir   = !directions[1]
+  !this.pADir   = !directions[2]
+
+  --  -- set up the directions for orientating the structure
+  !orixd     = !this.p11Dir
+  !orizd     = !this.uDir
+
+  -- Force attas that have been offset back to centre line
+  if (!this.support.offset.unset()) then
+    !this.support.offset = 'MID'
+  endif
+
+  --if !this.support.offset.neq('MID') then
+  --  !!mdsSlideFt17('MID')
+  --endif
+
+  -- store compensations
+  !complates = !!mdsCompplateDflts.compensatingPlates(!form)
+
+  -- Store section name and matref for each member
+  -- for resetting later
+  !storeMat = ARRAY()
+  !storeMat = !!mdsStoreMat(!this.name)
+
+
+
+  -- Check if ATTAS Created on The Support are Within the Allowable Bores for the STRUCTURE Section SIZES.
+  !cecomp = !!ce
+  !error  = STRING()
+  !ssrefe = !this.datum.members[1]
+  if (!!mdsCheckBores(!form, !this.selection, !error, !this.currentUnits)) then
+    !!alert.error(!error)
+    !!ce = !this.stru
+    !!mdsRemoveAutoPadRules(!this.stru)
+    DELETE STRU MEM
+    handle (41,66) (2,113) (2,113)
+    endhandle
+
+    -- Reset Despars to ZERO as the STRU MEM have been DELETED
+    !!ce = !ssrefe
+    DESP 0mm 0mm 0mm 0mm
+    !!ce = !this.stru
+
+    -- Reset all pins associated with this support
+    !!mdsResetPins(1, 9)
+
+    !!ce = !cecomp
+    handle ANY
+    endhandle
+
+    !!kRestoreUnits(!this.currentUnits)
+    !!mdsSupportEditor.restoreDims()
+    return false
+  endif
+
+  -- build by cursor
+  if (!method.eq('CURSOR')) then
+
+    if (!this.pick1Cursor().not()) then
+      return false
+    endif
+
+  elseif (!method.eq('DIMENSION')) then
+
+    --Check to see if V1 exists and save the end and start directions for sloping decks
+    !verticalLeg = $!<this.name>-V1
+    handle(2, 109)
+    elsehandle NONE
+      if (!this.support.mirror) then
+        !farEnd = 1
+      else
+        !farEnd = 0
+      endif
+      -- because we are building by dimension, we need to save the plane of the ends
+      -- MDSSAVEENDS stores the end to trim !farEnd and the method used by mdsoverdim
+      !saveV1 = object MDSSAVEENDS(!verticalLeg, !this.datum, !farEnd)
+    endhandle
+
+    if (!this.createByDimension().not()) then
+      !!mdsSupportEditor.restoreDims()
+      return false
+    endif
+
+  elseif (!method eq |CLEARANCE|) then
+
+    if (!this.pick3Clearance().not()) then
+      return false
+    endif
+
+  endif
+
+  -- Create and ARRAY of Attas with Packing Pieces (PDMS Names ONLY)
+  -- and the Type and Size of the Packing Pieces to Recreate
+  !attapp = !!mdsPackers(!this.support)
+
+  --Pins now in position create framework
+  !!ce = !this.stru
+
+  --add function call to remove pnod and pjoi rules that are causing errors when delete stru mem is run
+  !!mdsRemoveAutoPadRules(!this.stru)
+
+  DELETE STRU MEM
+  handle (41,66) (2,113) (2,113)
+  endhandle
+
+  !templatesName = !!mdsOptions.templates.val
+  !getTemplateZoneName = object MDSFRAMEWORKCHECKER()
+  !templateZoneName = !getTemplateZoneName.getTemplate('FT17')
+  !mdsTemp = $!templateZoneName/$!<this.selection>
+  handle ANY
+    !!mdsResetPins(1,9)
+    !!alert.error('Could not find MDS GENSEC template $!templateZoneName/$!<this.selection> . This should be located under APPLDW $!templatesName . Please update your Aveva Plant Sample (APS) and Aveva Catalogue (ACP) projects.')
+    !!kRestoreUnits(!this.currentUnits)
+    return false
+  elsehandle NONE
+    !sctnRefs = !!kCollectAllFor('SCTN', '', !mdsTemp)
+    if (!sctnRefs.empty().not()) then
+      !!mdsResetPins(1,9)
+      !!alert.error('Template $!templateZoneName/$!this.selection contains SCTN elements, it should contain GENSEC based templates only. Please update your Aveva Plant Sample (APS) and Aveva Catalogue (ACP) projects.')
+      !!kRestoreUnits(!this.currentUnits)
+      return false
+    endif
+  endhandle
+
+  !this.stru.:MDSCheck     = !mdsTemp.:MDSCheck
+  !this.stru.:MDSFraMirror = !mdsTemp.:MDSFraMirror
+
+  if (!this.datum.styp inset ('AT60')) then
+    AT P9 OF $!<this.datum>
+  else
+    AT $!<this.datum>
+  endif
+
+  NEW FRMW $!<this.name>/MAIN
+  !frmwSupport = !!ce
+
+  -- Copy required template/s
+  !subs = !!kCollectAllFor('SUBS', '', !mdsTemp)
+  !frmw = !!kCollectAllFor('FRMW', '', !mdsTemp)
+  !frameFormat = before(!frmw[1].name, '-FRMW')
+  -----------------------------------------------------
+  -----------------------------------------------------
+  -- Navigate back to support and create template elements
+  !!ce = !frmwSupport
+  COPY ATTRIB OF $!frmw[1]
+  COPY MEM OF $!frmw[1] RENAME $!frameFormat $!<this.name>
+
+  do !i indices !subs
+    NEW SUBS $!<this.name>/SUBS$!i COPY ATTRIB OF $!subs[$!i]
+    COPY MEM OF $!subs[$!i] RENAME $!frameFormat $!<this.name>
+  enddo
+
+  -- If the flange gap toggle is switched on then adjust the positions
+  if (!method.eq('CURSOR')) then
+    -- The form is obviously this FORM, !pick is the first picked element
+    -- !pick2 is the second picked element, !vertLeg is a logical to see if
+    -- we have moved the pins onto the correct size or not
+    !!mdsGapFlange(!form, !this.pick1, !this.pick2, true)
+  endif
+
+  -----------------------------------------------------
+  -----------------------------------------------------
+  -- Move Stru origin to position 'P9' of support
+  -----------------------------------------------------
+  -----------------------------------------------------
+
+  !!ce = !this.stru
+
+  -- Set stru description for template recognition
+  !this.stru.desc = !mdsTemp.desc
+  !this.stru.:MDSBars = !mdsTemp.:MDSBars
+
+  --move the stru to suit the datum
+  !p9Ancill = !!mdsGetBottomAncill(!this.datum)
+  MOVE $!this.dDir THRO P9 OF $!this.datum
+  MOVE $!this.dDir thro p9 of $!p9Ancill
+
+  -- Move the STRU to the Offset Position relative to the setting in the UDA
+  -- :MdsNudgeDist of the DATUM ATTA only.
+  !nudgeDist = !this.datum.:MDSNudgeDist
+  if (!nudgeDist.neq(0)) then
+    if (!nudgeDist.string().match('-').eq(1)) then
+      !nudgeDist = !nudgeDist.abs()
+    else
+      !nudgeDist = -!nudgeDist
+    endif
+    move $!this.support.pLDir dist $!nudgeDist
+  endif
+
+  ori x is $!orixd and z is $!orizd
+
+  -- If a trunnion is added to a support then we need to store the direction in a
+  -- uda for later use
+
+  var !oriFrame dir y wrt /*
+  :MDSFrameDir $!oriFrame
+
+  -----------------------------------------------------------
+  -- This code ensures TOS of horiz. section is at EXACTLY the same
+  -- ELEVATION as the owning STRUCTURE for this FRAMEWORK type.
+  -----------------------------------------------------------
+  !!ce = $!<this.name>-BAR-1
+
+  --move $!directions[3] clear 0 beh p9 of $!datum
+  MOVE $!<this.dDir> CLEAR 0 BEH P9 OF $!<this.datum>
+
+  !!ce = !this.stru
+
+  -----------------------------------------------------------
+  -- This code ensures TOS of horiz. section is at EXACTLY the same
+  -- ELEVATION as the owning STRUCTURE for this FRAMEwork type.
+  -----------------------------------------------------------
+
+  -- Derive amount of overlap from template
+  -- For ft17 the overlap is fixed by the despar stored in the template
+  -- The overlap is half of the despar value stored in the template
+  -- section /MDS/FT17/1-BAR-1.
+  !firstBar = $!templateZoneName/1-BAR-1
+  !overlap = ( !firstBar.desp.first() / 2 )
+
+  -- Set dimensions
+  -----------------------------------------------------
+  -----------------------------------------------------
+  -- Extend and move Vertical leg
+  !!ce = $!<this.name>-V1
+  !verticalLeg = !!ce
+  !gensec = object MDSGENSEC(!verticalLeg)
+  !gensec.extend('START', 'PIN', 7)
+
+  VAR !p9dir PIN 9 DIR WRT WORLD
+  MOVE $!p9dir WRT WORLD THRO PIN 7
+
+  -- Extend and move bar 1
+  -----------------------------------------------------
+  -----------------------------------------------------
+  !!ce = $!<this.name>-BAR-1
+  !datumBar = !!ce
+  ------------------------------------------------
+  -------------------------------------------------
+  if (!method.eq('CURSOR') or !method.eq('CLEARANCE')) then
+    var !pin3dir cons dir pin 1 to pin 3
+    var !pin4dir cons dir pin 1 to pin 4
+    var !pin3spos pin 3 pos wrt /*
+    var !pin1spos pin 1 pos wrt /*
+
+    -------------------------------------------------
+    -- Set up Equal Direction Object definition to do the test,
+    -- because FT17 not building when the pin 3 & 4 directions differ by 0.1 degrees
+    !pinDirections = object KEQUALDIR()
+    !pinDirections.directionA = !pin3dir.direction()
+    !pinDirections.directionB = !pin4dir.direction()
+    !pinDirections.tolerance  = 0.05
+
+    -- Set Equal Position Object definition to do the test
+    !pinPositions = object MDSEQUALPOS()
+    !pinPositions.positiona = !pin3spos.position()
+    !pinPositions.positionb = !pin1spos.position()
+    !pinPositions.tolerance = 100
+
+    if (!method.eq('CURSOR')) then
+      if (!!kDirEqualDir(!pinDirections)) then
+        PIN 9 PLANE PIN 9 DISTANCE $!overlap FROM $!verticalLeg
+
+      elseif (!!mdsPosEqualPos(!pinPositions)) then
+        PIN 9 PLANE PIN 9 DISTANCE $!overlap FROM $!verticalLeg
+      else
+        PIN 9 PLANE PIN 9 THRO PIN 3
+      endif
+    else
+      PIN 9 PLANE PIN 9 THRO PIN 3
+    endif
+  endif
+
+  if (!method.eq('DIMENSION')) then
+
+    if (!this.support.mirror) then
+      !sectionEnd= 'END'
+    else
+      !sectionEnd= 'START'
+    endif
+
+    !dim4 = !form.dimCont1.getDimensionValueById('dimension4')
+
+    PIN 7 DIR $!<this.dDir>
+    PIN 7 PLANE PIN 7 CLEAR 0 BEH $!datumBar
+    PIN 7 DIST $!dim4
+    PIN 7 DIR $!<this.uDir>
+
+    !gensec = object MDSGENSEC(!verticalLeg)
+    !gensec.extend('START', 'PIN', 7)
+
+    !!ce = !datumBar
+
+    !dim3 = !form.dimCont1.getDimensionValueById('dimension3')
+    PIN 9 DIR $!<this.dDir>
+    PIN 9 PLANE PIN 9 CLEAR 0 BEH $!datumBar
+
+  endif
+
+  !gensec = object MDSGENSEC(!datumBar)
+
+  var !pin4 pin 4 pos wrt /*
+  var !pin9 pin 9 pos wrt /*
+
+  !pos4 = !pin4.position()
+  !pos9 = !pin9.position()
+
+  if (!this.support.rotateCur) then
+
+    !vector = object POINTVECTOR(!gensec.poss, !this.p10Dir)
+    !plane = !vector.plane()
+    !plane.position = !pos4
+    !startPos = !plane.intersection(!vector)
+
+    !plane.position = !pos9
+    !endPos = !plane.intersection(!vector)
+
+    !gensec.setPoss(!startPos)
+    !gensec.setPose(!endPos)
+
+  else
+
+    !vector = object POINTVECTOR(!gensec.poss, !this.p10Dir)
+    !plane = !vector.plane()
+    !plane.position = !pos9
+    !startPos = !plane.intersection(!vector)
+
+    !plane.position = !pos4
+    !endPos = !plane.intersection(!vector)
+
+    !gensec.setPoss(!startPos)
+    !gensec.setPose(!endPos)
+
+  endif
+
+  $!<this.name>/SUBS1
+  handle NONE
+    MOVE $!p9dir WRT WORLD THRO $!verticalLeg
+  elsehandle ANY
+  endhandle
+
+  -- Clear dimensions except for dim 1 which is manual only if CURSOR and CLEARANCE
+  if (!method.eq('CLEARANCE')) then
+    !form.dimCont1.setDimensionValueById('dimension2', 0mm)
+    !form.dimCont1.setDimensionValueById('dimension3', 0mm)
+    !form.dimCont1.setDimensionValueById('dimension4', 0mm)
+  endif
+
+  -- Set dimensions for CURSOR or CLEARANCE Only!!!
+  -----------------------------------------------------
+  -----------------------------------------------------
+
+  if (!method.eq('CURSOR')) then
+    -----------------------------------------------------
+    -- Dimension 1
+    -----------------------------------------------------
+    !dim1 = !!kStrReal('const dist pin 7 to PLANE pin 8')
+    !form.dimCont1.setDimensionValueById('dimension1', !dim1)
+  elseif (!method.eq('CLEARANCE')) then
+    !form.dimCont1.setDimensionValueById('dimension1', 0mm)
+  endif
+
+  if (!method.eq('CURSOR') or !method.eq('CLEARANCE')) then
+
+    -- Dimension 2
+    PIN 2 COPY PIN 9
+    PIN 2 PLANE PIN 2 THRO $!<this.datum>
+    !dim2 = !!kStrReal('CONST DIST PIN 2 TO plane PIN 4')
+    !form.dimCont1.setDimensionValueById('dimension2', !dim2)
+
+    -----------------------------------------------------
+    -- Dimension 3
+    if (!method.eq('CURSOR')) then
+      -------------------------------------------------------
+      -- For CURSOR modes supporting on <GENSEC>-<FT22 BEDPLATE>
+      PIN 3 PLANE PIN 3 THRO PIN 9
+      !dim3 = !!kStrReal('CONST DIST PIN 7 TO plane PIN 3')
+      !form.dimCont1.setDimensionValueById('dimension3', !dim3)
+    endif
+
+    -----------------------------------------------------
+    -- Dimension 4
+    !dim4 = !!kStrReal('CONST DIST P9 OF $!<this.datum> TO PLANE PIN 7')
+    !form.dimCont1.setDimensionValueById('dimension4', !dim4)
+  endif
+
+  if (!method.eq('CLEARANCE')) then
+    !dim3 = !!kStrReal('CONST DIST PIN 7 TO PLANE PIN 3')
+    -- this should be the correct one
+    -- check to make sure that the rotation is correct
+    -- !dim3 = !!kStrReal('CONST DIST PIN 1 TO plane PIN 4')
+    !form.dimCont1.setDimensionValueById('dimension3', !dim3)
+  endif
+
+  --  -- Select correct spref
+  --  -----------------------------------------------------
+  --  -----------------------------------------------------
+  --
+  --  !!ce = $!<name>/SREF
+  --  SEL SPREF WITH STYP 'FT17-$!selection' SPEC /MDF
+  --  !!mdsSetSuppCode('MODIFY',!name,'FT17','FT17-1')
+  --
+  --  !!mdsSetIspe()
+  --
+  --  !!mdsSelLstu(!!ce)
+
+  !!ce = !this.stru
+
+  -- Check to see if support is mirrored
+  if (!this.support.mirror) then
+    call !!mdsMirrorFt17()
+    !this.support.mirror = true
+  endif
+
+  -- Associate attas to bar
+  if (!this.support.bars.empty().not()) then
+    !datumBar.:MdsAttaRef = !this.support.bars[1]
+  endif
+
+  !this.support.barLen[1] = DERI LENGTH OF $!datumBar
+
+  -- Adjust for SLOPING HORIZONTAL lines ONLY
+  -----------------------------------------------------
+  -----------------------------------------------------
+  if (!this.pADir.neq( U ) and !this.pLDir.neq( U )) then
+
+    -- Check to see if the line is sloping
+    !adjust = 0
+    do !suppRef values !suppRefs
+
+      skip if (!suppRef.:MDSRotDir.east.set())
+
+      !grad = PL GRAD OF $!suppRef
+
+      if (!grad.neq(0)) then
+
+        if (!suppRef.pDir[9].wrt( /* ).east.abs().eq(1)) then
+          !vHeight = 0
+        elseif (!suppRef.pDir[9].wrt( /* ).up.eq(0)) then
+          !vHeight = 0
+        else
+          !strucElement = ARRAY()
+          !strucElement.append(!datumBar)
+          !vHeight = !!mdsAdjustSlope(!strucElement, !suppRef)
+        endif
+
+      else
+        !vHeight = 0
+      endif
+      if (!vHeight.gt(!adjust)) then
+        !adjust = !vHeight
+      endif
+    enddo
+
+    -- Adjust required elements
+    !!ce = !datumBar
+    MOVE $!<this.dDir> DIST $!adjust
+
+    --    !!ce = $!<this.name>/SUBS1
+    --    handle NONE
+    --    elsehandle ANY
+    --    endhandle
+
+    !end   = !verticalLeg.pose.wrt( WORLD )
+    !start = !verticalLeg.poss.wrt( WORLD )
+
+    if (!this.support.mirror) then
+      PIN 8 AT $!start
+      PIN 6 AT $!end
+    else
+      PIN 6 AT $!start
+      PIN 8 AT $!end
+    endif
+
+    PIN 6 DIR TO PIN 8
+    !toBar = 0
+
+    do !barIndex indices !this.support.bars
+      PIN 8 COPY PIN 6
+      PIN 8 plane PIN 8 THRO $!<this.name>-BAR-$!barIndex
+      !toBar1 = !!kStrReal('CONST DIST PIN 6 TO PIN 8')
+      if (!toBar1.gt(!toBar)) then
+        !toBar = !toBar1
+        !index = !barIndex
+      endif
+    enddo
+
+    -- Extend vertical leg to account for the required adjustment
+    if (!method.eq('DIMENSION')) then
+
+      !dim4 = !form.dimCont1.getDimensionValueById('dimension4')
+
+      PIN 6 COPY P9 OF $!<this.datum>
+      PIN 6 DIR $!<this.dDir>
+      PIN 6 PLANE PIN 6 DIST $!dim4
+
+      !gensec = object MDSGENSEC(!verticalLeg)
+      if (!this.support.mirror) then
+        !gensec.extend('END', 'PIN', 6)
+      else
+        !gensec.extend('START', 'PIN', 6)
+      endif
+    endif
+
+    -- Adjust Dimension 4 to account for the lowest SLOPING line
+    -- Dimension 4 for CURSOR on <GENSEC> <FT22 BEDPLATE> <PANEL>
+    PIN 7 COPY PIN 6
+    PIN 7 DIR $!<this.uDir>
+    PIN 7 PLANE PIN 7 CLEAR 0 BEH $!<this.name>-BAR-$!index
+    !dim4 = !!kStrReal('CONST DIST P9 OF $!<this.datum> TO PLANE PIN 6 ')
+    !form.dimCont1.setDimensionValueById('dimension4', !dim4)
+
+  endif
+  -- End of Adjust for SLOPING HORIZONTAL lines ONLY
+
+  -- Reset materials of sections
+  !!mdsResetMat(!storeMat)
+
+  ---------------------------------------------------------------------
+  !!ce = !this.stru
+
+  -- Check to see if the support attas have been offset
+  if (!this.support.offset.neq('MID')) then
+    !!mdsSlideFt17(!this.support.offset)
+    !this.support.bracings = !!mdsSupportEditor.support.bracings
+  endif
+
+  ----------------------------------------------------------------------
+  ----------------------------------------------------------------------
+
+  -- Set 'FT25' form Support Object to be the same as 'FT17' form Support Object
+  !form.support = !this.support
+
+  -- Clear packs from 'BOTH forms' Support Objects as the Sections have already been deleted
+  -- During the Framework Creation above
+  !form.support.packs.clear()
+  !this.support.packs.clear()
+
+  -- Create Required Packing Pieces(Sections) at the Necessary Attas
+  call !!mdsCrPacksFt25(!attapp, !form)
+
+  -- Update 'FT17' support.packs data to that held in form 'FT25'
+  !this.support.packs = !form.support.packs
+
+  -- Navigate to Main Structure of Framework
+  !!ce = !this.stru
+
+  ----------------------------------------------------------------------
+
+  -- If a joint is being used and it is handed then their will be a alternative spref of the
+  -- opposite hand joint and the bang to set separated by a ,
+  !!mdsSwapIntJoi(!this.support.stru, !this.support.mirror, !this.support.softType)
+
+  -- Reset all pins associated with this support
+  call !!mdsResetPins(1, 10)
+
+  -- Update support data held in form
+  !form.support = !this.support
+
+
+  -- Does the item require bearing plates (Framatome Only)
+  !!ce = !this.support.stru
+  !!mdsAddBearing(!this.support.datum)
+  !!ce = !this.support.stru
+
+  -- Copy weld locally
+
+  --!copyWelds = object MDSWELDLIST(!!ce,!form)
+
+  -- reset :mdsancref attributes if set
+  !this.support.plateConns.restoreConns()
+
+  if (defined(!saveV1)) then
+    !dim4 = !form.dimCont1.getDimensionValueById('dimension4')
+    !saveV1.restorePlane(!dim4, 0)
+  endif
+
+  -- adjust ancillary welds to suit the beams they sit on
+  !!mdsWeldAdjust(!form)
+
+  -- Code for sloping decks
+  if (!this.testCe.set() and defined(!this.testCe[3])) then
+    !!mdsTrimPlane(!verticalLeg, !this.support.mirror, !this.testCe[2], 'start')
+    -- we have trimmed the length of the vertical section to suit the panel
+    -- now we need to reset the dimension
+    !dim4 = !!mdsGetOverDim(!this.datum, !verticalLeg, 0)
+    !form.dimCont1.setDimensionValueById('dimension4', !dim4)
+
+    -- This section added to trim and extend section ends if identified element
+    -- is a section/gensec on a slope
+  else
+    if (!method.neq('DIMENSION')) then
+      !dim4 = !!mdsGetOverDim(!this.datum, !verticalLeg, 0)
+      !form.dimCont1.setDimensionValueById('dimension4', !dim4)
+    endif
+  endif
+
+  -- Store dimensions in design parameters
+
+  !dim1 = !form.dimCont1.getDimensionValueById('dimension1')
+  !dim2 = !form.dimCont1.getDimensionValueById('dimension2')
+  !dim3 = !form.dimCont1.getDimensionValueById('dimension3')
+  !dim4 = !form.dimCont1.getDimensionValueById('dimension4')
+
+  --DESPAR $!!mdsFt17.dim1.val  $!!mdsFt17.dim2.val   $!!mdsFt17.dim3.val   $!!mdsFt17.dim4.val
+  !!ce = !ssrefe
+  DESPAR $!dim1 $!dim2 $!dim3 $!dim4
+  !!ce = !this.support.stru
+
+  -- restore compensation
+  !!mdsCompplateDflts.compensatingPlates(!complates)
+
+  if (!this.support.rotateCur) then
+    !rCur = 'T'
+  else
+    !rCur = 'F'
+  endif
+
+  if (!this.support.handedCur) then
+    !hCur = 'T'
+  else
+    !hCur = 'F'
+  endif
+
+  if (!this.support.mirror) then
+    !mirror = 'T'
+  else
+    !mirror = 'F'
+  endif
+
+  !this.datum.:MDSCp1 = '$!rCur;$!hCur;$!<this.support.rotated>;$!mirror;$!<this.support.offset>'
+
+  -- Restore bracing
+  !this.support = !!mdsrestorebracing(!this.support)
+  !form.support = !this.support
+
+  !picks = object ARRAY()
+  if (!method.eq('CURSOR')) then
+    !picks[1] = !this.pick1
+  elseif (!method.eq('CLEARANCE')) then
+    !picks[1] = !this.pick3
+  endif
+
+
+  !this.support = !form.support
+
+  -- Add pads if automatic pads option is on and a PANE or HPLATE has been picked
+  if (!!mdsOptions.autoPads.selection().eq('ON')) then
+    !whichVerticals = 'ALL'
+    if (!method.eq('CURSOR')) then
+      if (!this.pick1.hardType.eq('PANE') or !this.pick1.hardType.eq('HPLATE')) then
+        !!mdsAddPad(!this.support, !whichVerticals)
+      endif
+    elseif (!method.eq('CLEARANCE')) then
+      if (!this.pick3.hardType.eq('PANE') or !this.pick3.hardType.eq('HPLATE')) then
+        !!mdsAddPad(!this.support, !whichVerticals)
+      endif
+    elseif (!method.eq('DIMENSION') and !padsExist) then
+      !!mdsAddPad(!this.support, !whichVerticals)
+    endif
+  endif
+
+  if (!method.eq('CURSOR')) then
+
+    !verticalLeg = $!<this.name>-V1
+    !gensec = object MDSGENSEC(!verticalLeg)
+    !gensec.gensec.:MDSDimNum[1] = 4
+    --!gensec.gensec.:MDSDimNum[2] = 1
+    !connectionGensecs.append(!gensec.gensec)
+    !connect.append(!this.pick1)
+
+  elseif (!method.eq('CLEARANCE')) then
+    !verticalLeg = $!<this.name>-V1
+    !gensec = object MDSGENSEC(!verticalLeg)
+    !gensec.gensec.:MDSDimNum[1] = 4
+    !connectionGensecs.append(!gensec.gensec)
+    !connect.append(!this.pick3)
+    --!gensec.gensec.:MDSDimNum[2] = 1
+  else
+    !connectionGensecs.append(!gensec.gensec)
+    !connect.append(object DBREF())
+  endif
+
+  ----------------------***** Connections *****--------------------------
+  -- Create the connections
+  do !i indices !connectionGensecs
+    !this.support = !!mdsCreateFrameworkConnection(!this.support, !connectionGensecs[!i], !connect[!i])
+  enddo
+  --------------------*******************--------------------------
+
+  !form.support = !this.support
+
+
+  -- Enhance elements
+  !this.support.enhance(on)
+
+  !!ce = !this.support.stru
+
+  -- Reset Units
+  !!kRestoreUnits(!this.currentUnits)
+
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createByCursor
+--
+-- Description: Create by cursor
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createByCursor() is BOOLEAN
+
+  if (!this.support.bars.size().leq(1)) then
+    !suppRefs = !this.suppArray
+  else
+    !suppRefs = !this.support.bars[1]
+  endif
+
+  -- go to reltodatum to get the above/below details
+  !this.testCe = !!mdsRelToDatum(!this.datum, !this.pick1, !this.dDir, !this.clearance)
+
+  -- If !testCe is 'below' then carry on
+  -- Check for Horiz Pipes Only
+  if (!this.testCe[1].upcase().eq('UNSET')) then
+    !!alert.error('Identified element is unsuitable to support from.')
+    if (!this.pick1Cursor().not()) then
+      return false
+    endif
+  elseif (!this.testCe[1].upcase().eq('')) then
+    if (!this.pick1Cursor().not()) then
+      return false
+    endif
+  endif
+  if (!this.pADir.eq( U ) or !this.pLDir.eq( U )) then
+    if (!this.testCe[1].upcase().eq('ABOVE')) then
+      !!alert.error('Identified element is behind pipe.')
+      if (!this.pick1Cursor().not()) then
+        return false
+      endif
+    elseif (!this.testCe[1].upcase().eq('EQUAL')) then
+      !!alert.error('Identified element is in line with the datum atta')
+      if (!this.pick1Cursor().not()) then
+        return false
+      endif
+    endif
+  else
+    if (!this.testCe[1].upcase().eq('ABOVE')) then
+      !!alert.error('Identified element is above pipe.')
+      if (!this.pick1Cursor().not()) then
+        return false
+      endif
+    elseif (!this.testCe[1].upcase().eq('EQUAL')) then
+      !!alert.error('Identified element is at the same elevation as the datum atta')
+      if (!this.pick1Cursor().not()) then
+        return false
+      endif
+    endif
+  endif
+
+  -- we have got out of the cursor pick mode and we now have a valid picked item
+  if (!this.pick1.hardType eq 'PANE' or !this.pick1.type eq 'BOX' or !this.pick1.type.eq('SBFI') or !this.pick1.type eq 'HPLATE') then
+    !plane1 = !this.testCe[2]
+    VAR !pDir1 CONST DIR $!plane1
+  endif
+
+  -- in none rotated mode these are the correct orientation
+  -- by using the cursor build option, the user negates any previous rotation setting
+  !toVert   = !this.p11Dir
+  !this.support.rotateCur = false
+
+  --------------------------------------------------------
+  -- Position Pins
+  !!ce = !this.pick1
+
+  -- Check to see if item picked is a bedplate, type 'FT22'.
+  -- -----------------------------------------------------
+  if (!this.pick1.hardType eq 'PANE' or !this.pick1.type eq 'BOX' or !this.pick1.type.eq('SBFI') or !this.pick1.type.eq('HPLATE')) then
+
+    STRU
+    handle NONE
+      !type = !!ce.:MDSSuppType
+    elsehandle ANY
+      !type = ''
+    endhandle
+
+    -- Check to see if item picked is a bedplate, type 'FT22'.
+    if (!type.eq('FT22')) then
+
+      PIN 1 AT $!<this.pick1>
+      PIN 1 DIR $!pDir1
+      VAR !tempInter CONS POS INT PIN 1 $!plane1
+      !inter = !tempInter.position()
+
+    elseif (!this.pick1.type.eq('SBFI')) then
+
+      PIN 1 AT P1 of $!<this.pick1>
+      PIN 1 DIR $!pDir1
+      VAR !tempInter CONS POS INT PIN 1 $!plane1
+      !inter = !tempInter.position()
+      VAR !pin1Up PIN 1 U
+      if (!pin1Up.real().gt(!this.datum.position.wrt(/* ).up)) then
+        !!alert.error('Identified anchor plate is above pipe')
+        PIN 1 OFF
+        !!kRestoreUnits(!this.currentUnits)
+        return false
+      endif
+
+    else  $* its not an SBFI or ft22
+
+      -- Position pins clear of attas
+      -- if type is panel or box
+      -- -----------------------------------------------------
+
+      -- position pin 1 at the datum and point it in the tovert direction
+      PIN 1 AT P0 of $!<this.datum>
+      PIN 1 DIR $!toVert
+      PIN 2 COPY PIN 1
+
+      !dim = 0
+
+      do !suppRef values !suppRefs
+
+        !defaults = object MDSANCGEOMDFLTS(!suppRef)
+
+        if (!defaults.clge.eq('GEOM')) then
+          -- use clearance from geometry
+          PIN 2 PLANE PIN 2 CLEAR $!<defaults.oend> BEH $!defaults
+        else
+          -- use distance from centreline
+          PIN 2 plane PIN 2 THR $!defaults
+          PIN 2 plane PIN 2 DIST $!<defaults.oend>
+        endif
+        handle (2,109)
+          break
+        endhandle
+
+        VAR !cdir CONST DIR PIN 1 TO PIN 2
+        !cdim = !!kStrReal('CONST DIST PIN 1 TO PIN 2')
+
+        -- Set object definition
+        !direction = object KEQUALDIR()
+        !direction.directionA = !cdir.direction()
+        !direction.directionB = !this.p10Dir
+        !direction.tolerance  = 0.05
+
+        if (!cdim.gt(!dim) and !!kDirEqualDir(!direction)) then
+          PIN 2 AT $!<this.datum>
+          PIN 2 DIST $!cdim
+          !dim = !cdim
+        else
+          PIN 2 AT $!<this.datum>
+          PIN 2 DIST $!dim
+        endif
+
+      enddo
+
+      PIN 1 DIR $!<this.dDir>
+      VAR !tempInter CONS POS INT PIN 1 $!plane1
+      !inter = !tempInter.position()
+      -- !inter is the position directly below the datum which intersects the plane
+    endif
+
+  elseif (!this.pick1.hardType eq 'GENSEC' or !this.pick1.type eq 'HSTIFF') then
+
+    !start = PLSTART NA WRT WORLD
+    !end   = PLEND NA WRT WORLD
+
+    -- linea is the line taken by the connected gensec
+    VAR !lineA CONS LINE JOIN $!start TO $!end
+
+    VAR !lineB CONS LINE P10 of $!<this.datum>
+
+    VAR !lineC CONS LINE PAR $!lineB THROUGH P9 OF $!<this.datum>
+
+    -- Intersection point is on top of the section because !lineA
+    -- is first in the CONS POS INT command shown below.
+    var !tempInter CONS POS INT $!lineA $!lineC
+    !inter = !tempInter.position()
+
+    -- Exit CURSOR creation if section at right angles to Pipe/Branch Direction
+    -- GE 26/05/06 Trap for when the Datum is rotated and an intersection can be created
+    -- therefore making the user generate via clearance
+    var !angle CONS ANGL $!lineA $!lineC
+
+    if (!inter.unset() or !angle.neq('90')) then
+      -- if (!inter.unset()) then
+      -- GE 26/05/06
+      !!alert.error('Unable to create support from the identified section using this method. Use ''Create by'' Clearance or Dimensions')
+      !!kRestoreUnits(!this.currentUnits)
+      return false
+    else
+      -- Check if Picked section is Parallel to P10 direction of DATUM atta within a tolerance angle of +/- 5 degrees
+      -- Get the Directions of the Constructed Lines and Check if they are Parallel within a Tolerance Angle of (+/-) 5 degrees
+      -- Set KEQUALDIR object definition
+      !dira = !lineA.after('line ').before( 'through').direction()
+      !dirb = !lineB.after('line ').before( 'through').direction()
+      !checkDir = object KEQUALDIR()
+      !checkDir.directionA = !dira
+      !checkDir.directionB = !dirb
+      !checkDir.tolerance  = 5
+
+      -- Only DO this if the variable "!inter" has been "set".
+      -- Check if directions are Parallel within a Tolerance Angle of (+/-) 5 degrees
+      if (!!mdsDirEqualDir(!checkDir)) then
+        -- TRUE so treat the "!inter" variable as if it is "unset" and
+        -- Exit CURSOR creation because the section is at right angles to Pipe/Branch Direction
+        !!alert.error('Unable to create support from the identified section using this method. use ''Create by'' clearance or dimensions')
+        !!kRestoreUnits(!this.currentUnits)
+        return false
+      endif
+
+    endif
+
+    -- Pin 1  at top of picked section at intersection point.
+    PIN 1 AT $!inter
+    PIN 1 DIR $!<this.dDir>
+    PIN 1 PLANE PIN 1 THRO P9 OF $!<this.datum>
+
+    -- Pin 1 now at elevation of p9 of datum atta at intersection point
+    VAR !pin1Pos PIN 1 POS wrt /*
+    !inter = !!kFlangeOrWeb(!this.pick1, !pin1Pos.position(), !this.dDir)
+  endif
+  -- END of CURSOR mode for section option
+
+  -- Common pin positions for all Options whilst in CURSOR mode
+
+  -- Pin 9  at intersection position of nearest pline of picked section
+  PIN 9 AT $!inter
+  PIN 9 DIR $!<this.dDir>
+
+  -- Test position of pin 1 relative to datum to determine orientation
+  PIN 1 COPY P10 OF $!<this.datum>
+  PIN 1 PLANE PIN 1 THRO PIN 9
+  VAR !p1pos PIN 1 POSITION WRT /*
+
+  if (!p1pos.position().distance(!this.datum.position).lt(1)) then
+    !testDir = !this.p10Dir.string()
+  else
+    var !testDir CONS DIR P10 OF $!<this.datum> TO PIN 1
+  endif
+
+  -- Set object definition
+  !direction = object KEQUALDIR()
+  !direction.directionA = !testDir.direction()
+  !direction.directionB = !this.p11Dir
+  !direction.tolerance  = 0.05
+
+  -----------------------------------------------------
+  -----------------------------------------------------
+  -- Check directions
+  if (!!kDirEqualDir(!direction)) then
+    -- Vertical leg on right of p10 of datum atta looking down the PIPE flow
+    !this.support.rotateCur = true
+    !toVert   = !this.p11Dir
+  else
+    !this.support.rotateCur = false
+    !toVert = !this.p10Dir
+    -- Vertical leg on left of p10 of datum atta looking down the PIPE flow
+  endif
+
+  -----------------------------------------------------
+  -----------------------------------------------------
+  PIN 7 AT P0 OF $!<this.datum>
+  PIN 7 DIR $!toVert
+  PIN 7 PLANE PIN 7 THRO PIN 9
+  PIN 7 DIR $!<this.uDir>
+  PIN 7 PLANE PIN 7 THRO PIN 9
+  PIN 9 COPY PIN 7
+  PIN 9 PLANE PIN 9 THRO P9 OF $!<this.datum>
+  PIN 9 DIR $!toVert
+
+  PIN 8 COPY PIN9
+  PIN 8 PLANE PIN 8 THRO P9 OF $!<this.datum>
+
+  !pin8pin9 = !!kStrReal('CONST DIST PIN 8 TO PIN 9')
+  !pin8pin9dist = !pin8pin9
+
+  if (!pin8pin9dist.leq(0)) then
+    !samePos = true
+    if (!this.support.rotateCur) then
+      PIN 9 DIR $!<this.p11dir>
+      PIN 8 DIR $!<this.p10dir>
+    else
+      PIN 9 DIR $!<this.p10dir>
+      PIN 8 DIR $!<this.p11dir>
+    endif
+  else
+
+    !samePos = false
+    PIN 9 DIR FROM PIN 8 TO PIN 9
+    PIN 8 DIR FROM PIN 9 TO PIN 8
+
+  endif
+
+  VAR !tempPin8Dir PIN8 DIR
+  var !tempPin9Dir PIN9 DIR
+
+  -- Do loop checks ATTAS on first Horiz. Section ( Only One for FT17 frametype )
+  -----------------------------------------------------------------------------
+
+  -- Position pin 4 on the datum atta side at the
+  -- START of the HORIZ. section ie. clear of the last atta
+  -- on that side of the VERTICAL Section.
+
+  !dim = 0
+
+  do !suppRef values !suppRefs
+
+    !defaults = object MDSANCGEOMDFLTS(!suppRef)
+    PIN 4 COPY PIN 8
+    PIN 4 AT $!<this.datum>
+
+    if (!defaults.clge.eq('GEOM')) then
+      -- use clearance from geometry
+      PIN 4 PLANE PIN 4 CLEAR $!<defaults.oend> BEH $!defaults
+    else
+      -- use distance from centreline
+      PIN 4 PLANE PIN 4 THR $!defaults
+      PIN 4 PLANE PIN 4 DIST $!<defaults.oend>
+    endif
+    handle (2,109) (2,107) $* Undefined Name or Reference
+      break
+    endhandle
+
+    VAR !cdir CONST DIR P0 OF $!<this.datum> TO PIN 4
+    !cdim = !!kStrReal('CONST DIST P0 OF $!<this.datum> TO PIN 4')
+
+    -- Set object definition
+    !direction = object KEQUALDIR()
+    !direction.directionA = !cdir.direction()
+    !direction.directionB = !tempPin8Dir.direction()
+    !direction.tolerance  = 0.05
+
+    if (!cdim.gt(!dim) and !!kDirEqualDir(!direction)) then
+      PIN 4 AT $!<this.datum>
+      PIN 4 DIST $!cdim
+      !dim = !cdim
+    else
+      PIN 4 AT $!<this.datum>
+      PIN 4 DIST $!dim
+    endif
+  enddo
+
+  if (!samePos.not()) then
+    PIN 4 DIR FROM PIN 8 TO PIN 9
+  endif
+
+  -- Position pin 3 on the OPPOSITE side to the datum atta side at the
+  -- END of the HORIZ. Section ie. clear of the last atta
+  -- on that side of the VERTICAL Section.
+
+  !dim = 0
+
+  do !suppRef values !suppRefs
+
+    !defaults = object MDSANCGEOMDFLTS(!suppRef)
+    PIN 3 COPY PIN 9
+    PIN 3 AT $!<this.datum>
+
+    if (!defaults.clge.eq('GEOM')) then
+      -- use clearance from geometry
+      PIN 3 plane PIN 3 CLEAR $!<defaults.oend> BEH $!defaults
+    else
+      -- use distance from centreline
+      PIN 3 plane PIN 3 THR $!defaults
+      PIN 3 plane PIN 3 DIST $!<defaults.oend>
+    endif
+    handle (2,109) (2,107) $* Undefined Name or Reference
+      break
+    endhandle
+
+    VAR !cdir CONST DIR P0 OF $!<this.datum> TO PIN 3
+    !cdim = !!kStrReal('CONST DIST P0 OF $!<this.datum> TO PIN 3')
+
+    -- Set object definition
+    !direction = object KEQUALDIR()
+    !direction.directionA = !cdir.direction()
+    !direction.directionB = !tempPin9Dir.direction()
+    !direction.tolerance  = 0.05
+
+    if (!cdim.gt(!dim) and !!kDirEqualDir(!direction)) then
+      PIN 3 AT $!<this.datum>
+      PIN 3 DIST $!cdim
+      !dim = !cdim
+    else
+      PIN 3 AT $!<this.datum>
+      PIN 3 DIST $!dim
+    endif
+  enddo
+
+  !pin8pin9 = !!kStrReal('CONST DIST PIN 8 TO PIN 9')
+  !pin8pin9dist = !pin8pin9
+  if (!pin8pin9dist.neq(0)) then
+    PIN 3 DIR FROM PIN 9 TO PIN 8
+  endif
+
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createByClearance
+--
+-- Description: Create by clearance
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createByClearance() is BOOLEAN
+
+  if (!this.support.bars.size().leq(1)) then
+    !suppRefs = !this.suppArray
+  else
+    !suppRefs = !this.support.bars[1]
+  endif
+
+  !this.testCe = !!mdsRelToDatum(!this.datum, !this.pick3, !this.dDir, !this.clearance)
+  if (!this.testCe[1].upcase().eq('UNSET')) then
+    !!alert.error('Identified element is unsuitable to support from.')
+    if (!this.pick3Clearance().not()) then
+      return false
+    endif
+  elseif (!this.testCe[1].upcase().eq('')) then
+    if (!this.pick3Clearance().not()) then
+      return false
+    endif
+  endif
+
+  if (!this.pADir.eq( U ) or !this.pLDir.eq( U )) then
+
+    if (!this.testCe[1].upcase().eq('ABOVE')) then
+      !!alert.error('Identified element is behind pipe.')
+      if (!this.pick3Clearance().not()) then
+        return false
+      endif
+    elseif (!this.testCe[1].upcase().eq('EQUAL')) then
+      !!alert.error('Identified element is in line with the datum atta')
+      if (!this.pick3Clearance().not()) then
+        return false
+      endif
+    endif
+
+  else
+    if (!this.testCe[1].upcase().eq('ABOVE')) then
+      !!alert.error('Identified element is above pipe.')
+      if (!this.pick3Clearance().not()) then
+        return false
+      endif
+    elseif (!this.testCe[1].upcase().eq('EQUAL')) then
+      !!alert.error('Identified element is at the same elevation as the datum atta')
+      if (!this.pick3Clearance().not()) then
+        return false
+      endif
+    endif
+
+  endif
+
+  if (!this.pick3.hardType eq 'PANE' or !this.pick3.type eq 'BOX' or !this.pick3.type eq 'SBFI' or !this.pick3.type eq 'HPLATE') then
+    !plane = !this.testCe[2]
+    VAR !pDir CONST DIR $!plane
+  endif
+
+  -- Position Pins
+  !!ce = !this.pick3
+
+  -- Check to see if item picked is a bedplate, type 'FT22'.
+
+  if (!this.pick3.hardType eq 'PANE' or !this.pick3.type eq 'BOX' or !this.pick3.type eq 'SBFI' or !this.pick3.type eq 'HPLATE') then
+    STRU
+    handle NONE
+      !type = !!ce.:MDSSuppType
+    elsehandle ANY
+      !type = ''
+    endhandle
+
+    -- Check to see if item picked is a bedplate, type 'FT22'.
+    if (!type.eq('FT22')) then
+
+      PIN 1 COPY P9 OF $!<this.datum>
+      PIN 1 DIR $!pDir
+
+      VAR !tempInter CONS POS INT PIN 1 $!plane
+      !inter = !tempInter.position()
+
+      PIN 1 PLANE PIN 1 THRO $!inter
+
+    else
+
+      -- Position pins clear of attas
+      -- if type is panel or box
+      -- -----------------------------------------------------
+      PIN 1 AT P0 of $!<this.datum>
+      PIN 1 DIR $!<this.p10Dir>
+      PIN 2 COPY PIN 1
+
+      !dim = 0
+
+      do !suppRef values !suppRefs
+
+        !defaults = object MDSANCGEOMDFLTS(!suppRef)
+        if (!defaults.clge.eq('GEOM')) then
+          -- use clearance from geometry
+          PIN 2 PLANE PIN 2 CLEAR $!<defaults.oend> BEH $!defaults
+        else
+          -- use distance from centreline
+          PIN 2 PLANE PIN 2 THR $!defaults
+          PIN 2 PLANE PIN 2 DIST $!<defaults.oend>
+        endif
+        handle (2,109)
+          break
+        endhandle
+
+        VAR !cdir CONST DIR PIN 1 TO PIN 2
+        !cdim = !!kStrReal('CONST DIST PIN 1 TO PIN 2')
+
+        -- Set object definition
+        !direction = object KEQUALDIR()
+        !direction.directionA = !cdir.direction()
+        !direction.directionB = !this.p10Dir
+        !direction.tolerance  = 0.05
+
+        if (!cdim.gt(!dim) and !!kDirEqualDir(!direction)) then
+          PIN 2 AT $!<this.datum>
+          PIN 2 DIST $!cdim
+          !dim = !cdim
+        else
+          PIN 2 AT $!<this.datum>
+          PIN 2 DIST $!dim
+        endif
+
+      enddo
+
+      PIN 1 DIR $!<this.dDir>
+      VAR !tempInter CONS POS INT PIN 1 $!plane
+      !inter = !tempInter.position()
+
+      PIN 1 COPY P9 OF $!<this.datum>
+      PIN 1 PLANE PIN 1 THRO $!inter
+
+    endif
+  elseif ((!this.pick3.hardType eq 'GENSEC') or (!this.pick3.hardType eq 'HSTIFF')) then
+
+    !start = PLSTART NA WRT WORLD
+    !end   = PLEND NA WRT WORLD
+    VAR !lineA CONS LINE JOIN $!start to $!end
+    VAR !lineB CONS LINE P10 of $!<this.datum>
+    VAR !lineC CONS LINE PAR $!lineB THROUGH P9 of $!<this.datum>
+    VAR !tempInter CONS POS INT $!lineA $!lineC
+    !inter = !tempInter.position()
+
+    -- Get the Directions of the Constructed Lines and Check if they are Parallel within a Tolerance Angle of (+/-) 5 degrees
+    -- Set KEQUALDIR object definition
+    !dira = !lineA.after('line ').before( 'through').direction()
+    !dirb = !lineB.after('line ').before( 'through').direction()
+    !checkDir = object KEQUALDIR()
+    !checkDir.directionA = !dira
+    !checkDir.directionB = !dirb
+    !checkDir.tolerance  = 45
+
+    -- Only DO this if the variable "!inter" has been "set".
+    if (!inter.set()) then
+
+      -- Check if directions are Parallel within a Tolerance Angle of (+/-) 5 degrees
+      if (!!mdsDirEqualDir(!checkDir)) then
+        -- When BELOW 45 degrees = TRUE so set the "!inter" variable to "unset" which will automatically
+        -- FORCE the intersection point, i.e. !inter to be on th DATUM atta centreline along the P9 direction of the DATUM atta,
+        -- which is where the centreline of the Section POST should be when creating by the CLEARANCE mode.
+
+        !inter = object POSITION()
+        -- This however may require the "vertical" Section Post to be CONNECTED via
+        -- the Create Connections icon to achieve the correct geometry for connecting to the Section
+      else
+        -- 45 and Over 45 degrees out of parallel to the P10 direction of the DATUM atta
+
+        -- Leave !inter as calculated and allow user to continue.
+        -- This however may give unsatisfactory framework geometry, i.e. the "vertical" Section Post
+        -- will need to be CONNECTED via the Create Connections icon to achieve the desirable geometry
+
+      endif
+    endif
+
+    if (!inter.unset()) then
+      VAR !lineB CONS LINE P9 of $!<this.datum>
+      VAR !tempInter CONS POS INT $!lineA $!lineB
+      !inter = !tempInter.position()
+    endif
+
+    PIN 1 AT $!inter
+    PIN 1 DIR $!<this.dDir>
+    PIN 1 plane PIN 1 THRO P9 OF $!<this.datum>
+    VAR !pin1Pos PIN 1 POS WRT WORLD
+    ---------------------------------------------------
+    !inter = !!kFlangeOrWeb(!this.pick3, !pin1Pos.position(), !this.dDir)
+    PIN 1 AT $!inter
+    PIN 1 COPY P9 OF $!<this.datum>
+    PIN 1 PLANE PIN 1 THRO $!inter
+  endif
+  -----------------------------------------------------
+  -- end of section by CLEARANCE option
+
+  -- Check for framework orientation
+  if (!this.support.rotateCur) then
+    !toVert   = !this.p11Dir
+  else
+    !toVert   = !this.p10Dir
+  endif
+  --------------------------------------------------------
+  -- Pin 9  at intersection position of nearest pline of picked section
+  PIN 9 COPY PIN 1
+  PIN 9 DIR $!<this.dDir>
+
+  -- Test position of pin 1 relative to datum to determine orientation
+  PIN 1 COPY P10 OF $!<this.datum>
+  PIN 1 PLANE PIN 1 THRO PIN 9
+
+  VAR !p1pos PIN 1 position wrt /*
+  if (!p1pos.position().distance(!this.datum.position).lt(1)) then
+    !testDir = !this.p10Dir.string()
+  else
+    VAR !testDir CONS DIR P10 OF $!<this.datum> TO PIN 1
+  endif
+
+  -- Set object definition
+  !direction = object KEQUALDIR()
+  !direction.directionA = !testDir.direction()
+  !direction.directionB = !this.p11Dir
+  !direction.tolerance  = 0.05
+  -----------------------------------------------------
+  -----------------------------------------------------
+  -- Check directions
+  if (!!kDirEqualDir(!direction)) then
+    !this.support.rotateCur = true
+    !toVert   = !this.p10Dir
+    -- Vertical leg on p10 side of datum atta
+  else
+    !this.support.rotateCur = false
+    !toVert   = !this.p11Dir
+    -- Vertical leg on p11 side of datum atta
+  endif
+
+  -----------------------------------------------------
+  -----------------------------------------------------
+  PIN 7 AT P0 OF $!<this.datum>
+  PIN 7 DIR $!toVert
+  PIN 7 PLANE PIN 7 THRO PIN 9
+  PIN 7 DIR $!<this.uDir>
+  PIN 7 PLANE PIN 7 THRO PIN 9
+  PIN 9 COPY PIN 7
+  PIN 9 PLANE PIN 9 THRO P9 OF $!<this.datum>
+  PIN 9 DIR $!toVert
+
+  PIN 8 COPY PIN9
+  PIN 8 PLANE PIN 8 THRO P9 OF $!<this.datum>
+
+  !pin8pin9 = !!kStrReal('CONST DIST PIN 8 TO PIN 9')
+  !pin8pin9dist = !pin8pin9
+
+  if (!pin8pin9dist.leq(0)) then
+    !samePos = true
+    if (!this.support.rotateCur) then
+      PIN 9 DIR $!<this.p11dir>
+      PIN 8 DIR $!<this.p10dir>
+    else
+      PIN 9 DIR $!<this.p10dir>
+      PIN 8 DIR $!<this.p11dir>
+    endif
+  else
+    !samePos = false
+    PIN 9 DIR FROM PIN 8 TO PIN 9
+    PIN 8 DIR FROM PIN 9 TO PIN 8
+  endif
+
+  VAR !tempPin8Dir PIN8 DIR
+  var !tempPin9Dir PIN9 DIR
+
+  -- Do loop checks ATTAS on first Horiz. Section ( Only One for FT17 frametype )
+  -----------------------------------------------------------------------------
+  -- Position pin 4 on the datum atta side at the
+  -- START of the HORIZ. Section ie. clear of the last atta
+  -- on that side of the VERTICAL Section.
+
+  !dim = 0
+
+  do !suppRef values !suppRefs
+
+    !defaults = object MDSANCGEOMDFLTS(!suppRef)
+    PIN 4 COPY PIN 8
+    PIN 4 AT $!<this.datum>
+
+    --PIN 4 plane PIN 4 CLEAR $!clearance BEH $!i
+    if (!defaults.clge.eq('GEOM')) then
+      -- use clearance from geometry
+      PIN 4 PLANE PIN 4 CLEAR $!<defaults.oend> BEH $!defaults
+    else
+      -- use distance from centreline
+      PIN 4 PLANE PIN 4 THR $!defaults
+      PIN 4 PLANE PIN 4 DIST $!<defaults.oend>
+    endif
+    handle (2,109) (2,107) $* Undefined Name or Reference
+      break
+    endhandle
+
+    VAR !cdir CONST DIR P0 OF $!<this.datum> TO PIN 4
+    !cdim = !!kStrReal('CONST DIST P0 OF $!<this.datum> TO PIN 4')
+
+    -- Set object definition
+    !direction = object KEQUALDIR()
+    !direction.directionA = !cdir.direction()
+    !direction.directionB = !tempPin8Dir.direction()
+    !direction.tolerance  = 0.05
+
+    if (!cdim.gt(!dim) and !!kDirEqualDir(!direction)) then
+      PIN 4 AT $!<this.datum>
+      PIN 4 DIST $!cdim
+      !dim = !cdim
+    else
+      PIN 4 AT $!<this.datum>
+      PIN 4 DIST $!dim
+    endif
+  enddo
+
+  if (!samePos.not()) then
+    PIN 4 DIR FROM PIN 8 TO PIN 9
+  endif
+
+  -- Position pin 3 on the OPPOSITE side to the datum atta side at the
+  -- END of the HORIZ. Section ie. clear of the last atta
+  -- on that side of the VERTICAL Section.
+
+  !dim = 0
+
+  do !suppRef values !suppRefs
+
+    !defaults = object MDSANCGEOMDFLTS(!suppRef)
+    PIN 3 COPY PIN 9
+    PIN 3 AT $!<this.datum>
+    if (!defaults.clge.eq('GEOM')) then
+      -- use clearance from geometry
+      PIN 3 PLANE PIN 3 CLEAR $!<defaults.oend> BEH $!defaults
+    else
+      -- use distance from centreline
+      PIN 3 PLANE PIN 3 THR $!defaults
+      PIN 3 PLANE PIN 3 DIST $!<defaults.oend>
+    endif
+    handle (2,109) (2,107) $* Undefined Name or Reference
+      break
+    endhandle
+
+    VAR !cdir CONST DIR P0 OF $!<this.datum> TO PIN 3
+    !cdim = !!kStrReal('CONST DIST P0 OF $!<this.datum> TO PIN 3')
+
+    -- Set object definition
+    !direction = object KEQUALDIR()
+    !direction.directionA = !cdir.direction()
+    !direction.directionB = !tempPin9Dir.direction()
+    !direction.tolerance  = 0.05
+
+    if (!cdim.gt(!dim) and !!kDirEqualDir(!direction)) then
+      PIN 3 AT $!<this.datum>
+      PIN 3 DIST $!cdim
+      !dim = !cdim
+    else
+      PIN 3 AT $!<this.datum>
+      PIN 3 DIST $!dim
+    endif
+
+  enddo
+
+  !pin8pin9 = !!kStrReal('CONST DIST PIN 8 TO PIN 9')
+  !pin8pin9dist = !pin8pin9
+  if (!pin8pin9dist.neq(0)) then
+    PIN 3 DIR FROM PIN 9 TO PIN 8
+  endif
+
+  PIN 9 PLANE PIN 9 THRO PIN 3
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createByDimension
+--
+-- Description: Create by dimension
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createByDimension() is BOOLEAN
+
+  if (!this.support.bars.size().leq(1)) then
+    !suppRefs = !this.suppArray
+  else
+    !suppRefs = !this.support.bars[1]
+  endif
+
+  !form = !!mdsSupportEditor
+
+  -- Initialise variables for dimension check
+  !d1 = !form.dimCont1.getDimensionValueById('dimension1')
+  !d2 = !form.dimCont1.getDimensionValueById('dimension2')
+  !d3 = !form.dimCont1.getDimensionValueById('dimension3')
+  !d4 = !form.dimCont1.getDimensionValueById('dimension4')
+
+  -- Framework FT17 is a 'T' Post type Pipe Support.
+  -- Only Dimension1 'D1' may be set to '0' ie. on CentreLine of Vertical Leg
+  --      if (!d1.eq(0) or !d2.eq(0) or !d3.eq(0) or !d4.eq(0)) then
+  --
+  if (!d2.eq(0) or !d3.eq(0) or !d4.eq(0)) then
+    !!alert.error('Not all of the dimensions have been completed.')
+    !ssrefe = !this.datum.members[1]
+    !desp = !ssrefe.desp
+    !form.dimCont1.setDimensionValueById('dimension2', !desp[2])
+    !form.dimCont1.setDimensionValueById('dimension3', !desp[3])
+    !form.dimCont1.setDimensionValueById('dimension4', !desp[4])
+    !!kRestoreUnits(!this.currentUnits)
+    return false
+  endif
+
+  -- validate dimension 4
+  !bar1 = $!<this.name>-BAR-1
+  handle ANY
+    -- framework does not created yet
+  elsehandle NONE
+    !!ce = !this.datum
+    PIN 9 COPY P9 DIR P9DIR
+    PIN 8 COPY P9
+    PIN 8 CLEAR 0 BEH $!bar1
+    !dist = !!kStrReal('CONST DIST PIN 9 TO PIN 8')
+    if (!d4.leq(!dist)) then
+      !!kRestoreUnits(!this.currentUnits)
+      !!alert.error('Cannot create from given dimensions. Dim 4 must be longer than the height of datum bar (' & !dist.string(!!distanceFmt) & ').')
+      !form.dimCont1.setDimensionValueById('dimension4', !ssrefe.desp[4])
+      !!mdsResetPins(1,9)
+      return false
+    endif
+  endhandle
+
+
+  -- Position pins
+  !!ce = !this.datum
+
+  -- Position pin 9 at bottom of the datum Pipe Ancillary
+  PIN 9 COPY P9
+
+  if (!this.support.rotateCur) then
+    !tempPin9Dir = !this.p11Dir
+    !tempPin8Dir = !this.p10Dir
+  else
+    !tempPin9Dir = !this.p10Dir
+    !tempPin8Dir = !this.p11Dir
+  endif
+
+  PIN 9 DIR $!tempPin8Dir
+
+  PIN 1 AT $!<this.datum>
+  PIN 1 DIR $!tempPin9Dir
+  PIN 1 DIST $!d1
+
+  --   pin 1 dist -$!d1
+  PIN 8 COPY PIN9
+  PIN 8 DIR $!tempPin8Dir
+
+  PIN 9 PLANE PIN 9 THRO CE
+  PIN 8 PLANE PIN 8 THRO CE
+
+  PIN 9 PLANE PIN 9 THRO PIN 1
+
+  PIN 2 AT P9 OF $!<this.datum>
+  PIN 2 DIR $!tempPin9Dir
+
+  --------------------------------------------------------
+  -- Check if pin 9 and pin 8 are at the same position.
+  --------------------------------------------------------
+  if (!this.support.rotateCur) then
+    PIN 9 DIR $!<this.p11Dir>
+    PIN 8 DIR $!<this.p10Dir>
+  else
+    PIN 9 DIR $!<this.p10Dir>
+    PIN 8 DIR $!<this.p11Dir>
+  endif
+
+  PIN 9 DIST $!d3
+  PIN 1 DIR $!<this.dDir>
+  PIN 1 PLANE PIN 1 THRO P9 OF $!<this.datum>
+  PIN 7 COPY PIN 1
+  PIN 7 DIST $!d4
+  PIN 7 DIR $!<this.uDir>
+
+  -----------------------------------------------------
+  -----------------------------------------------------
+  -- Position pin 4 on the datum atta side at the
+  -- START of the HORIZ. Section ie. clear of the last atta
+  -- on that side of the VERTICAL Section.
+  !dim = 0
+
+  do !suppRef values !suppRefs
+
+    !defaults = object MDSANCGEOMDFLTS(!suppRef)
+    PIN 4 COPY PIN 8
+    PIN 4 AT $!<this.datum>
+
+    --PIN 4 plane PIN 4 CLEAR $!clearance BEH $!i
+    if (!defaults.clge.eq('GEOM')) then
+      -- use clearance from geometry
+      PIN 4 PLANE PIN 4 CLEAR $!<defaults.oend> BEH $!defaults
+    else
+      -- use distance from centreline
+      PIN 4 plane PIN 4 THR $!defaults
+      PIN 4 plane PIN 4 DIST $!<defaults.oend>
+    endif
+    handle (2,109) (2,107) $* Undefined Name or Reference
+      break
+    endhandle
+
+    VAR !cdir CONST DIR P0 of $!<this.datum> TO PIN 4
+    !cdim = !!kStrReal('CONST DIST P0 OF $!<this.datum> TO PIN 4')
+
+    -- Set object definition
+    !direction = object KEQUALDIR()
+    !direction.directionA = !cdir.direction()
+    !direction.directionB = !tempPin8Dir
+    !direction.tolerance  = 0.05
+
+    !dim = !d2
+    PIN 4 AT $!<this.datum>
+    PIN 4 DIST $!dim
+
+  enddo
+
+  -- Position pin 3 on the OPPOSITE side to the datum atta side at the
+  -- END of the HORIZ. Section ie. clear of the last atta
+  -- on that side of the VERTICAL Section.
+
+  !dim = 0
+
+  do !suppRef values !suppRefs
+
+    !defaults = object MDSANCGEOMDFLTS(!suppRef)
+    PIN 3 COPY PIN 9
+    PIN 3 AT $!<this.datum>
+    --PIN 3 plane PIN 3 CLEAR $!clearance BEH $!i
+    if (!defaults.clge.eq('GEOM')) then
+      -- use clearance from geometry
+      PIN 3 PLANE PIN 3 CLEAR $!<defaults.oend> BEH $!defaults
+    else
+      -- use distance from centreline
+      PIN 3 PLANE PIN 3 THR $!defaults
+      PIN 3 PLANE PIN 3 DIST $!<defaults.oend>
+    endif
+    handle (2,109) (2,107) $* Undefined Name or Reference
+      break
+    endhandle
+
+    VAR !cdir CONST DIR P0 of $!<this.datum> TO PIN 3
+    !cdim = !!kStrReal('CONST DIST P0 OF $!<this.datum> TO PIN 3')
+
+    -- Set object definition
+    !direction = object KEQUALDIR()
+    !direction.directionA = !cdir.direction()
+    !direction.directionB = !tempPin9Dir
+    !direction.tolerance  = 0.05
+
+    !dim = (!d1 + !d3)
+
+    PIN 3 AT $!<this.datum>
+    PIN 3 DIST $!dim
+  enddo
+
+  !pin8pin9 = !!kStrReal('const dist pin 8 to pin 9')
+  !pin8pin9dist = !pin8pin9
+
+  if (!pin8pin9dist.neq(0)) then
+    PIN 3 DIR FROM PIN 9 TO PIN 8
+  endif
+
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      pick1Cursor
+--
+-- Description: First pick for create by cursor
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .pick1Cursor() is BOOLEAN
+
+  !!mdsIdPick = object MDSIDPICK()
+  !this.pick1 = !!mdsIdPick.pick(!this.idType, 'Identify element to support from')
+
+  if (!this.pick1.unset()) then
+    !!kRestoreUnits(!this.currentUnits)
+    return false
+  endif
+
+  if (!this.createByCursor().not()) then
+    !!kRestoreUnits(!this.currentUnits)
+    return false
+  endif
+
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      pick3Clearance
+--
+-- Description: Pick for create by clearance
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .pick3Clearance() is BOOLEAN
+
+  !!mdsIdPick = object MDSIDPICK()
+  !this.pick3 = !!mdsIdPick.pick(!this.idType, 'Identify element to support from')
+
+  if (!this.pick3.unset()) then
+    !!kRestoreUnits(!this.currentUnits)
+    return false
+  endif
+
+  if (!this.createByClearance().not()) then
+    !!kRestoreUnits(!this.currentUnits)
+    return false
+  endif
+
+  return true
+
+endmethod

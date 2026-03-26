@@ -1,0 +1,809 @@
+-------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdsaddelement.pmlobj
+--  Type:            Object Definition
+--  Group:           Multi Discipline Supports Application
+--  Keyword:         MDS
+--  Module:          design
+--  Replaces:        mdsaddpipe.pmlfnc mdsaddrack.pmlfnc mdsaddhvac.pmlfnc
+--
+--  Author:          Sylwia Konieczka
+--  Created:         Wednesday 29th October 2014
+--
+--  Description:     Add pipe, hvac or rack element to the framework.
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addHvac(DBREF)                   -                   Add hvac element to the edited support
+--  addPipe(DBREF)                   -                   Add pipe element to the edited support
+--  addRack(DBREF)                   -                   Add rack element to the edited support
+--  canAddPipe()                     BOOLEAN             Method checking if pipe can be added to currently edited support.
+--  checkBore(DBREF)                 BOOLEAN             Filter for adding element to the support
+--  edgCallback()                    -                   The method to call from EDG after the pick
+--  execute(BOOLEAN,BOOLEAN,BOOLEAN) -
+--  filter(DBREF)                    BOOLEAN             Filter used when picking element to add to the support
+--  filterHvac(DBREF)                BOOLEAN             Filter for adding hvac elements to the support
+--  filterPipe(DBREF)                BOOLEAN             Filter for adding pipe elements to the support
+--  filterRack(DBREF)                BOOLEAN             Filter for adding rack elements to the support
+--
+define object MDSADDELEMENT
+
+  member .enablePipe is BOOLEAN
+  member .enableHvac is BOOLEAN
+  member .enableRack is BOOLEAN
+
+  -- Soft type from the editor form
+  member .softType is STRING
+
+  -- last filter passed for 'PIPE' 'HVAC' or 'RACK'
+  member .lastFilteredFor is STRING
+
+endobject
+
+----------------------------------------------------------------------
+--
+-- Method:      addHvac
+--
+-- Description: Add hvac element to the edited support
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF      Element to be added
+--
+----------------------------------------------------------------------
+define method .addHvac(!idComp is DBREF)
+  !!oldCe = !!ce
+  !!ce = !idComp
+  bran same
+  -- Add HVAC to support. The following function replaces MHVAC
+  Call !!mdsHvac(!!mdsSupportEditor,'PREANCI')
+  !!mdsAncill.setupFilterList()
+  !!ce = !!oldCe
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      addPipe
+--
+-- Description: Add pipe element to the edited support
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF      Element to be added
+--
+----------------------------------------------------------------------
+define method .addPipe(!idComp is DBREF)
+  !rotateAtta = FALSE
+  -- Check that an atta for this element doesn't already exist
+  !oldCe = !!ce
+  !!ce = !idComp
+  if (!!mdsCheckAtta(!!mdsSupportEditor))then
+    !rotateAtta = TRUE
+  endif
+  !!ce = !oldCe
+
+  !!mdsLoadForms('mdscreateancillary')
+
+  -- Change callback on apply button then show ancillary form
+  !softTypeName = !this.softType
+  !!mdsAncill.action.clear()
+  !!mdsAncill.action[1] = |Call !!mdsCreateAncillary('$!softTypeName')|
+  !!mdsAncill.action[2] = |Call !!mdsCrAddPipe(!!mdsSupportEditor)|
+
+  --Set the variables for preliminary SUPP conversion.
+  !!mdsAncill.selectedElement = !idComp
+
+  if (!idComp.type.eq('ANCI') and !idComp.spref.name.match('MDP/PR').gt(0)) then
+    !!mdsAncill.preliminarySupp = !idComp
+    !!mdsAncill.suppelement = !idComp
+    !pickedPrelimSupp = true
+  else
+    !pickedPrelimSupp = false
+  endif
+
+  if (!softTypeName inset('FT17' , 'FT18' , 'FT19')) then
+    if (!!mdsSupportEditor.support.stru.mcount() neq 0) then
+      !!mdsAncill.action[3] = |Call !!mdsAdjustTbar(!!mdsSupportEditor, 1)|
+      !!mdsAncill.action[4] = |Call !!mdsCreateft('$!softTypeName', 'DIMENSION')|
+    endif
+
+  elseif (!softTypeName inset('FT03','FT04','FT05','FT06')) then
+    !!mdsAncill.action[3] = |Call !!mdsAdjustBar(!!mdsSupportEditor, 1)|
+    if (!!mdsSupportEditor.support.stru.mcount() neq 0) then
+      !!mdsAncill.action[4] = |Call !!mdsCreateft('$!softTypeName', 'DIMENSION')|
+    endif
+
+  elseif (!softTypeName inset('FT07')) then
+    !exists = !!mdsSupportEditor.support.stru.name & '-BAR-1'
+
+    !!ce = !exists
+    handle NONE
+      !!mdsAncill.action[3] = |Call !!mdsCreateft('$!softTypeName', 'DIMENSION')|
+    elsehandle ANY
+    endhandle
+
+  elseif (!softTypeName inset('FT21')) then
+    !!ce = !idComp
+    !!mdsAncill.action[3] = |call !!mdsuboltft21()|
+    !!mdsAncill.action[4] = |call !!mdsCreateft('FT21', 'MdsADDPIPE')|
+  endif
+
+  --if user picked preliminary ANCI, then adjust hierarchy according to !!mdsUniqueNames() value.
+  if (!pickedPrelimSupp) then
+    !idCompName = !idComp.name
+    !!mdsAncill.action.insert(1, |Call !!mdsPrelimConversion('$!idCompName')|)
+  endif
+
+  !!mdsAncill.action.append(|call !!mdsAlignStopPos(!!mdsSupportEditor)|)
+
+  !!kshowForm(!!mdsAncill)
+
+  --Set CE for mdsIAncill
+  !!ce = !idComp
+  !!mdsIAncill(!!mdsSupportEditor.support.softType, !idComp)
+
+  -- If an atta for this element doesn't already exist (element already supported)
+  if (!rotateAtta) then
+    -- ce not set to the anci now so take the last anci
+    !!mdsAncill.action.append('!!mdsRotateAtta.anci = !!mdsSupportEditor.support.atta[!!mdsSupportEditor.support.atta.size()]')
+    !!mdsAncill.action.append('!!mdsRotateAtta.form = !!mdsSupportEditor')
+    !!mdsAncill.action.append('!!mdsRotateAtta.name.val = !!ce.name')
+    !!mdsAncill.action.append('show !!mdsRotateAtta')
+  endif
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      canAddPipe
+--
+-- Description: Method checking if pipe can be added to currently edited support.
+--              Checks maximum number of pipes.
+--
+----------------------------------------------------------------------
+define method .canAddPipe() is BOOLEAN
+
+  -- If the datum atta is a trunnion type then the stru must have been created previously
+  if (!!mdsCheckTrun(!!mdsSupportEditor,'DATUM')) then
+    if (!!mdsSupportEditor.support.stru.members.size().eq(0)) then
+      !!alert.message('The datum atta is on a trunnion so the framework must be created before adding more members')
+      return FALSE
+    endif
+  endif
+
+  --Set ancillary mode of main form to "CREATE"
+  !!mdsSupportEditor.ancillaryMode = 'CREATE'
+
+  -- Check the maximum number of pipes available on the standard and
+  -- if this has been reached deactivate the add pipes icon. This will be stored
+  -- at the zone of the template under the uda :MDSMaxPipes
+  if (not(!this.softType inset ('PIPE','HVAC','RACK','SPECIAL'))) then
+    !getTemplateZoneName = object MDSFRAMEWORKCHECKER()
+    !templateZoneName = !getTemplateZoneName.getTemplate(!!mdsSupportEditor.support.softType)
+
+    !numOfAttas = !!mdsSupportEditor.support.atta.size()
+    !maxPipes = !templateZoneName.dbRef().:mdsMaxPipes
+
+    if (!numOfAttas.geq(!maxPipes)) then
+      !!alert.message(|Maximum number of pipes ($!<maxPipes>) allowed on this standard exceeded|)
+      return FALSE
+    endif
+  endif
+
+  return TRUE
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      addRack
+--
+-- Description: Add rack element to the edited support
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF      Element to be added
+--
+----------------------------------------------------------------------
+define method .addRack(!idComp is DBREF)
+
+  !!oldCe = !!ce
+  !!ce = !idComp
+
+  !name   = !!mdsSupportEditor.support.stru.name
+  -- Add rack to support. the following function replaces MRACK
+  if (!!mdsRack(!!mdsSupportEditor ,!name,'PREANCI').not())then
+    return
+  endif
+
+  !!mdsAncill.setupFilterList()
+  !!ce = !!oldCe
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      execute
+--
+-- Description: Base method to add element to currently edited support
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      BOOLEAN     True if can add pipe to the support
+--    2   R      BOOLEAN     True if can add hvac to the support
+--    3   R      BOOLEAN     True if can add rack to the support
+--
+----------------------------------------------------------------------
+define method .execute(!enablePipe is BOOLEAN, !enableHvac is BOOLEAN, !enableRack is BOOLEAN )
+
+  if (undefined(!!mdsSupportEditor) or !!mdsSupportEditor.shown().not()) then
+    return
+  endif
+
+  !this.softType = !!mdsSoftTypeList(!!mdsSupportEditor.support.type)
+
+  !this.enablePipe = !enablePipe and !this.canAddPipe()
+  !this.enableHvac = !enableHvac
+  !this.enableRack = !enableRack
+
+  if (not(!this.enablePipe or !this.enableHvac or !this.enableRack)) then
+    -- cannot add any element
+    return
+  endif
+
+  !!addElementObj = !this
+
+  !!elementToSupport = object MDSELEMENTTOSUPPORT()
+  !!elementToSupport.acceptPipe = true
+  !!elementToSupport.acceptTrunni = false
+
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !!addElementObj
+
+  !elemType = 'element'
+  if (!this.enablePipe and !this.enableHvac.not() and !this.enableRack.not()) then
+    if (!!mdsOptions.pipes eq 'FTUB')then
+      !elemType = 'lined section of pipe'
+    else
+      !elemType = 'tube/shoe of pipe'
+    endif
+  elseif (!this.enablePipe.not() and !this.enableHvac and !this.enableRack.not()) then
+    !elemType = 'duct of HVAC'
+  elseif (!this.enablePipe.not() and !this.enableHvac.not() and !this.enableRack) then
+    !elemType = 'straight of rack'
+  endif
+  !!elementToSupport.findToAdd(!edgCallbackObject, '!!addElementObj.filter', 'Identify ' & !elemType &' you wish to support')
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      filter
+--
+-- Description: Filter used when picking element to add to the support
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF      Element to be added
+--
+-- Return:
+--    [Data Type]   [Description]
+--     BOOLEAN       True if element is correct, false if element should be rejected
+----------------------------------------------------------------------
+define method .filter(!elem is DBREF) is BOOLEAN
+
+  if (!this.enablePipe) then
+    !res = !this.filterPipe(!elem)
+    if (!res) then
+      !this.lastFilteredFor = 'PIPE'
+      return TRUE
+    endif
+  endif
+
+  if (!this.enableHvac) then
+    !res = !this.filterHvac(!elem)
+    if (!res) then
+      !this.lastFilteredFor = 'HVAC'
+      return TRUE
+    endif
+  endif
+
+  if (!this.enableRack) then
+    !res = !this.filterRack(!elem)
+    if (!res) then
+      !this.lastFilteredFor = 'RACK'
+      return TRUE
+    endif
+  endif
+
+  return FALSE
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      filterHvac
+--
+-- Description: Filter for adding hvac elements to the support
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF      Element to be added
+--
+-- Return:
+--    [Data Type]   [Description]
+--     BOOLEAN       True if element is correct, false if element should be rejected
+----------------------------------------------------------------------
+define method .filterHvac(!elem is DBREF) is BOOLEAN
+
+  !picked = !elem
+  !ceType = !elem.type
+  !datum    = !!mdsSupportEditor.support.datum
+
+  -- We are allowed to identify CADC HVAC element with the
+  -- property desc set to STRAi and type eq STRT, FTUB for HVAC
+  if (!ceType eq 'STRT') then
+    !prop = !picked.prop.desc
+    handle ANY
+      !prop = ''
+    endhandle
+    if (!prop neq 'STRA') then
+      return FALSE
+    endif
+  else
+    return FALSE
+  endif
+
+  if (not(!this.checkBore(!elem))) then
+    return false
+  endif
+
+  !unusedHvac = hvac of $!elem
+  handle any
+    -- It is not a hvac subelement - this filter should fail
+    return FALSE
+  endhandle
+
+  --revisit Datum comparison seems to make no sense with new SUPPO hierarchy as datum is not under the hvac
+  !name   = !!mdsSupportEditor.support.stru.name
+  if (!picked eq !datum)then
+    !!alert.message('Datum Duct cannot be selected')
+    return FALSE
+  elseif (!picked.name.eq(!name & '/SREF')) then
+    !!alert.message('Datum Duct cannot be selected')
+    return FALSE
+  elseif (!datum.owner.eq(!picked)) then
+    !!alert.message('Datum Duct cannot be selected')
+    return FALSE
+  elseif (!datum.owner.eq(!picked.owner)) then
+    !!alert.message('Datum Duct cannot be selected')
+    return FALSE
+  endif
+
+  !oldCe = !!ce
+  !!ce = !elem
+  -- Check that an atta for this element doesn't already exist
+  if (!!mdsCheckAtta(!!mdsSupportEditor))then
+    if (!!alert.confirm('This duct is already being supported on $!!<mdsSupportEditor.name.val>. Ok to continue') eq 'NO')then
+      !!ce = !oldCe
+      return FALSE
+    endif
+  endif
+
+  !datPlDir = !datum.ldir.wrt(/* )
+  !datPaDir = !datum.adir.wrt(/* )
+
+  !cePlDir  = !elem.ldir
+  handle (61,2) (2,201) (2,252)
+    !cePlDir = !elem.hdir
+  endhandle
+  !cePlDir = !cePlDir.wrt(/* )
+
+  if (!datPlDir.up.abs() neq 1) then
+    --  Datum Pipe is Horizontal.
+
+    --  Now Check if Selected HVAC is Horizontal or Vertical
+    if (!cePlDir eq u or !cePlDir eq d) then
+      -- Selected Pipe is Vertical
+      !!alert.message ('Unable to Mix Horizontal and Vertical HVAC on the same Framework')
+      !!ce = !oldCe
+      return FALSE
+    else
+    endif
+    $(
+    --  Selected HVAC is Horizontal so Check if it is within the Allowable Slope
+    if (!!Mdsgradient(!elem)) then
+      !!alert.message ('The HVAC identified is not within the maximum slope for horizontal HVAC as defined in the application defaults ($!!mdsoptions.slope.val)')
+      !!ce = !oldCe
+      return FALSE
+    endif
+    $)
+  else
+    --  Datum Pipe is Vertical
+    if (!cePlDir.up.abs() neq !datPlDir.up.abs() or !cePlDir.up.abs() neq !datPaDir.up.abs()) then
+      -- Selected Pipe is Horizontal
+      !!alert.error  ('Unable to Mix Horizontal and Vertical HVAC on the same Framework')
+      !!ce = !oldCe
+      return FALSE
+    endif
+  endif
+
+  !!ce = !oldCe
+  return TRUE
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      filterPipe
+--
+-- Description: Filter for adding pipe elements to the support
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF      Element to be added
+--
+-- Return:
+--    [Data Type]   [Description]
+--     BOOLEAN       True if element is correct, false if element should be rejected
+----------------------------------------------------------------------
+define method .filterPipe(!elem is DBREF) is BOOLEAN
+
+  -- Tube type - TUBE or FTUB
+  !tubeType = !!mdsOptions.pipes
+  !datum    = !!mdsSupportEditor.support.datum
+
+  if (!elem.owner.type.eq(|HVAC|) or !elem.owner.owner.type.eq(|HVAC|)) then
+    -- HVAC, return failure
+    return FALSE
+  elseif (!elem.type.eq(|BRAN|) or !elem.owner.type.eq(|BRAN|)) then
+    -- test tubi length
+    !!ce = !elem
+    !unusedTubiRef = il tub
+    handle (2,121)
+      -- tube too short, return failure
+      return FALSE
+    endhandle
+  endif
+
+  -- accept only FTUB with lined pipework
+  if (!tubeType.eq('FTUB') and !elem.type.neq('FTUB')) then
+    return FALSE
+  endif
+
+  if (not(!this.checkBore(!elem))) then
+    return false
+  endif
+
+  --Set the Support Object members '.idBran' and '.idComp'
+  --to the DBREF of the Identified Branch and the Identified Component
+  if (!elem.type.eq('BRAN')) then
+    !idBran = !elem
+  elseif (!elem.type.eq('ANCI')) then
+    if (!elem.compref.type.eq('BRAN')) then
+      !idBran = !elem.compref
+    else
+      !idBran = !elem.compref.owner
+    endif
+  else
+    !idBran = !elem.owner
+  endif
+
+  !idComp = !elem
+  !!mdsSupportEditor.support.idComp = !idComp
+  !!mdsSupportEditor.support.idBran = !idBran
+
+  -----------------------------------------------------------------------
+  -- Check direction of pipe. Cannot select a vertical pipe for certain
+  -- configurations of pipe support
+  if (!!mdsSupportEditor.support.type inset('FT01', 'FT02', 'FT05', 'FT06', 'FT07', 'FT17'))then
+    !plDir = !elem.ldir
+    handle (61,2) (2,201) (2,252)
+      !plDir = !elem.hdir
+    endhandle
+    !plDir = !plDir.wrt(/* )
+    if (!plDir eq U or !plDir eq D)then
+      !!alert.error('Cannot select a vertical pipe')
+      return FALSE
+    endif
+  endif
+
+  ----------- Purpose check - do not performed in mdsElementToSupport.isValidElement as soft type not given -----
+  if (!elem.type.eq('ANCI') and !elem.spref.name.match('MDP/PR').gt(0)) then
+    -- Do not check purpose for preliminary support
+  else
+
+    if (!elem.type.eq('ANCI')) then
+      !pspe = !elem.compref.owner.pspe
+      handle (2,754)
+        --compref unset
+        return FALSE
+      elsehandle (2,102)
+        !!alert.error('Pipe specification of pipe not set for identified pipe')
+        return FALSE
+      endhandle
+    else
+      !pspe = !elem.owner.pspe
+      handle (2,201)
+        !!alert.error('Identified element is not a piping component')
+        return FALSE
+      endhandle
+    endif
+
+    if (!pspe.unset()) then
+      !!alert.error('Pipe specification of pipe not set for identified pipe')
+      return FALSE
+    endif
+
+    !purp = !pspe.purp
+    if (!purp.eq('TRAY') and !elem.type.eq('FTUB')) then
+      return FALSE
+    endif
+
+    if (!purp neq |PIPE|) then
+      !!alert.error('Identified element is not a piping component')
+      return FALSE
+    endif
+
+  endif
+  ----------- End of purpose check ----------------------------------------------------------------------------
+
+  -- Check if Selected Pipe is in the same ORI (Horizontal or Vertical Pipe) as the Datum Atta.
+  !datPlDir = !datum.ldir.wrt(/* )
+  !datPaDir = !datum.adir.wrt(/* )
+
+  !cePlDir  = !elem.ldir
+  handle (61,2) (2,201) (2,252)
+    !cePlDir = !elem.hdir
+  endhandle
+  !cePlDir = !cePlDir.wrt(/* )
+
+  -- If the identified element is a baseplate for trunnions, then ignore the mixing check
+  --<dw>oct2008 dun979 - Also to allow for additional trunnion base plates types AC60 to AC67
+  !stypOfIdentifiedElement = !elem.styp
+  handle ANY
+    !inLineOnly = FALSE
+
+  elsehandle NONE
+    !inLineOnly = FALSE
+
+    if (!stypOfIdentifiedElement inset('AC18A','AC18B','AC19A','AC19B','AC30','AC46','AC60','AC61','AC62','AC63','AC64','AC65','AC66','AC67')) then
+      !inLineOnly = TRUE
+    endif
+
+    -- MDS Specials may NOW own Vertical and Horizontal Pipes
+    if (not(!this.softType inset ('PIPE','HVAC','RACK')) and !inLineOnly.not()) then
+      if (!datPlDir.up.abs() neq 1) then
+        --  Datum Pipe is Horizontal.
+        --  Now Check if Selected Pipe is Horizontal or Vertical
+        if (!cePlDir eq u or !cePlDir eq d) then
+          -- Selected Pipe is Vertical
+          if (!!mdsCheckTrun(!!mdsSupportEditor,'ALL')) then
+          else
+            !!alert.message ('Unable to Mix Horizontal and Vertical Pipes on the same Framework')
+            return FALSE
+          endif
+        endif
+
+      else
+        -- Datum Pipe is Vertical
+        if (!cePlDir.up.abs() neq !datPlDir.up.abs() or !cePlDir.up.abs() neq !datPaDir.up.abs()) then
+          -- Selected Pipe is Horizontal
+          if (!!mdsCheckTrun(!!mdsSupportEditor,'ALL')) then
+          else
+            !!alert.error  ('Unable to Mix Horizontal and Vertical Pipes on the same Framework')
+            return FALSE
+          endif
+        endif
+      endif
+
+    endif
+
+  endhandle
+
+  -- Check to see if there is an angle between the
+  -- datum atta and the selected pipe
+  if (not !!mdsCheckAng(!datum,!elem)) then
+    return FALSE
+  endif
+
+  return true
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      filterRack
+--
+-- Description: Filter for adding rack elements to the support
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF      Element to be added
+--
+-- Return:
+--    [Data Type]   [Description]
+--     BOOLEAN       True if element is correct, false if element should be rejected
+----------------------------------------------------------------------
+define method .filterRack(!elem is DBREF) is BOOLEAN
+
+  !picked = !elem
+  !ceType = !elem.type
+  !datum    = !!mdsSupportEditor.support.datum
+
+  if (not(!ceType inset('FTUB','CTRAY'))) then
+    return FALSE
+  endif
+
+  if (!ceType inset('FTUB')) then
+    if (not(!this.checkBore(!elem))) then
+      return false
+    endif
+  endif
+
+  !unusedCway = cway of $!elem
+  handle any
+    !pipe = pipe of $!elem
+    handle any
+      -- It is not a pipe sub-element or a rack sub-element - this filter should fail
+      return FALSE
+    elsehandle none
+      !purpOfSpec = !pipe.pspe.purp
+      handle any
+        !purpOfSpec = ''
+      endhandle
+      if (!purpOfSpec.neq('TRAY')) then
+        return FALSE
+      endif
+    endhandle
+  endhandle
+
+  --revisit Datum comparison seems to make no sense with new SUPPO hierarchy as datum is not under the rack
+  !name   = !!mdsSupportEditor.support.stru.name
+  if (!picked eq !datum)then
+    !!alert.message('Datum rack cannot be selected')
+    return FALSE
+  elseif (!picked.name.eq(!name & '/SREF')) then
+    !!alert.message('Datum rack cannot be selected')
+    return FALSE
+  elseif (!datum.owner.eq(!picked)) then
+    !!alert.message('Datum rack cannot be selected')
+    return FALSE
+  elseif (!datum.owner.eq(!picked.owner)) then
+  endif
+
+  -- Allow Horizontal and Vertical Racks on the SAME MDS FRAMEWORK if it is a MDS SPECIAL Framework.
+  if (!!mdsSupportEditor.name().neq('MDSSPECIAL')) then
+
+    !oldCe = !!ce
+    !!ce = !elem
+
+    -- Check if Selected Rack is in the same ORI (Horizontal or Vertical Pipe) as the Datum Atta.
+    if (!datum.type.eq('CTSUPP')) then
+      !datPlDir = !datum.pdir[2].wrt(world)
+      !datPaDir = !datum.pdir[1].wrt(world)
+    else
+      !datPlDir = !datum.ldir.wrt(/* )
+      !datPaDir = !datum.adir.wrt(/* )
+    endif
+
+    !cePlDir  = !elem.ldir.wrt(world)
+    handle ANY
+      if (!elem.type.eq('CTRAY')) then
+        !cePlDir = !elem.pdir[2].wrt(world)
+      else
+        !cePlDir = !elem.hdir.wrt(world)
+      endif
+    endhandle
+
+    if (!datPlDir.up.abs() neq 1) then
+
+      --  Datum pipe is horizontal.
+      --  Now check if selected rack is horizontal or vertical
+      if (!cePlDir eq u or !cePlDir eq d) then
+        -- Selected rack is vertical
+        !!alert.message ('Unable to mix horizontal and vertical rack on the same framework')
+        !!ce = !oldCe
+        return FALSE
+      endif
+
+    else
+      --  Datum pipe is vertical
+      if (!cePlDir.up.abs() neq !datPlDir.up.abs() or !cePlDir.up.abs() neq !datPaDir.up.abs()) then
+        -- Selected rack is horizontal
+        !!alert.error  ('The rack identified is not within the maximum slope for horizontal rack as defined in the application defaults ($!!mdsOptions.slope.val)')
+        !!ce = !oldCe
+        return FALSE
+      endif
+    endif
+
+  endif
+
+  !!ce = !oldCe
+  return TRUE
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      checkBore
+--
+-- Description: This method check if given element is in valid bore.
+--
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF      Element to be added
+--
+-- Return:
+--    [Data Type]   [Description]
+--     BOOLEAN       True if element is correct, false if element should be rejected
+----------------------------------------------------------------------
+define method .checkBore(!elem is DBREF) is BOOLEAN
+
+  -- Check if ATTAS Created on The Support are Within the Allowable Bores for the STRUCTURE SCTN SIZES.
+  if (not(!this.softType inset ('PIPE','HVAC','RACK'))) then
+    !unusedSelection = !!mdssetsteel.size.selection('rtext')
+    !currentUnits = !!kgetSetUnits()
+    !currBoreUnits = object COMUNITS()
+    !currBoreUnits.savedUnits[!currBoreUnits.getDimensionIndex('BORE')] = !!borefmt.units
+
+    if (!elem.hardType ne 'BRAN') then
+      --When user pick the wrong model.
+      !unusedCheckPipeComp = !elem.lbor
+      handle (2,201)
+        -- remove the alert as user may want to select HVAC or RACK
+        --!!alert.error('Identify valid component')
+        return false
+      endhandle
+    endif
+
+    !saveCE = !!ce
+    !!ce = !elem
+    !error  = STRING()
+    if (!!mdscheckpbores(!!mdsSupportEditor, !elem, !error, !currBoreUnits)) then
+      !!alert.warning(!error)
+      !!kRestoreUnits(!currentUnits)
+      return false
+    else
+      !!kRestoreUnits(!currentUnits)
+    endif
+    !!ce = !saveCE
+
+  endif
+  return true
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG after the pick
+--
+----------------------------------------------------------------------
+define method .edgCallback()
+
+  !elements = !!elementToSupport.elements
+  if (!elements.size().neq(1)) then
+    return
+  else
+    !idComp = !elements[1]
+  endif
+
+  -- Cannot use !this with these members set at filtering
+  if (!!addElementObj.lastFilteredFor.eq('PIPE')) then
+    !this.addPipe(!idComp)
+  elseif (!!addElementObj.lastFilteredFor.eq('HVAC')) then
+    !this.addHvac(!idComp)
+  elseif (!!addElementObj.lastFilteredFor.eq('RACK')) then
+    !this.addRack(!idComp)
+  endif
+
+  !!elementToSupport.resetAcceptFlags()
+
+endmethod

@@ -1,0 +1,183 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            asloposts.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  asloposts(DBREF,DBREF,REAL,REAL,REAL,REAL,REAL,REAL,REAL) -
+--  createPost(ARRAY,REAL,DBREF,DBREF,REAL) REAL
+--  getAvailablePointr()             ARRAY
+--  save(DBREF)                      ARRAY
+--
+define object ASLOPOSTS
+
+member .mPostSet is DBREF
+member .mRpath is ASLORPATH
+member .mAvailablePointr is ARRAY
+member .mLength is REAL
+member .mLevel is REAL
+member .mSpacing is REAL
+member .mCorner is REAL
+member .mEnd is REAL
+member .mXOffset is REAL
+member .mZOffset is REAL
+
+endobject
+--------------------------------------------------
+define method .asloposts(!aPostSet is DBREF, !aRpath is DBREF, !aLength is REAL, !aXOffset is REAL, !aZOffset is REAL, !aLevel is REAL, !aSpacing is REAL, !aCorner is REAL, !aEnd is REAL)
+-- Constructor
+!this.mPostSet = !aPostSet
+!this.mRpath = object ASLORPATH( !aRpath )
+!this.mLength = !aLength
+!this.mXOffset = !aXOffset
+!this.mZOffset = !aZOffset
+!this.mLevel = !aLevel
+!this.mSpacing = !aSpacing
+!this.mCorner = !aCorner
+!this.mEnd = !aEnd
+do !vRpathMember values !aRpath.members
+    if (!vRpathMember.type eq 'POINTR' ) then
+        !this.mAvailablePointr.append(!vRpathMember)
+    endif
+enddo
+
+endmethod
+--------------------------------------------------
+define method .save(!aPost is DBREF ) is ARRAY
+-- Save elements
+!vReference = !!ce
+!vAvailablePosts = object ARRAY()
+!rToBeDeleted = object ARRAY()
+do !vPostSetMember values !this.mPostSet.members
+    if (!vPostSetMember.type eq 'HRPOST' ) then
+        !vAvailablePosts.append(!vPostSetMember)
+    else
+        !rToBeDeleted.append(!vPostSetMember)
+    endif
+enddo
+!vPostCount = 1
+!vPointrCount = 0
+!vSize = !vAvailablePosts.size()
+!vRpathProfile = !this.mRpath.profile( !this.mLevel )
+!vEdges = !vRpathProfile.edges()
+!vNumberOfEdges = !vEdges.size()
+-- For each segment
+if (!vNumberOfEdges gt 0) then
+    !!ce = !this.mPostSet
+    do !vIndex from 1 to !vNumberOfEdges
+        !vEdge = !vEdges[!vIndex]
+        if (!vEdge.objecttype() eq 'LINE' ) then
+            !vLength = !vEdge.length()
+        else
+            !vLength = !vEdge.angle() * !vEdge.radius * pi / 180
+        endif
+-- First Post in first segment
+        if (!vIndex eq 1 and !vIndex eq !vNumberOfEdges) then
+            if (!this.mEnd * 2 lt !vLength ) then
+                !vAvailableLength = !vLength - 2 * !this.mEnd
+                !vDistance = !this.mEnd
+            else
+                !vAvailableLength = 0
+            endif
+        elseif (!vIndex eq 1) then
+            if (!this.mEnd + !this.mCorner lt !vLength ) then
+                !vAvailableLength = !vLength - !this.mEnd - !this.mCorner
+                !vDistance = !this.mEnd
+            else
+                !vAvailableLength = 0
+            endif
+        elseif (!vIndex eq !vNumberOfEdges) then
+            if (!this.mEnd + !this.mCorner lt !vLength ) then
+                !vAvailableLength = !vLength - !this.mEnd - !this.mCorner
+                !vDistance = !this.mCorner
+            else
+                !vAvailableLength = 0
+            endif
+        else
+            if (2 * !this.mCorner lt !vLength ) then
+                !vAvailableLength = !vLength - 2 * !this.mCorner
+                !vDistance = !this.mCorner
+            else
+                !vAvailableLength = 0
+            endif
+        endif
+        if (!vAvailableLength gt 0) then
+            if (!vEdge.objecttype() eq 'LINE' ) then
+                !vPointrCount = !vPointrCount + 1
+            endif
+            !vPointr = !this.mAvailablePointr[!vPointrCount]
+            !vPostCount = !this.createPost(!vAvailablePosts, !vPostCount, !aPost, !vPointr, !vDistance)
+            do !vCount
+                if (!vAvailableLength gt !this.mSpacing ) then
+                    !vDistance = !vDistance + !this.mSpacing
+                    !vPostCount = !this.createPost(!vAvailablePosts, !vPostCount, !aPost, !vPointr, !vDistance)
+                    !vAvailableLength = !vAvailableLength - !this.mSpacing
+                else
+                    !vDistance = !vDistance + !vAvailableLength
+                    !vPostCount = !this.createPost(!vAvailablePosts, !vPostCount, !aPost, !vPointr, !vDistance)
+                    break
+                endif
+                if (!vCount gt 100) then
+                    !!alert.warning( 'Problem with calculating posts' )
+                    break
+                endif
+            enddo
+        endif
+-- Last Post in last segment
+        !vEdge.delete()
+    enddo
+endif
+if (!vPostCount lt !vSize) then
+    do !vIndex from !vPostCount to !vSize
+        !rToBeDeleted.append(!vAvailablePosts[!vIndex] )
+    enddo
+endif
+
+return !rToBeDeleted
+
+endmethod
+---------------------------------------------
+define method .getAvailablePointr() is ARRAY
+-- return available pointr
+!rPointr = !this.mAvailablePointr
+
+return !rPointr
+
+endmethod
+---------------------------------------------
+define method .createPost(!vAvailablePosts is ARRAY, !vPostCount is REAL, !vPostElement is DBREF, !vPointr is DBREF, !vDistance is REAL ) is REAL
+-- Create Post
+!vSize = !vAvailablePosts.size()
+!rCount = !vPostCount
+if (!vPostCount gt !vSize) then
+    NEW HRPOST
+    copy $!vPostElement
+    !vPost = !!ce
+else
+    !vPost = !vAvailablePosts[!rCount]
+    !rCount = !rCount + 1
+endif
+!vPost.posref = !vPointr
+!vPost.zdistance = !vDistance
+!vPost.hrjusline = 'LEFT'
+!vPost.length = !this.mLength
+!vPost.xoffset = !this.mXOffset
+!vPost.zoffset = !this.mZOffset
+return !rCount
+
+endmethod

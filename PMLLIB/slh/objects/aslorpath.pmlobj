@@ -1,0 +1,461 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslorpath.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  append(POSITION)                 -
+--  aslorpath(ARRAY,DIRECTION)       -
+--  aslorpath(DBREF)                 -
+--  bottomLanding()                  REAL
+--  create(DBREF)                    -
+--  direction()                      DIRECTION
+--  end()                            POSITION
+--  gensec(DBREF,DIRECTION,REAL)     -
+--  intermediateLanding()            REAL
+--  isLanding(REAL)                  BOOLEAN
+--  landingHeight()                  REAL
+--  offset(POSITION,POSITION)        -
+--  overallGoing()                   REAL
+--  plane()                          PLANE
+--  profile(REAL)                    PROFILE
+--  start()                          POSITION
+--  topLanding()                     REAL
+--
+define object ASLORPATH
+
+member .mPositions is ARRAY
+
+endobject
+--------------------------------------------------
+define method .aslorpath(!aSource is DBREF)
+-- Constructor from existing element
+!vRpath = object DBREF()
+
+if (!aSource.type eq 'RPATH') then
+    !vRpath = !aSource
+else
+    do !vElement values !aSource.members
+        if (!vElement.type eq 'RPATH') then
+            !vRpath = !vElement
+            break
+        endif
+    enddo
+endif
+
+if (!vRpath.badref() ) then
+    if (!aSource.hardtype eq 'GENSEC')  then
+-- Cannot find RPATH so use SPINE if we have GENSEC
+        !vSpine = object DBREF()
+        do !vElement values !aSource.members
+            if (!vElement.type eq 'SPINE' ) then
+                !vSpine = !vElement
+                break
+            endif
+        enddo
+        if(not !vSpine.badref() ) then
+            !vRpath = !vSpine
+            do !vElement values !vSpine.members
+                if (!vElement.type eq 'POINSP' ) then
+                    !this.mPositions.append(!vElement.position)
+                else
+-- Curve (ignore curves for the moment)
+                    !this.mPositions.append(!vElement.pposition[6])
+                endif
+            enddo
+        endif
+    endif
+else
+    do !vPointr values !vRpath.members
+        if (!vPointr.type eq 'POINTR' ) then
+            !this.mPositions.append(!vPointr.position)
+        endif
+    enddo
+endif
+-- Still no positions so let's default to something reasonable
+if (!vRpath.badref() or !this.mPositions.size() le 0 ) then
+    !vPosition = !aSource.position
+    !this.mPositions.append(!vPosition)
+    if (!aSource.type eq 'STRFLT' ) then
+        !vPosition = !vPosition.offset( !aSource.fltdirection, 5000mm ).offset( U wrt WORLD, 3000mm )
+        !this.mPositions.append(!vPosition)
+        !vPosition = !vPosition.offset( !aSource.fltdirection, !aSource.twidth )
+        !this.mPositions.append(!vPosition)
+    else
+        !vPosition = !vPosition.offset( E wrt WORLD, 5000mm )
+    endif
+endif
+
+endmethod
+--------------------------------------------------
+define method .aslorpath(!aElements is ARRAY, !aPlaneDirection is DIRECTION)
+-- Constructor on collection of elements
+!this.mPositions = ARRAY()
+!vPositions = object ARRAY()
+
+do !vElement values !aElements
+    !vPositions.append(!vElement.position)
+enddo
+
+-- Order positions
+!vSize = !vPositions.size()
+if (!vSize gt 0) then
+    !this.mPositions[1] = !vPositions[1]
+endif
+!vMinimum = object REAL()
+if (!vSize gt 1) then
+    do !vIndex from 2 to !vSize
+        !vDistance = !vPositions[1].distance( !vPositions[!vIndex] )
+        if (!vMinimum.unset() or !vDistance lt !vMinimum) then
+            !vClosest = !vIndex
+            !vMinimum = !vDistance
+        endif
+    enddo
+    !this.mPositions[2] = !vPositions[!vClosest]
+    if (!vSize eq 3) then
+        if (!vClosest eq 2) then
+            !this.mPositions[3] = !vPositions[3]
+        else
+            !this.mPositions[3] = !vPositions[2]
+        endif
+    elseif (!vSize gt 3) then
+-- Find positions to define an arc centred on closest point
+        !vCentre = !this.mPositions[2]
+        !vStart = !this.mPositions[1]
+        if (!vClosest eq 2) then
+            !vIndex2 = 3
+            !vIndex3 = 4
+        elseif (!vClosest eq 3) then
+            !vIndex2 = 2
+            !vIndex3 = 4
+        else
+            !vIndex2 = 2
+            !vIndex3 = 3
+        endif
+        !vDirection = !vCentre.direction(!vPositions[!vIndex2] )
+        !vControl = !vCentre.offset(!vDirection, !vMinimum)
+        !vDirection = !vCentre.direction(!vPositions[!vIndex3] )
+        !vEnd = !vCentre.offset(!vDirection, !vMinimum)
+        !vArc = !vStart.arcThru(!vControl, !vEnd, !aPlaneDirection)
+-- Order positions in order of angle from start of ARC
+        !vAngles[1] = 0
+        !vAngles[2] = 0
+        do !vIndex from 2 to !vSize
+            skip if (!vIndex eq !vClosest)
+            !vAngles.append( !vArc.near(!vPositions[!vIndex] ) )
+            !this.mPositions.append( !vPositions[!vIndex] )
+        enddo
+        !vSortedIndices = !vAngles.sortedIndices()
+        !this.mPositions.reindex(!vSortedIndices)
+-- note that this won't give the right result if the points are colinear
+    endif
+endif
+
+endmethod
+--------------------------------------------------
+define method .offset(!aOldPosition is POSITION, !aNewPosition is POSITION)
+-- Offset positions by given distance and direction
+    !vDistance = !aOldPosition.distance(!aNewPosition)
+    !vDirection = !aOldPosition.direction(!aNewPosition)
+    do !vIndex indices !this.mPositions
+        !this.mPositions[!vIndex] = !this.mPositions[!vIndex].offset(!vDirection, !vDistance)
+    enddo
+
+endmethod
+--------------------------------------------------
+define method .profile(!aLevel is REAL) is PROFILE
+-- Use positions to create a profile
+!rProfile = object PROFILE()
+!vOrientation = Z is U wrt WORLD and X is E wrt WORLD
+if (!this.mPositions.size() gt 0) then
+    !vOrigin = !this.mPositions[1].wrt(WORLD)
+    !vOrigin.up = !aLevel
+    !vPlane = object PLANE(!vOrigin, !vOrientation )
+    !vPositions = object ARRAY()
+    do !vPosition values !this.mPositions
+        !vPositions.append(!vPlane.near(!vPosition) )
+    enddo
+    !rProfile = object PROFILE(!vOrigin, !vOrientation, !vPositions )
+--    !vProfile.draw(1,2,3)
+endif
+
+return !rProfile
+
+endmethod
+--------------------------------------------------
+define method .append(!vPosition is POSITION)
+-- Add extra point
+    !this.mPositions.append(!vPosition)
+endmethod
+--------------------------------------------------
+define method .start() is POSITION
+-- Start position
+!rPosition = object POSITION()
+
+if (!this.mPositions.size() gt 0) then
+   !rPosition = !this.mPositions[1]
+endif
+
+return !rPosition
+
+endmethod
+--------------------------------------------------
+define method .end() is POSITION
+-- End position
+!rPosition = object POSITION()
+
+if (!this.mPositions.size() gt 0) then
+   !rPosition = !this.mPositions.last()
+endif
+
+return !rPosition
+
+endmethod
+--------------------------------------------------
+define method .plane() is PLANE
+-- Direction
+!rPlane = object PLANE()
+!vOrientation = X is N wrt WORLD and Y is E WRT WORLD
+
+if (!this.mPositions.size() gt 0) then
+   !rPlane = object PLANE(!this.mPositions[1], !vOrientation )
+endif
+
+return !rPlane
+
+endmethod
+--------------------------------------------------
+define method .direction() is DIRECTION
+-- Direction
+!rDirection = E WRT WORLD
+
+if (!this.mPositions.size() ge 2) then
+    !vPlane = !this.plane()
+   !rDirection = !vPlane.near( !this.mPositions[1]).direction( !vPlane.near(!this.mPositions[2] ) )
+endif
+
+return !rDirection
+
+endmethod
+--------------------------------------------------
+define method .topLanding() is REAL
+-- Length of Top Landing
+!rDistance = 0
+!vSize = !this.mPositions.size()
+if (!this.mPositions.size() ge 2 and !this.isLanding(!vSize - 1) ) then
+   !rDistance = !this.mPositions[!vSize - 1].distance( !this.mPositions[!vSize] )
+endif
+return !rDistance
+
+endmethod
+--------------------------------------------------
+define method .bottomLanding() is REAL
+-- Length of Bottom Landing
+!rDistance = 0
+
+if (!this.isLanding(1) and !this.mPositions.size() ge 2) then
+   !rDistance = !this.mPositions[1].distance( !this.mPositions[2] )
+endif
+
+return !rDistance
+
+endmethod
+--------------------------------------------------
+define method .intermediateLanding() is REAL
+-- Length of Intermediate Landing
+!rDistance = 0
+!vSize = !this.mPositions.size()
+if (!vSize ge 4 ) then
+    do !vIndex from 2 to !vSize - 2
+        if (!this.isLanding(!vIndex) ) then
+           !rDistance = !this.mPositions[!vIndex].distance( !this.mPositions[!vIndex + 1] )
+            break
+        endif
+    enddo
+endif
+
+return !rDistance
+
+endmethod
+--------------------------------------------------
+define method .overallGoing() is REAL
+-- Length of Bottom Landing
+!rDistance = 0
+!vSize = !this.mPositions.size()
+if (!vSize gt 1) then
+    !vPlane =  !this.plane()
+    do !vIndex from 1 to !vSize - 1
+        if (not !this.isLanding(!vIndex) ) then
+           !rDistance = !rDistance + !vPlane.near( !this.mPositions[!vIndex] ).distance( !vPlane.near( !this.mPositions[!vIndex + 1] ) )
+        endif
+    enddo
+endif
+
+return !rDistance
+
+endmethod
+--------------------------------------------------
+define method .landingHeight() is REAL
+-- Length of Bottom Landing
+!rHeight = 0
+!vSize = !this.mPositions.size()
+if (!vSize ge 4 ) then
+    do !vIndex from 2 to !vSize - 2
+        if (!this.isLanding(!vIndex) ) then
+           !rHeight = !this.mPositions[!vIndex].wrt(WORLD).up - !this.mPositions[1].wrt(WORLD).up
+            break
+        endif
+    enddo
+endif
+
+return !rHeight
+
+endmethod
+--------------------------------------------------
+define method .isLanding(!aIndex is REAL) is BOOLEAN
+-- Is segment horizontal
+!vUp = U WRT WORLD
+
+if (!this.mPositions.size() gt !aIndex ) then
+   !vDirection = !this.mPositions[!aIndex].direction( !this.mPositions[!aIndex + 1] )
+    if (!vDirection.angle(!vUp) eq 90 ) then
+        return true
+    endif
+endif
+
+return false
+
+endmethod
+--------------------------------------------------
+define method .create(!aOwner is DBREF)
+-- Modify RPATH to suit positions
+!vRefe = !!ce
+!vExisting = !aOwner.members
+
+do !vIndex indices !this.mPositions
+    !vPosition = !this.mPositions[!vIndex]
+    !vFound = object REAL()
+    do !vIndex2 indices !vExisting
+        !vPointr = !vExisting[!vIndex2]
+        skip if (!vPointr.badref() )
+        if (!vPointr.type ne 'POINTR' ) then
+-- Delete element
+            !vType = !vPointr.type
+            !!ce = !vPointr
+            delete $!vType
+        elseif (!vPosition.distance(!vPointr.position) lt 1mm ) then
+-- Change order if required
+            !vPointr.position = !vPosition
+            if (!vPointr.sequence ne !vIndex) then
+                !vElementafter = !aOwner.members[!vIndex]
+                reorder $!vPointr before $!vElementafter
+            endif
+            !vFound = !vIndex2
+            break
+        endif
+    enddo
+    if (!vFound.set() ) then
+-- Element Used
+        !vExisting[!vFound] = object DBREF()
+    else
+-- Create new element if required
+        !!ce = !aOwner
+        if (!aOwner.mcount eq 0 ) then
+            NEW POINTR
+        elseif (!vIndex gt !aOwner.mcount ) then
+            NEW POINTR after last member
+        else
+            !vElementafter = !aOwner.members[!vIndex]
+            NEW POINTR before $!vElementafter
+        endif
+        !vPointr = !!ce
+        !vPointr.position = !vPosition
+    endif
+enddo
+-- Delete unused elements
+do !vPointr values !vExisting
+    skip if (!vPointr.badref() )
+    !vType = !vPointr.type
+    !!ce = !vPointr
+    delete $!vType
+enddo
+
+!!ce = !vRefe
+
+return
+
+endmethod
+--------------------------------------------------
+define method .gensec(!aOwner is DBREF, !aDirection is DIRECTION, !aOffset is REAL)
+-- Modify SPINE to suit positions
+!vRefe = !!ce
+!vExisting = !aOwner.members
+
+do !vIndex indices !this.mPositions
+    !vPosition = !this.mPositions[!vIndex].offset(!aDirection, !aOffset)
+    !vFound = object REAL()
+    do !vIndex2 indices !vExisting
+        !vPoinsp = !vExisting[!vIndex2]
+        skip if (!vPoinsp.badref() )
+        if (!vPoinsp.type ne 'POINSP' ) then
+-- Delete element
+            !vType = !vPoinsp.type
+            !!ce = !vPoinsp
+            delete $!vType
+        elseif (!vPosition.distance(!vPoinsp.position) lt 1mm ) then
+-- Change order if required
+            !vPoinsp.position = !vPosition
+            if (!vPoinsp.sequence ne !vIndex) then
+                !vElementafter = !aOwner.members[!vIndex]
+                reorder $!vPoinsp before $!vElementafter
+            endif
+            !vFound = !vIndex2
+            break
+        endif
+    enddo
+    if (!vFound.set() ) then
+-- Element Used
+        !vExisting[!vFound] = object DBREF()
+    else
+-- Create new element if required
+        !!ce = !aOwner
+        if (!aOwner.mcount eq 0 ) then
+            NEW POINSP
+        elseif (!vIndex gt !aOwner.mcount ) then
+            NEW POINSP after last member
+        else
+            !vElementafter = !aOwner.members[!vIndex]
+            NEW POINSP before $!vElementafter
+        endif
+        !vPoinsp = !!ce
+        !vPoinsp.position = !vPosition
+    endif
+enddo
+-- Delete unused elements
+do !vPoinsp values !vExisting
+    skip if (!vPoinsp.badref() )
+    !vType = !vPoinsp.type
+    !!ce = !vPoinsp
+    delete $!vType
+enddo
+
+!!ce = !vRefe
+
+return
+
+endmethod

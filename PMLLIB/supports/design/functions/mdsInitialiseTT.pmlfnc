@@ -1,0 +1,164 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:      mdsInitialiseTT.pmlfnc
+-- Type:      Function Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    model
+-- Replaces:
+--
+-- Author:    Richard Martin
+-- Created:   Fri Jul 19 2014
+--
+--
+-- Description:
+-- Initialisation for TT framework types
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         STRING      Name of support as a string
+--     2     R         STRING      SoftType name
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+define function !!mdsInitialiseTT(!softType is STRING, !support is DBREF)
+
+  --Update the support object for the support editor
+  --Also collects and stores any variables that have already been assigned during ancillary creation
+  !mdsSupport = !!mdsSupportEditor.support
+
+  -- Set name
+  if (!support.name.substring(1,1).eq('=')) then
+    !!mdsSupportEditor.name.val = 'unset'
+  else
+    !!mdsSupportEditor.name.val = !support.namn
+  endif
+
+  --------------------------------------------------------------------------------
+  -- Create Support object
+  !mdsSupport.position  = FALSE
+  !mdsSupport.mirror    = FALSE
+  !mdsSupport.rotatecur = FALSE
+  !mdsSupport.handedcur = FALSE
+  !mdsSupport.rotated   = 0
+  !mdsSupport.bpnum     = 0
+  !mdsSupport.softType  = !softType
+  !mdsSupport.datum     = tranci 1 of trunni 1 of $!support
+  !mdsSupport.atta      = !!mdsSupportEditor.support.trunnion.atta
+  !mdsSupport.modify = false
+
+  -- Initialise variables for new support
+  !mdsSupport.replace = !softType
+  !mdsSupport.type    = !!mdsSoftTypeList(!mdsSupport.softType)
+
+  !!mdsSupportEditor.clearDimensionControls()
+  !!mdsSupportEditor.dimContDBref.clear()
+  using namespace 'Aveva.Supports.Presentation.DimensionControl'
+
+  !!mdsSupportEditor.addSuppToTab(!mdsSupport.trunnion.trunni,!softType,!!mdsSupportEditor.dimCont1,!!mdsSupportEditor.fDimCont1)
+
+  !type = !mdsSupport.type
+  if (!type.neq(!softType)) then
+    !!mdsSupportEditor.fDimCont1.tag = !mdsSupport.replace
+  endif
+
+  -- Store support object in form
+  !!mdsSupportEditor.support = !mdsSupport
+
+  if (!softType.eq('TT16') AND !!mdsOptions.templates.val.dbref().desc.eq('Initec Industrial Templates')) then
+    !!mdsSupportEditor.dimCont1.show('TT15','','Branch Information')
+    !!mdsSupportEditor.dimCont1.setDimensionValueById('offset', !!mdsSupportEditor.support.trunnion.dummyLegOffset)
+  endif
+
+  --Add Tranci tab
+  !!mdsSupportEditor.addSuppToTab(!mdsSupport.trunnion.tranci, !softType, !!mdsSupportEditor.dimCont2, !!mdsSupportEditor.fDimCont2)
+
+  --Add Plates to the dimension control
+  var !plates collect all PLAT for $!<mdsSupport.datum.owner>
+
+  !count = 3
+  do !p values !plates
+    !!mdsSupportEditor.addSuppToTab(!p.dbref(), !softType, !!mdsSupportEditor.dimCont$!count, !!mdsSupportEditor.fDimCont$!count)
+
+    if (!p.dbref().styp.eq('AC20')) then
+      --Special case for AC20 ILEN property.  This value is actually stored as the Allowance attribute on the previous WELD
+      !!ce = !p.dbref()
+      PREV WELD
+      handle any $* In case there is no weld associated with this plate.  Not likely.
+      elsehandle none
+        !!mdsSupportEditor.dimCont$!count$n.setDimensionValueById('ilen', !!ce.allow)
+      endhandle
+    endif
+
+    !count = !count + 1
+  enddo
+
+  -- Set the callbacks on the forms to the specific support type
+  !!mdsSupportEditor.formSetup.setGadgetCallback(!!mdsSupportEditor, !softType)
+
+  -- Clear bore gadget if previously used
+  !!mdsSupportEditor.availableTrunnionBores.clear()
+
+  -- The initial tab contains the create icons for the frameworks, turn them on
+  !!mdsSupportEditor.resetTabs(true)
+
+  !!mdsSupportEditor.fDimCont1.visible = TRUE
+  !!mdsSupportEditor.availableTrunnionPlates.visible = FALSE
+  !!mdsSupportEditor.availableTrunnionPlates.active = FALSE
+
+  --store the dimension control dimensions for potential resetting later on (for example as part of a failed createByDimension operation)
+  !!mdsSupportEditor.storeDims()
+
+  if (!softType inset('TT36','TT42','TT43','TT44')) then
+    -- we have a support with multiple plates rather than multiple bores so we need to
+    -- replace the bore text with stype text
+    !!mdsSupportEditor.support.trunnion.initialiseplates(!!mdsSupportEditor.support.trunnion.availableBores,!!mdsSupportEditor.support.trunnion.mdstrunnionobject.stypes)
+    !!mdsSupportEditor.availableTrunnionBores.val = 1
+    !!mdsSupportEditor.availableTrunnionPlates.val = 1
+    handle (61,567)
+      -- this covers a strange error where the list of trunnion bores does not match the available list
+      !!mdsSupportEditor.availableTrunnionBores.val = 1
+    endhandle
+  else
+    --set the available bore values
+    !!mdsSupportEditor.availableTrunnionBores.dtext = !!mdsSupportEditor.support.trunnion.availableBoresUnits
+    !!mdsSupportEditor.availableTrunnionBores.rtext = !!mdsSupportEditor.support.trunnion.availableBores
+    !!mdsSupportEditor.availableTrunnionBores.val = 1
+  endif
+
+  -- Grey out bore selection if only one bore available
+  if (!!mdsSupportEditor.availableTrunnionBores.dtext.size().leq(1)) then
+    !!mdsSupportEditor.availableTrunnionBores.active = FALSE
+  else
+    !!mdsSupportEditor.availableTrunnionBores.active = TRUE
+  endif
+
+  if (!softType inset('TT36','TT42')) then
+    if (!mdsSupport.trunnion.intube.not().and(!mdsSupport.trunnion.elementToSupport.type inset('BEND','ELBO'))) then
+      !!mdsSupportEditor.dimCont1.setDimensionActive('offset', true)
+      !!mdsSupportEditor.dimCont1.setDimensionValueById('offset', !!mdsSupportEditor.support.trunnion.dummyLegOffset)
+    else
+      -- !mdsSupport.trunnion.intube or on a component
+      !!mdsSupportEditor.dimCont1.setDimensionActive('offset', false)
+      !!mdsSupportEditor.dimCont1.setDimensionValueById('offset', 0)
+    endif
+  endif
+
+  if (!softType inset('TT17','TT27','TT24','TT25','TT31','TT32','TT33','TT34')) then
+    !!mdsSupportEditor.trunnionDirection.visible = TRUE
+  else
+    !!mdsSupportEditor.trunnionDirection.visible = FALSE
+  endif
+
+  -- Finally show the form
+  !!kShowForm(!!mdsSupportEditor)
+
+endfunction

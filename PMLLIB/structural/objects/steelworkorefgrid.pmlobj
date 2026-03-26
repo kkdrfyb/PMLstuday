@@ -1,0 +1,755 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            steelworkorefgrid.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  getBackref(DBREF)                DBREF
+--  getFrmw(DBREF,BOOLEAN)           DBREF
+--  getGrid(POSITION,DIRECTION,REAL) DBREF
+--  getGrid(POSITION,POSITION,DIRECTION,REAL) DBREF
+--  getGrid(POSITION,POSITION,REAL)  DBREF
+--  getGrid(POSITION,REAL)           DBREF
+--  getGrids(DIRECTION,REAL)         ARRAY
+--  getPlane(DBREF)                  STRING
+--  getPlanes()                      ARRAY
+--  getPlanes(DBREF,ARRAY)           ARRAY
+--  getStru(DBREF,BOOLEAN)           DBREF
+--  onPlane(DBREF,POSITION,REAL)     BOOLEAN
+--  steelworkorefgrid(DBREF)         -
+--
+define object STEELWORKOREFGRID
+
+  member .mGrid is DBREF
+  member .mPlanes is ARRAY
+  member .mNormals is ARRAY
+  member .mGridPlanes is ARRAY
+  member .mStructure is DBREF
+  member .mFrmws is ARRAY
+  member .tempCount is REAL
+
+endobject
+--------------------------------------------------
+define method .steelworkorefgrid(!aGrid is DBREF)
+  -- Constructor
+  !this.tempCount = 0
+  !this.mGrid = !aGrid
+  !this.mStructure = !this.getBackref(!aGrid)
+  -- Store geometry now to avoid multiple calculations later on
+  !this.mGridPlanes = object ARRAY()
+  !this.mPlanes = object ARRAY()
+  !this.mNormals = object ARRAY()
+  !this.mFrmws = object ARRAY()
+  do !vAxis values !aGrid.members
+    do !vGridPlane values !vAxis.members
+      !this.mGridPlanes.append(!vGridPlane)
+      !this.mFrmws.append( !this.getBackref(!vGridPlane) )
+      !vPlane = object PLANE( !vGridPlane.position, !vGridPlane.orientation)
+      !this.mPlanes.append(!vPlane)
+      !this.mNormals.append(!vPlane.orientation.zdir() )
+    enddo
+  enddo
+
+endmethod
+--------------------------------------------------
+define method .onPlane(!aGridElement is DBREF, !aPosition is POSITION, !aTolerance is REAL) is BOOLEAN
+  -- Is passed position on passed grid plane?
+
+  --  Always return False so code will continue and try to get nearest plane
+  return false
+
+  if (!aGridElement.badref() ) then
+    return false
+  endif
+
+  if( !aGridElement.type eq 'REFGLN' ) then
+    !aGridPlane = !aGridElement.owner
+  else
+    !aGridPlane = !aGridElement
+  endif
+
+  if (!aGridPlane.badref() ) then
+    return false
+  endif
+  !vIndex = !this.mGridPlanes.findfirst(!aGridPlane)
+  if (!vIndex.set() ) then
+    !vDistance = !this.mPlanes[!vIndex].near(!aPosition).distance(!aPosition)
+
+    if (!vDistance gt !aTolerance) then
+      return false
+    else
+      return true
+    endif
+  else
+    return false
+  endif
+
+endmethod
+--------------------------------------------------
+define method .getGrid(!aPosition is POSITION, !aTolerance is REAL) is DBREF
+  -- Calculate grid plane based on distance from plane 2 Args
+  !vNormal = object DIRECTION()
+  !rGrid = !this.getGrid( !aPosition, !vNormal, !aTolerance)
+
+  return !rGrid
+endmethod
+--------------------------------------------------
+define method .getGrid(!aPosition is POSITION, !aNormal is DIRECTION, !aTolerance is REAL) is DBREF
+  -- Calculate grid plane based on distance from plane 3 Args
+  !vDistances = object ARRAY()
+  !vAngles = object ARRAY()
+  !vPriorities = object ARRAY()
+  !vGrids = object ARRAY()
+  !vSize = !this.mGridPlanes.size()
+  if (!vSize le 0) then
+    !rGrid = object DBREF()
+  else
+    do !vIndex from 1 to !vSize
+      !vDistance = !this.mPlanes[!vIndex].near(!aPosition).distance(!aPosition)
+      if (!vDistance le !aTolerance) then
+        !vDistances.append(!vDistance)
+        !vGrids.append( !this.mGridPlanes[!vIndex] )
+        !vPriorities.append( !this.mGridPlanes[!vIndex].owner.order )
+        if (!aNormal.set() ) then
+          !vAngles.append(!this.mNormals[!vIndex].angle(!aNormal ) )
+        else
+          !vAngles.append( 0degrees)
+        endif
+      endif
+    enddo
+
+    -- Sort by distance
+    if (!vGrids.size() ge 3) then
+      !vSortedIndices = !vDistances.sortedIndices()
+
+      !vDistances.reIndex( !vSortedIndices )
+
+      !vGrids.reIndex( !vSortedIndices )
+
+      !vPriorities.reIndex( !vSortedIndices )
+
+      !vAngles.reIndex( !vSortedIndices )
+
+      if (!vDistances[1] gt !vDistances[2] ) then
+-- Ignore first on distance
+        if (!vDistances[2] gt !vDistances[3] ) then
+          !rGrid = !vGrids[3]
+        elseif(!vDistances[2] lt !vDistances[3] ) then
+          !rGrid = !vGrids[2]
+        elseif ( !vPriorities[2] gt !vPriorities[3] ) then
+          !rGrid = !vGrids[3]
+        elseif ( !vPriorities[2] lt !vPriorities[3] ) then
+          !rGrid = !vGrids[2]
+        elseif ( !vAngles[2] gt !vAngles[3] ) then
+          !rGrid = !vGrids[3]
+        else
+          !rGrid = !vGrids[2]
+        endif
+      elseif (!vDistances[1] lt !vDistances[2] ) then
+-- Ignore second on distance
+        if (!vDistances[1] gt !vDistances[3] ) then
+          !rGrid = !vGrids[3]
+        elseif(!vDistances[1] lt !vDistances[3] ) then
+          !rGrid = !vGrids[1]
+        elseif ( !vPriorities[1] gt !vPriorities[3] ) then
+          !rGrid = !vGrids[3]
+        elseif ( !vPriorities[1] lt !vPriorities[3] ) then
+          !rGrid = !vGrids[1]
+        elseif ( !vAngles[1] gt !vAngles[3] ) then
+          !rGrid = !vGrids[3]
+        else
+          !rGrid = !vGrids[1]
+        endif
+      elseif (!vPriorities[1] gt !vPriorities[2] ) then
+-- Ignore first on owner order
+        if (!vDistances[2] gt !vDistances[3] ) then
+          !rGrid = !vGrids[3]
+        elseif(!vDistances[2] lt !vDistances[3] ) then
+          !rGrid = !vGrids[2]
+        elseif ( !vPriorities[2] gt !vPriorities[3] ) then
+          !rGrid = !vGrids[3]
+        elseif ( !vPriorities[2] lt !vPriorities[3] ) then
+          !rGrid = !vGrids[2]
+        elseif ( !vAngles[2] gt !vAngles[3] ) then
+          !rGrid = !vGrids[3]
+        else
+          !rGrid = !vGrids[2]
+        endif
+      elseif (!vPriorities[1] lt !vPriorities[2] ) then
+-- Ignore second on owner order
+        if (!vDistances[1] gt !vDistances[3] ) then
+          !rGrid = !vGrids[3]
+        elseif(!vDistances[1] lt !vDistances[3] ) then
+          !rGrid = !vGrids[1]
+        elseif ( !vPriorities[1] gt !vPriorities[3] ) then
+          !rGrid = !vGrids[3]
+        elseif ( !vPriorities[1] lt !vPriorities[3] ) then
+          !rGrid = !vGrids[1]
+        elseif ( !vAngles[1] gt !vAngles[3] ) then
+          !rGrid = !vGrids[3]
+        else
+          !rGrid = !vGrids[1]
+        endif
+      elseif ( !vAngles[1] gt !vAngles[2] ) then
+-- Ignore first on angle
+        if (!vDistances[2] gt !vDistances[3] ) then
+          !rGrid = !vGrids[3]
+        elseif(!vDistances[2] lt !vDistances[3] ) then
+          !rGrid = !vGrids[2]
+        elseif ( !vPriorities[2] gt !vPriorities[3] ) then
+          !rGrid = !vGrids[3]
+        elseif ( !vPriorities[2] lt !vPriorities[3] ) then
+          !rGrid = !vGrids[2]
+        elseif ( !vAngles[2] gt !vAngles[3] ) then
+          !rGrid = !vGrids[3]
+        else
+          !rGrid = !vGrids[2]
+        endif
+      else
+-- Ignore second on angle
+        if (!vDistances[1] gt !vDistances[3] ) then
+          !rGrid = !vGrids[3]
+        elseif(!vDistances[1] lt !vDistances[3] ) then
+          !rGrid = !vGrids[1]
+        elseif ( !vPriorities[1] gt !vPriorities[3] ) then
+          !rGrid = !vGrids[3]
+        elseif ( !vPriorities[1] lt !vPriorities[3] ) then
+          !rGrid = !vGrids[1]
+        elseif ( !vAngles[1] gt !vAngles[3] ) then
+          !rGrid = !vGrids[3]
+        else
+          !rGrid = !vGrids[1]
+        endif
+      endif
+
+    elseif (!vGrids.size() ge 2) then
+      !vSortedIndices = !vDistances.sortedIndices()
+
+      !vDistances.reIndex( !vSortedIndices )
+
+      !vGrids.reIndex( !vSortedIndices )
+
+      !vPriorities.reIndex( !vSortedIndices )
+
+      !vAngles.reIndex( !vSortedIndices )
+
+      if (!vDistances[1] ge !vDistances[2] and !vPriorities[1] gt !vPriorities[2] ) then
+        !rGrid = !vGrids[2]
+      elseif ( !vAngles[1] gt !vAngles[2] ) then
+        !rGrid = !vGrids[2]
+      else
+        !rGrid = !vGrids[1]
+      endif
+    elseif (!vGrids.size() ge 1) then
+      !rGrid = !vGrids[1]
+    else
+      !rGrid = object DBREF()
+    endif
+  endif
+
+  if (!rGrid.unset() and !this.tempCount.eq(0)) then
+    -- if !rGrid is unset we did not find in the basic tolerance so call again with a tolerance of 50M
+    !this.tempCount = 1
+    !rGrid = !this.getGrid(!aPosition, !aNormal, 50000mm)
+    !this.tempCount = 0
+    return !rGrid
+  endif
+  !this.tempCount = 0
+
+  return !rGrid
+
+endmethod
+--------------------------------------------------
+define method .getGrid(!aPositionA is POSITION, !aPositionB is POSITION, !aTolerance is REAL) is DBREF
+  -- Calculate grid plane based on distance from plane of two positions 3 Args
+  !vDistances = object ARRAY()
+  !vGrids = object ARRAY()
+  !vSize = !this.mGridPlanes.size()
+  if (!vSize le 0) then
+    !rGrid = object DBREF()
+  else
+    do !vIndex from 1 to !vSize
+      !vDistanceA = !this.mPlanes[!vIndex].near(!aPositionA).distance(!aPositionA)
+      if (!vDistanceA le !aTolerance) then
+        !vDistanceB = !this.mPlanes[!vIndex].near(!aPositionB).distance(!aPositionB)
+        if (!vDistanceB le !aTolerance) then
+          !vDistances.append(!vDistanceA + !vDistanceB )
+          !vGrids.append( !this.mGridPlanes[!vIndex] )
+        endif
+      endif
+    enddo
+
+    if (!vGrids.size() ge 1) then
+      -- Sort by distance
+      !vSortedIndices = !vDistances.sortedIndices()
+
+      !vDistances.reIndex( !vSortedIndices )
+
+      !vGrids.reIndex( !vSortedIndices )
+
+      !rGrid = !vGrids[1]
+    else
+      !rGrid = object DBREF()
+    endif
+  endif
+
+  if (!rGrid.unset() and !this.tempCount.eq(0)) then
+    -- if !rGrid is unset we did not find in the basic tolerance so call again with a tolerance of 50M
+    !this.tempCount = 1
+    !rGrid = !this.getGrid(!aPositionA, !aPositionB, 50000mm)
+    !this.tempCount = 0
+    return !rGrid
+  endif
+  !this.tempCount = 0
+
+  return !rGrid
+
+endmethod
+--------------------------------------------------
+define method .getGrid(!aPositionA is POSITION, !aPositionB is POSITION, !aNormal is DIRECTION, !aTolerance is REAL) is DBREF
+  -- Calculate grid plane based on distance from plane of two positions 4 Args
+  -- If distances are same use angle from normal
+  !vDistances = object ARRAY()
+  !vGrids = object ARRAY()
+  !vPriorities = object ARRAY()
+  !vAngles = object ARRAY()
+  !vSize = !this.mGridPlanes.size()
+  if (!vSize le 0) then
+    !rGrid = object DBREF()
+  else
+    do !vIndex from 1 to !vSize
+      !vDistanceA = !this.mPlanes[!vIndex].near(!aPositionA).distance(!aPositionA)
+      if (!vDistanceA le !aTolerance) then
+        !vDistanceB = !this.mPlanes[!vIndex].near(!aPositionB).distance(!aPositionB)
+        if (!vDistanceB le !aTolerance) then
+          !vDistances.append(!vDistanceA + !vDistanceB )
+          !vGrids.append( !this.mGridPlanes[!vIndex] )
+          !vPriorities.append( !this.mGridPlanes[!vIndex].owner.order )
+          !vAngles.append(!this.mNormals[!vIndex].angle(!aNormal ) )
+        endif
+      endif
+    enddo
+
+    if (!vGrids.size() gt 1) then
+      -- Sort by distance
+      !vSortedIndices = !vDistances.sortedIndices()
+
+      !vDistances.reIndex( !vSortedIndices )
+
+      !vGrids.reIndex( !vSortedIndices )
+
+      !vPriorities.reIndex( !vSortedIndices )
+
+      !vAngles.reIndex( !vSortedIndices )
+
+      if (!vDistances[1] gt !vDistances[2] ) then
+        !rGrid = !vGrids[2]
+      elseif ( !vDistances[1] lt !vDistances[2] ) then
+        !rGrid = !vGrids[1]
+      elseif ( !vPriorities[1] gt !vPriorities[2] ) then
+        !rGrid = !vGrids[2]
+      elseif ( !vPriorities[1] lt !vPriorities[2] ) then
+        !rGrid = !vGrids[1]
+      elseif ( !vAngles[1] gt !vAngles[2] ) then
+        !rGrid = !vGrids[2]
+      else
+        !rGrid = !vGrids[1]
+      endif
+
+    elseif (!vGrids.size() eq 1) then
+      !rGrid = !vGrids[1]
+    else
+      !rGrid = object DBREF()
+    endif
+  endif
+
+  if (!rGrid.unset() and !this.tempCount.eq(0)) then
+    -- if !rGrid is unset we did not find in the basic tolerance so call again with a tolerance of 50M
+    !this.tempCount = 1
+    !rGrid = !this.getGrid(!aPositionA, !aPositionB, !aNormal, 50000mm)
+    !this.tempCount = 0
+    if (!rGrid.unset()) then
+      !!messageFile.errorNoAlert(62, 405, 'Cannot find a grid for the input positions within reasonable tolerances')
+    endif
+    return !rGrid
+  endif
+  !this.tempCount = 0
+
+  return !rGrid
+
+endmethod
+--------------------------------------------------
+define method .getGrids(!aNormal is DIRECTION, !aTolerance is REAL) is ARRAY
+  -- Calculate grid planes based on direction from plane normal
+  !vAngles = object ARRAY()
+  !rGrids = object ARRAY()
+  !vSize = !this.mGridPlanes.size()
+  if (!vSize gt 0) then
+    do !vIndex from 1 to !vSize
+      !vAngle = !this.mNormals[!vIndex].angle(!aNormal )
+      if (!vAngle le !aTolerance) then
+        !vAngles.append(!vAngle)
+        !rGrids.append( !this.mGridPlanes[!vIndex] )
+      endif
+    enddo
+    -- Sort by distance
+    !vSortedIndices = !vAngles.sortedIndices()
+
+    !rGrids.reIndex( !vSortedIndices )
+  endif
+
+  return !rGrids
+
+endmethod
+--------------------------------------------------
+define method .getFrmw(!aGridElement is DBREF, !aIsTemporary is BOOLEAN) is DBREF
+  -- Find Frmw if it doesn't exist create it
+  !vReference = !!ce
+  !rFrmw = object DBREF()
+
+  if( !aGridElement.type eq 'REFGLN' ) then
+    !aGridPlane = !aGridElement.owner
+  else
+    !aGridPlane = !aGridElement
+  endif  	
+  !vIndex = !this.mGridPlanes.findfirst(!aGridPlane)
+
+
+  if (!vIndex.unset() or !vIndex gt !this.mFrmws.size() or !this.mFrmws[!vIndex].badref() ) then
+    !element = !this.getStru(!this.mGrid, !aIsTemporary)
+    -- We should be at a STRU
+    if (!element.unset() or !element.type.neq('STRU')) then
+      !!messageFile.errorNoAlert(62, 405, 'Cannot find or auto create storage area in current database')
+    else
+      !!ce = !element
+    endif
+    TAIL
+    NEW FRMW
+    -- Set reference to grid plane
+    !!ce.grdref = !aGridPlane
+    !this.mFrmws[!vIndex] = !!ce
+    !rFrmw = !!ce
+    !!steelworkgSettings.nameElement(!rFrmw)
+    handle ANY
+    endhandle
+    if (!aIsTemporary) then
+      !!steelworkgSettings.mTemporaryHierarchy.append(!rFrmw)
+    endif
+  else
+    !rFrmw = !this.mFrmws[!vIndex]
+    if (not !aIsTemporary) then
+      !vIndex = !!steelworkgSettings.mTemporaryHierarchy.findfirst(!rFrmw)
+      if (!vIndex.set() ) then
+        !!steelworkgSettings.mTemporaryHierarchy.remove(!vIndex)
+      endif
+      -- STRU
+      !vIndex = !!steelworkgSettings.mTemporaryHierarchy.findfirst(!rFrmw.owner)
+      if (!vIndex.set() ) then
+        !!steelworkgSettings.mTemporaryHierarchy.remove(!vIndex)
+      endif
+      -- ZONE
+      !vIndex = !!steelworkgSettings.mTemporaryHierarchy.findfirst(!rFrmw.owner.owner)
+      if (!vIndex.set() ) then
+        !!steelworkgSettings.mTemporaryHierarchy.remove(!vIndex)
+      endif
+      -- SITE
+      !vIndex = !!steelworkgSettings.mTemporaryHierarchy.findfirst(!rFrmw.owner.owner.owner)
+      if (!vIndex.set() ) then
+        !!steelworkgSettings.mTemporaryHierarchy.remove(!vIndex)
+      endif
+    endif
+  endif
+  if (not !vReference.badref() ) then
+    !!ce = !vReference
+  endif
+
+  return !rFrmw
+
+endmethod
+--------------------------------------------------
+define method .getStru(!aGrid is DBREF, !aIsTemporary is BOOLEAN) is DBREF
+  -- Find STRU if it doesn't exist create it
+  !vReference = !!ce
+  !vCurrent = !vReference
+  !rStructure = object DBREF()
+
+  if (!this.mStructure.badref() ) then
+    var !vAppldws collect all APPLDW with (Purpose eq 'STL' )
+    if (!vAppldws.size() gt 0) then
+      do !vAppDW values !vAppldws
+        !vElement = !vAppDW.dbref()
+        do !vAppdar values !vElement.members
+          skip if (!vAppdar.type ne 'APPDAR' )
+          skip if (!vAppdar.purpose ne 'HIER' )
+          do !vApplda values !vAppdar.members
+            skip if (!vApplda.type ne 'APPLDA')
+            if (!vCurrent.type eq 'SITE' ) then
+            !!ce = !vCurrent
+            elseif (!vCurrent.ownlst.size() ge 1 and !vCurrent.ownlst[1].type eq 'SITE' ) then
+              -- Use current site if there is one
+              !!ce = !vCurrent.ownlst[1]
+              if (not !aIsTemporary) then
+                !vIndex = !!steelworkgSettings.mTemporaryHierarchy.findfirst(!!ce)
+                if (!vIndex.set() ) then
+                  !!steelworkgSettings.mTemporaryHierarchy.remove(!vIndex)
+                endif
+              endif
+            else
+              WORLD
+              NEW SITE
+              handle ANY
+                -- Cannot create a SITE in a Current database
+                return object DBREF()
+              elsehandle NONE
+                !!steelworkgSettings.nameElement(!!ce)
+                !vCurrent = !!ce
+                if (!aIsTemporary) then
+                  !!steelworkgSettings.mTemporaryHierarchy.append(!!ce)
+                endif
+              endhandle
+            endif
+			if (!vCurrent.type eq 'ZONE' ) then
+				!!ce = !vCurrent
+			elseif (!vCurrent.ownlst.size() ge 2 and !vCurrent.ownlst[2].type eq 'ZONE' ) then
+              -- Use current zone if there is one
+              !!ce = !vReference.ownlst[2]
+              !vZone = !!ce
+              if (not !aIsTemporary) then
+                !vIndex = !!steelworkgSettings.mTemporaryHierarchy.findfirst(!!ce)
+                if (!vIndex.set() ) then
+                  !!steelworkgSettings.mTemporaryHierarchy.remove(!vIndex)
+                endif
+              endif
+            else
+              -- Copy ZONE
+              do !vZone values !vApplda.members
+                skip if (!vZone.type ne 'ZONE' )
+                TAIL
+                NEW ZONE copy $!vZone
+                handle ANY
+                  -- Cannot create a ZONE in a current database
+                  return object DBREF()
+                elsehandle NONE
+                  !!steelworkgSettings.nameElement(!!ce)
+                  if (!aIsTemporary) then
+                    !!steelworkgSettings.mTemporaryHierarchy.append(!!ce)
+                  endif
+                  break
+                endhandle
+              enddo
+              !vZone = !!ce
+              -- Find Structure
+              do !vStructure values !vZone.members
+                skip if (!vStructure.type ne 'STRU' )
+                !!ce = !vStructure
+                if (!aIsTemporary) then
+                  !!steelworkgSettings.mTemporaryHierarchy.append(!!ce)
+                endif
+                break
+              enddo
+            endif
+            break
+          enddo
+        enddo
+      enddo
+    endif
+    if (!!ce.type ne 'STRU') then
+      -- No assembly so create based on current hierarchy
+      if (!vCurrent.type eq 'SITE' ) then
+        !!ce = !vCurrent
+      elseif (!vCurrent.ownlst.size() ge 1 and !vCurrent.ownlst[1].type eq 'SITE' ) then
+        !!ce = !vReference.ownlst[1]
+        if (not !aIsTemporary) then
+          !vIndex = !!steelworkgSettings.mTemporaryHierarchy.findfirst(!!ce)
+          if (!vIndex.set() ) then
+            !!steelworkgSettings.mTemporaryHierarchy.remove(!vIndex)
+          endif
+        endif
+      else
+        WORLD
+        NEW SITE
+        handle ANY
+          -- Cannot create a SITE in a Current database
+          return object DBREF()
+        elsehandle NONE
+          !!steelworkgSettings.nameElement(!!ce)
+          !vCurrent = !!ce
+          if (!aIsTemporary) then
+            !!steelworkgSettings.mTemporaryHierarchy.append(!!ce)
+          endif
+        endhandle
+      endif
+      if (!vCurrent.type eq 'ZONE' ) then
+        !!ce = !vCurrent
+      elseif (!vCurrent.ownlst.size() ge 2 and !vCurrent.ownlst[2].type eq 'ZONE' ) then
+        !!ce = !vReference.ownlst[2]
+        if (not !aIsTemporary) then
+          !vIndex = !!steelworkgSettings.mTemporaryHierarchy.findfirst(!!ce)
+          if (!vIndex.set() ) then
+            !!steelworkgSettings.mTemporaryHierarchy.remove(!vIndex)
+          endif
+        endif
+      else
+        TAIL
+        NEW ZONE
+        handle ANY
+          -- Cannot create a ZONE in a current database
+          return object DBREF()
+        elsehandle NONE
+          PURP STL
+          !!steelworkgSettings.nameElement(!!ce)
+          if (!aIsTemporary) then
+            !!steelworkgSettings.mTemporaryHierarchy.append(!!ce)
+          endif
+        endhandle
+      endif
+      TAIL
+      NEW STRU
+      handle ANY
+        -- Cannot create a STRU in a current database
+        return object DBREF()
+      elsehandle NONE
+        if (!aIsTemporary) then
+          !!steelworkgSettings.mTemporaryHierarchy.append(!!ce)
+        endif
+      endhandle
+    endif
+    -- Set reference to grid
+    !!ce.grdref = !aGrid
+    !!ce.position = !aGrid.position
+    !!ce.orientation = !aGrid.orientation
+    !this.mStructure = !!ce
+    !rStructure = !!ce
+    !!steelworkgSettings.nameElement(!rStructure)
+    handle ANY
+    endhandle
+
+  else
+    !rStructure = !this.mStructure
+  endif
+  if (not !aIsTemporary) then
+    !vIndex = !!steelworkgSettings.mTemporaryHierarchy.findfirst(!rStructure)
+    if (!vIndex.set() ) then
+      !!steelworkgSettings.mTemporaryHierarchy.remove(!vIndex)
+    endif
+  endif
+
+  if (not !vReference.badref() ) then
+    !!ce = !vReference
+  endif
+
+  return !rStructure
+
+endmethod
+---------------------------------------------
+define method .getPlanes() is ARRAY
+  -- return all planes as description
+  !rValues[1] = '<unset>'
+  !testBadref = !this.mGridPlanes
+  do !i indices !testBadref
+    if (!testBadref[!i].badref()) then
+      !this.mGridPlanes[!i].delete()
+    endif
+  enddo
+  !this.mGridPlanes.compress()
+  do !vGridPlane values !this.mGridPlanes
+      !rValues.append(!this.getPlane(!vGridPlane) )
+  enddo
+
+  return !rValues
+
+endmethod
+---------------------------------------------
+define method .getPlanes(!aElement is DBREF, !rStrings is ARRAY) is ARRAY
+  -- return all planes as description with reference as string
+  !rValues = object ARRAY()
+  !rStrings = object ARRAY()
+  do !vGridPlane values !this.mGridPlanes
+    if (not !vGridPlane.badref() ) then
+      -- Ignore any already referenced by other FRMW elements
+      !vFrmw = !this.getBackref(!vGridPlane)
+      if ( not !vFrmw.badref() ) then
+        skip if (not !aElement.badref() )
+        skip if ( !vFrmw ne !aElement)
+      endif
+      !rValues.append(!this.getPlane(!vGridPlane) )
+      !rStrings.append(!vGridPlane.string() )
+    endif
+  enddo
+
+  return !rValues
+
+endmethod
+---------------------------------------------
+define method .getPlane(!aGridPlane is DBREF) is STRING
+  -- return plane as description
+  !rValue = ''
+--  !vGrid = !aGridPlane.owner.owner
+  !vIsAxis = false
+  if ( !aGridPlane.owner.order eq 1) then
+    !vIsAxis = true
+  elseif (!aGridPlane.owner.owner.members[1].type ne 'GRIDFA' and !aGridPlane.owner.order eq 2 ) then
+    !vIsAxis = true
+  endif
+  if (!aGridPlane.idPlane.set() and !aGridPlane.idPlane ne '') then
+    if (!aGridPlane.owner.type eq 'GRIDEL') then
+--      if (!vGrid.elevLabel.unset() ) then
+        !rValue = 'Elevation ' & !aGridPlane.idPlane
+--      else
+--        !rValue = !vGrid.elevLabel & ' ' & !aGridPlane.idPlane
+--      endif
+    elseif (!vIsAxis) then
+--      if (!vGrid.axisLabel.unset() ) then
+        !rValue = 'Axis ' & !aGridPlane.idPlane
+--      else
+--        !rValue = !vGrid.axisLabel & ' ' & !aGridPlane.idPlane
+--      endif
+    else
+--      if (!vGrid.rowLabel.unset() ) then
+        !rValue = 'Row ' & !aGridPlane.idPlane
+--      else
+--        !rValue = !vGrid.rowLabel & ' ' & !aGridPlane.idPlane
+--      endif
+    endif
+  else
+    !rValue = !aGridPlane.flnn
+  endif
+
+  return !rValue
+
+endmethod
+---------------------------------------------
+define method .getBackref(!aElement is DBREF) is DBREF
+-- Find suitable element that references passed element using grdref element
+-- private method
+	!allElements = !aElement.backref.grdref
+	!result = object DBREF()
+  if (!aElement.type eq 'REFGRD') then
+    !vType = 'STRU'
+  else
+    !vType = 'FRMW'
+  endif	
+	-- filter out REFGLNs
+	do !vElement values !allElements
+		if (!vElement.type eq !vType) then
+	    return !vElement
+    endif
+	enddo
+	
+	return !result
+endmethod

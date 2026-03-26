@@ -1,0 +1,170 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            chkHandrailPanelGaps.pmlfnc
+--   Type:          Function Definition
+--   Group:         Checking routines
+--     Keyword:     CHECK
+--   Module:        design
+--   Replaces:
+--
+-- Author:          S.Bentley
+-- Created:         Wed May 23 09:00:00 BST 2012
+--
+--
+-- Description:
+-- Check Handrail Panel Gaps.
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element to be checked
+--    2   R      CHECK       Check object
+-- Return:
+--   [Data Type] [Description]
+--    CHECKRETURN Return data from check function.
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!chkHandrailPanelGaps (!element is DBREF, !dummyCheck is CHKDEFINITION) is CHKRETURN
+
+  -- Are the Handrail Panel Gap valid for Standard?
+
+  -- Initialise Variables
+  !return             = object CHKRETURN()
+  !return.passed      = true
+  !found = false
+
+  !elements = !element.members
+  do !i indices !elements
+    if(!elements[!i].type inset('HRPNSE', 'HRKPSE', 'RAILSE', 'POSTSE') ) then
+      !found = true
+      break
+    endif
+  enddo
+
+  -- Calculations
+  -- What is the Standard value (Valid Values or Max Min or No Max or No Min)
+    !standard = !element.aslStandard
+    if (!standard.unset() or !standard.badref()) then
+      !return.messages.append(|The Standard is not Valid|)
+      !return.passed = false
+      return !return
+    endif
+
+    -- Get the exact Standard Criteria 'GAPS'
+    var !collect COLLECT ALL DDAT with (DKEY eq 'GAPS' and PURP OF OWNER eq 'SLH' and FUNC OF OWNER eq 'HANDRA' and PURP OF APPLDA eq 'STAN') for $!standard
+    if (!collect.size() eq 0) then
+      !return.messages.append(|The Standard has no entry for Panel Gaps|)
+      !return.passed = false
+      return !return
+    endif
+
+    -- We have the exact Standard Criteria 'GAPS'
+    !panelGapStandard = !collect[1].dbref()
+    -- Are we dealing with Valid Values?
+    !validValues = ARRAY()
+    !maxMin = ARRAY()
+    if (!panelGapStandard.mcount('vvalue') gt 0) then
+      -- Get the valid values
+      var !validElements collect all vvalue for $!panelGapStandard
+      do !i indices !validElements
+        !validValues.append(!validElements[!i].validValue)
+      enddo
+    else
+      !maxMin = !panelGapStandard.maxMin
+      if (!maxMin.unset()) then
+        -- There is no limits
+        !maxMin[1] = 100000mm
+        !maxMin[2] = -100000mm
+      elseif (!maxMin.size().neq(2)) then
+        -- ???? Problem
+        !maxMin[1] = 100000mm
+        !maxMin[2] = -100000mm
+      elseif (!maxMin[1] eq 0 and !maxMin[2] gt !maxMin[1]) then
+        -- No Limit on Maximum
+        !maxMin[1] = 100000mm
+      else
+        -- Expect to be the normal
+      endif
+    endif
+
+  -- Layout mode
+  if (!found.not()) then
+    -- **** Panels are not possible in layout mode
+  -- Detail mode
+  else
+    -- Get the Panel Gaps
+    var !collect COLLECT ALL HRPANE for $!element
+    !positions = ARRAY()
+    do !i indices !collect
+      !positions[!i] = !collect[!i].dbref().posRef.string()
+    enddo
+    if (!collect.size() eq 0) then
+      -- No panels
+      return !return
+    else
+      !posRefs = ARRAY()
+      do !i indices !positions
+        !posRefs[!i] = !positions[!i]
+      enddo
+      !posRefs = !posRefs.unique()
+      !segmentPositions = ARRAY()
+      do !i indices !posRefs
+        var !collect COLLECT ALL HRPANE with (POSREF eq $!posRefs[$!i]) for $!element
+        !segmentPositions[!i] = !collect
+      enddo
+      do !i indices !segmentPositions
+        !zPositions[!i] = ARRAY()
+        !lengths[!i] = ARRAY()
+        do !j indices !segmentPositions[!i]
+          !zPositions[!i][!j] = !segmentPositions[!i][!j].dbref().zDist
+          !lengths[!i][!j] = !segmentPositions[!i][!j].dbref().paneSize[1]
+        enddo
+--        !zPositions[!i].insert(1, 0mm)
+        !sortedIndices = !zPositions[!i].sortedIndices()
+        !zPositions[!i] = !zPositions[!i].sort()
+        !size = !zPositions[!i].size()
+        -- Align Length array
+        !length[!i] = ARRAY()
+        do !index indices !lengths[!i]
+          !length[!i][!index] = !lengths[!i][!sortedIndices[!index]]
+        enddo
+        do !k indices !zPositions[!i]
+          if (!k eq !size) then
+            break
+          else
+            !panelGap = (!zPositions[!i][!k + 1] - (!zPositions[!i][!k] + !length[!i][!k]))
+
+            -- Check Panel Gap against Valid Values
+            if (!validValues.size() gt 0) then
+              -- Panel Gap must match one of these valid values
+              !find = false
+              do !m indices !validValues
+                !find = !validValues[!m].eq(!panelGap)
+              enddo
+              if (!find.not()) then
+                !return.messages.append(!panelGap.string(!!distanceFmt) & | for this Panelled Handrail does not match the Standard list of Valid Values|)
+                !return.passed = false
+              endif
+            -- Check Panel Gap against Max Min
+            else
+              if (!panelGap.between(0mm, !maxMin[1]).not()) then
+                !return.messages.append(!panelGap.string(!!distanceFmt) & | for this Panelled Handrail is not within the Standard range 0 to | & !maxMin[1].string(!!distanceFmt))
+                !return.passed = false
+              endif
+            endif
+          endif
+        enddo
+      enddo
+    endif
+  endif
+
+  return !return
+
+endfunction
+-- End of function definition for !!chkHandrailPanelGaps

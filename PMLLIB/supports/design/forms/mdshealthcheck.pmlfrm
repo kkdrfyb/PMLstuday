@@ -1,0 +1,1129 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdshealthcheck.pmlfrm
+--    Type:          Form Definition
+--    Group:         Multi Discipline Supports Application
+--      Keyword:     MDS
+--    Module:        DESIGN
+--  Author:          Michael Board
+--  Last Modified:   Jaehun.Choi(Daniel)
+--  Created:         23 November 2013
+--
+--  Description:     MDS Health Checker
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addColumnNameLeadingSlash(ARRAY) ARRAY               Add leading slash to column values
+--  addElementOnGraphicalView(DBREF) -                   add element on graphical view
+--  addRowNameLeadingSlash(ARRAY)    ARRAY               Add leading slash to row first (NAME) column values
+--  addSourceElement(EDGPICKDATA)    -                   add source element
+--  addSupportList()                 -                   add support list
+--  addSupports()                    -                   add support list using generic findSupports
+--  addToGraphicalView(STRING,BOOLEAN) -                   add to graphical view
+--  appendSupportListByPicking()     -                   append support list by picking
+--  deleteSelectedRow(STRING,ARRAY)  -                   delete selected rows in the grids
+--  deleteSelectedRows()             -                   delete selected rows in the grids
+--  edgCallback()                    -                   The method to call from EDG
+--  errorListRightClick(ARRAY)       -                   error list right click
+--  exportToExcel(STRING)            -                   export to excel
+--  getSelectedElementRef(STRING)    DBREF               get selected element ref
+--  highlightElement(DBREF)          -                   highlight element on 3D view
+--  initialise()                     -                   initialise
+--  mdshealthcheck()                 -                   constructor
+--  navigateOn3dView(STRING)         -                   Show in 3D View
+--  navigateOnExplorer(STRING)       -                   Navigate to Explorer
+--  pickElement()                    -                   pick element
+--  populateDetailMessages(STRING)   -                   populate detail messages
+--  populateGrid(STRING,ARRAY)       -                   populate grid
+--  popupMenus()                     -                   popup menus
+--  remRowNameLeadingSlash(ARRAY)    ARRAY               Remove leading slash from row first (NAME) column values
+--  selectChangeOnErrorList(ARRAY)   -                   select change on error list
+--  selectChangeOnSupportList(ARRAY) -                   select change on support list
+--  selectChangeOnWarningList(ARRAY) -                   select change on warning list
+--  setCurrentElement()              -                   set current element
+--  supportListRightClick(ARRAY)     -                   support list right click
+--  tidy()                           -                   tidy
+--  validateSupports(BOOLEAN)        -                   validate supports
+--  warningListRightClick(ARRAY)     -                   warning list right click
+--
+------------------------------------------------------------------------
+import 'GridControl'
+handle any
+endhandle
+
+import 'pmlfilebrowser'
+handle any
+endhandle
+
+--- form definition
+setup form !!mdshealthcheck dialog dock right
+  !this.formTitle = 'Support Health Check Utility'
+  !this.initCall  = '!this.initialise()'
+  !this.quitCall  = '!this.tidy()'
+
+  frame .scopeFrame panel anchor L+R+T at x0 y0
+
+    button .addCe 'Add Supports' tooltip |Add all Supports below Selection or CE| width 10 callback |!this.addSupports()|
+    button .identify 'By Pick' anchor L+T  width 6 callback |!this.pickElement()|
+    path right
+    --text   .ceName '' anchor L+R+T  width 20 is STRING
+    para   .ceName anchor L+R+T width 23
+
+    button .check    'Check' anchor R+T width 5 callback |!this.validateSupports(true)|
+    path down
+  exit
+
+  frame .checkFrame tabset anchor all  at x0
+    frame .supportListFrame 'Support List'
+      container .supportListControl PMLNetControl dock fill at x0 'SupportList' width 47
+    exit
+
+    frame .errorListFrame 'Error Messages'
+      container .errorListControl PMLNetControl anchor all at x0 'ErrorList' width 47 height 20
+      frame .detailErrorList 'Detail Messages' anchor L+R+B at ymax0.5 width 47 height 7
+        list .errorListDetails dock fill
+      exit
+    exit
+
+    frame .warningListFrame 'Warnings Messages'
+      container .warningListControl PMLNetControl anchor all at x0 'WarningList' width 47 height 20
+      frame .detailWarningList 'Detail Messages' anchor L+R+B at ymax0.5 width 47 height 7
+        list .warningListDetails dock fill
+      exit
+    exit
+  exit
+
+  using namespace 'Aveva.Core.Presentation'
+
+  member .supportListGrid     is NETGRIDCONTROL
+  member .errorListGrid       is NETGRIDCONTROL
+  member .warningListGrid     is NETGRIDCONTROL
+  member .healthCheckObject   is MDSHEALTHCHECKDATA
+  member .pickedElements      is ARRAY
+  member .aidNumber           is REAL
+exit
+
+------------------------------------------------------------------------
+--
+-- Method:      mdshealthcheck
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdshealthcheck()
+
+  using namespace 'Aveva.Core.Presentation'
+
+  !gridNames = split('supportList,errorList,warningList',',')
+
+  -- add .Net control to PML container for contents
+  do !gridName values !gridNames
+    !this.$!<gridName>Grid = object NETGRIDCONTROL()
+    !this.$!<gridName>Control.control = !this.$!<gridName>Grid.handle()
+    !this.populateGrid(!gridName, object ARRAY())
+
+    !this.$!<gridName>Grid.addEventHandler('OnPopup',           !this, '$!<gridName>RightClick')
+    !this.$!<gridName>Grid.addEventHandler('afterSelectChange', !this, 'selectChangeOn' & !gridName)
+
+    skip if (!gridName eq 'supportList')
+
+    !this.$!<gridName>Grid.singleRowSelection(TRUE)
+  enddo
+
+  !this.popupMenus()
+  !this.aidNumber = !!aidNumbers.add('mdsHealthChecker')
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      initialise
+-- Description: initialise
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .initialise()
+  !this.setCurrentElement()
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      popupMenus
+-- Description: popup menus
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .popupMenus()
+  -- popup Menus for support list grid
+  !popup = !this.newMenu('popupSupportList')
+  !gridName = 'supportList'
+  !popup.add('callback', 'Check Selected Support', '!this.validateSupports(false)','')
+  !popup.add('separator')
+  !popup.add('callback', 'Remove Items from List',  '!this.deleteSelectedRows()','')
+  !popup.add('separator')
+  !popup.add('callback', 'Add to 3D View',    |!this.addToGraphicalView('$!<gridName>',true)|,'')
+  !popup.add('callback', 'Remove from 3D View', |!this.addToGraphicalView('$!<gridName>',false)|,'')
+  !popup.add('separator')
+  !popup.add('toggle',   'Navigate in Explorer', |!this.navigateOnExplorer('$!<gridName>')|,'')
+  !popup.add('toggle',   'Show in 3D View',  |!this.navigateOn3dView('$!<gridName>')|,'')
+  !popup.add('separator' )
+  !popup.add('callback', 'Export to Excel...', |!this.exportToExcel('$!<gridName>')| )
+  !popup.add('callback', 'Print Preview', '!this.$!<gridName>Grid.printPreview()' )
+
+  !this.supportListControl.popup   = !popup
+
+  -- popup Menus for error list and warning grid
+  !popup = !this.newMenu('popupErrorList')
+  !gridName = 'errorList'
+  !popup.add('callback', 'Add to 3D View',    |!this.addToGraphicalView('$!<gridName>',true)|,'')
+  !popup.add('callback', 'Remove from 3D View', |!this.addToGraphicalView('$!<gridName>',false)|,'')
+  !popup.add('separator')
+  !popup.add('toggle',   'Navigate in Explorer', |!this.navigateOnExplorer('$!<gridName>')|,'')
+  !popup.add('toggle',   'Show in 3D View',  |!this.navigateOn3dView('$!<gridName>')|,'')
+  !popup.add('separator' )
+  !popup.add('callback', 'Export to Excel...', |!this.exportToExcel('$!<gridName>')| )
+  !popup.add('callback', 'Print Preview', '!this.$!<gridName>Grid.printPreview()' )
+  !this.errorListControl.popup   = !popup
+
+  !popup = !this.newMenu('popupWarningList')
+  !gridName = 'warningList'
+  !popup.add('callback', 'Add to 3D View',    |!this.addToGraphicalView('$!<gridName>',true)|,'')
+  !popup.add('callback', 'Remove from 3D View', |!this.addToGraphicalView('$!<gridName>',false)|,'')
+  !popup.add('separator')
+  !popup.add('toggle',   'Navigate in Explorer', |!this.navigateOnExplorer('$!<gridName>')|,'')
+  !popup.add('toggle',   'Show in 3D View',  |!this.navigateOn3dView('$!<gridName>')|,'')
+  !popup.add('separator' )
+  !popup.add('callback', 'Export to Excel...', |!this.exportToExcel('$!<gridName>')| )
+  !popup.add('callback', 'Print Preview', '!this.$!<gridName>Grid.printPreview()' )
+  !this.warningListControl.popup   = !popup
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      addToGraphicalView
+-- Description: add to graphical view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      grid name
+--    2    R     BOOLEAN     add flag
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addToGraphicalView(!gridName is STRING, !addFlag is BOOLEAN)
+  !selectedItems = !this.$!<gridName>Grid.getSelectedRows()
+  if (!selectedItems.unset()) then
+    return
+  endif
+
+  do !entry values !selectedItems
+    !name = '/' & !entry[1]
+    !elementRef = !name.dbRef()
+    handle any
+      skip
+    endhandle
+
+    skip if (!elementRef.badRef())
+
+    if (!addFlag) then
+      !this.addElementOnGraphicalView(!elementRef)
+    else
+      REM $!<elementRef>
+    endif
+  enddo
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      addElementOnGraphicalView
+-- Description: add element on graphical view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element ref
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addElementOnGraphicalView(!elementRef is DBREF)
+  if (!elementRef.mCount eq 0) then
+    return
+  endif
+
+  !collect = object COLLECTION()
+  !collect.addType('HANG')
+  !collect.addType('SUPC')
+  !collect.addType('STRU')
+  !collect.addType('GENSEC')
+  !collect.scope(!elementRef)
+
+  !members = !collect.results()
+
+  !existFlag   = true
+  !addElements = object ARRAY()
+  do !entry values !members
+    skip if (!!comCheckElementInGraphicalView(!entry))
+    !addElements.append(!entry)
+    !existFlag = false
+  enddo
+
+  if (!existFlag.not()) then
+    !confirm = !!alert.confirm('Do you want to add ' & !elementRef.name & ' to 3D View')
+    if (!confirm eq 'YES') then
+      do !entry values !addElements
+        ADD $!<entry>
+      enddo
+    endif
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      navigateOnExplorer
+-- Description: Navigate to Explorer
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      grid name
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .navigateOnExplorer(!gridName is STRING)
+
+  !selectedItems = !this.$!<gridName>Grid.getSelectedRows()
+  if (!selectedItems.unset()) then
+    return
+  endif
+
+  !ceSet = false
+  unenhance all
+  do !item values !selectedItems
+    if (!gridName ne 'supportList') then
+      !refElement = !item[3].dbRef()
+      handle any
+        !elementRef = !this.getSelectedElementRef(!item[1])
+      elsehandle none
+        !elementRef = !refElement
+      endhandle
+    else
+      !elementRef = !this.getSelectedElementRef(!item[1])
+    endif
+
+    break if (!elementRef.badRef())
+
+    !this.highlightElement(!elementRef)
+
+    !isValidCondition = !this.$!<gridName>Control.popup.selected('Navigate in Explorer')
+    handle any
+      return
+    elsehandle none
+    endhandle
+
+    if (!isValidCondition.eq(true) and !ceSet.eq(false)) then
+      !!ce = !elementRef
+      !ceSet = true
+    endif
+  enddo
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      navigateOn3dView
+-- Description: Show in 3D View
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      grid name
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .navigateOn3dView(!gridName is STRING)
+  !isValidCondition = !this.$!<gridName>Control.popup.selected('Show in 3D View')
+  handle any
+    aid clear all $!<this.aidNumber>
+    return
+  elsehandle none
+  endhandle
+
+  if (!isValidCondition.not()) then
+    aid clear all $!<this.aidNumber>
+    return
+  endif
+
+  !selectedItems = !this.$!<gridName>Grid.getSelectedRows()
+  if (!selectedItems.unset()) then
+    return
+  endif
+
+  !elementRef = !this.getSelectedElementRef(!selectedItems[1][1])
+  if (!elementRef.badRef()) then
+    return
+  endif
+
+  !!comElementZoom3DView(!elementRef, !this.aidNumber)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      exportToExcel
+-- Description: export to excel
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      grid name
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .exportToExcel(!gridName is STRING)
+  if (!this.$!<gridName>Grid.getNumberRows() eq 0) then
+    !!alert.warning('No data to export')
+    return
+  endif
+
+  !fileName = 'healthcheck.xls'
+
+  using namespace 'Aveva.Core.Presentation'
+
+  !browser = object PMLFILEBROWSER('SAVE')
+  !pdmsUser = !!evarSplit('PDMSUSER')[1]
+
+  --show Browser
+  !browser.show(!pdmsUser, !fileName, 'Save To Excel', false, 'Microsoft Office Excel Files (*.xls)|*.xls', 1)
+  if (!browser.file().empty()) then
+    !!alert.message('Cancel exporting to excel file')
+    return
+  endif
+
+  !this.errorListGrid.setColumnVisibility(4, true)
+  !this.errorListGrid.setColumnVisibility(6, true)
+  !this.warningListGrid.setColumnVisibility(4, true)
+  !this.warningListGrid.setColumnVisibility(6, true)
+
+  using namespace 'Aveva.Core.Presentation'
+
+  !contents = !this.errorListGrid.getRows()
+  !contents.appendArray(!this.warningListGrid.getRows())
+
+  !headings = split('Support Name,Type,Ref. Name,ErrorType,Message,Details',',')
+
+  !exportGrid = object NETGRIDCONTROL()
+  !exportSource = object NETDATASOURCE('exportData', !headings, !contents)
+  !exportGrid.bindToDataSource(!exportSource)
+  !exportGrid.saveGridToExcel(!browser.file())
+  handle any
+    !!alert.message('Cancel exporting to excel file')
+  endhandle
+
+  !this.errorListGrid.setColumnVisibility(4, false)
+  !this.errorListGrid.setColumnVisibility(6,  false)
+  !this.warningListGrid.setColumnVisibility(4, false)
+  !this.warningListGrid.setColumnVisibility(6, false)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getSelectedElementRef
+-- Description: get selected element ref
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      element name
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       return to selected element reference
+--
+------------------------------------------------------------------------
+define method .getSelectedElementRef(!elementName is STRING) is DBREF
+  !element = object DBREF()
+
+  !name = '/' & !elementName
+  !element = !name.dbRef()
+
+  handle any
+    !!alert.message(!!error.text)
+    return !element
+  endhandle
+
+  if (!element.badRef()) then
+    !!alert.message(!selectedItems[1][1] & ' is unknown reference')
+    return !element
+  endif
+
+  return !element
+endmethod
+-- End of method
+
+
+------------------------------------------------------------------------
+--
+-- Method:      supportListRightClick
+-- Description: support list right click
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       args
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .supportListRightClick(!args is ARRAY)
+  !this.supportListControl.showPopup(!args[0], !args[1])
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      errorListRightClick
+-- Description: error list right click
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       args
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .errorListRightClick(!args is ARRAY)
+  !this.errorListControl.showPopup(!args[0], !args[1])
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      warningListRightClick
+-- Description: warning list right click
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       args
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .warningListRightClick(!args is ARRAY)
+  !this.warningListControl.showPopup(!args[0], !args[1])
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      selectChangeOnSupportList
+-- Description: select change on support list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       data
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .selectChangeOnSupportList(!data is ARRAY)
+  !this.navigateOnExplorer('supportList')
+  !this.navigateOn3dView('supportList')
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      selectChangeOnErrorList
+-- Description: select change on error list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       data
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .selectChangeOnErrorList(!data is ARRAY)
+  !this.populateDetailMessages('errorList')
+  !this.navigateOnExplorer('errorList')
+  !this.navigateOn3dView('errorList')
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      selectChangeOnWarningList
+-- Description: select change on warning list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       data
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .selectChangeOnWarningList(!data is ARRAY)
+  !this.populateDetailMessages('warningList')
+  !this.navigateOnExplorer('warningList')
+  !this.navigateOn3dView('warningList')
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setCurrentElement
+-- Description: set current element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setCurrentElement()
+  !!mdssilent = TRUE
+
+  if (subs(!this.ceName.val,1,1) eq '/')then
+    !this.ceName.val = after(!!ce.name, '/')
+  else
+    !this.ceName.val = !!ce.name
+  endif
+
+  !supportName = !!mdsgetsuppname(!!ce)
+
+  if (!supportName eq 'ABORT') then
+    return
+  endif
+
+  if (defined(!!mdssilent)) then
+    !!mdssilent.delete()
+  endif
+
+  !this.ceName.val = after(!supportName, '/')
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      addSupportList
+-- Description: add support list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addSupportList()
+
+  !this.setCurrentElement()
+  !this.healthCheckObject.loadSupports()
+  !this.populateGrid('supportList', !this.healthCheckObject.supportList)
+  !this.populateGrid('errorList',   object ARRAY())
+  !this.populateGrid('warningList', object ARRAY())
+  !this.populateDetailMessages('errorList')
+  !this.populateDetailMessages('warningList')
+
+endmethod
+-- End of method
+
+
+------------------------------------------------------------------------
+--
+-- Method:      addSupports
+-- Description: add support list using generic findSupports
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addSupports()
+
+  !this.setCurrentElement()
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.find(false, 'QUERY_EDITORCHECK', !edgCallbackObject, false, false, true, 'Pick Support to be checked or <ESC> to finish')
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      populateGrid
+-- Description: populate grid
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      grid name
+--    2    R     ARRAY       contents
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .populateGrid(!gridName is STRING, !contents is ARRAY)
+  if (!gridName eq 'supportList') then
+    !headings = split('Support Name,Type,Result,Description',',')
+  else
+    !headings = split('Support Name,Type,Ref. Name,ErrorType,Message,Details',',')
+  endif
+
+  using namespace 'Aveva.Core.Presentation'
+
+  !contestWithoutSlash = !this.remRowNameLeadingSlash(!contents)
+
+  -- Bind data to grid
+  !nds = object NETDATASOURCE('Grid', !headings, !contestWithoutSlash)
+  !this.$!<gridName>Grid.bindToDataSource(!nds)
+
+  if (!gridName eq 'errorList') then
+    if (!contestWithoutSlash.size() gt 0) then
+      !this.$!<gridName>Frame.tag = 'Error Messages (' & !contestWithoutSlash.size() & ')'
+    else
+      !this.$!<gridName>Frame.tag = 'Error Messages'
+    endif
+
+    !this.$!<gridName>Grid.setColumnVisibility(4, false)
+    !this.$!<gridName>Grid.setColumnVisibility(6, false)
+  elseif (!gridName eq 'warningList') then
+    if (!contestWithoutSlash.size() gt 0) then
+      !this.$!<gridName>Frame.tag = 'Warning Messages (' & !contestWithoutSlash.size() & ')'
+    else
+      !this.$!<gridName>Frame.tag = 'Warning Messages'
+    endif
+
+    !this.$!<gridName>Grid.setColumnVisibility(4, false)
+    !this.$!<gridName>Grid.setColumnVisibility(6, false)
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      populateDetailMessages
+-- Description: populate detail messages
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      grid name
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .populateDetailMessages(!gridName is STRING)
+
+  if (!this.$!<gridName>Grid.getRows().unset()) then
+    !this.$!<gridName>Details.dText = object ARRAY()
+    return
+  endif
+
+  !selectedRows = !this.$!<gridName>Grid.getSelectedRowTags()
+  if (!selectedRows.unset()) then
+    !index = 1
+  else
+    !index = !selectedRows[1].real()
+  endif
+
+  if (!gridName eq 'errorList') then
+    !detailMessages = !this.healthCheckObject.errorMessages[!index][7].detailMessage
+
+    handle (2,752)
+      !detailMessages = object ARRAY()
+    endhandle
+  else
+    !detailMessages = !this.healthCheckObject.warningMessages[!index][7].detailMessage
+    handle (2,752)
+      !detailMessages = object ARRAY()
+    endhandle
+  endif
+
+  !this.$!<gridName>Details.dText = !detailMessages
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      pickElement
+-- Description: pick element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .pickElement()
+  !this.pickedElements.clear()
+
+  unenhance all
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.find(false, 'QUERY_EDITORCHECK', !edgCallbackObject, true, true, false, 'Pick Support to be checked or <ESC> to finish')
+
+endmethod
+-- End of method
+
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG
+--
+----------------------------------------------------------------------
+define method .edgCallback()
+
+  if (!!findSupports.selectedSupports.size().eq(0)) then
+    return
+  endif
+
+  if (!!mdshealthcheck.shown() neq TRUE) then
+
+    !this.supportListGrid.cleargriddata()
+    !this.populateGrid('errorList',   object ARRAY())
+    !this.populateGrid('warningList', object ARRAY())
+    !this.populateDetailMessages('errorList')
+    !this.populateDetailMessages('warningList')
+    !!mdshealthcheck.show('FREE')
+
+  endif
+
+  !column = !this.supportListGrid.getColumn(1)
+  !existSupportNames = !this.addColumnNameLeadingSlash(!column)
+  !gridRows = !this.supportListGrid.getRows()
+  !rows = !this.addRowNameLeadingSlash(!gridRows)
+
+  !this.healthCheckObject.loadSupports(!existSupportNames, !rows, !!findSupports.selectedSupports)
+  !this.populateGrid('supportList', !this.healthCheckObject.supportList)
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      addSourceElement
+-- Description: add source element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     EDGPICKDATA pick data
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addSourceElement(!pickData is EDGPICKDATA)
+  !supportName = !!mdsgetsuppname(!pickData.item)
+  if (!supportName eq 'ABORT') then
+    !!alert.message('Pick Support')
+    return
+  endif
+
+  !elementRef = !supportName.dbRef()
+  !index = !this.pickedElements.findFirst(!elementRef)
+  if (!index.set()) then
+    unenhance $!elementRef
+    !this.pickedElements.remove(!index)
+  else
+    enhance $!elementRef colour $!!gphColOpt.highlight.code
+    !this.pickedElements.append(!elementRef)
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      appendSupportListByPicking
+-- Description: append support list by picking
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .appendSupportListByPicking()
+  unenhance all
+
+  !existSupportNames = !this.supportListGrid.getColumn(1)
+  !this.healthCheckObject.loadSupports(!existSupportNames, !this.supportListGrid.getRows(), !this.pickedElements)
+  !this.populateGrid('supportList', !this.healthCheckObject.supportList)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      validateSupports
+-- Description: validate supports
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     check all flag
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .validateSupports(!checkAllFlag is BOOLEAN)
+
+  !rows = !this.supportListGrid.getRows()
+  !allSupports = !this.addRowNameLeadingSlash(!rows)
+
+  if (!allSupports.unset()) then
+    !!alert.message('No data in the Support List')
+    return
+  endif
+
+  if (!checkAllFlag) then
+    !selectedSupports = !allSupports
+    !this.healthCheckObject.runCheck(!selectedSupports)
+  else
+
+    !selectedRows = !this.supportListGrid.getSelectedRows()
+    !selectedSupports = !this.addRowNameLeadingSlash(!selectedRows)
+
+    if (!selectedSupports.unset()) then
+      !!alert.message('Select item(s) on the support list')
+      return
+    endif
+
+    !this.healthCheckObject.runCheck(!allSupports, !this.supportListGrid.getSelectedRowTags())
+  endif
+
+  !this.populateGrid('supportList', !this.healthCheckObject.checkResults)
+  !this.populateGrid('errorList', !this.healthCheckObject.errorMessages)
+  !this.populateGrid('warningList', !this.healthCheckObject.warningMessages)
+  !this.populateDetailMessages('errorList')
+  !this.populateDetailMessages('warningList')
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      highlightElement
+-- Description: highlight element on 3D view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .highlightElement(!elementRef is DBREF)
+  enhance $!elementRef colour $!!gphColOpt.highlight.code
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      deleteSelectedRows
+-- Description: delete selected rows in the grids
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .deleteSelectedRows()
+  !selectedItems = !this.supportListGrid.getSelectedRows()
+  if (!selectedItems.unset()) then
+    return
+  endif
+
+  !this.deleteSelectedRow('errorList',!selectedItems)
+  !this.deleteSelectedRow('warningList',!selectedItems)
+
+  !this.supportListGrid.deleteSelectedRows()
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      deleteSelectedRows
+-- Description: delete selected rows in the grids
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      grid name
+--    1    R     ARRAY       selected items
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .deleteSelectedRow(!gridName is STRING, !selectedItems is ARRAY)
+  if (!gridName eq 'errorList') then
+    !destArrayName = 'errorMessages'
+  else
+    !destArrayName = 'warningMessages'
+  endif
+
+  !supportNames   = !this.$!<gridName>Grid.getColumn(1)
+
+  !removeIndices  = object ARRAY()
+
+  do !checkData values !selectedItems
+    !checkName = !checkData[1]
+    !indices = !supportNames.find(!checkName)
+    skip if (!indices.unset())
+    !removeIndices.appendArray(!indices)
+  enddo
+
+  !removeIndices.sort().invert()
+  do !index values !removeIndices
+    !this.healthCheckObject.$!<destArrayName>.remove(!index.real())
+  enddo
+
+  !this.populateGrid(!gridName, !this.healthCheckObject.$!<destArrayName>)
+  !this.populateDetailMessages(!gridName)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      tidy
+-- Description: tidy
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .tidy()
+  aid clear all $!<this.aidNumber>
+  handle (41,6)
+  endhandle
+
+  unenhance all
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      remRowNameLeadingSlash
+-- Description: Remove leading slash from row first (NAME) column values
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       contents
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .remRowNameLeadingSlash(!contents is ARRAY) is ARRAY
+
+  do !row values !contents
+    if (subs(!row[1],1,1) eq '/')then
+      !name = after(!row[1], '/')
+      !row[1] =  !name
+    endif
+  enddo
+  return !contents
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      addColumnNameLeadingSlash
+-- Description: Add leading slash to column values
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       contents
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addColumnNameLeadingSlash(!contents is ARRAY) is ARRAY
+
+  do !column values !contents
+    if (subs(!column, 1, 1) neq '/')then
+      !name =  '/' & !column
+      !column = !name
+    endif
+  enddo
+
+  return !contents
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      addRowNameLeadingSlash
+-- Description: Add leading slash to row first (NAME) column values
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       contents
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .addRowNameLeadingSlash(!contents is ARRAY) is ARRAY
+
+  do !row values !contents
+    if (subs(!row[1],1,1) neq '/')then
+      !name =  '/' & !row[1]
+      !row[1] = !name
+    endif
+  enddo
+  return !contents
+
+endmethod

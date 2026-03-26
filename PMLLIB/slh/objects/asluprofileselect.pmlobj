@@ -1,0 +1,507 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            asluprofileselect.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Stephen Hudson
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     GUI object for defining profiles available in an assembly
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addGadget(GADGET,STRING)         -
+--  addGadget(GADGET,STRING,BOOLEAN) -
+--  addGadget(GADGET,STRING,GADGET)  -
+--  asluprofileselect(FORM)          -
+--  asluprofileselect(FORM,REAL)     -
+--  dtext(REAL)                      ARRAY
+--  load()                           -
+--  loadDDSE(ASLODDSESPREF,REAL)     -
+--  loadGENSEC(DBREF,REAL)           -
+--  loadSpref(DBREF,STRING,REAL)     -
+--  readJointLine(REAL)              STRING
+--  readJustification(REAL)          STRING
+--  readMemberLine(REAL)             STRING
+--  readProfile(REAL)                DBREF
+--  readProfiles(REAL,ARRAY)         ARRAY
+--  removeProfile(REAL)              -
+--  rtext(REAL)                      ARRAY
+--  selectProfile(REAL)              -
+--  setGadget(ARRAY,ARRAY,REAL)      -
+--  setProfile(REAL,PROFILECATALOGUEDATA) -
+--  setWizard()                      -
+--
+define object ASLUPROFILESELECT
+
+member .mData  is ARRAY
+member .mDescriptions is ARRAY
+member .mGadget is ARRAY
+member .mIcon is ARRAY
+member .mForm is FORM
+member .mHasGtype is ARRAY
+member .mErrorIcon is STRING
+member .mProfilePage is REAL
+
+endobject
+--------------------------------------------------
+define method .asluprofileselect(!aForm is FORM)
+-- Constructor
+-- Note that passed form must have a member called .mProfileSelect which is of this type
+!this.asluprofileselect( !aForm, object REAL() )
+
+endmethod
+--------------------------------------------------
+define method .asluprofileselect(!aForm is FORM, !aProfilePage is REAL)
+-- Constructor
+-- Note that passed form must have a member called .mProfileSelect which is of this type
+!this.mData = object ARRAY()
+!this.mForm = !aForm
+!this.mErrorIcon = 'AVEVASHAREDICONS>ID_INCOMPLETE>16'
+if (not !!appdesmain.isRibbon() ) then
+    !this.mErrorIcon   =  !!pml.getPathName('slhwarning.png')
+endif
+!this.mProfilePage = !aProfilePage
+
+endmethod
+--------------------------------------------------
+define method .addGadget(!aGadget is GADGET, !aDescription is STRING)
+-- Add gadget to list of gadgets for profiles
+-- Called from form constructor
+!this.addGadget(!aGadget, !aDescription, false)
+
+endmethod
+--------------------------------------------------
+define method .addGadget(!aGadget is GADGET, !aDescription is STRING, !aIcon is GADGET)
+-- Add gadget to list of gadgets for profiles
+-- Called from form constructor
+!this.addGadget(!aGadget, !aDescription, false)
+!this.mIcon.append( !aIcon )
+!aIcon.addPixmap(!this.mErrorIcon)
+!aIcon.settooltip('A profile specification must be selected')
+
+endmethod
+--------------------------------------------------
+define method .addGadget(!aGadget is GADGET, !aDescription is STRING, !aHasGtype is BOOLEAN)
+-- Add gadget to list of gadgets for profiles
+-- Called from form constructor
+!this.mDescriptions.append(!aDescription)
+if (!aGadget.type() eq 'TEXT'  ) then
+    !aGadget.tag = !aDescription
+    !aGadget.editable = false
+    !this.mHasGtype.append( false )
+else
+    !vHeading[1] = !aDescription
+    !vHeading[2] = 'Justification'
+    if (!aHasGtype) then
+        !vHeading[3] = 'Gtype'
+        !this.mHasGtype.append( true )
+    else
+        !this.mHasGtype.append( false )
+    endif
+    !aGadget.setheadings(!vHeading)
+endif
+!this.mGadget.append(!aGadget)
+!this.mData.append( object ARRAY() )
+
+endmethod
+--------------------------------------------------
+define method .load()
+-- Load method
+do !vGadget values !this.mGadget
+    !vGadget.clear()
+enddo
+do !vGadget values !this.mIcon
+-- Make icon visible
+   if (!vGadget.set() ) then
+       !vGadget.visible = true
+   endif
+enddo
+
+do !vIndex indices !this.mData
+    !this.mData[!vIndex] = object ARRAY()
+enddo
+
+!this.setWizard()
+
+endmethod
+---------------------------------------------
+define method .rtext(!aID is REAL) is ARRAY
+-- Private method
+-- return array of sprefs as strings
+!rRtext = object ARRAY()
+if (!this.mGadget[!aID].type() eq 'TEXT' ) then
+    !rRtext[1] = !this.mGadget[!aID].val
+else
+    !rRtext = !this.mGadget[!aID].rtext
+endif
+
+return !rRtext
+
+endmethod
+---------------------------------------------
+define method .dtext(!aID is REAL) is ARRAY
+-- Private method
+-- return array of sprefs as strings with justification and possible gtype
+!rDtext = object ARRAY()
+if (!this.mGadget[!aID].type() eq 'TEXT' ) then
+    !rDtext[1] = !this.mGadget[!aID].val
+else
+    !rDtext = !this.mGadget[!aID].dtext
+endif
+
+return !rDtext
+
+endmethod
+---------------------------------------------
+define method .loadDDSE(!aDDSE is ASLODDSESPREF, !aID is REAL)
+-- Load Profile into gadget
+!vSpecs = !aDDSE.sprefs()
+!vJustifications = !aDDSE.justifications()
+
+!vDtext = !this.dtext(!aID)
+!vRtext = !this.rtext(!aID)
+-- Load all available profiles
+do !vIndex indices !vSpecs
+    !vText = !vSpecs[!vIndex].flnm
+    if (!vRtext.findfirst(!vText).unset() ) then
+        !vRtext.append(!vText)
+        if (!this.mGadget[!aID].type() eq 'TEXT' ) then
+-- Text Gadget
+            !vDtext.append(!vText)
+        else
+-- List Gadget
+            !vRow[1] = !vText
+            !vRow[2] = !vJustifications[!vIndex]
+            if (!this.mHasGtype[!aID] ) then
+                !vRow[3] = !vSpecs[!vIndex].catref.gtype
+            endif
+            !vDtext.append(!vRow)
+        endif
+        !vProfileData =  object PROFILECATALOGUEDATA()
+        !vProfileData.catalogueReference = !vSpecs[!vIndex]
+        !vProfileData.justificationLine = !vJustifications[!vIndex]
+        !this.mData[!aID].append( !vProfileData )
+        if (!this.mGadget[!aID].type() eq 'TEXT' ) then
+-- Don't bother looking for others if we're only displaying one
+            break
+        endif
+    endif
+enddo
+
+!this.setGadget( !vDtext, !vRtext, !aID)
+
+endmethod
+---------------------------------------------
+define method .loadSpref(!aSpref is DBREF, !aJustification is STRING, !aID is REAL)
+-- Load Spref and Justification into gadget
+-- Calculate display text
+!vDtext = !this.dtext(!aID)
+!vRtext = !this.rtext(!aID)
+!vText = !aSpref.flnm
+-- Load object
+!vProfileData =  object PROFILECATALOGUEDATA()
+!vProfileData.catalogueReference = !aSpref
+!vProfileData.justificationLine = !aJustification
+-- Save
+!vRtext.append( !vText )
+if (!this.mGadget[!aID].type() eq 'TEXT' ) then
+    !vDtext[1] = !vText & '(' & !aJustification & ')'
+    !this.mData[!aID][1] =  !vProfileData
+else
+    !vRow[1] = !vText
+    !vRow[2] = !aJustification
+    if (!this.mHasGtype[!aID] ) then
+        !vRow[3] = !aSpref.catref.gtype
+    endif
+    !vDtext.append(!vRow)
+    !this.mData[!aID].append( !vProfileData )
+endif
+
+!this.setGadget( !vDtext, !vRtext, !aID)
+
+endmethod
+---------------------------------------------
+define method .setGadget(!aDtext is ARRAY, !aRtext is ARRAY, !aID is REAL)
+-- Private method
+-- Set gadget depending on type
+if (!this.mGadget[!aID].type() eq 'TEXT' ) then
+    if (!aDtext.size() ge 1) then
+        !this.mGadget[!aID].val = !aDtext[1]
+    else
+        !this.mGadget[!aID].val = ''
+    endif
+else
+    !this.mGadget[!aID].dtext = !aDtext
+    !this.mGadget[!aID].rtext = !aRtext
+endif
+-- Make icon invisible
+if (!this.mIcon.size() ge !aID and !this.mIcon[!aID].set() ) then
+   !this.mIcon[!aID].visible = false
+endif
+!this.setWizard()
+
+endmethod
+---------------------------------------------
+define method .loadGENSEC(!aGensec is DBREF, !aID is REAL)
+-- Load Profile into gadget
+
+!vDtext = !this.dtext(!aID)
+!vText = !aGensec.spref.flnm
+if (!this.mGadget[!aID].type() eq 'TEXT' ) then
+    !vDtext[1]=!vText
+    if (!aGensec.jusl.set() ) then
+        if (!aGensec.type eq 'GENSEC' and !aGensec.memline.set() ) then
+            if (!aGensec.jlnstart.set() ) then
+                !this.mGadget[!aID].val = !vDtext[1] & ' (' & !aGensec.jusl & '/' & !aGensec.memline & '/' & !aGensec.jlnstart & ')'
+            else
+                !this.mGadget[!aID].val = !vDtext[1] & ' (' & !aGensec.jusl & '/' & !aGensec.memline & '/?)'
+            endif
+        else
+            if (!aGensec.type eq 'GENSEC' and !aGensec.jlnstart.set() ) then
+                !this.mGadget[!aID].val = !vDtext[1] & ' (' & !aGensec.jusl & '/?/' & !aGensec.jlnstart & ')'
+            else
+                !this.mGadget[!aID].val = !vDtext[1] & ' (' & !aGensec.jusl & '/?/?)'
+            endif
+        endif
+    else
+        if (!aGensec.type eq 'GENSEC' and !aGensec.memline.set() ) then
+            if (!aGensec.jlnstart.set() ) then
+                !this.mGadget[!aID].val = !vDtext[1] & ' (?/' & !aGensec.memline & '/' & !aGensec.jlnstart & ')'
+            else
+                !this.mGadget[!aID].val = !vDtext[1] & ' (?/' & !aGensec.memline & '/?)'
+            endif
+        else
+            if (!aGensec.type eq 'GENSEC' and !aGensec.jlnstart.set() ) then
+                !this.mGadget[!aID].val = !vDtext[1] & ' (?/?/' & !aGensec.jlnstart & ')'
+            else
+                !this.mGadget[!aID].val = !vDtext[1] & ' (?/?/?)'
+            endif
+        endif
+    endif
+    !vProfileData =  object PROFILECATALOGUEDATA(!aGensec)
+    !this.mData[!aID][1] = !vProfileData
+elseif (!vDtext.findfirst(!vText).unset() ) then
+    !vDtext.append(!vText)
+    !this.mGadget[!aID].dtext = !vDtext
+    !vProfileData =  object PROFILECATALOGUEDATA(!aGensec)
+    !this.mData[!aID].append( !vProfileData )
+endif
+-- Make icon invisible
+if (!this.mIcon.size() ge !aID and !this.mIcon[!aID].set() ) then
+   !this.mIcon[!aID].visible = false
+endif
+!this.setWizard()
+
+endmethod
+---------------------------------------------
+define method .readProfile(!aID is REAL) is DBREF
+-- Retrieve spec from gadget
+!rSpec = object DBREF()
+if (!this.mGadget[!aID].type() eq 'TEXT' ) then
+--    !vString = !this.mGadget[!aID].val
+    if (!this.mData[!aID].size() ge 1) then
+        !rSpec = !this.mData[!aID][1].catalogueReference
+    endif
+else
+    !vIndex = !this.mGadget[!aID].val
+    if (!this.mData[!aID].size() ge !vIndex) then
+        !rSpec = !this.mData[!aID][!vIndex].catalogueReference
+    endif
+endif
+
+return !rSpec
+
+endmethod
+---------------------------------------------
+define method .readJustification( !aID is REAL) is STRING
+-- Retrieve spec from gadget
+if (!this.mData[!aID].size() le 0) then
+    !vIndex = 0
+elseif (!this.mGadget[!aID].type() eq 'TEXT' ) then
+    !vIndex = 1
+else
+    !vIndex = !this.mGadget[!aID].val
+endif
+if (!vIndex.set() and !vIndex gt 0) then
+    !vJustifications = object ARRAY()
+    do !vProfileData values !this.mData[!aID]
+        !vJustifications.append(!vProfileData.justificationLine)
+    enddo
+    !rJustification = !vJustifications[!vIndex]
+else
+    !rJustification = object STRING()
+endif
+
+return !rJustification
+
+endmethod
+---------------------------------------------
+define method .readMemberLine( !aID is REAL) is STRING
+-- Retrieve spec from gadget
+if (!this.mData[!aID].size() le 0) then
+    !vIndex = 0
+elseif (!this.mGadget[!aID].type() eq 'TEXT' ) then
+    !vIndex = 1
+else
+    !vIndex = !this.mGadget[!aID].val
+endif
+if (!vIndex.set() and !vIndex gt 0) then
+    !vMemberLines = object ARRAY()
+    do !vProfileData values !this.mData[!aID]
+        !vMemberLines.append(!vProfileData.memberLine)
+    enddo
+    !rMemberLine = !vMemberLines[!vIndex]
+else
+    !rMemberLine = object STRING()
+endif
+
+return !rMemberLine
+
+endmethod
+---------------------------------------------
+define method .readJointLine( !aID is REAL) is STRING
+-- Retrieve spec from gadget
+if (!this.mData[!aID].size() le 0) then
+    !vIndex = 0
+elseif (!this.mGadget[!aID].type() eq 'TEXT' ) then
+    !vIndex = 1
+else
+    !vIndex = !this.mGadget[!aID].val
+endif
+if (!vIndex.set() and !vIndex gt 0) then
+    !vJointLines = object ARRAY()
+    do !vProfileData values !this.mData[!aID]
+        !vJointLines.append(!vProfileData.jointLine)
+    enddo
+    !rJointLine = !vJointLines[!vIndex]
+else
+    !rJointLine = object STRING()
+endif
+
+return !rJointLine
+
+endmethod
+---------------------------------------------
+define method .readProfiles(!aID is REAL, !rJustifications is ARRAY) is ARRAY
+-- Retrieve spec from gadget
+!rSprefs = object ARRAY()
+!rJustifications = object ARRAY()
+do !vProfileData values !this.mData[!aID]
+    !rSprefs.append(!vProfileData.catalogueReference)
+    !rJustifications.append(!vProfileData.justificationLine)
+enddo
+
+return !rSprefs
+
+endmethod
+---------------------------------------------
+define method .selectProfile(!aID is REAL)
+
+  -- Set default JusLine required for different types of profiles, if
+  -- the one of the plines can't be found then NA is used.
+  !vPlineList  = ARRAY()
+  !vPlineList.append('TOS')
+  !vPlineList.append('LTOC')
+  !vPlineList.append('TOAX')
+
+  -- Selection form title
+  !vTitle = !this.mDescriptions[!aID]
+
+  -- Action to be carried out
+  !vAction             = !this.mForm.fullname() & '.mProfileSelect.setProfile(' & !aID & ', !this.catalogueProfile)'
+
+  -- Profile Data
+  if ( !this.mData[!aID].size() gt 0 ) then
+    !vProfileData        = !this.mData[!aID][1]
+else
+    !vProfileData = object PROFILECATALOGUEDATA()
+endif
+  -- Setup object for profile selection
+  !vProfileSelection   = object PROFILESELECTION(!vTitle, !vAction)
+
+  !vProfileSelection.profiledata(!vProfileData)
+  !vProfileSelection.defaultplines(!vPlineList)
+
+  -- Display profile selection form
+  !vProfileSelection.show()
+
+endmethod
+---------------------------------------------
+define method .removeProfile(!aID is REAL)
+  -- Remove profile from list (only works for list gadgets!)
+
+if (not !this.mGadget[!aID].type() eq 'TEXT' ) then
+  !vIndex = !this.mGadget[!aID].val
+  !this.mData[!aID].remove(!vIndex)
+
+  !vDtext = !this.mGadget[!aID].dtext
+  !vDtext.remove(!vIndex )
+  !this.mGadget[!aID].dtext = !vDtext
+endif
+
+endmethod
+---------------------------------------------
+define method .setProfile(!aID is REAL, !aProfileData is PROFILECATALOGUEDATA)
+-- Saves selected profile
+  -- Initialise Variable
+  !vSpref = !aProfileData.catalogueReference
+  !vJusl = !aProfileData.justificationLine
+
+  if (!this.mGadget[!aID].type() eq 'TEXT' ) then
+      !this.mData[!aID][1] = !aProfileData
+      !this.mGadget[!aID].val = !vSpref.name & ' (' & !vJusl & '/' & !aProfileData.memberLine & '/' & !aProfileData.jointLine & ')'
+  else
+      !this.mData[!aID].append( !aProfileData )
+      !vDtext = !this.mGadget[!aID].dtext
+      !vRow[1] = !vSpref.flnn
+      !vRow[2] = !vJusl
+      if (!this.mHasGtype[!aID] ) then
+          !vRow[3] = !vSpref.catref.gtype
+      endif
+      !vDtext.append(  !vRow )
+      !this.mGadget[!aID].dtext = !vDtext
+  endif
+-- Make icon invisible
+   if (!this.mIcon.size() ge !aID and !this.mIcon[!aID].set() ) then
+       !this.mIcon[!aID].visible = false
+   endif
+   !this.setWizard()
+
+endmethod
+---------------------------------------------
+define method .setWizard()
+-- Allow/disallow user to advance to next page
+-- Check all values have been selected
+!vAllow = true
+do !vData values !this.mData
+    if ( !vData.size() le 0 ) then
+        !vAllow = false
+        break
+    endif
+enddo
+-- Call wizard method
+if (!this.mForm.set() and !this.mProfilePage.set() ) then
+    !unusedTest =  !this.mForm.mwizard
+    handle (2,759)
+-- Object does not have a member MWIZARD
+    elsehandle NONE
+        if (!vAllow) then
+            !this.mForm.mwizard.complete(!this.mProfilePage)
+        else
+            !this.mForm.mwizard.incomplete(!this.mProfilePage)
+        endif
+    endhandle
+endif
+
+endmethod
+---------------------------------------------

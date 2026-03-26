@@ -1,0 +1,265 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            chkStairFlightAttributes.pmlfnc
+--   Type:          Function Definition
+--   Group:         Checking routines
+--     Keyword:     CHECK
+--   Module:        design
+--   Replaces:
+--
+-- Author:          J.Wyatt
+-- Created:         Thu May 03 09:00:00 BST 2012
+--
+--
+-- Description:
+-- Check Rung Ladder Attributes.
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element to be checked
+--    2   R      CHECK       Check object
+-- Return:
+--   [Data Type] [Description]
+--    CHECKRETURN Return data from check function.
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!chkStairFlightAttributes (!element is DBREF, !dummyCheck is CHKDEFINITION) is CHKRETURN
+
+  -- Initialise Variables
+  !return         = object CHKRETURN()
+  !return.passed  = true
+
+  --Load constraint keys
+  !constrKeys = ARRAY()
+
+  -- RLADDR attribute checks
+  !constrKeys.append('EXTE')  $* 1  Min/max extension
+--  !constrKeys.append('TOLE')  $* 2  Rise Adjustment
+  !constrKeys.append('HEIG')  $* 3  Overall Height
+  !constrKeys.append('OVER')  $* 4  Step/Tread Overlap
+  !constrKeys.append('LAND')  $* 5  Landing Length
+  !constrKeys.append('HEAD')  $* 6  Headroom
+  !constrKeys.append('PITC')  $* 7  Pitch Angle
+  !constrKeys.append('PACE')  $* 8  Pitch Validation Value
+  !constrKeys.append('GOIN')  $* 9  Going/Step Width
+  !constrKeys.append('RISE')  $* 10 Riser/Step Height
+  !constrKeys.append('NOOF')  $* 11 Number of Steps
+  !constrKeys.append('WIDT')  $* 12 Stair/Tread width
+--  !constrKeys.append('SCLE')  $* 13 Clearance
+
+  !default = !element.aslSbStandard
+  !defaultValues = object ASLODEFAULT(!default, 'STRFLT', !constrKeys)
+
+
+  --ANALYSE STAIR
+  -- Values read directly from STRFLT
+  !rise  = !element.rise
+  !going = !element.going[1]
+  !width = !element.tWidth
+  !pitch = !element.pitch[1]
+  !isLayout = !element.layoutMode
+  !headroom = !element.headroom
+  !overlap = !element.treadOverlap
+
+  !instOptions = !element.instOptions.split(';')
+  !toPlane = !instOptions[2].upcase().eq('TOPLANE')
+  !crankedStr = !instOptions[7].upcase().eq('CRANK')
+
+  -- Values read from STRFLT members
+  !rpath  = object DBREF()
+  !landing = object DBREF()
+  !upperExt = object DBREF()
+  !lowerExt = object DBREF()
+  !isLanding  = false
+  !isUpperExt = false
+  !isLowerExt = false
+  do !mem values !element.members
+    if (!mem.type eq 'RPATH') then
+      !rpath = !mem
+    elseif (!mem.type eq 'INTLNG') then
+      !isLanding = true
+      !landing = !mem
+      !landingHeight = !mem.pos.up
+    elseif (!mem.type eq 'TOPEXT') then
+      !isUpperExt = true
+      !upperExt = !mem
+    elseif (!mem.type eq 'BOTEXT') then
+      !isLowerExt = true
+      !lowerExt = !mem
+    endif
+  enddo
+
+  if (!rpath.unset()) then
+    !return.messages[1] = 'Stair is invalid as it has no RPATH.'
+    !return.passed = false
+    return !return
+  endif
+
+  -- Locate landing and extensions if layout stair
+  !positions = object ARRAY()
+  !sameUpAt = object ARRAY()
+  do !x from 1 to !rpath.members.size()
+    !pointr = !rpath.members[!x]
+    !positions.append(!pointr.pos.wrt(!element))
+    if (!x gt 1 and !positions.last().up eq !temp) then
+      !sameUpAt.append(!x - 1)
+    endif
+    !temp = !positions.last().up
+  enddo
+
+  if !isLayout then
+    do !x from 1 to !sameUpAt.size()
+      !val = !sameUpAt[!x]
+      if (!val eq 1) then
+        !isLowerExt = true
+      elseif (!val gt 1 and !positions.last().up neq !positions[!val].up) then
+        !isLanding = true
+        !landingHeight = !positions[!val].up
+      elseif (!val gt 1) then
+        !isUpperExt = true
+      endif
+    enddo
+  endif
+
+  if (!instOptions[3].upcase() eq 'IRISE') then
+    !positions[1] = !positions[1].offset(!element.orientation.yDir(), !going + !overlap)
+    !initialRise = true
+  endif
+
+  !totRise = !positions.last().up - !positions[1].up
+  !totRise = !totRise.abs()
+
+  !landingAt = 2
+  if (!isLowerExt) then
+    !lowerExtSize = !positions[1].distance(!positions[2])
+    !landingAt = 3
+  endif
+  if (!isLanding) then
+    !landingSize = !positions[!landingAt].distance(!positions[!landingAt + 1])
+  endif
+  if (!isUpperExt) then
+    !upperExtSize = !positions.last().distance(!positions[!positions.size() - 1])
+  endif
+
+  -- Values calculated from values read above
+  !rises = !totRise / !rise
+  !rises = !rises.nint()
+  if !isLanding then
+    !heights[1]  = !landingHeight
+    !heights[2]  = !totRise - !landingHeight
+    !numberRises[1] = !landingHeight / !rise
+    !numberRises[1] = !numberRises[1].nint()
+    !numberRises[2] = !rises - !numberRises[1]
+  endif
+  !belowAbove = 'below above'
+
+$( Left over items that could be used for more checks
+  !crankedStr  BOOL
+  !toPlane     BOOL
+  !initialRise BOOL
+  !landingFlush
+$)
+
+  !error     = object STRING()
+  !assembly  = object DBREF()
+  !returnVal = object REAL()
+
+  do !i index !defaultValues.mconstrKeys
+    !key = !defaultValues.mconstrKeys[!i]
+
+    if !key.eq('EXTE') then
+      --Check required for both top and bottom extensions
+      if (!isLowerExt) then
+        !valid = !defaultValues.mconstraints[!i].checkReal(!lowerExtSize, !assembly, !returnVal, !error)
+        if !valid.not() then
+          !return.passed = false
+          !return.messages.append('Lower Extension Length (' & !lowerExtSize & '): ' & !error & '.')
+        endif
+      endif
+      if (!isUpperExt) then
+        !valid = !defaultValues.mconstraints[!i].checkReal(!upperExtSize, !assembly, !returnVal, !error)
+        if !valid.not() then
+          !return.passed = false
+          !return.messages.append('Upper Extension Length (' & !upperExtSize & '): ' & !error & '.')
+        endif
+      endif
+      skip
+
+    elseif !key.eq('HEIG') then
+      --Check required for both flights if there is a landing
+      if !isLanding then
+        do !j to 2
+          !valid = !defaultValues.mconstraints[!i].checkReal(!heights[!j], !assembly, !returnVal, !error)
+          if !valid.not() then
+            !return.passed = false
+            !return.messages.append('Height of flight ' & !belowAbove.split()[!j] & ' landing (' & !heights[!j] & '): ' & !error & '.')
+          endif
+        enddo
+        skip
+      else
+        !val = !totRise
+      endif
+
+    elseif !key.eq('NOOF') then
+      --Check required for both flights if there is a landing
+      if !isLanding then
+        do !k to 2
+          !valid = !defaultValues.mconstraints[!i].checkReal(!numberRises[!k], !assembly, !returnVal, !error)
+          if !valid.not() then
+            !return.passed = false
+            !return.messages.append('Number of rises ' & !belowAbove.split()[!k] & ' landing (' & !numberRises[!k] & '): ' & !error & '.')
+          endif
+        enddo
+        skip
+      else
+        !val = !rises
+      endif
+
+    elseif !key.eq('PACE') then
+      !val = !defaultValues.mconstraints[!i].findPace(!going, !rise)
+    elseif !key.eq('OVER') then
+      !val = !overlap
+    elseif !key.eq('LAND') then
+      skip if (!isLanding.not())
+      !val = !landingSize
+    elseif !key.eq('NOSE') then
+      !val = !nosingLine
+    elseif !key.eq('HEAD') then
+      !val = !headroom
+    elseif !key.eq('PITC') then
+      !val = !pitch
+    elseif !key.eq('GOIN') then
+      !val = !going
+    elseif !key.eq('RISE') then
+      !val = !rise
+    elseif !key.eq('WIDT') then
+      !val = !width
+    endif
+
+    !valid = !defaultValues.mconstraints[!i].checkReal(!val, !assembly, !returnVal, !error)
+
+    if !valid.not() then
+      !return.passed = false
+      !name = !defaultValues.getConstraintDescription(!key)
+      !return.messages.append(!name & ' (' & !val & '): ' & !error & '.')
+    endif
+  enddo
+
+  if !return.passed.not() then
+    !return.messages.insert(1, 'Attributes on stair flight do not comply with standard.  Please modify in SLH to rectify.')
+  endif
+
+  return !return
+
+--    elseif !key.eq('TOLE') then
+--    elseif !key.eq('SCLE') then
+
+endfunction
+-- End of function definition for !!chkRungLadderAttributes

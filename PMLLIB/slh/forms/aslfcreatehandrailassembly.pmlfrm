@@ -1,0 +1,768 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslfcreatehandrailassembly.pmlfrm
+--  Type:            Form Definition
+--  Group:           Undefined
+--  Keyword:         Undefined
+--  Module:          Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:09:42 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslfcreatehandrailassembly()     -
+--  assembly()                       -
+--  clearaids()                      -
+--  close()                          -
+--  create(DBREF)                    -
+--  display()                        -
+--  getpick()                        -
+--  getpickelement()                 -
+--  handrailgensec(DBREF,REAL)       ASLORPATH
+--  loadassemblies()                 -
+--  ok()                             -
+--  save()                           -
+--  setname()                        -
+--  setpick()                        -
+--  setpickelement(STRING)           -
+--  swap(DBREF)                      -
+--
+
+setup form !!aslfcreatehandrailassembly dialog docking right
+
+!this.formtitle =  'Create Hand Rail Assembly'
+!this.icontitle = 'HANDRA'
+!this.cancelcall = '!this.close()'
+
+member .mOwner is DBREF
+member .mElement is DBREF
+member .mName is ASLUNAME
+member .mPosts is ARRAY
+member .mPanels is ARRAY
+member .mRails is ARRAY
+member .mHands is ARRAY
+member .mKickPlates is ARRAY
+member .mPickType is STRING
+
+path down
+vdist 0.2
+hdist 0.2
+
+paragraph .gOwner text || width 35
+text .gName |Name|  width 28 is STRING
+
+path right
+hdist 0.2
+frame .gSource |Source Element|  at x 0.2 ymax + 0.5
+    text .gSourceName |Name|  callback |!this.setname()|  width 28 is STRING
+    button .gPick || pixmap width 16  height 16 callback |!this.setpick()|
+    list .gAssembly  at x 0.2 ymax + 0.4 ||  callback |!this.assembly() | columns single zeroselection height 20 width 40
+exit
+
+button .gOK linklabel  |Next| at x 0.2 ymax + 0.2 callback |!this.ok()|
+hdist 0.5
+button .gCancel linklabel  |Cancel| at xmax + 10 ymin callback |!this.close()|
+
+exit
+---------------------------------------------
+define method .aslfcreatehandrailassembly()
+
+!this.mName = object ASLUNAME(!this)
+!vPixmap = !!pml.getpathname('pick.png')
+!this.gPick.addPixmap(!vPixmap)
+!this.gPick.settooltip('Pick item to use as assembly')
+
+!this.loadassemblies()
+
+endmethod
+---------------------------------------------
+define method .loadassemblies( )
+-- Load selected standard
+
+!vAssemblies = object ARRAY()
+var !vAppldws collect all APPLDW with purp eq 'SLH'
+
+do !vAppldw values !vAppldws
+-- Find ladder templates
+    !vDbref = !vAppldw.dbref()
+    !vCollection = object COLLECTION()
+    !vCollection.scope(!vDbref)
+    !vCollection.type('HANDRA')
+    !vCollection.filter( object EXPRESSION( 'True' ) )
+    !vAssemblies.appendarray(!vCollection.results() )
+
+enddo
+
+var !vHandRails collect all HANDRA
+do !vHandRail values !vHandRails
+-- Find other ladders
+    !vDbref = !vHandRail.dbref()
+    if (!vAssemblies.findfirst(!vDbref).unset() ) then
+        !vAssemblies.append(!vDbref)
+    endif
+enddo
+
+-- Set gadgets
+
+!vRows = object ARRAY()
+!vRtext = object ARRAY()
+
+do !vAssembly values !vAssemblies
+    !vRow = object ARRAY()
+    if (!vAssembly.desc.unset() or !vAssembly.desc.length() le 1 ) then
+        !vRow[1] = !vAssembly.flnn
+    else
+        !vRow[1] = !vAssembly.desc
+    endif
+    if (!vAssembly.owner.desc.unset() or !vAssembly.owner.desc.length() le 1 ) then
+        !vRow[2] = !vAssembly.owner.flnn
+    else
+        !vRow[2] = !vAssembly.owner.desc
+    endif
+    !vRows.append(!vRow)
+    !vRtext.append( !vAssembly.string() )
+enddo
+
+!this.gAssembly.setrows( !vRows)
+!this.gAssembly.rtext = !vRtext
+!vHeader[1] = 'Assembly'
+!vHeader[2] = 'Owner'
+!this.gAssembly.setheadings(!vHeader)
+
+return
+
+endmethod
+---------------------------------------------
+-- Load methods
+---------------------------------------------
+define method .create(!vOwner is DBREF)
+
+!this.mName.create(!vOwner)
+!this.formtitle = 'Create Hand Rail Assembly'
+
+!this.loadassemblies()
+
+!this.mOwner = !vOwner
+!this.mElement = object DBREF()
+!this.gSourceName.val = ''
+!!appDesMain.aslHandRailAssemblyToolbar.visible = false
+
+endmethod
+---------------------------------------------
+-- Post processing methods
+---------------------------------------------
+---------------------------------------------
+-- Gadget callback methods
+---------------------------------------------
+define method .assembly()
+-- Select element
+!vRefno = !this.gAssembly.selection()
+!vDbref = !vRefno.dbref()
+!this.mElement = !vDbref
+!this.gSourceName.val = !vDbref.flnm
+
+endmethod
+--------------------------------------------
+-- Methods
+---------------------------------------------
+define method .setname()
+-- Check typed name
+!vString = !this.gSourceName.val
+!vSource = !vString.dbref()
+handle (2,813)
+-- Cannot convert string to DBREF
+    !!alert.error('Cannot convert ' & !vString & 'to the name of an element')
+elsehandle NONE
+    !vHandRail = object DBREF()
+    if (!vSource.type eq 'HANDRA') then
+        !vHandRail = !vSource
+    else
+    -- Find an owning hand rail element
+        !vOwners = !vSource.ownlst.invert()
+        do !vElement values !vOwners
+            if (!vElement.type eq 'HANDRA') then
+                !vHandRail = !vElement
+                !this.gAssembly.select('RTEXT', !vHandRail.string() )
+                break
+            endif
+        enddo
+      if (!vHandRail.badref() ) then
+    -- Look for a SBFR or FRMW
+            if (!vSource.type eq 'SBFR' ) then
+                !vHandRail = !vSource
+            else
+                do !vElement values !vOwners
+                    if (!vElement.type eq 'SBFR' ) then
+                        !vHandRail = !vElement
+                        !this.gAssembly.clearselection()
+                        break
+                    elseif (!vElement.type eq 'FRMW' ) then
+                        !vHandRail = !vElement
+                        !this.gAssembly.clearselection()
+                        break
+                    endif
+                enddo
+            endif
+        endif
+    endif
+
+    if (!vHandRail.badref() ) then
+        !!alert.error('No hand rail found from selected element')
+        return
+    endif
+
+    !this.mElement = !vHandRail
+    if (!vHandRail.isnamed ) then
+        !this.gSourceName.val = !vHandRail.name
+    else
+        !this.gSourceName.val = !vHandRail.flnm
+    endif
+
+endhandle
+
+endmethod
+---------------------------------------------
+define method .setpickelement(!vPickType is STRING)
+-- Set up graphical pick
+!!edgCntrl.remove('ASL Create Assembly HandRail')
+!this.mPickType = !vPickType
+!vPacket = object EDGPACKET()
+!!appDesMain.aslHandRailAssemblyPost.val = false
+!!appDesMain.aslHandRailAssemblyRail.val = false
+!!appDesMain.aslHandRailAssemblyHand.val = false
+!!appDesMain.aslHandRailAssemblyKick.val = false
+!!appDesMain.aslHandRailAssemblyPanel.val = false
+if (!this.mPickType eq 'POST') then
+    !vPrompt = 'Pick Repeated Post'
+    !!appDesMain.aslHandRailAssemblyPost.val = true
+elseif (!this.mPickType eq 'RAIL') then
+    !vPrompt = 'Pick Continuous Rail'
+    !!appDesMain.aslHandRailAssemblyRail.val = true
+elseif (!this.mPickType eq 'HAND') then
+    !vPrompt = 'Pick Top Rail'
+    !!appDesMain.aslHandRailAssemblyHand.val = true
+elseif (!this.mPickType eq 'KICK') then
+    !vPrompt = 'Pick Kickplate'
+    !!appDesMain.aslHandRailAssemblyKick.val = true
+elseif (!this.mPickType eq 'PANEL') then
+    !vPrompt = 'Pick Repeated Panel'
+    !!appDesMain.aslHandRailAssemblyPanel.val = true
+endif
+
+!vPacket.definewrapper('ELEMENT','!!aslfcreatehandrailassembly.getpickelement()',!vPrompt )
+!vPacket.description    = 'ASL Create Assembly HandRail'
+
+!!edgCntrl.add(!vPacket)
+
+endmethod
+--------------------------------------------------
+define method .getpickelement()
+-- Save selection
+!vSource = !!edgGeomData.pickeditem
+
+if (!vSource.hardtype ne 'SCTN' and !vSource.hardtype ne 'PANE' and !vSource.hardtype ne 'GENSEC' ) then
+    if (!vSource.hardtype ne 'FITT' and !vSource.hardtype ne 'FIXING' and !vSource.hardtype ne 'SBFI' ) then
+        !!alert.error('Element must be structural element')
+        return
+    endif
+endif
+
+!this.swap(!vSource)
+
+!this.setpickelement(!this.mPickType )
+
+endmethod
+---------------------------------------------
+define method .setpick()
+-- Set up graphical pick
+!!edgCntrl.remove('ASL Like')
+
+!vPacket = object EDGPACKET()
+!vPacket.definewrapper('ELEMENT','!!aslfcreatehandrailassembly.getpick()','Pick Element to Copy' )
+!vPacket.description    = 'ASL Like'
+
+!!edgCntrl.add(!vPacket)
+
+endmethod
+
+--------------------------------------------------
+define method .getpick()
+-- Save selection
+!vSource = !!edgGeomData.pickeditem
+!vHandRail = object DBREF()
+if (!vSource.type eq 'HANDRA') then
+    !vHandRail = !vSource
+else
+-- Find an owning ladder element
+    !vOwners = !vSource.ownlst.invert()
+    do !vElement values !vOwners
+        if (!vElement.type eq 'HANDRA') then
+            !vHandRail = !vElement
+            !this.gAssembly.select('RTEXT', !vHandRail.string() )
+            break
+        endif
+    enddo
+
+    if (!vHandRail.badref() ) then
+-- Look for a SBFR or FRMW
+        do !vElement values !vOwners
+            if (!vElement.type eq 'SBFR' ) then
+                !vHandRail = !vElement
+                !this.gAssembly.clearselection()
+                break
+            elseif (!vElement.type eq 'FRMW' ) then
+                !vHandRail = !vElement
+                !this.gAssembly.clearselection()
+                break
+            endif
+        enddo
+    endif
+endif
+
+if (!vHandRail.badref() ) then
+    !!alert.error('No hand rail found from selected element')
+    return
+endif
+
+!this.mElement = !vHandRail
+if (!vHandRail.isnamed ) then
+    !this.gSourceName.val = !vHandRail.name
+else
+    !this.gSourceName.val = !vHandRail.flnm
+endif
+
+!!edgCntrl.remove('ASL Like')
+
+endmethod
+--------------------------------------------------
+define method .display()
+
+!this.clearaids()
+
+
+
+endmethod
+---------------------------------------------
+define method .clearaids()
+-- Clear aids
+AID CLEAR ALL 99001
+
+endmethod
+---------------------------------------------
+define method .ok()
+-- Conversion to template
+-- Don't create anything yet so user has a chance to pick items
+!vTest = false
+
+if (!this.mElement.badref() ) then
+    !!alert.error('Select an existing hand rail or template to copy')
+    return
+endif
+
+!vSource = !this.mElement
+-- If base element is not a handrail ask user to identify components
+if (!vSource.type ne 'HANDRA') then
+-- Empty lists
+    !this.mPanels = object ARRAY()
+    !this.mRails = object ARRAY()
+    !this.mHands = object ARRAY()
+    !this.mKickPlates = object ARRAY()
+    !this.mPosts = object ARRAY()
+-- Ask user to decide between panelised and continuous
+    !vConfirm = !!alert.confirm('Use selected element as panel')
+    !!appDesMain.aslHandRailAssemblyToolbar.visible = true
+    !!appDesMain.aslHandRailAssemblyToolbar.active = true
+    -- Analyse the profiles found
+    !vAssembly = object ASLOASSEMBLY( !vSource )
+    if (!vConfirm eq 'YES') then
+-- Now ask user to pick any posts or rails
+        !vPickType = 'POST'
+        enhance $!vSource colour 6
+        !this.mPanels = !vAssembly.findremaining()
+    else
+-- Now ask user to pick any panels or kickplates
+        !vPickType = 'PANEL'
+-- Posts
+        !vPostIndex = !vAssembly.findlongestvertical()
+        !this.mPosts = !vAssembly.mTable[!vPostIndex]
+        !vAssembly.enhanceindex(!vPostIndex, 5)
+-- Top Rail
+        !vHandIndex = !vAssembly.findhighest()
+        !this.mHands = !vAssembly.mTable[!vHandIndex]
+        !vAssembly.enhanceindex(!vHandIndex, 2)
+-- Other Rails
+        !this.mRails = !vAssembly.findremaining()
+        !vAssembly.enhanceremaining(7)
+    endif
+    !this.setpickelement(!vPickType)
+-- Save method will be called when all selections have been made
+    !vTest = true
+    !this.hide()
+endif
+
+if (!vTest) then
+    return
+endif
+
+!this.save()
+
+!this.hide()
+
+endmethod
+---------------------------------------------
+define method .handrailgensec(!vGensec is DBREF, !vLevel is REAL) is ASLORPATH
+-- Return an RPATH object for the passed gensec for a hand rail
+!vRpath = object ASLORPATH(!vGensec)
+if (!vGensec.poss.wrt(WORLD).up lt !vGensec.pose.wrt(WORLD).up) then
+    !vOldPosition = !vGensec.poss.wrt(WORLD)
+else
+    !vOldPosition = !vGensec.pose.wrt(WORLD)
+endif
+!vNewPosition = !vOldPosition
+!vNewPosition.up = !vLevel
+!vRpath.offset(!vOldPosition, !vNewPosition)
+
+return !vRpath
+
+endmethod
+---------------------------------------------
+define method .swap(!vDbref is DBREF)
+-- Change the selected element to the required category
+!vIndex = !this.mPanels.findfirst(!vDbref)
+if (!vIndex.set() ) then
+    !this.mPanels.remove(!vIndex)
+else
+    !vIndex = !this.mHands.findfirst(!vDbref)
+    if (!vIndex.set() ) then
+        !this.mHands.remove(!vIndex)
+    else
+        !vIndex = !this.mKickPlates.findfirst(!vDbref)
+        if (!vIndex.set() ) then
+            !this.mKickPlates.remove(!vIndex)
+        else
+            !vIndex = !this.mPosts.findfirst(!vDbref)
+            if (!vIndex.set() ) then
+                !this.mPosts.remove(!vIndex)
+            else
+                !vIndex = !this.mRails.findfirst(!vDbref)
+                if (!vIndex.set() ) then
+                    !this.mRails.remove(!vIndex)
+                endif
+            endif
+        endif
+    endif
+endif
+
+if (!this.mPickType eq 'HAND' ) then
+    !this.mHands.append(!vDbref)
+    enhance $!vDbref colour 2
+elseif (!this.mPickType eq 'RAIL' ) then
+    !this.mRails.append(!vDbref)
+    enhance $!vDbref colour 7
+elseif (!this.mPickType eq 'POST' ) then
+    !this.mPosts.append(!vDbref)
+    enhance $!vDbref colour 5
+elseif (!this.mPickType eq 'KICK' ) then
+    !this.mKickPlates.append(!vDbref)
+    enhance $!vDbref colour 8
+elseif (!this.mPickType eq 'PANEL' ) then
+    !this.mPanels.append(!vDbref)
+    enhance $!vDbref colour 6
+endif
+
+
+endmethod
+---------------------------------------------
+define method .save()
+-- Set undo
+
+!!appDesMain.aslHandRailAssemblyToolbar.visible = false
+!!appDesMain.aslHandRailAssemblyToolbar.active = false
+!!edgCntrl.remove('ASL Create Assembly HandRail')
+!vSource = !this.mElement
+
+!!ce = !this.mOwner
+NEW HANDRA
+!vElement = !!ce
+!vRailValues = object ARRAY()
+!vPostSpacing = object REAL()
+!this.mName.save(!vElement)
+if (!this.mElement.type eq 'HANDRA') then
+    copy $!vSource
+else
+    !vWorldVolume = !vSource.wvol
+-- All this code should be put in an object so the code can be tested without the form
+-- Rpath
+-------------
+    !!ce = !vElement
+    !vRpath = object ASLORPATH()
+-- Rails use these for rpath
+    if (!this.mHands.size() gt 0) then
+        !vGensec = object DBREF()
+        do !vDbref values !this.mHands
+            if (!vDbref.hardtype eq 'GENSEC' ) then
+                !vGensec = !vDbref
+                break
+            endif
+        enddo
+        if (not !vGensec.badref() ) then
+             !vRpath = !this.handrailgensec(!vGensec, !vWorldVolume[3] )
+        else
+            !vRpath = object ASLORPATH(!this.mHands, U WRT WORLD )
+        endif
+    elseif (!this.mRails.size() gt 0) then
+        !vGensec = object DBREF()
+        do !vDbref values !this.mRails
+            if (!vDbref.hardtype eq 'GENSEC' ) then
+                !vGensec = !vDbref
+                break
+            endif
+        enddo
+        if (not !vGensec.badref() ) then
+             !vRpath = !this.handrailgensec(!vGensec, !vWorldVolume[3] )
+        else
+            !vRpath = object ASLORPATH(!this.mRails, U WRT WORLD )
+        endif
+    elseif (!this.mPosts.size() gt 0) then
+-- Posts use these for rpath
+        !vRpath = object ASLORPATH(!this.mPosts, U WRT WORLD )
+    else
+-- Nothing use overall extent
+        if (!vWorldVolume.set() ) then
+            !vPosition = object POSITION()
+            !vPosition.east = !vWorldVolume[1]
+            !vPosition.north = !vWorldVolume[2]
+            !vPosition.up = !vWorldVolume[3]
+            !vPosition.origin = WORLD
+            !vRpath.append(!vPosition)
+            !vPosition.east = !vWorldVolume[4]
+            !vPosition.north = !vWorldVolume[5]
+            !vPosition.up = !vWorldVolume[6]
+            !vRpath.append(!vPosition)
+        else
+            !vRpath.append(!vSource.position)
+        endif
+    endif
+    !!ce = !vElement
+    NEW RPATH
+    !vRpathElement = !!ce
+    !vRpath.create(!vRpathElement)
+    !vRpathProfile = !vRpath.profile( !vWorldVolume[3] )
+-- Posts
+-------------
+    if (!this.mPosts.size() gt 0) then
+        NEW POSTSE
+        !vLastPost = object DBREF()
+        do !vDbref values !this.mPosts
+            NEW HRPOST
+            !vHrpost = !!ce
+            NEW TMPL
+            !vCopyObject = object ASLOCOPY(!vDbref)
+            !vPost = !vCopyObject.createatorigin(!!ce)
+            !vHrpost.length = !vPost.cutlength
+-- Link Post to rpath
+            if (!vRpathProfile.numberedges() gt 0) then
+                !vEdgeIndex = !vRpathProfile.nearedges(!vDbref.position)[1]
+                !vEdge = !vRpathProfile.edge(!vEdgeIndex)
+                !vPostPosition = !vRpathProfile.near(!vEdgeIndex, !vDbref.position )
+                if (!vEdge.objecttype() eq 'LINE' ) then
+                    !vZdistance =!vEdge.startposition.distance(!vPostPosition)
+                else
+    -- Must be an arc
+                    !vArcAngle = !vEdge.near(!vPostPosition) - !vEdge.startangle
+                    !vZdistance = !vArcAngle * !vEdge.radius * pi /180
+                endif
+                !vHrpost.posref = !vRpathElement.members[!vEdgeIndex]
+                !vHrpost.zdistance = !vZdistance
+                !vEdge.delete()
+            else
+                !vHrpost.zdistance = 0
+            endif
+-- Calculate Post Spacing
+            if (not !vLastPost.badref() ) then
+                !vLastSpacing = !vDbref.position.distance(!vLastPost.position)
+                if (!vPostSpacing.unset() or !vLastSpacing gt !vPostSpacing ) then
+                    !vPostSpacing = !vLastSpacing
+                endif
+            endif
+            !vLastPost = !vDbref
+        enddo
+    endif
+-- Rails including top rail
+-----------------------------
+    if (!this.mRails.size() gt 0 or !this.mHands.size() gt 0) then
+        !vBottomLevel = !vWorldVolume[3]
+        !!ce = !vElement
+        NEW RAILSE
+        !vRailSet = !!ce
+        !vSprefs = object ARRAY()
+        !vHandRails = object ARRAY()
+        !vHandLevel = object REAL()
+        do !vDbref values !this.mHands
+            skip if (!vDbref.attributes().findfirst('Spref').unset() )
+-- Look for lowest point on handrail
+            if (!vDbref.type eq 'SCTN' or !vDbref.type eq 'GENSEC' ) then
+                if (!vHandLevel.unset() or !vDbref.poss.wrt(WORLD).up lt !vHandLevel ) then
+                    !vHandLevel = !vDbref.poss.wrt(WORLD).up
+                endif
+                if (!vDbref.pose.wrt(WORLD).up lt !vHandLevel ) then
+                    !vHandLevel = !vDbref.pose.wrt(WORLD).up
+                endif
+            endif
+-- Look for different spref
+            if (!vSprefs.findfirst(!vDbref.spref).unset() ) then
+                !vSprefs.append(!vDbref.spref)
+                !vHandRails.append(!vDbref)
+            endif
+        enddo
+        if (!vHandLevel.set() ) then
+            !vRailValues.append(!vHandLevel - !vBottomLevel)
+        endif
+-- Create a rail for each different spref
+        do !vDbref values !vHandRails
+            !vCopy = object ASLOCOPY(!vDbref )
+            !vRail = !vCopy.createrail(!vRailSet, !vRpathElement, !vHandLevel - !vBottomLevel )
+            !vRail.function = 'HAND'
+        enddo
+        !vSprefs = object ARRAY()
+        !vOtherRails = object ARRAY()
+        !vOtherLevels = object ARRAY()
+        do !vDbref values !this.mRails
+            skip if (!vDbref.attributes().findfirst('Spref').unset() )
+            if (!vDbref.type eq 'SCTN' or !vDbref.type eq 'GENSEC' ) then
+                !vIndex = !vSprefs.findfirst(!vDbref.spref)
+                if (!vIndex.unset() ) then
+-- Spref has not been used
+                    !vSprefs.append(!vDbref.spref)
+                    !vOtherRails.append(!vDbref)
+                    !vOtherLevel = !vDbref.poss.wrt(WORLD).up
+                    if (!vDbref.pose.wrt(WORLD).up lt !vOtherLevel ) then
+                        !vOtherLevels.append( !vDbref.pose.wrt(WORLD).up )
+                    else
+                        !vOtherLevels.append( !vOtherLevel )
+                    endif
+                else
+-- If same spref but different level add new rail
+                    !vOtherLevel = !vDbref.poss.wrt(WORLD).up
+                    if (!vDbref.pose.wrt(WORLD).up lt !vOtherLevel ) then
+                        !vOtherLevel = !vDbref.pose.wrt(WORLD).up
+                    endif
+                    !vLevelFound = false
+                    do !vExistingLevel values !vOtherLevels
+                        !vDifference = !vExistingLevel - !vOtherLevel
+                        if (!vDifference.abs() lt 10mm) then
+                            !vLevelFound = true
+                            break
+                        endif
+                    enddo
+                    if (not !vLevelFound ) then
+                        !vSprefs.append(!vDbref.spref)
+                        !vOtherRails.append(!vDbref)
+                        !vOtherLevels.append( !vOtherLevel )
+                    endif
+                endif
+            endif
+        enddo
+-- Save levels
+        if (!vOtherLevels.size() gt 0 ) then
+            do !vLevel values !vOtherLevels
+                !vRailValues.append(!vLevel - !vBottomLevel)
+            enddo
+        endif
+-- Create Rails
+        do !vIndex indices !vOtherRails
+            !vDbref = !vOtherRails[!vIndex]
+            !vCopy = object ASLOCOPY(!vDbref )
+            !vRail = !vCopy.createrail(!vRailSet, !vRpathElement, !vOtherLevels[!vIndex] - !vBottomLevel )
+        enddo
+    endif
+-- Kickplates
+-------------
+    if (!this.mKickPlates.size() gt 0 ) then
+        !vBottomLevel = !vWorldVolume[3]
+        !!ce = !vElement
+        NEW HRKPSE
+        !vKickSet = !!ce
+        !vSprefs = object ARRAY()
+        !vKickPlates = object ARRAY()
+        !vKickLevel = object REAL()
+        do !vDbref values !this.mKickPlates
+            skip if (!vDbref.attributes().findfirst('Spref').unset() )
+-- Look for lowest point on handrail
+            if (!vDbref.type eq 'SCTN' or !vDbref.type eq 'GENSEC' ) then
+                if (!vKickLevel.unset() or !vDbref.poss.wrt(WORLD).up lt !vKickLevel ) then
+                    !vKickLevel = !vDbref.poss.wrt(WORLD).up
+                endif
+                if (!vDbref.pose.wrt(WORLD).up lt !vKickLevel ) then
+                    !vKickLevel = !vDbref.pose.wrt(WORLD).up
+                endif
+            endif
+-- Look for different spref
+            if (!vSprefs.findfirst(!vDbref.spref).unset() ) then
+                !vSprefs.append(!vDbref.spref)
+                !vKickPlates.append(!vDbref)
+            endif
+        enddo
+-- Create a kickplate for each different spref
+        do !vDbref values !vKickPlates
+            !vCopy = object ASLOCOPY(!vDbref )
+            !unusedKickPlate = !vCopy.createkickplate(!vKickSet, !vRpathElement, !vKickLevel - !vBottomLevel )
+        enddo
+    endif
+-- Panels
+-------------
+    if (!this.mPanels.size() gt 0 ) then
+        !vBottomLevel = !vWorldVolume[3]
+        !!ce = !vElement
+        NEW HRPNSE
+--        !vPanelSet = !!ce
+        NEW HRPANEL
+        NEW TEMPLATE
+        !vTemplate = !!ce
+        do !vDbref values !this.mPanels
+            !vCopy = object ASLOCOPY(!vDbref )
+            !unusedPanel = !vCopy.create(!vTemplate)
+        enddo
+    endif
+
+endif
+-- Set attributes of assembly
+if (!vRailValues.size() gt 0 ) then
+    !vElement.railheight = !vRailValues
+endif
+if (!vPostSpacing.set() ) then
+    !vElement.postspacing = !vPostSpacing
+endif
+
+!!ce = !vElement
+!this.close()
+
+show !!aslfModifyHandRailAssembly
+!!aslfModifyHandRailAssembly.create(!vElement)
+!!aslfmain.mForm = !!aslfModifyHandRailAssembly
+
+endmethod
+---------------------------------------------
+define method .close()
+
+!vSource = !this.mElement
+if (not !vSource.badref() ) then
+    unenhance $!vSource
+endif
+
+!!edgCntrl.remove('ASL Like')
+!!appDesMain.aslHandRailAssemblyToolbar.visible = false
+!!appDesMain.aslHandRailAssemblyToolbar.active = false
+!!edgCntrl.remove('ASL Create Assembly HandRail')
+
+
+endmethod

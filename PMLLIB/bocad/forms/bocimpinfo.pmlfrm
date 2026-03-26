@@ -1,0 +1,200 @@
+--    Type:          Form Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Tue Sep 25 11:38:23 2012
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  browse()                         -
+--  deleteHdr()                      -
+--  setHdrSrce()                     -
+--  showViewImpFile()                -
+--  updateoffsoriList()              -
+--  validateHdrSrce()                -
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: bocimpinfo.pmlfrm
+------------------------------------------------------------------------
+
+-- Kill existing Form definition
+kill !!bocImpInfo
+handle( 61,125 )
+   -- Form not found
+endhandle
+
+------------------------------------------------------------------------
+
+-- Import form
+setup form !!bocImpInfo
+  title      |$!!bocProduct - Import Information|
+  initialise |!!bocImpInfoInit( )|
+  path down
+
+  -- Variables used in form definition
+  !unusedWidth = !!bocExtProgList.width( )
+
+  frame .frame1 |File Information| width 70
+    -- Import Information
+    path down
+     -- File handling
+    para   .filePrompt at X2 YMAX+0.5 text |Full path|
+    text   .impFile         callback |call !!bocSetImpFile( !!bocImpInfo.impFile.val )| $
+      width 42 scroll 120 is STRING
+    path right
+    button .browse  |Browse... | callback |!this.browse( )| apply
+    button .inspect |Inspect...| callback |!this.showViewImpFile( )| apply
+
+  exit
+
+  path down
+  frame .frame2 at YMAX+1 |Model Information| width 70
+    -- nodal model
+    -- Note: We have to tell the system that the outgoing model is a nodal one or a cut-length one.
+    path right
+
+    frame .frame3 at X2 YMAX+0.5 |Linear Members|
+    toggle .impLinMem   |Profiles| at X2 YMAX $
+      callback |call !!bocSetImpLinMemOpt( !!bocImpInfo.impLinMem.val )|
+--    toggle .impArcMem   |Curved| at X2 YMAX $
+--      callback |!!bocImpInfo.arcMem   = !!bocImpInfo.impArcMem.val|
+    exit
+    frame .frame4 at XMAX.frame3+2 YMIN.frame3 |Planar Members|
+    toggle .impPlate    |Plates| at X2 YMAX $
+      callback |!!bocsetimppltopt( !!bocImpInfo.impPlate.val )|
+    toggle .impHoles    |Holes| at X4 YMAX $
+      callback |!!bocImpInfo.hole   = !!bocImpInfo.impHoles.val|
+    exit
+  exit
+
+    -- Source of Header information
+    option .oHdrOpt  at X2 YMAX.frame4+1 |Project header        | $
+       callback |!!bocImpInfo.setHdrSrce( )| width 20
+    path right
+
+    button .inspectHdr |Inspect...| callback |call !!bocshowhdrfile( 'IMPORT' )| apply
+    button .deleteHdr  |  Delete  |     callback |!!bocImpInfo.deleteHdr( )| apply
+
+  -- Buttons
+  button .apply  at X0 YMAX+ 1           |   OK   | callback |call !!bocSetImpImpInf( )| ok
+  button .cancel at XMAX FORM-SIZE YMAX FORM-SIZE | Cancel |                              cancel
+
+  -- Form member data
+  member .file        is STRING
+  member .impFileHdr  is BOCHEADEROBJ
+  member .linMem      is BOOLEAN
+  member .arcMem      is BOOLEAN
+  member .plate       is BOOLEAN
+  member .hole        is BOOLEAN
+  member .endConn     is BOOLEAN
+  member .specMode    is STRING
+  member .hdrSource   is STRING
+  member .modelOffset is POSITION
+  member .modelOrient is ORIENTATION
+  member .modelNr     is REAL
+
+  member .fileVersion is STRING
+  member .modelType   is STRING
+
+exit
+
+-------------------------------------------------------------------------
+
+define method .browse( )
+   -- sets the import file
+   !!bocfilebrowser( !!bocSearchStart, |work.abs|, |$!!bocShortProduct - File Browser|, true, $
+      |!!cdsFile = !!fileBrowser.file.name( )|, |!!bocSetImpFile( !!bocResetCDSFILE( ) )| )
+endmethod
+
+-------------------------------------------------------------------------
+
+define method .setHdrSrce( )
+   -- sets the header source
+   !!bocSetHdrSrce( !!bocImpInfo.oHdrOpt.rtext[ !!bocImpInfo.oHdrOpt.pickedField ], !!bocImpInfo, !!bocImpData )
+   !this.validateHdrSrce( )
+endmethod
+
+-------------------------------------------------------------------------
+
+define method .validateHdrSrce( )
+
+  -- Initialise Error object
+  !error          = object BOCERROROBJ( )
+  !error.severity = !!bocSevOK
+  !error.status   = !!bocErrOK
+  !error.query    = !!bocQueNone
+
+   -- check for validity
+   !start = !!ce
+   if( !!bocImpInfo.impFileHdr.set( ) )then
+      -- we have defined an input file
+      !isCompatible = false
+      !!ce = $!!bocConfigSite
+      !pos = !!ce.pos
+      !pos.origin = /*
+      !ori = !!ce.ori
+      !ori.origin = /*
+      if( !pos.eq( !!bocImpInfo.impFileHdr.modelOffset ) and $
+         !ori.eq( !!bocImpInfo.impFileHdr.modelOrient ) ) then
+         !isCompatible = true
+      endif
+
+      if( not !isCompatible )then
+---         $P Incompatible header
+         -- Create a new one from import file data?
+         !error.severity = !!bocSevWarn
+         !error.status   = !!bocErrBadPrjHdr
+         !error.query    = !!bocQueNone
+         !error.default  = |YES|
+         !!bocError( !error )
+      else
+--         $P Compatible header
+      endif
+   endif
+   !!ce = !start
+
+endmethod
+
+------------------------------------------------------------------------
+
+define method .deleteHdr( )
+   -- cannot delete /FABGLOBAL-HDR
+   if( !!bocImpInfo.hdrSource.neq( !!bocGlobal.mConfigSite ) )then
+      !start = !!ce
+      $!!bocImpInfo.hdrSource
+      handle ANY
+      elsehandle NONE
+         unlock
+         delete zone
+         !!ce = !start
+         !this.updateoffsoriList( )
+         kill !!bocViewExpFile
+         -- TFS 104937: Revert to global default
+         !!bocImpInfo.hdrSource = !!bocGlobal.mConfigSite
+      endhandle
+   endif
+endmethod
+
+------------------------------------------------------------------------
+
+define method .updateoffsoriList( )
+   !!bocupdateoffsorilist( !!bocImpInfo.oHdrOpt )
+endmethod
+
+------------------------------------------------------------------------
+
+define method .showViewImpFile( )
+   show !!bocViewImpFile
+   !!bocVwImpFilInit( !this.file )
+endmethod
+
+------------------------------------------------------------------------

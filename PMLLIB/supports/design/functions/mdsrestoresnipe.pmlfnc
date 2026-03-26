@@ -1,0 +1,125 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-------------------------------------------------------------------------------
+--
+--   File: mdsrestoresnipe.pmlfnc
+--   Type: Object Definition
+--   Group:Multi Discipline Supports Application
+--   Keyword: MDS
+--   Module: DESIGN
+--
+-- Author:  Wayne Dodwell
+-- Created: Friday 17th August 2007
+--
+--
+-------------------------------------------------------------------------------
+-- Description:
+---------------
+--
+-- Function to RESTORE the MDS Support SNIPE/FITTING element DATA for the passed FORM and RESTORE MODE,
+-- for all MDS section elements, but ONLY where the GTYPE of the section CATREF is set to 'ANG'
+-- and the PURPOSE of the MDS SNIPE/FITTING is set to 'XGUI'
+--
+-- ***********************
+-- *** IMPORTANT NOTES ***
+-- ***********************
+-- NOTE <1>:
+-- This function run AFTER the AUTOMATICALLY generated MDS SNIPES have already been CREATED during the
+-- regeneration of the MDS Support Framework Structure
+--
+-- NOTE <2>:
+-- ALL MDS SNIPES/FITTINGS where the PURPOSE is NOT set to 'XGUI' are NOT REGENERATED via this code as they are:
+-- either:
+-- "AUTOMATICALLY" created for all MDS 'ANG' section 'ends' associated with or connected EXTERNALLY to the
+-- MDS Support to an 'ANGLE' type STRUCTURAL element,
+-- or:
+-- "PRE-DEFINED" on the MDS sections in the relevant MDS FRAMEWORK STANDARD TEMPLATES stored in the MDS DEFAULT TEMPLATE SITE element /MDS/TEMPLATES
+--
+-------------------------------------------------------------------------------
+-- Arguments:
+--    [#]  [R/RW] [Data Type] [Description]
+--     1    R       FORM       MDS FRMW Form
+--     2    R       STRING     Restore Mode is either 'CANCEL' or 'DIMENSION'
+--                             'CANCEL'    = Restore Original STATE of MDS FRMW Support a FORM Initialisation
+--                             'DIMENSION' = Regenerate ALL MDS SNIPES with a PURPOSE of 'XGUI', all other MDS SNIPES are
+--                                           created automatically when either:
+--                                           <a> the MDS section has a GTYP of CATREF  set to 'ANG' and its :mdsconn attribute
+--                                           references either a section or GENSEC which has a GTYP of CATREF set to 'ANG' or
+--                                           a HSTIFF which has a GTYP of CATREF set to 'EANG' or 'UEAN',
+--                                           or:
+--                                           <b> the MDS SNIPES exist in the MDS TEMPLATE in the SITE /MDS/TEMPLATES or /MDS/TEMPLATES/ORI
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+---------------------------------------------------------------------------------------------------
+---------------------------------------------------------------------------------------------------
+define function !!mdsrestoresnipe(!form is FORM, !mode is STRING)
+
+  !mdssections =  !form.support.mdssctnsstore
+
+  -- Loop thro the MDS sections ARRAY of MDSSCTN OBJECTS on the MDS Support and ONLY RESTORE those with a GTYP of CATREF set to 'ANG'
+  do !section indices !mdssections
+
+    !sectionname   = !mdssections[!section].name
+    -- Navigate by section name as on MDS STRU regeneration the sections are DELETED and RECREATED from NEW
+    !!ce = $!sectionname
+    handle(2,109)
+      skip
+    endhandle
+
+    -- ONLY Process MDS section elements where the GTYP of CATREF is set to 'ANG' -- Otherwise SKIP... --
+    skip if (!!ce.catref.gtype inset ('ANG','ANGL')) eq FALSE
+
+    -- Loop thro the MDS SNIPES(FITTINGS) ARRAY of MDSFITTING OBJECTS belonging to the MDS section and ONLY
+    -- RESTORE/CREATE the SNIPES where the PURPOSE is set to 'XGUI'
+    !sectionsnipes = !mdssections[!section].snipes
+
+    do !fix indices !sectionsnipes
+
+      -- ONLY Process MDS SNIPE/FITTING elements where the PURPOSE is set to 'XGUI' -- Otherwise SKIP... --
+      skip if (!sectionsnipes[!fix].purpose.neq('XGUI'))
+
+      -- Determine section location of SNIPE, whether at the START or END
+      if (!sectionsnipes[!fix].end.eq('START')) then
+        !endsection  = 'START'
+        !endframe = 1
+      else
+        !endsection  ='END'
+        !endframe = 2
+      endif
+
+      -- Determine section location of SNIPE, which PLINE, TOP('RTTA') or LEFT('LBOA')
+      !legpline = !sectionsnipes[!fix].posline
+      if (!legpline inset ('RTTA','RBOT')) then
+        !legsection  = 'TOP'
+        !legframe = 1
+      elseif (!legpline inset ('LBOA','LTOP')) then
+        !legsection  = 'LEFT'
+        !legframe = 2
+      endif
+
+      -- Initialise the MDSSNIPE <FORM> in the background, for the current SNIPE MDSFITTING OBJECT on the current MDS section element
+      !!ce = $!sectionname
+      !!mdssnipe.setSnipeData(!!ce)
+
+      -- RESTORE the SNIPE by "Back Filling" the necessary MDSSNIPE <FORM> gadgets with the current SNIPE MDSFITTING OBJECT data etc...
+      !!mdssnipe.endframe.val = !endframe
+      !!mdssnipe.update(TRUE)
+      !!mdssnipe.legframe.val = !legframe
+      !!mdssnipe.update(TRUE)
+      !!mdssnipe.len.val = !sectionsnipes[!fix].despars[1]
+      !!mdssnipe.hei.val = !sectionsnipes[!fix].despars[2]
+
+      -- Recreate the MDS SNIPE/FITTING
+      !!mdssnipe.create()
+
+      -- Remove all SNIPE AID lines and texts etc...
+      !!mdssnipe.dismiss()
+
+    enddo
+  enddo
+
+endfunction

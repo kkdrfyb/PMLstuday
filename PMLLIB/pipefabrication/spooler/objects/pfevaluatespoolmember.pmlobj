@@ -1,0 +1,239 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            pfevaluatespoolmember.pmlobj
+--    Type:          Object Definition
+--    Group:         Pipe Fabrication
+--      Keyword:     PF
+--    Module:        Design
+--  Author:          Jaehun Choi(Daniel)
+--  Created:         11 January 2013
+--
+--  Description:     evaluate spool members
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  evaluate(DBREF)                  -                   evaluate
+--  getShopElements(DBREF,BOOLEAN)   -                   get shop elements
+--  getTubeRef(DBREF)                DBREF               get tube ref
+--  highlightSpool()                 -                   highlight spool
+--
+------------------------------------------------------------------------
+-- Define object
+define object PFEVALUATESPOOLMEMBER
+  member .spoolMembers  is ARRAY
+  member .branchMembers is ARRAY
+  member .connectMembers is ARRAY
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluate
+-- Description: evaluate
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .evaluate(!element is DBREF)
+  !this.spoolMembers.clear()
+  !this.branchMembers.clear()
+  !this.connectMembers.clear()
+
+  if (!element.hardType eq 'TUBI') then
+    !ownerRef = !element.name.after('tube of').dbRef()
+    if (!ownerRef.hardType eq 'BRAN' and !element.owner.mCount gt 1) then
+      !element   = first mem of $!ownerRef
+    endif
+  endif
+
+  if (!element.hardType ne 'TUBI' and !element.shop.not()) then
+    !this.spoolMembers.append(!element)
+  else
+    -- check the element has tube
+    !checkElements = object ARRAY()
+    !checkElements.append(!element)
+
+    !branchRef = !element.owner
+    !members   = !branchRef.members
+
+    -- check component for branch
+    if (!element.hardType inset ('OLET','TEE')) then
+      if (!element.cRef.badRef().not()) then
+        if (!element.cRef.mCount eq 0) then
+          if (!element.cRef.tgeom) then
+            !this.spoolMembers.append(!this.getTubeRef(!element.cRef))
+          endif
+        else
+          if (!element.cend eq 'HEAD') then
+            !firstMember = first member of cRef of $!element
+            !checkElements.append(!firstMember)
+          elseif (!element.cend eq 'TAIL') then
+            !lastMember = last member of cRef of $!element
+            !checkElements.append(!lastMember)
+          endif
+        endif
+      endif
+    endif
+
+    do !entry values !checkElements
+      -- get adjacent elements
+      !this.getShopElements(!entry, true)
+      !this.getShopElements(!entry, false)
+    enddo
+
+    do !entry values !this.branchMembers
+      if (!entry.cend eq 'HEAD') then
+        !checkEntry = first member of cref of $!entry
+      else
+        !checkEntry = last member of cref of $!entry
+      endif
+
+      -- get adjacent elements
+      !this.getShopElements(!checkEntry, true)
+      !this.getShopElements(!checkEntry, false)
+    enddo
+
+    do !entry values !this.connectMembers
+      -- get adjacent elements
+      !this.getShopElements(!entry, true)
+      !this.getShopElements(!entry, false)
+    enddo
+  endif
+
+  !this.highlightSpool()
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getShopElements
+-- Description: get shop elements
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     BOOLEAN     scan forward
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getShopElements(!element is DBREF, !scanForward is BOOLEAN)
+  !branchRef = !element.owner
+  !members   = !branchRef.members
+  !maxIndex  = !branchRef.mCount
+
+  if (!scanForward) then
+    !fromIndex = !element.sequ
+    !toIndex   = !maxIndex
+    !step      = 1
+  else
+    !fromIndex = !element.sequ
+    !toIndex   = 1
+    !step      = -1
+  endif
+
+  if (!maxIndex eq 0 and !branchRef.tgeom) then
+    !this.spoolMembers.append(!this.getTubeRef(!branchRef))
+    return
+  endif
+
+  do !i from !fromIndex to !toIndex by !step
+    break if (!members[!i].shop.not())
+
+    !this.spoolMembers.append(!members[!i])
+    -- check branch has tube ref
+    if (!i eq 1 and !branchRef.tgeom) then
+      !this.spoolMembers.append(!this.getTubeRef(!branchRef))
+      -- check branch has connection
+      if (!branchRef.hRef.badRef().not()) then
+        if (!branchRef.hRef.cend inset ('HEAD','TAIL') and !this.connectMembers.findFirst(!branchRef.hRef).unset()) then
+          !this.connectMembers.append(!branchRef.hRef)
+        endif
+      endif
+    endif
+
+    if (!i eq !maxIndex and !members[!i].tgeom) then
+      if (!branchRef.tRef.badRef().not()) then
+        if (!branchRef.tRef.cend inset ('HEAD','TAIL') and !this.connectMembers.findFirst(!branchRef.tRef).unset()) then
+          !this.connectMembers.append(!branchRef.tRef)
+        endif
+      endif
+    endif
+
+    -- check element has tube ref
+    if (!members[!i].tgeom) then
+      !this.spoolMembers.append(!this.getTubeRef(!members[!i]))
+    endif
+
+    -- check element for branch
+    if (!members[!i].hardType inset ('OLET','TEE')) then
+      skip if (!members[!i].cRef.badRef())
+
+      if (!members[!i].cRef.mCount eq 0) then
+        if (!members[!i].cRef.tgeom) then
+          !this.spoolMembers.append(!this.getTubeRef(!members[!i].cRef))
+        endif
+      else
+        if (!members[!i].cend inset ('HEAD', 'TAIL') and !this.branchMembers.findFirst(!members[!i]).unset()) then
+          !this.branchMembers.append(!members[!i])
+        endif
+      endif
+    endif
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getTubeRef
+-- Description: get tube ref
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       return to tube ref
+--
+------------------------------------------------------------------------
+define method .getTubeRef(!element is DBREF) is DBREF
+  !tubeRef = il tube of $!<element>
+  handle any
+    !tubeRef = object DBREF()
+  endhandle
+
+  return !tubeRef
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      highlightSpool
+-- Description: highlight spool
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .highlightSpool()
+  do !entry values !this.spoolMembers
+    enhance $!entry colour red
+  enddo
+endmethod
+-- End of method

@@ -1,0 +1,137 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            pipesetuptappingdrwg.pmlfnc
+--    Type:          Function Definition
+--    Group:         Pipe
+--      Keyword:     Pipe
+--    Module:        draft
+--  Author:          Michael Board
+--  Created:
+--
+--  Description:     Setup pipe tapping drawing to be created in draft
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define function !!pipesetuptappingdrwg(!type is STRING,!name is STRING  )
+
+  -- To establish what files are being generated set up a global variable !!detailDebug to be true
+  var !projCode proj code
+  var !mdb mdb
+  var !user user
+
+  --savework to ensure that Draw knows about any changes
+  SAVEWORK
+
+  -- create macro file for going into draw or outfittingDraft
+  !macFile = object FILE('%pdmsUser%\makeTappingDrwg.pmlmac')
+  -- write the macro lines
+  !macLines = ARRAY()
+  VAR !projectType PROJECT TYPE
+  if (!projectType.eq('Type Marine')) then
+    !macLines.append(|OUTFITTINGDRAFT|)
+  else
+    !macLines.append(|DRAW|)
+  endif
+  !macLines.append(|!!pipeCreateTappingDrwg('$!name')|)
+  -- write macro file
+  !macLines.append(|FINISH|)
+  !macFile.writeFile('over',!macLines)
+  if (defined (!!detailDebug)) then
+    --$p The Draft Macro file is $!macFile
+  endif
+
+  -- create temporary login file
+  !userLogin = object PMLUSERLOGIN()
+  !userLogin.project(!projCode)
+  !userLogin.mdb(!mdb)
+  -- add the macro to the login object
+  !userLogin.macro(!macFile.fullName())
+
+
+  -- create a log file for stopping the process later
+  var !path evar PDMSWK
+  !path = !path.replace(';','')
+  !loginFile = !path & '\temp_login_' & !user & '.tmp'
+  !userLogin.saveToFile(!loginFile)
+  if (defined (!!detailDebug)) then
+    write 'log file is !loginFile'
+  endif
+
+  -- find mon.exe
+  var !sourceDirectory evar |AVEVA_DESIGN_EXE|
+  !exeParts = !sourceDirectory.split(';')
+  do !a values !exeParts
+    !fileName = !a & '\mon.exe'
+    !testForMon = object FILE(!fileName)
+    if (!testForMon.exists()) then
+      !monitor = !testForMon.string()
+      !monitor = '"' & !monitor & '"'
+      break
+    endif
+  enddo
+  if (undefined(!monitor)) then
+    !!alert.error('Cannot find Monitor Executable - Please contact your System Administrator')
+    return
+  endif
+  if (defined(!!detailDebug)) then
+    write 'Executable is $!monitor'
+  endif
+
+  -- create batch file to batch run
+  var !pdmsUser evar pdmsUser
+  !pdmsUsers = !pdmsUser.split(';')
+  !pdmsUser = !pdmsUsers[1]
+
+  -- EVARS not now needed because the process spawns a copy
+  !batchFile = object FILE('$!pdmsUser\makeTappingDrwg.bat')
+
+  !header = ARRAY()
+
+  !header.append( 'rem bat file for running draw')
+  !header.append( !monitor  & ' tty -macro=$m/' & !loginFile)
+  -- should look like
+  -- C:\AVEVA\Plant\E3D2.1.0\mon.exe tty -macro=$m/C:\Users\TONY~1.MAR\AppData\Local\Temp\temp_login_SYSTEM.tmp
+
+  !batchFile.writeFile('over',!header)
+  if (defined(!!detailDebug)) then
+    write 'batch file is $!batchFile'
+  endif
+
+
+  -- prepare the batch form for running
+  if (undefined(!!processForm.command)) then
+    pml load form !!processForm
+  endif
+  !module  = !!module()
+  if (!module.modkey.eq('des').or(!module.modkey.eq('spl'))) then
+    -- the call has come from the isdpreviewisocontrol
+    !!processForm.continueCommand = |!!isdPreviewIsometric.finishDetailing('$!type','$!name')|
+    !!processForm.abortString    = 'Preview Process interrupted'
+  else
+    -- its isodraft
+    !!processForm.continueCommand = '$$M/%PMLUI%/ISO/GEN/MSTDISO'
+  endif
+  if (defined (!!detailDebug)) then
+    --$p continue command is $!!processForm.continueCommand
+  endif
+
+  -- now we need to populate the form and show it
+  !!processForm.command = !batchFile.string()
+  !!processForm.abortString    = 'Detailing Process interrupted'
+  !!processForm.processString  = 'Generating Detail Plots'
+  !!processForm.completeString = 'Detail Plots complete'
+  show !!processForm
+
+endfunction
+-- End of function definition

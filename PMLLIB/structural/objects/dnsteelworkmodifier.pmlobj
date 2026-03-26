@@ -1,0 +1,509 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            dnsteelworkmodifier.pmlobj
+--    Type:          Object Definition
+--    Group:         DotNet
+--      Keyword:     Structural
+--    Module:        Undefined
+--  Author:          Dugald Wilson
+--  Created:         15/05/2014 09:33:19
+
+--
+-- Description:     Called by C# to access PML global !!STEELWORKGSETTINGS
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  constructDirection(POSITION)     STRING
+--  constructOrientation(POSITION,POSITION) STRING
+--  enhance(ARRAY)                   -
+--  fillet(ARRAY,ARRAY,ARRAY,REAL,BOOLEAN,BOOLEAN) BOOLEAN
+--  getFilletErrMes()                STRING              Constructor
+--  getFilletErrNo()                 REAL                Constructor
+--  getMergeErrMes()                 STRING              Constructor
+--  getMergeErrNo()                  REAL                Constructor
+--  getMitreErrMes()                 STRING              Constructor
+--  getMitreErrNo()                  REAL                Constructor
+--  getNAZDir(ARRAY)                 ARRAY
+--  getNAZDir(ARRAY,POSITION)        -
+--  getSplitSpliceErrMes()           STRING              Constructor
+--  getSplitSpliceErrNo()            REAL                Constructor
+--  merge(ARRAY,ARRAY,ARRAY)         BOOLEAN
+--  mitre(ARRAY,ARRAY,ARRAY)         BOOLEAN
+--  splitSpliceByGensec(ARRAY,ARRAY,BOOLEAN,BOOLEAN) BOOLEAN
+--  splitSpliceByPlane(ARRAY,ARRAY,ARRAY,BOOLEAN,BOOLEAN) BOOLEAN
+--  unenhance()                      -
+--
+
+define object DNSTEELWORKMODIFIER
+
+   -- 166736: Remember objects to extract error message and number
+   member .mitrer is STLPROFMITRE
+   member .filleter is MERGEGENSECTPANE
+   member .merger is MERGEGENSECTPANE
+
+endobject
+
+------------------------
+
+define method .splitSpliceByPlane( !firstSelection is ARRAY, !cuttingPlanePos is ARRAY, !cuttingPlaneOri is ARRAY, !listContainsSCTNs is BOOLEAN, !spliceFlag is BOOLEAN ) is BOOLEAN
+
+   !!steelworkgsettings.splitSpliceByPlane( !firstSelection, !cuttingPlanePos, !cuttingPlaneOri, !listContainsSCTNs, !spliceFlag )
+   !errNo = !!steelworkgsettings.getErrNo()
+
+   return !errNo.eq( 0 )
+
+endmethod
+
+------------------------
+
+define method .splitSpliceByGensec( !firstSelection is ARRAY, !secondSelection is ARRAY, !listContainsSCTNs is BOOLEAN, !spliceFlag is BOOLEAN ) is BOOLEAN
+
+   !!steelworkgsettings.splitSpliceByGensec( !firstSelection, !secondSelection, !listContainsSCTNs, !spliceFlag )
+   !errNo = !!steelworkgsettings.getErrNo()
+
+   return !errNo.eq( 0 )
+
+endmethod
+
+------------------------
+
+define method .constructOrientation( !normal is POSITION, !referenceDir is POSITION ) is STRING
+
+   -- Turn POSITIONs into DIRECTIONs
+   !norm = !this.constructDirection( !normal )
+   !refDir = !this.constructDirection( !referenceDir )
+
+   -- Construct ORIENTATION string
+   !result = |Y is $!refDir and Z is $!norm|
+
+   return !result
+
+endmethod
+
+------------------------
+
+define method .constructDirection( !direction is POSITION ) is STRING
+
+   -- Turn POSITIONs into DIRECTIONs
+   !dir = object DIRECTION()
+   !dir.east = !direction.east
+   !dir.north = !direction.north
+   !dir.up = !direction.up
+   !dir.origin = /*
+
+   -- Construct DIRECTION string
+   !result = |$!dir|
+
+   return !result
+
+endmethod
+
+------------------------
+
+define method .enhance( !elements is ARRAY )
+
+   do !elem values !elements
+      ENHANCE $!elem COLOUR $!!gphcolopt.highlight.code
+   enddo
+
+endmethod
+
+------------------------
+
+define method .unenhance( )
+
+   UNENHANCE ALL
+
+endmethod
+
+------------------------
+
+define method .getNAZDir( !elements is ARRAY, !nAZPos is POSITION )
+
+   -- Start
+   !elem = !elements[1]
+
+   -- Get NA Z direction
+   var !nazDirString pplin na of $!elem z wrt worl
+   handle any
+      -- Error for some reason - assume Up
+      !nazDirString = |U|
+   endhandle
+
+   -- Convert it into a vector position
+   !temp = !nazDirString.direction()
+   handle any
+      -- Error for some reason - assume Up
+      !nAZPos.east = 0
+      !nAZPos.north = 0
+      !nAZPos.up = 1
+   elsehandle none
+      !nAZPos.east = !temp.east
+      !nAZPos.north = !temp.north
+      !nAZPos.up = !temp.up
+   endhandle
+
+endmethod
+
+------------------------
+
+-- This method is to be called from C#.  It is to get around various issues in the C#/PML interface.
+
+-- 1. Returning REAL values directly is not possible;
+-- 2. There is a deep crash if we try to return a POSITION object;
+-- 3. The results are formatted for C# (a.bEc) rather than the PML (a.bEXPc)
+-- 4. The results are returned in an array of strings.
+
+define method .getNAZDir( !elements is ARRAY ) is ARRAY
+
+   !tempPos = object POSITION()
+
+   !this.getNAZDir( !elements, !tempPos )
+
+   !e = |$!tempPos.east|
+   !n = |$!tempPos.north|
+   !u = |$!tempPos.up|
+
+   -- Prepare results for C#
+   !result = ARRAY()
+   !result.append( !e.upCase().replace( |EXP|, |E|) )
+   !result.append( !n.upCase().replace( |EXP|, |E|) )
+   !result.append( !u.upCase().replace( |EXP|, |E|) )
+
+   return !result
+
+endmethod
+
+------------------------
+
+define method .merge( !elements is ARRAY, !endPos is ARRAY, !endDir is ARRAY ) is BOOLEAN
+
+   !pickedItems = ARRAY()
+   !positions = ARRAY()
+   !directions = ARRAY()
+   !errNo      = 0
+
+   -- Convert ref strings to proper values
+   do !i indices !elements
+      !isOK = true
+
+      !pickedItem = !elements[!i].dBRef()
+      handle any
+         !isOK = false
+      elsehandle none
+         if( !pickedItem.badRef() )then
+            !isOK = false
+         endif
+      endhandle
+
+      -- If ref is OK we can add to the lists
+      if( !isOK )then
+         !pickedItems.append( !pickedItem )
+         !positions.append( !endPos[!i] )
+         !directions.append( !endDir[!i] )
+      endif
+   enddo
+
+   -- If there is something, go and do it
+   if( !pickedItems.size( ).gt( 0 ) )then
+      !this.merger = object MERGEGENSECTPANE('Merge', true)
+      !this.merger.merge('Merge', !pickedItems, !positions, !directions)
+      !errNo = !this.merger.getErrNo()
+   endif
+
+   return !errNo.eq( 0 )
+
+endmethod
+
+
+------------------------
+
+define method .fillet( !elements is ARRAY, !endPos is ARRAY, !endDir is ARRAY, !filletRadius is REAL, !ignoreFittings is BOOLEAN, !actionComplete is BOOLEAN ) is BOOLEAN
+
+   !pickedItems = ARRAY()
+   !positions = ARRAY()
+   !directions = ARRAY()
+   !errNo      = 0
+
+   -- Convert ref strings to proper values
+   do !i indices !elements
+      !isOK = true
+
+      !pickedItem = !elements[!i].dBRef()
+      handle any
+         !isOK = false
+      elsehandle none
+         if( !pickedItem.badRef() )then
+            !isOK = false
+         endif
+      endhandle
+
+      -- If ref is OK we can add to the lists
+      if( !isOK )then
+         !pickedItems.append( !pickedItem )
+         !positions.append( !endPos[!i] )
+         !directions.append( !endDir[!i] )
+      endif
+   enddo
+
+   -- If there is something, go and do it
+   if( !pickedItems.size( ).gt( 0 ) )then
+      !this.filleter = object MERGEGENSECTPANE('Fillet', true)
+      !this.filleter.fillet('Fillet', !pickedItems, !positions, !directions, !filletRadius, !ignoreFittings, !actionComplete)
+      !errNo = !this.filleter.getErrNo()
+   endif
+
+   return !errNo.eq( 0 )
+
+endmethod
+
+
+------------------------
+
+define method .mitre( !elements is ARRAY, !endPos is ARRAY, !endDir is ARRAY ) is BOOLEAN
+
+   !pickedItems = ARRAY()
+   !ptVecs      = ARRAY()
+   !errNo       = 0
+
+   -- Convert ref strings to proper values
+   do !i indices !elements
+      !isOK = true
+
+      !pickedItem = !elements[!i].dBRef()
+      handle any
+         !isOK = false
+      elsehandle none
+         if( !pickedItem.badRef() )then
+            !isOK = false
+         endif
+      endhandle
+
+      -- If ref is OK we can add to the lists
+      if( !isOK )then
+         !pickedItems.append( !pickedItem )
+         !ptVec = object POINTVECTOR()
+         !ptVec.Position = !endPos[!i].position()
+         !ptVec.Direction = !endDir[!i].direction()
+         !ptVecs.append( !ptVec )
+      endif
+   enddo
+
+   -- If there is something, go and do it
+   if( !pickedItems.size( ).gt( 0 ) )then
+      !this.mitrer = object STLPROFMITRE(true)
+      !this.mitrer.pickedItems    = !pickedItems
+      !this.mitrer.pickedViewDirs = !ptVecs
+      !this.mitrer.extendProfile()
+      !errNo = !this.mitrer.getErrNo()
+   endif
+
+   return !errNo.eq( 0 )
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      getMergeErrMes
+--
+-- Description: Constructor
+--    For working in CIE Canvas
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getMergeErrMes() is STRING
+
+   if( !this.merger.set() )then
+      return !this.merger.getErrMes()
+   else
+      return ||
+   endif
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      getMergeErrNo
+--
+-- Description: Constructor
+--    For working in CIE Canvas
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getMergeErrNo() is REAL
+
+   if( !this.merger.set() )then
+      return !this.merger.getErrNo()
+   else
+      return 0
+   endif
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      getFilletErrMes
+--
+-- Description: Constructor
+--    For working in CIE Canvas
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getFilletErrMes() is STRING
+
+   if( !this.filleter.set() )then
+      return !this.filleter.getErrMes()
+   else
+      return ||
+   endif
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      getFilletErrNo
+--
+-- Description: Constructor
+--    For working in CIE Canvas
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getFilletErrNo() is REAL
+
+   if( !this.filleter.set() )then
+      return !this.filleter.getErrNo()
+   else
+      return 0
+   endif
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      getMitreErrMes
+--
+-- Description: Constructor
+--    For working in CIE Canvas
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getMitreErrMes() is STRING
+
+   if( !this.mitrer.set() )then
+      return !this.mitrer.getErrMes()
+   else
+      return ||
+   endif
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      getMitreErrNo
+--
+-- Description: Constructor
+--    For working in CIE Canvas
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getMitreErrNo() is REAL
+
+   if( !this.mitrer.set() )then
+      return !this.mitrer.getErrNo()
+   else
+      return 0
+   endif
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      getSplitSpliceErrMes
+--
+-- Description: Constructor
+--    For working in CIE Canvas
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getSplitSpliceErrMes() is STRING
+
+   if( !!steelworkgsettings.set() )then
+      return !!steelworkgsettings.getErrMes()
+   else
+      return ||
+   endif
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      getSplitSpliceErrNo
+--
+-- Description: Constructor
+--    For working in CIE Canvas
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getSplitSpliceErrNo() is REAL
+
+   if( !!steelworkgsettings.set() )then
+      return !!steelworkgsettings.getErrNo()
+   else
+      return 0
+   endif
+
+endmethod

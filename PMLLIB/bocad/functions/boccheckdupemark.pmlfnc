@@ -1,0 +1,94 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: boccheckdupemark.pmlfnc
+--   Type:          Function Definition
+--   Group:         Interfaces
+--   Keyword: Bocad
+--   Module:        Design
+--   Replaces:
+--
+-- Author:          D.Wilson
+-- Created:         10/03/2010 09:46:27
+--
+-- Description: Checks if duplicate :FABEMARKS are used, ignoring unset ones.
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    None
+--
+-- Return:
+--   [Data Type]  [Description]
+--    BOOLEAN     T/F
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!boccheckdupemark( !exportList is ARRAY, !logFile is FILE ) is BOOLEAN
+
+   !start = !!ce
+   !markList = ARRAY( )
+   !refList = ARRAY( )
+   do !item values !exportList
+      !!ce = !item
+      handle any
+         -- Don't know this thing
+         skip
+      endhandle
+      var !markList append eval ( :FABEMARK ) for all ( SCTN GENSEC PANE ) for $!item
+      var !refList append eval ( ref ) for all ( SCTN GENSEC PANE ) for $!item
+   enddo
+   !!ce = !start
+
+   -- remove all unset / zero length ones as these will not have been exported yet.
+   !newMarkList = ARRAY( )
+   !newRefList = ARRAY( )
+   do !i index !markList
+      if( not( !markList[ !i ].unset( ) or $
+               !markList[ !i ].length( ).eq( 0 ) or $
+               !markList[ !i ].occurs( |unset| ).eq( 1 ) ) )then
+         !newMarkList.append( !markList[ !i ] )
+         !newRefList.append( !refList[ !i ] )
+      endif
+   enddo
+   !markList = !newMarkList
+   !refList = !newRefList
+
+   -- compare before/after array sizes.  If different, there are duplicates.
+   !index    = !markList.sortedIndices( )
+   !markList = !markList.reIndex( !index )
+   !refList  = !refList.reIndex( !index )
+
+   !origSize     = !newMarkList.size( )
+   !newMarkList  = !newMarkList.sortUnique( )
+   !finalSize    = !newMarkList.size( )
+
+   !duplicatesFound = ( !origSize.neq( !finalSize ) )
+   if( !duplicatesFound )then
+      -- Unset the duplicate values
+      !prevMark = ||
+      do !i index !markList
+         !mark = !markList[ !i ]
+         if( !mark.eq( !prevMark ) )then
+            !ref = !refList[ !i ]
+            !logFile.writeRecord( |(Warning) - Reset duplicate UUID $!ref: $!mark| )
+            !!ce = !ref.dbRef( )
+            !eMark = !ref.after( |=| )
+            :FABEMARK |$!eMark|
+            handle ANY
+               -- DB is read only
+               !!bocVerFile.writeRecord( |:FABEMARK '$!eMark'| )
+            endhandle
+         endif
+         !prevMark = !mark
+      enddo
+   endif
+
+   !!ce = !start
+   return !duplicatesFound
+
+endfunction

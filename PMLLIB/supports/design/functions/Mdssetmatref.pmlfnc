@@ -1,0 +1,173 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File: Mdssetmatref.pmlfnc
+--   Type:    Function Definition
+--   Group:   Multi Discipline Supports Application
+--     Keyword:   mds
+--   Module:    design
+--   Replaces:
+--
+-- Author:    Neale Morris
+-- Created:   Wednesday 14th November 2001
+--
+-- Description:
+-- Function to set the :mdsMatref and the SHOP flag of any mds Ancillary
+-- SUPPORT Support with the default values stored in the dimensions default file
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        STRING        DBREF of Current Ancillary Type - SUPPORT
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+--------------------------------------------------------------------------------
+define function !!mdssetmatref(!dbref is DBREF)
+
+  -- Set Units
+  !currentunits = !!kGetSetUnits()
+
+  -- Get the Support Type of the Passed SUPPORT Support Ancillary
+  !type = !dbref.styp
+
+  -- NO MATERIAL to SET for ANY type of REST SUPPS and NO DESPAR values etc... are available
+  -- in the MDS PARAGON DEFAULTS DB via the object MDSREADPARSDATA() introduced at <mds12>
+  -- RETURN from this FUNCTION for ALL REST type SUPPS -- Check their STYPE values
+  if ( !type.eq('PIPE-REST') or !type.eq('RACK-REST') or !type.eq('PIPE-REST-INLINE') or !type.eq('HVAC-REST') or !type.eq('AC10'))  then
+    !!kRestoreUnits(!currentunits)
+    return
+  endif
+
+  -- Delete hyphen '-' characters found in STYP
+  !replace = !type.replace('-','')
+  !type = !replace
+
+  -- Get Ancillary Bore in Millimetres (Already in MM from Calling Function)
+  !bore = !dbref.lbore
+  handle any
+    !bore = p1bor of own of $!dbref
+  endhandle
+
+  !realBore = !bore.real().value()
+  !mdsSuppObj  = object MDSREADPARSDATA()
+
+  !stype = !dbref.stype
+  if (!stype.match('AC17-').neq(0)) then
+    -- get the stype without '-'
+    !stypeNew = !stype.before('-') & !stype.after('-').before('-') & !stype.substring(-1,1)
+    !stype = !stypeNew.replace('/','')
+  endif
+
+  !unusedMdsSuppDefs = !mdsSuppObj.mdsdefsdata(!stype,!realBore)
+  -- Set the UDA :mdsMatref with the default PROPCON Property declared in the dimensions default file
+  if (!type.neq('PIPE-REST') and !type.neq('RACK-REST') and !type.neq('PIPE-REST-INLINE') and !type.neq('PIPEREST')) then
+    -- Find the correct material for the pipe material
+    if (!dbref.owner.type.eq('TRUNNI')) then
+      -- Case for trunnion ancillaries
+      !specOfComp = pspe of trunni of $!dbref
+      handle any
+      endhandle
+    else
+      -- Case for standalone ancillaries
+      !specOfComp = pspe of bran of $!<dbref.compRef>
+      handle any
+        -- Case for trunnion guides
+        !specOfComp = pspe of trunni of $!<dbref.compRef>
+        handle any
+        endhandle
+      endhandle
+    endif
+
+    if (defined(!specOfComp) and !specOfComp.badref().not()) then
+      !materialOfSpec = !specOfComp.:mdsPipeMat
+    else
+      -- prevent undefined value error later
+      !materialOfSpec = object DBREF()
+    endif
+
+    !materials = !mdsSuppObj.pipeMaterial.split(',')
+    handle (2,754)
+    endhandle
+
+    if (!materials[1].eq('ALL')) then
+      !matRefs = !mdsSuppObj.matRef.split(',')
+      !mdsType = !matRefs[1]
+    else
+      !matRefs = !mdsSuppObj.matRef.split(',')
+      !posInArray = !materials.find(!materialOfSpec)
+      !mdsType = !matRefs[$!posInArray[1]]
+      handle any
+        -- If the :mdsMatref has not been set print a message to the window
+        !name = !dbref.name
+        write '----- Warning ----- Warning ----- Warning ----- Warning ----- Warning ----- Warning ----- Warning ------'
+        write 'It was not possible to set the material of the component $!name because no mdsMatref is set in paragon'
+        write '----- Warning ----- Warning ----- Warning ----- Warning ----- Warning ----- Warning ----- Warning ------'
+        !!kRestoreUnits(!currentunits)
+        return
+      endhandle
+    endif
+  endif
+
+  !matRefAtt = !!mdsUseMatref(!dbref)
+
+  if (!matRefAtt.eq('UDA')) then
+    !dbref.:mdsMatref = $!mdsType
+    handle any
+      !!ce = !dbref
+      :mdsMatref def
+    endhandle
+  else
+    !dbref.matRef = $!mdsType
+    handle any
+      !!ce = !dbref
+      MatRef def
+    endhandle
+  endif
+
+  if (!type inset ('PIPE-REST','PIPE-REST-INLINE','PIPEREST','PIPERESTINLINE' )) then
+    if (!matRefAtt.eq('UDA')) then
+      :mdsMatref default
+    else
+      MatRef default
+    endif
+    return
+  elseif ((!type inset ('RACK-REST')) or (!type inset ('RACKREST'))) then
+    if (!matRefAtt.eq('UDA')) then
+      :mdsMatref default
+    else
+      MatRef default
+    endif
+    return
+  endif
+
+  -- Set the MTOC attribute as defined in the dimensions default file
+  !mtoc = !mdsSuppObj.mtoc.trim().boolean()
+  if (!mtoc.unset()) then
+  elseif (!mtoc.not()) then
+    !dbref.mtoc = 'off'
+    handle any
+    endhandle
+  elseif (!mtoc) then
+    !dbref.mtoc = 'on'
+    handle any
+    endhandle
+  endif
+
+  -- Set the default SHOP flag for the ANCI declared in the dimensions default file
+  !mdsShop = !mdsSuppObj.shop
+
+  !dbref.shop = $!mdsShop
+  handle any
+  endhandle
+
+
+  !!kRestoreUnits(!currentunits)
+
+endfunction

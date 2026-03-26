@@ -1,0 +1,369 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdsDac.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Joe Wyatt
+--  Created:         19 August 2014
+--
+--  Description:  Data Access Control check for MDS
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  claimCheck()                     BOOLEAN             Further claim check if DAC check is okay
+--  dacCheck()                       BOOLEAN             Check that element is not restricted by Data Access Control
+--  dbWriteCheck()                   BOOLEAN             Check if element is in a writeable database
+--  lockCheck()                      BOOLEAN             Check if element is locked
+--  mdsDac(DBREF,STRING,STRING)      -
+--  mdsDac(DBREF,STRING,STRING,BOOLEAN) -
+--  runChecks(DBREF,STRING,STRING)   BOOLEAN
+--
+------------------------------------------------------------------------
+define object MDSDAC
+
+  member .dbref             is DBREF
+  member .dacOption         is STRING
+  member .dacType           is STRING
+  member .checkLock         is BOOLEAN
+
+  member .result            is BOOLEAN
+  member .elementIsASupport is BOOLEAN
+  member .errorText         is STRING
+
+endobject
+
+----------------------------------------------------------------------
+--
+-- Method:      mdsDac
+--
+-- Description: Constructor
+--
+----------------------------------------------------------------------
+define method .mdsDac(!dbref is DBREF, !dacOption is STRING , !dacType is STRING, !checkLock is BOOLEAN)
+
+  !this.checkLock = !checkLock
+  !this.result = TRUE
+  !ce = !!ce
+  !ancillaryTypes = 'ANCI LUANCI TRANCI'
+
+  if !dbref.ahlist.findfirst('SUPPO').set() or !dbref.type.eq('SUPPO') then
+
+    --If just an ANCI then check only that, otherwise check all ANCI and STRU elements under SUPPO
+    if !dbref.type inset('SUPPO', 'STRU') then
+      !!ce = !dbref
+      var !suppo SUPPO
+      !elements[1] = SUPPO
+      --Collect all ANCI for checking
+      !ancillaryCollection = object COLLECTION()
+      !ancillaryCollection.types(!ancillaryTypes.split())
+      !ancillaryCollection.scope(!suppo.dbref())
+      !elements.appendarray(!ancillaryCollection.results())
+      --Collect all STRU for checking
+      !struCollection = object COLLECTION()
+      !struCollection.type('STRU')
+      !struCollection.scope(!suppo.dbref())
+      !elements.appendarray(!struCollection.results())
+    else
+      !elements[1] = !dbref
+    endif
+
+    do !element values !elements
+      --First check is the ANCI
+      !this.elementIsASupport = TRUE
+      !this.result = !this.runChecks(!element, !dacOption, !dacType)
+      if !ancillaryTypes.split().findfirst(!element.type).set() and !this.result then
+        --If the element is an ancillary, the second check is the compref as this element (e.g. PIPE, HVAC, CWAY) may be locked/restricted with DAC
+        !this.elementIsASupport = FALSE
+        -- support might be orphaned
+        if(!element.compref.badref().eq(FALSE)) then
+          !this.result = !this.runChecks(!element.compref, 'DACISS', '')
+        endif
+      endif
+      if !this.result.not() then
+        break
+      endif
+    enddo
+
+  else
+    --Must be a supporting element check, e.g. PIPE, HVAC, CWAY
+    !this.elementIsASupport = FALSE
+    !this.result = !this.runChecks(!dbref, !dacOption, !dacType)
+  endif
+
+  !!ce = !ce
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      mdsDac
+--
+-- Description: Constructor by default always check lock flag
+--
+----------------------------------------------------------------------
+define method .mdsDac(!dbref is DBREF, !dacOption is STRING , !dacType is STRING)
+
+  !this.mdsDac(!dbref, !dacOption, !dacType, TRUE)
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      runChecks
+--
+-- Description: Method that controls the running of the various required checks
+--
+----------------------------------------------------------------------
+define method .runChecks(!dbref is DBREF, !dacOption is STRING , !dacType is STRING) is BOOLEAN
+
+  !this.dbref     = !dbref
+  !this.dacOption = !dacOption
+  !this.dacType   = !dacType
+
+  --Check if it is writeable (do not run check if looking at supported element, e.g. PIPE, HVAC, CWAY)
+  if !this.elementIsASupport then
+    if !this.dbWriteCheck().not() then
+      return FALSE
+    endif
+  endif
+
+  --Check if it is locked?
+  if !this.lockCheck().not() then
+    return FALSE
+  endif
+
+  --Checking for multiwrite databases types
+  if (!this.dbref.dbAccess.eq('MULTIWRITE')) then
+
+    --Do dac check
+    if(!!qryDacState()) then
+      if !this.dacCheck().not() then
+        return FALSE
+      endif
+    endif
+
+    --If dac check is okay run a further claim check (do not run check if looking at supported element, e.g. PIPE, HVAC, CWAY)
+    if !this.dbref.ahlist.findfirst('SUPPO').set() then
+      return !this.claimCheck()
+    else
+      return TRUE
+    endif
+
+    -- Checking for update databases types
+  elseif !this.dbref.dbAccess.eq('UPDATE') then
+
+    if(!!qryDacState()) then
+      return !this.dacCheck()
+    else
+      return TRUE
+    endif
+  endif
+
+  return TRUE
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      dbWriteCheck
+--
+-- Description: Check if element is in a writeable database
+--
+----------------------------------------------------------------------
+define method .dbWriteCheck() is BOOLEAN
+  if (!this.dbref.dbwrite.not()) then
+    !this.errorText = 'Selected element is in a read only database'
+    return FALSE
+  else
+    return TRUE
+  endif
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      lockCheck
+--
+-- Description: Check if element is locked
+--
+----------------------------------------------------------------------
+define method .lockCheck() is BOOLEAN
+
+  -- do not check lock flag for !this.checkLock = false
+  if(!this.checkLock.eq(FALSE)) then
+    return TRUE
+  endif
+
+  --If checking the compref element (piping or hvac component) we need to check that the branch, pipe or hvac are not locked
+  if !this.dbref.ahlist.findfirst('BRAN').set() or !this.dbref.type.eq('BRAN') then
+    !!ce = !this.dbref
+    --Branch Check
+    var !bran BRAN
+    if (!bran.dbref().lock) then
+      !this.errorText = 'Selected branch $!bran is locked'
+      return FALSE
+    elseif !this.dbref.ahlist.findfirst('PIPE').set() then
+      --Pipe Check
+      var !pipe PIPE
+      if (!pipe.dbref().lock) then
+        !this.errorText = 'Selected pipe $!pipe is locked'
+        return FALSE
+      endif
+    elseif !this.dbref.ahlist.findfirst('HVAC').set() then
+      --Hvac Check
+      var !hvac HVAC
+      if (!hvac.dbref().lock) then
+        !this.errorText = 'Selected hvac $!hvac is locked'
+        return FALSE
+      endif
+    endif
+  endif
+
+  --If checking the compref element (cableway component) we need to check that the branch, pipe or hvac are not locked
+  if !this.dbref.ahlist.findfirst('CWBRAN').set() or !this.dbref.type.eq('CWBRAN') then
+    !!ce = !this.dbref
+    --Cableway Branch Check
+    var !cwbran CWBRAN
+    if (!cwbran.dbref().lock) then
+      !this.errorText = 'Selected cableway branch $!cwbran is locked'
+      return FALSE
+    elseif !this.dbref.ahlist.findfirst('CWAY').set() then
+      --Cableway Check
+      var !cway CWAY
+      if (!cway.dbref().lock) then
+        !this.errorText = 'Selected cableway $!cway is locked'
+        return FALSE
+      endif
+    endif
+  endif
+
+  --Component check
+  if (!this.dbref.lock) then
+    !this.errorText = 'Selected element is locked'
+    return FALSE
+  endif
+
+  return TRUE
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      dacCheck
+--
+-- Description: Check that element is not restricted by Data Access Control
+--
+----------------------------------------------------------------------
+define method .dacCheck() is BOOLEAN
+  !dacBoolean = $!this.dacOption $!this.dacType of $!this.dbref
+  if(!dacBoolean.not()) then
+    if !this.dbref.dbAccess.eq('UPDATE') and !this.dacOption.upcase() inset('DACCLA','DACISS','DACDRO') then
+      return TRUE
+    elseif(!this.dacOption eq 'DACCRE') then
+      !dacError  = DACERR $!this.dacType of $!this.dbref
+    elseif(!this.dacOption eq 'DACCLA') then
+      !dacError  = DACERR CLAIM of $!this.dbref
+    elseif(!this.dacOption eq 'DACDEL') then
+      !dacError  = DACERR delete of $!this.dbref
+    elseif(!this.dacOption eq 'DACISS') then
+      !dacError  = DACERR ISSUE of $!this.dbref
+    elseif(!this.dacOption eq 'DACDRO') then
+      !dacError  = DACERR DROP of $!this.dbref
+    elseif(!this.dacOption.match('DACMOD').eq(1)) then
+      !dacError  = DACERR $!this.dacType of $!this.dbref
+    endif
+    !this.errorText = !this.dbref.fullname & ' can not be worked on because: ' & !dacError
+    return FALSE
+  else
+    return TRUE
+  endif
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      claimCheck
+--
+-- Description: Further claim check if DAC check is okay
+--
+----------------------------------------------------------------------
+define method .claimCheck() is BOOLEAN
+
+  --Is it okay to claim the hierarchy?
+  EXTRACT CLAIM LATEST
+
+  if(!this.dbref.list.size() eq 0  and !this.dbref.okcla ) then
+    return TRUE
+  elseif(!this.dbref.list.size() gt 0  and !this.dbref.okclh) then
+    return TRUE
+  else
+    --Is it claimed out or extract claimed out to another user?
+    if(!this.dbref.primty) then
+      !extract = !this.dbref.extrc
+    else
+      !extract = !this.dbref.owner.extrc
+    endif
+    if(!extract.neq('')) then
+      !dbCheck = '/*' & !extract
+      if(!dbCheck.dbref().isWork.not()) then
+        if(!this.dbref.dbName.eq(!extract)) then
+          !avevaUser = !this.dbref.userc
+        else
+          !avevaUser = !extract
+        endif
+      else
+        -- need to fix this
+        !avevaUser = ''
+      endif
+    else
+      --Create a meaningful error message
+      if(!extract.eq('')) then
+        var !collPrim COLLECT ALL WITH (PRIMTY) for $!this.dbref
+        do !i values !collPrim
+          !extract = !i.dbref().extrc
+          break if (!extract.neq(''))
+        enddo
+      endif
+      !user    = owner of owner of /*$!extract
+      !avevaUser = !user.namn.string()
+    endif
+    !realName = STRING()
+    !description = DESC OF USER /$!avevaUser
+    handle ANY
+      --In case the named user is not just a user (a design item)
+      !realName = !avevaUser
+    elsehandle NONE
+      !realName = !description.after('Id: ')
+      --If not in the format we are expecting, use the description in full
+      if(!realName.eq('')) then
+        !realName = !description
+      endif
+    endhandle
+    --If the information is still not set, use the avevaUser
+    if(!realName.eq('')) then
+      !clmt2 = !avevaUser
+    else
+      !clmt2 = !realName
+    endif
+    --Store user as global variable. Do this because to change the
+    -- argument list is too big a change for all the other calls to the function
+    !!avevaUser   = !clmt2
+    !userc = userc of $!this.dbref
+    var !user delete
+    var !user user
+    if !userc.neq(!user) then
+      if (!clmt2.eq('')) then
+        -- I think name should be here but !this.dbref.userc do not contain it.
+        !clmt2 = 'another user.'
+      endif
+      !this.errorText = !this.dbref.name + | is already claimed out to | + !clmt2
+      return FALSE
+    else
+      handle any
+      endhandle
+    endif
+  endif
+  return TRUE
+endmethod

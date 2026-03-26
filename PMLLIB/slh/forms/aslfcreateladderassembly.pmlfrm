@@ -1,0 +1,639 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslfcreateladderassembly.pmlfrm
+--  Type:            Form Definition
+--  Group:           Undefined
+--  Keyword:         Undefined
+--  Module:          Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:09:42 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslfcreateladderassembly()       -
+--  assembly()                       -
+--  clearaids()                      -
+--  close()                          -
+--  create(DBREF)                    -
+--  display()                        -
+--  getpick()                        -
+--  getpickelement()                 -
+--  isstepladder(DBREF)              BOOLEAN
+--  loadassemblies()                 -
+--  ok()                             -
+--  save()                           -
+--  setname()                        -
+--  setpick()                        -
+--  setpickelement(STRING)           -
+--  swap(DBREF)                      -
+--
+
+setup form !!aslfcreateladderassembly Dialog docking right
+
+!this.formtitle =  'Create Ladder Assembly'
+!this.icontitle = 'LADDER'
+!this.cancelcall = '!this.close()'
+
+member .mOwner is DBREF
+member .mElement is DBREF
+member .mName is ASLUNAME
+member .mStringers is ARRAY
+member .mRungs is ARRAY
+member .mHoops is ARRAY
+member .mBars is ARRAY
+member .mCages is ARRAY
+member .mPickType is STRING
+
+path down
+vdist 0.2
+hdist 0.2
+
+paragraph .gOwner text || width 35
+text .gName |Name|  width 28 is STRING
+
+path right
+hdist 0.2
+frame .gSource |Source Element|  at x 0.2 ymax + 0.5
+    text .gSourceName |Name|  callback |!this.setname()|  width 28 is STRING
+    button .gPick || pixmap width 16  height 16 callback |!this.setpick()|
+    list .gAssembly  at x 0.2 ymax + 0.4 ||  callback |!this.assembly() | columns single zeroselection height 20 width 40
+exit
+
+button .gOK linklabel  |Next| at x 0.2 ymax + 0.2 callback |!this.ok()|
+hdist 0.5
+button .gCancel linklabel  |Cancel| at xmax + 10 ymin callback |!this.close()|
+
+exit
+---------------------------------------------
+define method .aslfcreateladderassembly()
+
+!this.mName = object ASLUNAME(!this)
+!vPixmap = !!pml.getpathname('pick.png')
+!this.gPick.addPixmap(!vPixmap)
+!this.gPick.settooltip('Pick item to use as assembly')
+
+!this.loadassemblies()
+
+endmethod
+---------------------------------------------
+define method .loadassemblies( )
+-- Load selected standard
+
+!vAssemblies = object ARRAY()
+var !vAppldws collect all APPLDW with purp eq 'SLH'
+
+do !vAppldw values !vAppldws
+-- Find ladder templates
+    !vDbref = !vAppldw.dbref()
+    !vCollection = object COLLECTION()
+    !vCollection.scope(!vDbref)
+    !vCollection.type('LADDER')
+    !vCollection.filter( object EXPRESSION( 'PURPOSE ne |STEP|' ) )
+    !vLadderAssemblies = !vCollection.results()
+    do !vDbref values !vLadderAssemblies
+        if (not !this.isstepladder(!vDbref) ) then
+            !vAssemblies.append(!vDbref)
+        endif
+    enddo
+enddo
+
+var !vLadders collect all LADDER with purpose ne 'STEP'
+do !vLadder values !vLadders
+-- Find other ladders
+    !vDbref = !vLadder.dbref()
+    if ( !vAssemblies.findfirst(!vDbref).unset() and not !this.isstepladder(!vDbref) ) then
+        !vAssemblies.append(!vDbref)
+    endif
+enddo
+
+-- Set gadgets
+
+!vRows = object ARRAY()
+!vRtext = object ARRAY()
+
+do !vAssembly values !vAssemblies
+    !vRow = object ARRAY()
+    if (!vAssembly.desc.unset() or !vAssembly.desc.length() le 1 ) then
+        !vRow[1] = !vAssembly.flnn
+    else
+        !vRow[1] = !vAssembly.desc
+    endif
+    if (!vAssembly.owner.desc.unset() or !vAssembly.owner.desc.length() le 1 ) then
+        !vRow[2] = !vAssembly.owner.flnn
+    else
+        !vRow[2] = !vAssembly.owner.desc
+    endif
+    !vRows.append(!vRow)
+    !vRtext.append( !vAssembly.string() )
+enddo
+
+!this.gAssembly.setrows( !vRows)
+!this.gAssembly.rtext = !vRtext
+!vHeader[1] = 'Assembly'
+!vHeader[2] = 'Owner'
+!this.gAssembly.setheadings(!vHeader)
+
+return
+endmethod
+---------------------------------------------
+define method .isstepladder( !vDbref is DBREF) is BOOLEAN
+-- Is assembly a step ladder?
+
+!vHandrailFound = false
+do !vHandrail values !vDbref.members
+    if (!vHandrail.type eq 'HANDRA' ) then
+        !vHandrailFound = true
+        break
+    endif
+enddo
+
+return !vHandrailFound
+
+endmethod
+---------------------------------------------
+-- Load methods
+---------------------------------------------
+define method .create(!vOwner is DBREF)
+
+!this.mName.create(!vOwner)
+!this.formtitle = 'Create Ladder Assembly'
+
+!this.loadassemblies()
+
+!this.mOwner = !vOwner
+!this.mElement = object DBREF()
+!this.gSourceName.val = ''
+
+endmethod
+---------------------------------------------
+-- Post processing methods
+---------------------------------------------
+---------------------------------------------
+-- Gadget callback methods
+---------------------------------------------
+define method .assembly()
+-- Select element
+!vRefno = !this.gAssembly.selection()
+!vDbref = !vRefno.dbref()
+!this.mElement = !vDbref
+!this.gSourceName.val = !vDbref.flnm
+
+endmethod
+--------------------------------------------
+-- Methods
+---------------------------------------------
+define method .setname()
+-- Check typed name
+!vString = !this.gSourceName.val
+!vSource = !vString.dbref()
+handle (2,813)
+-- Cannot convert string to DBREF
+    !!alert.error('Cannot convert ' & !vString & 'to the name of an element')
+elsehandle NONE
+    !vLadder = object DBREF()
+    if (!vSource.type eq 'LADDER' ) then
+        !vLadder = !vSource
+    else
+    -- Find an owning ladder element
+        !vOwners = !vSource.ownlst.invert()
+        do !vElement values !vOwners
+            if (!vElement.type eq 'LADDER' ) then
+                !vLadder = !vElement
+                !this.gAssembly.select('RTEXT', !vLadder.string() )
+                break
+            endif
+        enddo
+      if (!vLadder.badref() ) then
+    -- Look for a SBFR or FRMW
+            if (!vSource.type eq 'SBFR' ) then
+                !vLadder = !vSource
+            else
+                do !vElement values !vOwners
+                    if (!vElement.type eq 'SBFR' ) then
+                        !vLadder = !vElement
+                        !this.gAssembly.clearselection()
+                        break
+                    elseif (!vElement.type eq 'FRMW' ) then
+                        !vLadder = !vElement
+                        !this.gAssembly.clearselection()
+                        break
+                    endif
+                enddo
+            endif
+        endif
+    endif
+
+    if (!vLadder.badref() ) then
+        !!alert.error('No ladder found from selected element')
+        return
+    endif
+
+    !this.mElement = !vLadder
+    if (!vLadder.isnamed ) then
+        !this.gSourceName.val = !vLadder.name
+    else
+        !this.gSourceName.val = !vLadder.flnm
+    endif
+
+endhandle
+
+endmethod
+
+---------------------------------------------
+define method .setpickelement(!vPickType is STRING)
+-- Set up graphical pick
+!!edgCntrl.remove('ASL Create Assembly Ladder')
+!this.mPickType = !vPickType
+!vPacket = object EDGPACKET()
+!!appDesMain.aslLadderAssemblyStringer.val = false
+!!appDesMain.aslLadderAssemblyRung.val = false
+!!appDesMain.aslLadderAssemblyHoop.val = false
+!!appDesMain.aslLadderAssemblyBar.val = false
+!!appDesMain.aslLadderAssemblyCage.val = false
+if (!this.mPickType eq 'STRINGER') then
+    !vPrompt = 'Pick Vertical Stringer'
+    !!appDesMain.aslLadderAssemblyStringer.val = true
+elseif (!this.mPickType eq 'RUNG') then
+    !vPrompt = 'Pick Repeated Rung'
+    !!appDesMain.aslLadderAssemblyRung.val = true
+elseif (!this.mPickType eq 'HOOP') then
+    !vPrompt = 'Pick Repeated Cage Hoop'
+    !!appDesMain.aslLadderAssemblyHoop.val = true
+elseif (!this.mPickType eq 'BAR') then
+    !vPrompt = 'Pick Variable Length Cage Bars'
+    !!appDesMain.aslLadderAssemblyBar.val = true
+elseif (!this.mPickType eq 'CAGE') then
+    !vPrompt = 'Pick Exit/Entry Cage'
+    !!appDesMain.aslLadderAssemblyCage.val = true
+endif
+
+!vPacket.definewrapper('ELEMENT','!!aslfcreateladderassembly.getpickelement()',!vPrompt )
+!vPacket.description    = 'ASL Create Assembly Ladder'
+
+!!edgCntrl.add(!vPacket)
+
+endmethod
+--------------------------------------------------
+define method .getpickelement()
+-- Save selection
+!vSource = !!edgGeomData.pickeditem
+
+if (!vSource.hardtype ne 'SCTN' and !vSource.hardtype ne 'PANE' and !vSource.hardtype ne 'GENSEC' ) then
+    !!alert.error('Element must be structural element')
+    return
+endif
+
+!this.swap(!vSource)
+
+!this.setpickelement(!this.mPickType )
+
+endmethod
+---------------------
+---------------------------------------------
+define method .setpick()
+-- Set up graphical pick
+!!edgCntrl.remove('ASL Like')
+
+!vPacket = object EDGPACKET()
+!vPacket.definewrapper('ELEMENT','!!aslfcreateladderassembly.getpick()','Pick Element to Copy' )
+!vPacket.description    = 'ASL Like'
+
+!!edgCntrl.add(!vPacket)
+
+endmethod
+
+--------------------------------------------------
+define method .getpick()
+-- Save selection
+!vSource = !!edgGeomData.pickeditem
+!vLadder = object DBREF()
+if (!vSource.type eq 'LADDER' ) then
+    !vLadder = !vSource
+else
+-- Find an owning ladder element
+    !vOwners = !vSource.ownlst.invert()
+    do !vElement values !vOwners
+        if (!vElement.type eq 'LADDER' ) then
+            !vLadder = !vElement
+            !this.gAssembly.select('RTEXT', !vLadder.string() )
+            break
+        endif
+    enddo
+
+    if (!vLadder.badref() ) then
+-- Look for a SBFR or FRMW
+        do !vElement values !vOwners
+            if (!vElement.type eq 'SBFR' ) then
+                !vLadder = !vElement
+                !this.gAssembly.clearselection()
+                break
+            elseif (!vElement.type eq 'FRMW' ) then
+                !vLadder = !vElement
+                !this.gAssembly.clearselection()
+                break
+            endif
+        enddo
+    endif
+endif
+
+if (!vLadder.badref() ) then
+    !!alert.error('No ladder found from selected element')
+    return
+endif
+
+!this.mElement = !vLadder
+if (!vLadder.isnamed ) then
+    !this.gSourceName.val = !vLadder.name
+else
+    !this.gSourceName.val = !vLadder.flnm
+endif
+
+!!edgCntrl.remove('ASL Like')
+
+endmethod
+--------------------------------------------------
+define method .display()
+
+!this.clearaids()
+
+endmethod
+---------------------------------------------
+define method .clearaids()
+-- Clear aids
+AID CLEAR ALL 99001
+
+endmethod
+---------------------------------------------
+define method .ok()
+
+!vTest = false
+
+if (!this.mElement.badref() ) then
+    !!alert.error('Select an existing ladder or template to copy')
+    return
+endif
+
+!vSource = !this.mElement
+-- If base element is not a ladder ask user to identify components
+if (!vSource.type ne 'LADDER') then
+    !vTopOfLadder = object REAL()
+-- Empty lists
+    !this.mStringers = object ARRAY()
+    !this.mRungs = object ARRAY()
+    !this.mHoops = object ARRAY()
+    !this.mBars = object ARRAY()
+    !this.mCages = object ARRAY()
+    !!appDesMain.aslLadderAssemblyToolbar.visible = true
+    !!appDesMain.aslLadderAssemblyToolbar.active = true
+    -- Analyse the profiles found
+    !vAssembly = object ASLOASSEMBLY( !vSource )
+-- Now ask user to pick any cage
+        !vPickType = 'CAGE'
+-- Rungs
+        !vRungsIndex = !vAssembly.findmosthorizontal()
+        if (!vRungsIndex.set() ) then
+            !this.mRungs = !vAssembly.mTable[!vRungsIndex]
+            !vAssembly.enhanceindex(!vRungsIndex, 7)
+        endif
+-- Stringers
+        !vStringerIndex = !vAssembly.findlongest()
+        if (!vStringerIndex.set() ) then
+            !this.mStringers = !vAssembly.mTable[!vStringerIndex]
+            !vAssembly.enhanceindex(!vStringerIndex, 2)
+        endif
+-- Bars
+        do !vDbref values !this.mRungs
+            if (!vTopOfLadder.unset() or !vDbref.poss.wrt(WORLD).up gt !vTopOfLadder ) then
+                !vTopOfLadder = !vDbref.poss.wrt(WORLD).up
+            endif
+        enddo
+        do !vDbref values !this.mStringers
+            if (!vDbref.poss.wrt(WORLD).up gt !vTopOfLadder ) then
+                !vTopOfLadder = !vDbref.poss.wrt(WORLD).up
+            endif
+            if (!vDbref.pose.wrt(WORLD).up gt !vTopOfLadder ) then
+                !vTopOfLadder = !vDbref.pose.wrt(WORLD).up
+            endif
+        enddo
+        !vBarIndex = !vAssembly.findbelowvertical(!vTopOfLadder )
+        if (!vBarIndex.set() ) then
+            !this.mBars = !vAssembly.mTable[!vBarIndex]
+            !vAssembly.enhanceindex(!vBarIndex, 6)
+        endif
+-- Hoops
+        !vHoopIndex = !vAssembly.findmosthorizontal()
+        if (!vHoopIndex.set() ) then
+            !this.mHoops = !vAssembly.mTable[!vHoopIndex]
+            !vAssembly.enhanceindex(!vHoopIndex, 5)
+        endif
+-- Cage
+        !this.mCages = !vAssembly.findremaining()
+        !vAssembly.enhanceremaining(8)
+
+    !this.setpickelement(!vPickType)
+-- Save method will be called when all selections have been made
+    !vTest = true
+    !this.hide()
+endif
+
+if (!vTest) then
+    return
+endif
+
+!this.save()
+
+!this.hide()
+
+endmethod
+---------------------------------------------
+define method .swap(!vDbref is DBREF)
+-- Change the selected element to the required category
+!vIndex = !this.mCages.findfirst(!vDbref)
+if (!vIndex.set() ) then
+    !this.mCages.remove(!vIndex)
+else
+    !vIndex = !this.mStringers.findfirst(!vDbref)
+    if (!vIndex.set() ) then
+        !this.mStringers.remove(!vIndex)
+    else
+        !vIndex = !this.mRungs.findfirst(!vDbref)
+        if (!vIndex.set() ) then
+            !this.mRungs.remove(!vIndex)
+        else
+            !vIndex = !this.mHoops.findfirst(!vDbref)
+            if (!vIndex.set() ) then
+                !this.mHoops.remove(!vIndex)
+            else
+                !vIndex = !this.mBars.findfirst(!vDbref)
+                if (!vIndex.set() ) then
+                    !this.mBars.remove(!vIndex)
+                endif
+            endif
+        endif
+    endif
+endif
+
+if (!this.mPickType eq 'STRINGER' ) then
+    !this.mStringers.append(!vDbref)
+    enhance $!vDbref colour 2
+elseif (!this.mPickType eq 'RUNG' ) then
+    !this.mRungs.append(!vDbref)
+    enhance $!vDbref colour 7
+elseif (!this.mPickType eq 'HOOP' ) then
+    !this.mHoops.append(!vDbref)
+    enhance $!vDbref colour 5
+elseif (!this.mPickType eq 'BAR' ) then
+    !this.mBars.append(!vDbref)
+    enhance $!vDbref colour 6
+elseif (!this.mPickType eq 'CAGE' ) then
+    !this.mCages.append(!vDbref)
+    enhance $!vDbref colour 8
+endif
+
+
+endmethod
+
+---------------------------------------------
+define method .save()
+
+
+!!appDesMain.aslLadderAssemblyToolbar.visible = false
+!!appDesMain.aslLadderAssemblyToolbar.active = false
+!!edgCntrl.remove('ASL Create Assembly Ladder')
+-- Set undo
+!vSource = !this.mElement
+
+!!ce = !this.mOwner
+NEW LADDER
+!vElement = !!ce
+!vRwidth = 0
+!vRise = 0
+!vTop = object REAL()
+!vBottom = object REAL()
+!this.mName.save(!vElement)
+if (!vSource.type eq 'LADDER') then
+    copy $!vSource
+else
+-- Analyse the profiles found
+-- Rungs (Most numerous and horizontal)
+
+    NEW RUNGSE
+    do !vDbref values !this.mRungs
+        NEW LDRRUN
+        !vCopyObject = object ASLOCOPY(!vDbref)
+        !vGensec = !vCopyObject.create(!!ce)
+-- Width
+        if (!vGensec.length gt !vRwidth ) then
+            !vRwidth = !vGensec.length
+        endif
+        if (!vTop.unset() ) then
+            !vTop = !vGensec.position.wrt(WORLD).up
+            !vLast = !vTop
+            !vBottom = !vTop
+        else
+-- Rise
+            !vLevel = !vGensec.position.wrt(WORLD).up
+            !vStep = !vLevel - !vLast
+            !vStep = !vStep.abs()
+            if (!vStep gt !vRise) then
+                !vRise = !vStep
+            endif
+            !vLast = !vLevel
+-- Height
+            if (!vLevel lt !vBottom) then
+                !vBottom = !vLevel
+            elseif(!vLevel gt !vTop) then
+                !vTop = !vLevel
+            endif
+        endif
+    enddo
+-- Stringers (Longest)
+    NEW LDRSTR
+    !vFirstStringer = !!ce
+    NEW LDRSTR
+    !vSecondStringer = !!ce
+    !vOdd = false
+    do !vDbref values !this.mStringers
+        if (!vOdd) then
+            !!ce = !vFirstStringer
+             !vOdd = false
+         else
+            !!ce = !vSecondStringer
+             !vOdd = true
+         endif
+         !vCopyObject = object ASLOCOPY(!vDbref)
+         !vGensec = !vCopyObject.create(!!ce)
+         !vNext = !vGensec.poss.wrt(WORLD).up
+         if (!vNext lt !vBottom) then
+             !vBottom = !vNext
+         else
+             !vNext = !vGensec.pose.wrt(WORLD).up
+            if (!vNext lt !vBottom) then
+                !vBottom = !vNext
+            endif
+        endif
+    enddo
+
+-- Bars ( Below top of ladder and vertical)
+
+    NEW LDRCAG
+    NEW CAGSEG
+    !!ce.function = 'TUBE'
+    do !vDbref values !this.mBars
+        !vCopyObject = object ASLOCOPY(!vDbref)
+        !vBar = !vCopyObject.create(!!ce)
+        !vBar.function = 'BAR'
+    enddo
+-- Hoops ( next most numerous and horizontal)
+    do !vDbref values !this.mHoops
+        !vCopyObject = object ASLOCOPY(!vDbref)
+        !vHoop = !vCopyObject.create(!!ce)
+        !vHoop.function = 'HOOP'
+    enddo
+
+-- Put everything else in to top cage
+    NEW CAGSEG
+    !!ce.function = 'TFRO'
+    do !vDbref values !this.mCages
+        !vCopyObject = object ASLOCOPY(!vDbref)
+        !vCopyObject.create(!!ce)
+    enddo
+
+endif
+-- Set attributes of assembly
+!vElement.rwidth = !vRwidth
+!vElement.rise = !vRise
+!vElement.orise = !vTop - !vBottom
+
+!!ce = !vElement
+!this.close()
+!this.hide()
+
+show !!aslfModifyLadderAssembly
+!!aslfModifyLadderAssembly.create(!vElement)
+!!aslfmain.mForm = !!aslfModifyLadderAssembly
+
+endmethod
+---------------------------------------------
+define method .close()
+
+!vSource = !this.mElement
+if (not !vSource.badref() ) then
+    unenhance $!vSource
+endif
+
+!!edgCntrl.remove('ASL Like')
+!!appDesMain.aslLadderAssemblyToolbar.visible = false
+!!appDesMain.aslLadderAssemblyToolbar.active = false
+!!edgCntrl.remove('ASL Create Assembly Ladder')
+
+endmethod

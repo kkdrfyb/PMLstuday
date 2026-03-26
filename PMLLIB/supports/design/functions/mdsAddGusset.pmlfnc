@@ -1,0 +1,124 @@
+-------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdsAddGusset.pmlfnc
+--  Author:          <AUTHOR>
+--  Created:         <DATE>
+--    Type:          Function Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--
+--  Description:     Controls the gusset spacing and gusset thickness despars and form values
+--
+------------------------------------------------------------------------
+define function !!mdsAddGusset(!ancill is DBREF, !form is FORM, !change is STRING)
+
+  --revisit - there is an issue with the addGusset option gadget running its callback when its value is changed
+  --the issue is being seen to but in the mean time there is a temporary fix below where the callback is unset then reset
+  --the following is for debug purposes
+ -- if !change.eq('DIMENSION') then
+ --    !currentTabIndex = !form.getTab()
+ --    !form.addGusset$!<currentTabIndex>.val = 1
+ --   return
+ -- else
+ --   $P 2
+ --   return
+ -- endif
+
+
+  -- Find current units and set the distance unit to metric
+  !currentunits = !!kgetsetunits()
+
+  !currentRef = !!ce
+
+  --find the active tab
+  !currentTabIndex  = !!mdsSupportEditor.dimContDbref.findFirst(!ancill)
+
+  --------------------------------------------------------------------------------
+  !!ce = !ancill
+  !additionalThicknessDesparNum = !!mdsGetDesp('SADD')
+  !gussetThicknessDesparNum = !!mdsGetDesp('STHK')
+  !spacingDesparNum = !!mdsGetDesp('GCLE')
+
+  !bore = pa bore
+  !realBore = !bore.real().value()
+
+  !mdsAttaObj  = object MDSREADPARSDATA()
+  !unusedMdsAttaDefs = !mdsAttaObj.mdsDefsData(!!ce.stype,!realBore)
+  !defaultGussetThickness = !mdsAttaObj.despars[$!gussetThicknessDesparNum].real()
+
+  if !change.eq('DIMENSION') then
+  --One of the values on the dimension control has been changed by the user, now need to update other gadgets
+    !gussetThickness = !form.dimCont$!<currentTabIndex>.getDimensionValueById('sadd').real()
+    !gussetSpacing = !form.dimCont$!<currentTabIndex>.getDimensionValueById('gcle').real()
+
+    --revisit - this is the temporary fix mentioned at the top of this file
+--vvvvvvv
+!callback = !form.addGusset$!<currentTabIndex>.callback
+!form.addGusset$!<currentTabIndex>.callback = ''
+--^^^^^^^ (more below)
+
+    if !gussetThickness.eq(0) then
+      --This means there are no additional gussets
+      !form.addGusset$!<currentTabIndex>.select('Dtext', 'None')
+      !form.dimCont$!<currentTabIndex>.setDimensionValueById('gcle', 0)
+      !ancill.desp[!spacingDesparNum] = 0
+      !form.dimCont$!<currentTabIndex>.setdimensionactive('gcle', FALSE)
+    elseif !gussetSpacing.eq(0) then
+      --This means there is one additional gusset
+      !form.addGusset$!<currentTabIndex>.select('Dtext', 'One')
+      !form.dimCont$!<currentTabIndex>.setdimensionactive('gcle', TRUE)
+    else
+      --There are two additional gussets
+      !form.addGusset$!<currentTabIndex>.select('Dtext', 'Two')
+      !form.dimCont$!<currentTabIndex>.setdimensionactive('gcle', TRUE)
+    endif
+
+--vvvvvvv This is the temporary fix mentioned at the top
+!form.addGusset$!<currentTabIndex>.callback = !callback
+--^^^^^^^
+
+  else
+    --The number of gussets has been changed in the option gadget
+    if !form.addGusset$!<currentTabIndex>.val.eq(1) then
+      --No additional gussets has been selected
+      --set thickness and spacing to 0 and grey out spacing gadget
+      !form.dimCont$!<currentTabIndex>.setDimensionValueById('sadd', 0)
+      !ancill.desp[!additionalThicknessDesparNum] = 0
+      !form.dimCont$!<currentTabIndex>.setDimensionValueById('gcle', 0)
+      !ancill.desp[!spacingDesparNum] = 0
+      !form.dimCont$!<currentTabIndex>.setdimensionactive('gcle', FALSE)
+
+    elseif !form.addGusset$!<currentTabIndex>.val.eq(2) then
+      --One additional gusset has been selected
+      --set thickness to default value and spacing to 0
+      !form.dimCont$!<currentTabIndex>.setDimensionValueById('sadd', !defaultGussetThickness)
+      !ancill.desp[!additionalThicknessDesparNum] = !defaultGussetThickness
+      !form.dimCont$!<currentTabIndex>.setDimensionValueById('gcle', 0)
+      !ancill.desp[!spacingDesparNum] = 0
+      !form.dimCont$!<currentTabIndex>.setdimensionactive('gcle', TRUE)
+
+    else
+      --Two additional gussets have been selected
+      --set thickness to default value and calculate equal spacing value
+      !form.dimCont$!<currentTabIndex>.setDimensionValueById('sadd', !defaultGussetThickness)
+      !ancill.desp[!additionalThicknessDesparNum] = !defaultGussetThickness
+      !form.dimCont$!<currentTabIndex>.setdimensionactive('gcle', TRUE)
+
+      --Calculate equal gusset spacing
+      var !distanceP4P5 cons dist P4 to P5
+      !gPlateCentres = !distanceP4P5.real()
+      !gussetCle  = !gPlateCentres / 3
+
+      !form.dimCont$!<currentTabIndex>.setDimensionValueById('gcle', !gussetCle)
+      !ancill.desp[!spacingDesparNum] = !gussetCle
+
+    endif
+  endif
+
+    -- Reset Units
+  !!kRestoreUnits(!currentunits)
+  !!ce = !currentRef
+endfunction

@@ -1,0 +1,628 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            mdsFindSupportsSection.pmlobj
+-- Type:            Object Definition
+-- Group:           Multi Discipline Supports Application
+-- Keyword:         MDS
+-- Module:          design
+-- Replaces:
+--
+-- Author:          Robert Tymcio
+-- Created:         14/10/2014
+--
+--
+--   Description:   Find a section (GENSEC, SCTN)
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addPickedElement(EDGPICKDATA)    -                   Return method from EDG pick
+--  addSupportSection(DBREF)         BOOLEAN             Add section to the found collection and enhance
+--  addSupportSection(DBREF,BOOLEAN) BOOLEAN             Add section to the found collection and enhance
+--  dacLockCheck(DBREF,STRING,STRING,STRING) BOOLEAN             -                  method for DAC\LOCK check
+--  enhance(DBREF)                   -
+--  escapeEDG()                      -                   escape edg
+--  find()                           -                   find sections
+--  find(BOOLEAN,STRING,ARRAY)       -                   find sections
+--  find(BOOLEAN,STRING,ARRAY,STRING) -                   find sections
+--  getSection(DBREF)                ARRAY               Gets all section elements by hierarchy
+--  initialiseFind()                 -                   Initialises the find method, clearing down all previous search results
+--  isValidSection(DBREF,BOOLEAN,DBREF) BOOLEAN             method for check valid section
+--  isValidSection(DBREF,DBREF)      BOOLEAN             method for check valid section used at picking
+--  mdsFindSupportsSection()         -                   Default constructor
+--  pickSection(STRING)              -                   Initiate EDG picking.
+--  resetAcceptFlags()               -                   Reset accept flags to default values.
+--  unEnhance(ARRAY)                 -
+--
+
+--
+define object MDSFINDSUPPORTSSECTION
+
+  -- True if section selection by connected pad identification should be possible
+  member .acceptPad           is BOOLEAN
+  member .enhancedSections    is ARRAY
+  member .selectedSections    is ARRAY
+  member .singleSelection     is BOOLEAN
+  member .access              is STRING
+  member .ce                  is DBREF
+  member .edgCallbackObject   is ARRAY
+  -- List of errors found when checking the access mode of the sections
+  member .errorTexts          is ARRAY
+  -- if acceptPad and pads found, this array contains list of strings locating the pads: 'START' or 'END' of section
+  member .padEnds             is ARRAY
+  -- A find result - an array of EDG pick data to elements selected
+  member .pickData    is ARRAY
+endobject
+
+----------------------------------------------------------------------
+--
+-- Method:      mdsFindSupportsSection
+-- Description: Constructor method.
+--
+----------------------------------------------------------------------
+define method .mdsFindSupportsSection()
+  !this.resetAcceptFlags()
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      resetAcceptFlags
+--
+-- Description: Reset accept flags to default values.
+--
+----------------------------------------------------------------------
+define method .resetAcceptFlags()
+  !this.acceptPad = false
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      initialiseFind
+--
+-- Description: Initialises the find method, clearing down all previous search results
+--
+----------------------------------------------------------------------
+define method .initialiseFind()
+  !this.enhancedSections.clear()
+  !this.selectedSections.clear()
+  !this.errorTexts.clear()
+  !this.padEnds.clear()
+  !this.pickData = ARRAY()
+  !this.ce = !!ce
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      getSection
+--
+-- Description: Gets all section elements by hierarchy
+--
+-- Method Type: Function
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Element to analyse for section
+-- Return:
+--   [Data Type] [Description]
+--
+----------------------------------------------------------------------
+define method .getSection(!checkedElement is DBREF) is ARRAY
+
+  !foundSections = ARRAY()
+
+  -- Check the hierarchy ancestors for Sections
+  !section = GENSEC of $!<checkedElement>
+  handle none
+    !foundSections.append(!section)
+  elsehandle any
+    !section = SCTN of $!<checkedElement>
+    handle none
+      !foundSections.append(!section)
+    elsehandle any
+    endhandle
+  endhandle
+
+  if (!this.acceptPad) then
+    !join = object DBREF()
+    !join = PJOI of $!<checkedElement>
+    handle any
+
+      !join = SJOI of $!<checkedElement>
+
+      handle any
+        !node = object DBREF()
+        !node = PNOD of $!<checkedElement>
+        handle any
+          !node = SNOD of $!<checkedElement>
+          handle any
+          endhandle
+        endhandle
+        if (!node.badref().not() and !node.mcou.gt(0)) then
+          !join = !node.memb[1]
+        endif
+      endhandle
+
+    endhandle
+
+    if (!join.badref().not() and !join.gtyp.eq('APAD') and !join.cref.badref().not()) then
+      -- save section
+      !foundSections.append(!join.cref)
+      -- save pad end
+      if (!this.singleSelection) then
+        !this.padEnds[1] = !join.cend
+      else
+        !this.padEnds.append(!join.cend)
+      endif
+    endif
+  endif
+
+  -- Remove duplicates
+  !foundSections.unique()
+
+  return !foundSections
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      find
+--
+-- Description: find sections
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Single selection/multiple selection
+--                           true will return one section, false will return multiple if found
+--    2    R     STRING      Type of access MODIFY/DELETE/QUERY/QUERY_EDITORCHECK
+--    3    R     ARRAY       Single Element Array containing an object that has an edgCallback method defined
+--    4    R     BOOLEAN     Skip selection check
+--    5    R     BOOLEAN     Skip current element check
+--    6    R     BOOLEAN     Skip pick element from view
+--    7    R     STRING      Prompt message text
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .find(!singleSelection is BOOLEAN, !access is STRING, !edgCallbackObject is ARRAY, $
+  !skipSelectionCheck is BOOLEAN, !skipCECheck is BOOLEAN, !skipPick is BOOLEAN, !promptMessage is STRING)
+
+  !this.initialiseFind()
+  !this.singleSelection = !singleSelection
+  !this.access = !access
+  !this.edgCallbackObject = !edgCallbackObject
+  !foundSections = ARRAY()
+
+  if (!skipSelectionCheck.neq(TRUE)) then
+
+    !selectedElements = !!mdsGetSelected()
+    do !elem values !selectedElements
+      !foundSections.appendarray(!this.getSection(!elem))
+    enddo
+
+    -- Remove duplicates
+    !foundSections.unique()
+
+    -- Note: In single mode, if more than one section found, none is used - pick is run
+    if (!foundSections.size().eq(1)) then
+      !this.addSupportSection(!foundSections[1])
+      -- multiple sections found
+    elseif (!foundSections.size().gt(1)) then
+      if (!this.singleSelection.not()) then
+        do !add values !foundSections
+          !this.addSupportSection(!add,TRUE)
+        enddo
+      endif
+    endif
+  endif
+
+  if (!skipCECheck.neq(TRUE)) then
+    -- no section found in selection - check hierarchy
+    if (!foundSections.size().eq(0)) then
+      !foundSections = !this.getSection(!this.ce)
+      -- in single mode now accept first found
+      if (!foundSections.size().gt(0)) then
+        if (!this.singleSelection.not()) then
+          do !add values !foundSections
+            !this.addSupportSection(!add,TRUE)
+          enddo
+        else
+          !this.addSupportSection(!foundSections[1])
+        endif
+      endif
+    endif
+  endif
+
+  -- the above didn't result in any sections being added to the list, make the user pick
+  if (!this.selectedSections.size().eq(0) and !skipPick.neq(TRUE)) then
+    !this.pickSection(!promptMessage)
+  elseif (!skipPick.eq(TRUE) and !this.edgCallbackObject.size().eq(0)) then
+    -- just exit, no escape from edg (used by tests)
+    return
+  else
+    !this.escapeEDG()
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      find
+--
+-- Description: find sections
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Single selection/multiple selection
+--                           true will return one section, false will return multiple if found
+--    2    R     STRING      Type of access MODIFY/DELETE/QUERY/QUERY_EDITORCHECK
+--    3    R     ARRAY       Single Element Array containing an object that has an edgCallback method defined
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .find(!singleSelection is BOOLEAN, !access is STRING, !edgCallbackObject is ARRAY)
+
+  !this.find(!singleSelection, !access, !edgCallbackObject, false, false, false, '')
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      find
+--
+-- Description: find sections
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Single selection/multiple selection
+--                           true will return one section, false will return multiple if found
+--    2    R     STRING      Type of access MODIFY/DELETE/QUERY/QUERY_EDITORCHECK
+--    3    R     ARRAY       Single Element Array containing an object that has an edgCallback method defined
+--    4    R     STRING      Prompt message text
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .find(!singleSelection is BOOLEAN, !access is STRING, !edgCallbackObject is ARRAY, !promptMessage is STRING)
+
+  !this.find(!singleSelection, !access, !edgCallbackObject, false, false, false, !promptMessage)
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      pickSection
+--
+-- Description: Initiate EDG picking
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Prompt message
+
+----------------------------------------------------------------------
+define method .pickSection(!promptMessage is STRING)
+  unenhance all
+  -- define packet for group elements
+  !packet             = object EDGPACKET()
+  !description = 'Pick Section'
+  !packet.description = !description
+  !packet.priority    = 1
+  !packet.action      = '!!findSupportsSection.addPickedElement(!this.return[1])'
+  !packet.remove      = false
+
+  if (!promptMessage.neq('')) then
+    !packet.pickPacket.stdElement(!promptMessage)
+  elseif (!this.singleSelection) then
+    !packet.pickPacket.stdElement(!description)
+  else
+    !packet.pickPacket.stdElement(!description & ' or <ESC> to finish')
+  endif
+
+  if (!this.acceptPad) then
+    !rule = '(TYPE inset (|GENSEC|, |SCTN|, |HSTIFF|)) or (type inset (|PJOI|, |SJOI|) and gtyp eq |APAD|)'
+  else
+    !rule = 'TYPE inset (|GENSEC|, |SCTN|, |HSTIFF|)'
+  endif
+  !packet.pickPacket.picks[1].pick.input[3] = !rule
+  -- Set the modifiable flag, so that the rule is used
+  !packet.pickPacket.picks[1].pick.modifiable = false
+  !packet.pickPacket.picks[1].pick.input[5] = |FALSE|
+
+  !packet.escape = |!!findSupportsSection.escapeEDG()|
+
+  -- Add event to system
+  !!edgCntrl.add(!packet)
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      addPickedElement
+--
+-- Description: Return method from EDG pick
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]    [Description]
+--    1    R     EDGPICKDATA   Pick data
+--
+----------------------------------------------------------------------
+define method .addPickedElement(!pickData is EDGPICKDATA)
+
+  !element = !pickData.item
+
+  !sectionRef = object DBREF()
+  !validElements = ARRAY()
+
+  !isPad = false
+  if (!this.acceptPad and !element.type.eq(|PJOI|)) then
+    !element = !element.cref
+    !isPad = true
+  endif
+
+  if (!this.isValidSection(!element, !sectionRef)) then
+    !validElements.append(!sectionRef)
+    if (!isPad) then
+      if (!this.singleSelection) then
+        !this.padEnds[1] = !pickData.item.cend
+      else
+        !this.padEnds.append(!pickData.item.cend)
+      endif
+    endif
+  endif
+
+  !validElements.unique()
+
+  !validNum = !validElements.size()
+  if ((!this.singleSelection and !validNum.neq(1)) or !validNum.eq(0)) then
+    !!ce = !this.ce
+    return
+  endif
+
+  -- define !findSectionInArray unset
+  !findSectionInArray = REAL()
+
+  -- Check to see if we have already added this section if so deselect it from the list
+  do !validElement values !validElements
+    if (!this.selectedSections.unset().not()) then
+      !this.selectedSections.unique()
+      !findSectionInArray = !this.selectedSections.findFirst(!validElement)
+    endif
+    if (!findSectionInArray.set()) then
+      unenhance $!this.selectedSections[$!findSectionInArray]
+      !this.selectedSections.remove(!findSectionInArray)
+    else
+      if (!this.addSupportSection(!validElement)) then
+        !this.pickData.append(!pickData)
+      endif
+    endif
+  enddo
+
+  if (!this.singleSelection) then
+    !!edgCntrl.escape()
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      isValidSection
+-- Description: method for check valid section
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     BOOLEAN     TRUE if error messages should not be displayed
+--    3    W     DBREF       section element reference returned if valid, else unset
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .isValidSection(!element is DBREF, !silentMode is BOOLEAN, !sectionRef is DBREF) is BOOLEAN
+
+  !sectionRef  = object DBREF()
+  !!mdssilent = TRUE
+
+  !restElement = GENSEC of $!<element>
+  handle any
+    !restElement = SCTN of $!<element>
+    handle any
+      return false
+    endhandle
+  endhandle
+
+  if (!this.access.upcase().eq('MODIFY')) then
+    --DAC/Lock check on the element to section is required
+    !errorMessage = STRING()
+    if (!this.dacLockCheck(!restElement, 'DACMOD', 'POS', !errorMessage).eq(FALSE)) then
+      --If element has failed lock/DAC check then return
+      !this.errorTexts.append(!errorMessage)
+      if (!silentMode.not()) then
+        !!alert.error(!errorMessage)
+      endif
+      return false
+    endif
+  endif
+
+  !sectionRef  = !restElement
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      isValidSection
+-- Description: method for check valid section used at picking
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    W     DBREF       section element reference returned if valid, else unset
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    return to check result
+--
+------------------------------------------------------------------------
+define method .isValidSection(!element is DBREF, !sectionRef is DBREF) is BOOLEAN
+  return !this.isValidSection(!element, FALSE, !sectionRef)
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      dacLockCheck
+--
+-- Description: method for DAC\LOCK check
+
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      attribute
+--    3    R     STRING      type
+--    4    RW    STRING      errorMessage
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    FALSE if DAC\LOCK not passed
+--
+----------------------------------------------------------------------
+define method .dacLockCheck(!element is DBREF, !type is STRING, !attribute is STRING, !errorMessage is STRING) is BOOLEAN
+
+  !dacCheck = object MDSDAC(!element, !type, !attribute)
+  if !dacCheck.result.not() then
+    --If element has failed lock/DAC check then return
+    !errorMessage = !dacCheck.errorText
+    return false
+  endif
+
+  return true
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      .addSupportSection
+--
+-- Description: Add section to the found collection and enhance
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Element to check access and add to the selected collection
+--    2    R     BOOLEAN     TRUE if error messages should not be displayed
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN    FALSE if DAC\LOCK not passed
+--
+----------------------------------------------------------------------
+define method .addSupportSection(!sectionNameToAdd is DBREF, !silentMode is BOOLEAN) is BOOLEAN
+
+  -- Only add it if its not being edited by the mdssupporteditor form
+  if ( !this.access.upcase().eq('QUERY_EDITORCHECK') and (defined(!!mdsSupportEditor)) and !supportNameToAdd.namn.eq(!!mdsSupportEditor.name.val)) then
+    if (!!mdsSupportEditor.shown()) then
+      !errorMessage = 'Unable to select section ' + !sectionNameToAdd.namn + ' as it is being used by the support editor form'
+      if (!silentMode.not()) then
+        !!alert.error(!errorMessage)
+      endif
+      !this.errorTexts.append(!errorMessage)
+      return false
+    endif
+  endif
+
+  if (!this.access.upcase().eq('MODIFY')) then
+    --DAC/Locked check on the element to section is required
+    !errorMessage = STRING()
+    if (!this.dacLockCheck(!sectionNameToAdd, 'DACMOD', 'POS', !errorMessage).eq(FALSE)) then
+      --If element has failed locked/DAC check then return
+      if (!silentMode.not()) then
+        !!alert.error(!errorMessage)
+      endif
+      !this.errorTexts.append(!errorMessage)
+      return false
+    endif
+  endif
+
+  !this.selectedSections.append(!sectionNameToAdd)
+
+  if (!this.enhancedSections.size().eq(0)) then
+    -- first enhance - unenhance previous elements
+    unenhance all
+  endif
+
+  !this.enhance(!sectionNameToAdd)
+  return true
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      .addSupportSection
+--
+-- Description: Add section to the found collection and enhance
+--
+----------------------------------------------------------------------
+define method .addSupportSection(!sectionNameToAdd is DBREF) is BOOLEAN
+
+  return !this.addSupportSection(!sectionNameToAdd, FALSE)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      escapeEDG
+-- Description: escape edg
+--
+------------------------------------------------------------------------
+define method .escapeEDG()
+
+  !!edgCntrl.escape()
+
+  if (!this.edgCallbackObject.size().eq(0)) then
+    !!alert.message('Need to define EDG Escape object with edgCallback() method')
+    return
+  endif
+
+  !this.selectedSections.unique()
+  !!ce = !this.ce
+
+  !this.edgCallbackObject[1].edgCallback()
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      enhance
+--
+-- Description: <DESCRIPTION>
+--
+----------------------------------------------------------------------
+define method .enhance(!sectionToEnhance is DBREF)
+  enhance $!sectionToEnhance colour $!!<gphColOpt.highlight.code>
+  !this.enhancedSections.append($!sectionToEnhance)
+  refresh
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      unEnhance
+--
+-- Description: <DESCRIPTION>
+--
+----------------------------------------------------------------------
+define method .unEnhance(!dbrefs is ARRAY)
+
+  do !unEnhance values !dbrefs
+    unenhance $!unEnhance
+  enddo
+
+endmethod
+
+----------------------------------------------------------------------

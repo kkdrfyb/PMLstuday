@@ -1,0 +1,407 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           mdscreateftseventy.pmlobj
+--  Type:           Object Definition
+--  Group:          MDS
+--  Keyword:        MDS
+--  Module:         MODEL
+--  Replaces:       Mdsftseventy.pmlobj
+--  Author:         Carl Purseglove
+--  Created:        19/06/2014
+--
+--  Description:     Object to create an FT70 support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  buildStru(DBREF,ARRAY)           -                   Builds the framework for the support
+--  createByCursor()                 BOOLEAN             Create by cursor
+--  createft70(STRING)               BOOLEAN             Create FT70 framework support
+--  mdsCreateFtSeventy()             -
+--  restoreMatref(ARRAY)             -
+--  storeMatref()                    ARRAY
+--  surfacePos(DBREF,REAL)           POSITION
+--
+define object MDSCREATEFTSEVENTY
+
+  member .support is MDSSUPPORT
+  member .currentUnits is COMUNITS
+  member .selection is STRING
+
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      mdsCreateFtSeventy
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdsCreateFtSeventy()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createft70
+--
+-- Description: Create FT70 framework support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createft70(!method is STRING) is BOOLEAN
+
+  !this.support   = !!mdsSupportEditor.support
+  !this.selection = !!mdsSetSteel.size.selection('Rtext')
+
+  if (!this.support.datum.badref()) then
+    !!alert.error('DATUM ancillary has to exist before frame creation.')
+    return false
+  endif
+
+  !dim[1] = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+  !dim[2] = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension2')
+
+  if (!method.eq('DIMENSION')) then
+    if (!dim.find(0).set()) then
+      !!alert.error('Not all of the dimensions have been completed.')
+      return false
+    endif
+  endif
+
+  --revisit when we have a solution for the sref atta
+  --!sref = !this.support.sref()
+
+  !this.currentUnits = !!kGetSetUnits()
+
+  -------------------------------------------------------------------------------------------------------
+  --Find an appropriate template which is valid for the dimensions of the support and bore of the pipe
+  !continue = !!mdsSelectTemplate(!this.selection, !this.currentUnits)
+  if (!continue[3] eq FALSE) then
+    --If a template could not be found, display the error message and return
+    !!alert.error(!continue[2])
+    !!mdsSupportEditor.restoreDims()
+    return false
+  endif
+  --Set the same template if it is valid, or set the new template if a new valid template was found.
+  !this.selection = !continue[1]
+  -------------------------------------------------------------------------------------------------------
+
+  !tmplName = !!mdsOptions.templates.val
+  !tmplName = !tmplName + '/FT70/' + !this.selection
+  !tmpl = !tmplName.dbref()
+  handle any
+    !!alert.error('An appropriate template cannot be found, cannot complete the framework creation.')
+    !!kRestoreUnits(!this.currentUnits)
+    return false
+  endhandle
+
+  if (!method.eq('CURSOR')) then
+    if (!this.createByCursor().not()) then
+      !!kRestoreUnits(!this.currentUnits)
+      return false
+    endif
+    --retrieve new create by cursor dimensions for building the stru
+    !dim[1] = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+    !dim[2] = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension2')
+  endif
+
+  !this.buildStru(!tmpl, !dim)
+
+  --revisit when we have a solution for the sref atta
+  --!!mdsSetSuppCode('MODIFY',!this.support.stru.name,'FT70',!sref.styp)
+
+  !!kRestoreUnits(!this.currentUnits)
+
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createByCursor
+--
+-- Description: Create by cursor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createByCursor() is BOOLEAN
+
+  !hplane = object PLANE(!this.support.datum.ppos[9],Z is U wrt world)
+  !ydir = !this.support.datum.pdir[9].projected(!hplane)
+  !hplane.orientation = object ORIENTATION('Y is ' & !ydir & ' and Z is U wrt world')
+  do
+
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(9, 'Identify element to support from')
+    if (unset(!picked)) then
+      return false
+    endif
+
+    !pos = !this.surfacePos(!picked,0.05)
+    handle ANY
+      !!alert.error(!!error.text)
+      return false
+    endhandle
+    break
+  enddo
+
+  -- calculate dist
+  !clear = !!mdsOptions.clear.val
+  !dim[2] = !pos.distance(!hplane)
+  pin1 at $!this.support.datum
+  pin1 dir U wrt world
+  pin1 clear $!clear behind $!this.support.datum
+  pin1 off
+  var !pin1 pin1 pos wrt world
+  !pinpos = !pin1.position()
+  !dim[1] = !dim[2] + !pinpos.distance(!hplane)
+
+  !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension1',!dim[1])
+  !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension2',!dim[2])
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:
+--
+-- Description:
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .surfacePos(!item is DBREF, !tolang is REAL) is POSITION
+
+  !pos = object POSITION()
+  !zDir = U wrt worl
+  !hplane = object PLANE(!this.support.datum.ppos[9],Z is U wrt world)
+
+  if (!item.type.eq('GENSEC') OR !item.type.eq('SCTN')) then
+    -- check if beam is horizontal
+    if (!item.zDir.isParallel(!zDir)) then
+      return error 1 'Beam picked must be horizontal.'
+    endif
+    !normzDir = !item.zDir.projected(!hplane)
+    !angle = !item.zDir.angle(!normzDir)
+    if (!angle.gt(!tolang)) then
+      return error 1 'Beam picked must be horizontal.'
+    endif
+    !plnames = !item.plnam
+    do !pline values !plnames
+      skip if (!pline.eq('NA'))
+      skip if (!item.plcon.attribute(!pline).neq('ANY'))
+      if (!item.type.eq('GENSEC')) then
+        !gensecObj = object MDSGENSEC(!item)
+        !plineDir = !gensecObj.getPlineOri(!pline).zDir()
+      else
+        !plineDir = !item.plor.attribute(!pline).zDir()
+      endif
+      if (!plineDir.angle(!zDir).leq(!tolang)) then
+        !pos = !item.plst.attribute(!pline)
+        break
+      endif
+    enddo
+    if (!pos.unset()) then
+      return error 1 'Beam picked is unsuitable to support from.'
+    endif
+  else
+    -- check if panel surface is horizontal
+    !angle = !item.ori.zDir().angle(!zDir)
+    if (!angle.gt(!tolang).and(!angle.lt(180 - !tolang))) then
+      return error 1 '$!item.type picked must be horizontal.'
+    endif
+    !pos = !item.pos
+    !loop = object DBREF('ploop 1 of ' & !item)
+    if (!loop.sjus.match('TOP').gt(0)) then
+      if (!angle.gt(!tolang)) then
+        !pos = !pos.offset(!zDir,!item.lohe)
+      endif
+    elseif (!loop.sjus.match('CEN').gt(0)) then
+      !pos = !pos.offset(!zDir,!item.lohe * 0.5)
+    else
+      if (!angle.lt(!tolang)) then
+        !pos = !pos.offset(!zDir,!item.lohe)
+      endif
+    endif
+  endif
+
+  return !pos
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method: buildStru
+--
+-- Description: Builds the framework for the support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1           DBREF       DB reference of the selected template
+--    2           ARRAY       Array of the dimensions to build with
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .buildStru(!tmpl is DBREF, !dim is ARRAY)
+
+  !hplane = object PLANE(!this.support.datum.ppos[9],Y is N wrt world and Z is U wrt world)
+  !ydir = !this.support.datum.pdir[9].projected(!hplane)
+  !hplane.orientation = object ORIENTATION('Y is ' & !ydir & ' and Z is U wrt world')
+
+  -- store material references
+  !storeMatref = !this.storeMatref()
+
+  !name = !this.support.stru.name
+  !tmplfrmw = object DBREF(!tmpl.name & '-FRMW1')
+  !!ce = !this.support.stru
+  delete STRU memb
+  !!ce.pos = !hplane.position
+
+  !!ce.ori = !hplane.orientation
+  !!ce.:mdscheck = !tmpl.:mdscheck
+  !!ce.:mdsframirror = !tmpl.:mdsframirror
+  !!ce.desc = !tmpl.desc
+
+  new FRMW
+  !!ce.name = !name & '/MAIN'
+  copy attrib of $!tmplfrmw
+  copy mem of $!tmplfrmw rename $!tmpl.name $!name
+
+  !crossbar = object DBREF(!name & '-BAR-1')
+  !!ce = !crossbar
+  !!ce.:MdsAttaRef[1] = !this.support.datum
+
+  !plate = object DBREF(!name & '-PLT1')
+
+  !up = !dim[1] - !dim[2]
+  !down = !dim[1] - !up - !plate.lohe
+  !gensec = object MDSGENSEC(!!ce)
+  !gensec.extend('START', !up)
+  !gensec.extend('END', !this.support.datum.pos)
+  !gensec.extend('END', !down)
+  --revisit remove when defect 135714 has been fixed
+  !!ce = !plate
+  JLDATU
+  !jldatu = !!ce
+  !!ce = !crossbar
+  !jldatu.zdist = !!ce.cutl
+  ---------------------------------------------------
+  !this.support.barLen[1] = !!ce.cutl
+
+  -- restore material references
+  !this.restoreMatref(!storeMatref)
+  !ssrefe = !this.support.datum.members[1]
+  --revisit re-select SREF atta
+  $(
+  !!ce = !this.sref()
+  !styp = 'FT70-' & !tmpl.sequ
+  SEL SPREF WITH STYP '$!styp' SPEC /MDF
+  !!ce.desp = !dim
+  $)
+  !!ce = !ssrefe
+  !!ce.desp = !dim
+  !!ce = !this.support.stru
+
+  -- Move the STRU to the Offset Position relative to the setting in the UDA
+  -- :MdsNudgeDist of the DATUM ATTA only.
+  !nudgeDist = !this.support.datum.:MDSNudgeDist
+  if (!nudgeDist.neq(0)) then
+    if (!nudgeDist.string().match('-').eq(1)) then
+      !nudgeDist = !nudgeDist.abs()
+    else
+      !nudgeDist = -!nudgeDist
+    endif
+    move $!this.support.pldir dist $!nudgeDist
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:
+--
+-- Description:
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .storeMatref() is ARRAY
+
+  !storeMatref = ARRAY()
+  !members = !!collectAllFor('GENSEC SCTN PANE','',!this.support.stru)
+  do !memb values !members
+    skip if (!memb.isNamed.not())
+    !data = object ANYDATASET(!memb.name)
+    !data.setAttribute('matr',!memb.matr)
+    !storeMatref.append(!data)
+  enddo
+
+  return !storeMatref
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:
+--
+-- Description:
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .restoreMatref(!storeMatref is ARRAY)
+
+  do !data values !storeMatref
+    !!ce = !data.string().block().evaluate()
+    handle ANY
+      skip
+    endhandle
+    matref nulref
+    !data.copyAttributesTo(!!ce)
+  enddo
+
+endmethod

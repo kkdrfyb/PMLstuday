@@ -1,0 +1,262 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            edgaidarc.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Aug 12 14:01:05 2015
+--
+--  Description:     EDG pick Handler for AIDARC and AIDCIRCLE elements
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  arc(DBREF)                       ARC                 Return arc definition
+--  arc(DBREF,POSITION)              ARC                 Return circle definition through a reference position
+--  arc(DBREF,REAL)                  ARC                 Return circle definition through a given ppoint
+--  exact(DBREF,POINTVECTOR)         POSITION            Return the intersection of the passed point vector with the aid
+--  line(DBREF)                      LINE                Return line definition
+--  snap(DBREF,POINTVECTOR,BOOLEAN)  POSITION            Return nearest snap point on line using a passed point vector
+--
+----------------------------------------------------------------------
+
+-- Define object
+define object EDGAIDARC
+
+endobject
+-- End of object definition for EDGAIDARC
+
+------------------------------------------------------------------------
+--
+-- Method:    arc
+--
+-- Description: Return arc definition
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Aid Arc or Aid Cylinder DBREF
+-- Return:
+--   [Data Type] [Description]
+--    ARC         ARC object
+--
+------------------------------------------------------------------------
+
+define method .arc(!dbRef is DBREF) is ARC
+
+  -- Initialise Variables
+  !radius       = !dbRef.radius
+  !position     = !dbRef.position
+  !orientation  = !dbRef.orientation
+
+  if( !dbRef.type eq 'AIDCIR' ) then
+    !startAngle = 0
+    !endAngle   = 360
+  else
+    !startAngle = !dbRef.stangle
+    !endAngle   = !startAngle + !dbRef.sweepAngle
+    if( !endAngle gt 360 ) then
+      !endAngle = !endAngle - 360
+    elseif( !endAngle lt -360 ) then
+      !endAngle = !endAngle + 360
+    endif
+  endif
+
+  -- Define return arc
+  !arc          = object ARC(!position.wrt(World), !orientation.wrt(World), !startAngle, !endAngle, !radius, true)
+
+  return !arc
+
+endmethod
+-- End of method definition for .arc(DBREF) ARC
+
+------------------------------------------------------------------------
+--
+-- Method:    arc
+--
+-- Description: Return circle definition through a given ppoint
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Cylinder DBREF
+--    2   R      REAL        Ppoint number
+-- Return:
+--   [Data Type] [Description]
+--    ARC         Cylinder as a ARC
+--
+------------------------------------------------------------------------
+
+define method .arc(!dbRef is DBREF, !pPoint is REAL) is ARC
+
+  -- Initialise Variables
+  !arc          = !this.arc(!dbRef)
+  !arc.position = !dbRef.pPosition[!pPoint].wrt(World)
+
+  -- Orientation in ppoint direction
+  !arc.orientation = object ORIENTATION('Z is ' & !dbRef.pDirection[!pPoint] & ' and Y is ' & !dbRef.orientation.yDir())
+  handle any
+    !arc.orientation = object ORIENTATION('Z is ' & !dbRef.pDirection[!pPoint] & ' and X is ' & !dbRef.orientation.xDir())
+  endhandle
+  !arc.orientation   = !arc.orientation.wrt(World)
+
+  return !arc
+
+endmethod
+-- End of method definition for .arc(DBREF, REAL) ARC
+
+------------------------------------------------------------------------
+--
+-- Method:    arc
+--
+-- Description: Return circle definition through a reference position
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Cylinder DBREF
+--    2   R      REAL        Ppoint number
+--    3   R      POSITION    Reference point through which the arc passed
+-- Return:
+--   [Data Type] [Description]
+--    ARC         Cylinder as a ARC
+--
+------------------------------------------------------------------------
+
+define method .arc(!dbRef is DBREF, !position is POSITION) is ARC
+
+  -- Initialise Variables
+  !arc  = !this.arc(!dbRef)
+
+  -- Line reference position is to be projected onto
+  !pv           = object POINTVECTOR(!arc.position, !arc.orientation.zDir())
+  !arc.position = !pv.line(1000).near(!position).wrt(World)
+
+  return !arc
+
+endmethod
+-- End of method definition for .arc(DBREF, POSITION) ARC
+
+------------------------------------------------------------------------
+--
+-- Method:    line
+--
+-- Description:
+--   Return line definition
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Aid DBREF
+-- Return:
+--   [Data Type] [Description]
+--    LINE        line joining arc end points
+--
+------------------------------------------------------------------------
+
+define method .line(!dbRef is DBREF) is LINE
+
+  !arc                = !this.arc(!dbRef)
+  if( !arc.angle() eq 360 ) then
+    -- use points at 0 and 180 degrees
+    !startAngle = 0
+    !endAngle   = 180
+  else
+    !startAngle = !arc.startAngle
+    !endAngle   = !arc.endAngle
+  endif
+  !line               = object LINE()
+  !line.startPosition = !arc.anglePosition(!startAngle)
+  !line.endPosition   = !arc.anglePosition(!endAngle)
+
+  return !line
+
+endmethod
+-- End of method definition for .line(DBREF) LINE
+
+------------------------------------------------------------------------
+--
+-- Method:      snap
+--
+-- Description: Return nearest snap point on line using a passed point vector
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       aid DBREF
+--    2   R      POINTVECTOR Point vector of pick
+--    3   R      BOOLEAN     Intermediate snaps
+-- Return:
+--   [Data Type] [Description]
+--    POSITION    Snap position on line
+--
+------------------------------------------------------------------------
+
+define method .snap(!dbRef is DBREF, !pointVector is POINTVECTOR, !unusedIntermediates is BOOLEAN) is POSITION
+
+  !line = !this.line(!dbRef)
+
+  if(!line.length() eq 0) then
+    return !line.startPosition
+  endif
+
+  -- Find intersection position with plane of the arc
+  !iPosition   = !this.exact(!dbRef, !pointVector)
+
+  -- Determine the nearest end
+  if(!line.startPosition.distance(!iPosition) le !line.endPosition.distance(!iPosition)) then
+    !nearPosition = !line.startPosition.wrt( world )
+  else
+    !nearPosition = !line.endPosition.wrt( world )
+  endif
+
+  return !nearPosition.wrt(World)
+
+endmethod
+-- End of method definition for .snap(DBREF, LINE, BOOLEAN) POSITION
+
+------------------------------------------------------------------------
+--
+-- Method:      exact
+--
+-- Description: Return the intersection of the passed point vector with the aid
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       grid line DBREF
+--    2   R      POINTVECTOR Point vector
+-- Return:
+--   [Data Type] [Description]
+--    POSITION    Position on arc
+--
+------------------------------------------------------------------------
+
+define method .exact(!dbRef is DBREF, !pointVector is POINTVECTOR) is POSITION
+
+  !plane        = object PLANE(!dbRef.position, !dbRef.orientation)
+  !intersection = !plane.intersection(!pointVector)
+  handle any
+    -- return centre point if intersection fails
+    return !dbRef.position.wrt( world )
+  endhandle
+
+  !arc      = !this.arc(!dbRef)
+  !position = !arc.anglePosition(!arc.near(!intersection))
+  handle any
+    -- allow for hit on centre point by returning centre position
+    !position = !dbRef.position.wrt( world )
+  endhandle
+
+   -- Convert point vector into a line and use snap line method
+  return !position
+
+endmethod
+-- End of method definition for .exact(DBREF, POINTVECTOR) POSITION

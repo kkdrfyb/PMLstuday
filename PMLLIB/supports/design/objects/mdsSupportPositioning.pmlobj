@@ -1,0 +1,695 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:                 mdsSupportPositioning.pmlobj
+-- Type:                 Object Definition
+-- Group:                Multi Discipline Supports Application
+-- Keyword:              MDS
+-- Module:               Model
+-- Replaces:
+--
+-- Author:               Carl Purseglove
+-- Created:              Thursday December 5th 2013
+--
+--
+-- Description:
+-- Object definition for the positioning control
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  align(LINE)                      -
+--  alignByDistance()                -
+--  canPosition()                    BOOLEAN
+--  changePositioningOrigin()        -
+--  checkOriginElement(EDGPOSITIONDATA) STRING
+--  getDistancePosition()            POSITION
+--  getPositioningOrigin()           DBREF
+--  initialiseAlign()                -
+--  mdsSupportPositioning(FORM)      -
+--  measure(GPHLINE)                 ARRAY
+--  move(BOOLEAN)                    BOOLEAN
+--  resetPicks()                     -
+--  setPositioningOrigin(DBREF,STRING) -
+--  setPositioningOrigin(EDGPOSITIONDATA) -
+--  tidyPositioning()                -
+--  updateAlignElement()             -
+--
+
+define object MDSSUPPORTPOSITIONING
+
+  -- Form that the positioning control is being used on
+  member .form is FORM
+
+  -- Stores the actions for the positioning CANCEL button
+  member .dismissPosition is ARRAY
+
+  -- Sets whether the positioning tab is active so we know when it needs to be closed
+  member .positioningActive is BOOLEAN
+
+  -- Stores the number being used for the Positioning Graphical aids
+  member .aidNumber is ARRAY
+
+  -- Stores the returned dimension to be moved
+  member .moveDimension is GPHLINE
+
+  -- Stores the returned dimension to be drawn
+  member .drawDimension is GPHLINE
+  member .drawStartPosition is POSITION
+
+  -- Stores the original position where the support was when the move tab was activated
+  member .resetPosition is POSITION
+
+  -- Stores the initial position where the support is going to be positioned from
+  member .startPosition is POSITION
+
+  -- The gensec element that we are aligning from
+  member .newPosition is POSITION
+
+  -- Object for showing the outline of the original position
+  member .outline is MDSSHOWGPHOUTLINE
+
+endobject
+
+define method .mdsSupportPositioning(!form is FORM)
+
+  !this.form = !form
+  !!currentAlignForm = !this.form
+
+  if (!this.canPosition().not()) then
+    !this.positioningActive = FALSE
+    return
+  endif
+
+  !this.resetPicks()
+
+  !this.setPositioningOrigin(!this.getPositioningOrigin(), '')
+
+  !this.form.aDistance.val = 0.00mm
+  !this.form.resetAlign.active = FALSE
+  !this.positioningActive = TRUE
+
+  -- Need to reset the pins as these are used later on in mdsmalign.pmlfnc
+  !!mdsResetPins(1, 10)
+
+  !this.initialiseAlign()
+
+endmethod
+
+define method .align(!moveLine is LINE)
+
+  -- if we don't already have an aid number, generate one
+  if (undefined(!this.aidNumber[1])) then
+    !this.aidNumber[1] = !!aidNumbers.add('Aligning')
+  endif
+
+  if (undefined(!this.aidNumber[3])) then
+    !this.aidNumber[3] = !!aidNumbers.next()
+  endif
+
+  if (!this.outline.unset()) then
+    !this.outline = object MDSSHOWGPHOUTLINE(!this.form.support.datum, !this.aidNumber[3])
+    !this.outline.transformedVolumeBoxes = !this.outline.originalVolumeBoxes
+  endif
+
+  !this.outline.drawVolumeBoxes()
+
+  -- Write the measurement (line is used as this give the from/to positions) to the gphLine object
+  !this.moveDimension = object GPHLINE(!moveLine)
+
+  !drawLine = object LINE(!this.drawStartPosition, !this.moveDimension.line.endPosition)
+  !this.drawDimension = object GPHLINE(!drawLine)
+  !this.drawDimension.tag = TRUE
+
+  -- Get an array containing positioning information
+  -- [1] = New altered position
+  -- [2] = The distance to be moved
+  -- [3] = The sign used to distance the move
+  -- [4] = The sign used for drawing the outline
+  !posSigns = !this.measure(!this.drawDimension)
+
+  !this.moveDimension.line.endPosition = object POSITION(!posSigns[1])
+  !this.drawDimension.line.endPosition = object POSITION(!posSigns[1])
+  !this.newPosition = object POSITION(!posSigns[1])
+
+  -- Set the label for the graphical aids to show the distance and direction being moved
+  !this.drawDimension.description = !posSigns[3] + !posSigns[2].string(!!distanceFMT)
+
+  -- Align the support
+  if(!this.move(FALSE)) then
+
+    -- Draw the dimension line
+    !!aidNumbers.replace(!this.aidNumber[1], !this.drawDimension)
+
+    -- Update the element on the tab that is being used to align the support
+    !this.updateAlignElement()
+    !this.form.resetAlign.active = TRUE
+
+    -- Reset the align distance gadget to 0mm
+    !this.form.aDistance.val = 0mm
+
+  endif
+
+endmethod
+
+define method .canPosition() is BOOLEAN
+
+  -- Can we move all components of the support
+  if (!!mdsCheckAccess(!this.form,'DACMOD','POS').not()) then
+    !!ce = !this.form.support.datum
+    handle ANY
+    endhandle
+    return FALSE
+  endif
+
+  do !check values !this.form.support.atta
+    -- If the framework contains trunnion members then we cannot align it because it then aligns in two planes.
+    if (!this.form.support.type.substring(1,2).eq('FT')) then
+      if (!check.styp inset ('PIPE-REST-INLINE','AT35','AT59','AT68','GT11','GT12A','GT12B','GT27A','GT27B','ST07','ST08')) then
+        !!alert.message('Unable to align support as it has a trunnion associated with it.')
+        return FALSE
+      elseif (!check.styp.matchwild('AT33*')) then
+        !!alert.message('Unable to align support as it has a trunnion associated with it.')
+        return FALSE
+      elseif (!check.styp.matchwild('AT34*')) then
+        !!alert.message('Unable to align support as it has a trunnion associated with it.')
+        return FALSE
+      endif
+    endif
+    -- If it's an AT60 then we cannot align it because it needs to sit on the flange.
+    if (!check.styp inset ('AT60')) then
+      if (!check.name.eq(!this.form.support.datum.name)) then
+        !!alert.message('Unable to align support as the DATUM atta is a pipe flange type support.')
+        return FALSE
+      endif
+    endif
+  enddo
+
+  return TRUE
+
+endmethod
+
+define method .changePositioningOrigin()
+
+  -- Remove aid numbers
+  if (defined(!this.aidNumber[2])) then
+    !!aidNumbers.hide(!this.aidNumber[2])
+  endif
+
+  -- Unset the align distance
+  !this.form.aDistance.val = 0mm
+
+  -- reset the pick text boxes
+  !this.resetPicks()
+
+  -- Define EDG packet
+  !packet = object EDGPACKET()
+
+  -- Create the EDG pick
+  !pickPacket = object EDGPICKPACKET()
+  !pickPacket.key         = 'changeOrigin'
+  !pickPacket.description = 'Change Align Origin'
+  !pickPacket.prompt      = 'Select Origin'
+  !pickPacket.picks.clear()
+  !pickPacket.picks[1]    = object EDGPICKTYPE()
+  !pickPacket.picks[1].stdPosition('Choose element to align from')
+
+  !packet.pickPacket     = !pickPacket
+  !packet.key            = 'chooseOrigin'
+  !packet.description    = 'Choose Align Origin'
+  !action = '!!' + '$!this.form'
+  !packet.action         = !action + '.positioningObject.setPositioningOrigin(!this.return[1])'
+  !packet.priority       = 1
+  !packet.remove         = FALSE
+  !packet.type           = 'measure'
+
+  -- Add into EDG packet
+  !!edgCntrl.add(!packet)
+
+endmethod
+
+define method .checkOriginElement(!data is EDGPOSITIONDATA) is STRING
+
+  !text1 = ''
+  -- Check that the user has not selected a design aid, if they have return, if not set the element and carry on
+  if (!data.type.neq('DESIGNAID')) then
+    !dbref1 = !data.item
+    if (!dbref1.badRef()) then
+      !!alert.error ('The picked item is not valid.')
+      return !text1
+    endif
+  else
+    !!alert.error ('The FIRST picked item MUST belong to the current MDS Support "$!this.form.name.val", and NOT a Design Aid.')
+    return !text1
+  endif
+
+  -- Check that the item selected is a member of the current support
+  if (!!mdscurrsuppname(!dbref1, !this.form)) then
+
+    -- Format the string were going to set as the chosen element
+    !xTyp1  = ''
+    !dbnam1 = !dbref1.fullname
+
+    -- get the type of the chosen pick
+    if (!dbnam1.match('/').eq(1)) then
+      !xTyp1 = !dbref1.fulltype.lowcase()
+    endif
+
+    -- Format the chosen string based on the pick type
+    if (!data.type.upcase().eq('ELEMENT') or !data.type.upcase().eq('GRAPHICS')) then
+      !text1 = !xTyp1 & ' ' & !dbnam1
+      !text1 = !text1.trim()
+    else
+      !text1 = !data.type.lowcase() & ' ' & !data.$!data.type
+      !text1 = !text1 + ' of Element ' & !dbnam1
+    endif
+
+  else
+    -- Display an error and return if the chosen element is not part of the support
+    !!alert.error ('The picked item MUST belong to the Current MDS Support "$!this.form.name.val".')
+    return !text1
+  endif
+
+  return !text1
+
+endmethod
+
+define method .getDistancePosition() is POSITION
+
+  -- Get the ORTHOGONAL Plane Direction of the DATUM Support ANCIs - 'Pleave' Direction
+  if (!this.form.support.datum.type.eq('TRANCI')) then
+    var !planedirString pl dir of $!this.form.support.datum.compref wrt /*
+    handle (2,201)
+      var !planedirString hdir of $!this.form.support.datum.compref wrt /*
+    endhandle
+    !planedir = !planedirString.direction()
+  else
+    !planedir = !!kcalcorthdir(!this.form.support.datum)
+  endif
+
+  pin 1 at $!this.startPosition
+  pin 1 direct $!planedir
+  pin 1 dist $!this.form.aDistance.val
+  var !pos pos pin 1 wrt /*
+  !position = object POSITION(!pos)
+
+  return !position
+endmethod
+
+define method .getPositioningOrigin() is DBREF
+
+  -- Predefine the align from position as the first vertical member of the support, if that cant be found, use the BAR
+  !supportMembers = object MDSSUPPORTMEMBERS(!this.form.support.datum)
+  do !gensec values !supportMembers.gensec
+    if (!gensec.name.match('-V1') gt 0) then
+      !element = !gensec
+      break
+    endif
+  enddo
+
+  -- if a vertical member does not exist, use the BAR of the structure.
+  if (undefined(!element)) then
+    do !gensec values !supportMembers.gensec
+      if (!gensec.name.match('-BAR-1') gt 0) then
+        !element = !gensec
+        break
+      endif
+    enddo
+  endif
+
+  if (undefined(!element)) then
+    -- If no structure exists, use the support datum eg for a preliminary or stand alone ancillary
+    !element = !this.form.support.datum
+    handle ANY
+      -- If the support datum does not exist then the user needs to set the element to align from
+    endhandle
+  endif
+
+  return !element
+
+endmethod
+
+define method .initialiseAlign()
+  -- if the initial starting position is set then go onto pick the point to align to
+  if (!this.startPosition.set()) then
+    !!gphviews.align('DISTANCE')
+  else
+    !!alert.error('Could not identify a position to align from')
+    !this.positioningActive = FALSE
+    return
+  endif
+endmethod
+
+define method .measure(!line is GPHLINE) is ARRAY
+
+  !returnArray = ARRAY()
+
+  -- Get the current units
+  !currentunits = !!kgetsetunits()
+
+  -- Get the ORTHOGONAL Plane Direction of the DATUM Support ANCIs - 'Pleave' Direction
+  -- If support is a trunnion then use pl dir of compref as TRANCI pl points perpendicular to pipe
+  if (!this.form.support.datum.type.eq('TRANCI')) then
+    var !planedirString pl dir of $!this.form.support.datum.compref wrt /*
+    handle (2,201)
+      var !planedirString hdir of $!this.form.support.datum.compref wrt /*
+    endhandle
+    !planedir = !planedirString.direction()
+  else
+    !planedir = !!kcalcorthdir(!this.form.support.datum)
+  endif
+  -- Position Pin 10, Pins 1, 2 and 3 are to be Located by using
+  -- the 'EDG' object values defined via the Support Editor
+  -- Direct them in the ORTHOGONAL Plane Direction of the DATUM anci 'Pleave Direction'.
+
+  pin 1 at $!line.line.startPosition
+  pin 2 at $!line.line.endPosition
+  units mm dist
+  units mm bores
+
+  pin 1 direct $!planedir
+  pin 2 direct $!planedir
+  pin 10 copy pin 1
+  pin 10 plane pin 10 thro pin 2
+
+  -- Determine the DISTANCE the Support has to move.
+  !p1p10dist = !!kstrreal('const dist pin 1 to plane pin 10')
+
+  -- Determine the DIRECTION the Support has to move (+ve or -ve).
+  -- Set object definition
+  if (!p1p10dist.eq(0)) then
+    !p10p1dir = !planedir.string()
+  else
+    pin 10 direct to pin 1
+    var !p10p1dir cons dire pin 10 to pin 1
+  endif
+
+  -- Compare the P10 to p1 direction with the direction of the orthogonal plane
+  !direction = object KEQUALDIR()
+  !direction.directionA = !planedir
+  !direction.directionB = !p10p1dir.direction()
+  !direction.tolerance  = 0.05
+
+  if (!!kdirequaldir(!direction).not()) then
+    -- Support has to move Forwards (+ve)
+    !returnArray[3] = ''
+    !returnArray[4] = '-'
+  else
+    -- Support has to move Backwards (-ve)
+    !returnArray[3] = '-'
+    !returnArray[4] = ''
+  endif
+
+  -- Get the new position for where the support is going to be moved to
+  var !pos pos pin 10 wrt /*
+
+  !returnArray[1] = !pos
+  !returnArray[2] = !p1p10dist
+
+  !!kRestoreUnits(!currentunits)
+  !!mdsResetPins(1, 10)
+
+  return !returnArray
+endmethod
+
+define method .move(!reset is BOOLEAN) is BOOLEAN
+
+  if (!reset) then
+    !line = object LINE(!this.form.support.datum.pos.wrt(/* ), !this.resetPosition)
+    !this.moveDimension = object GPHLINE(!line)
+  endif
+
+  !signs = !this.measure(!this.moveDimension)
+
+  -- Initialise variables
+  !!currentdist = !this.form.distanceValue
+  -- If value set to 0 return
+  if (!signs[2] eq 0) then
+    return FALSE
+  endif
+
+  -- Negative or Positive?
+  if (unset(!!edgCntrl.pickData.item) or !!edgCntrl.pickData.item.badRef()) then
+    !pickedObjectType = ''
+  else
+    !pickedObjectType = !!edgCntrl.pickData.item.type
+  endif
+
+  if (!signs[3].eq('')) then
+    !sign = '+'
+  else
+    !sign = '-'
+  endif
+
+  -- Work out new distance from previous component
+  -- The distance we get back from the dimension control is unitless, do the calculation in mm
+  !currentunits = !!kgetsetunits()
+  units mm dist
+  !distance = !!currentdist $!sign !signs[2].abs()
+  !!kRestoreUnits(!currentunits)
+
+  -- Update forms distance gadget
+  !this.form.updateDistanceValue(!distance)
+
+  -- Run function to move support
+  if (!this.form.support.datum.type.eq('TRANCI')) then
+
+    if (!!mdsPosDTrun(!this.form)) then
+
+      !this.startPosition = !this.newPosition
+
+      -- adjust ancillary welds to suit the beams they sit on
+      !!mdsWeldAdjust(!this.form)
+      handle ANY
+        write 'error in weld adjustment during MDS align function'
+      endhandle
+
+    else
+      return FALSE
+    endif
+  else
+    if (!!mdsPosDist(!this.form)) then
+
+      !this.startPosition = !this.newPosition
+
+      -- adjust ancillary welds to suit the beams they sit on
+      !!mdsWeldAdjust(!this.form)
+      handle ANY
+        write 'error in weld adjustment during MDS align function'
+      endhandle
+
+    else
+      return FALSE
+    endif
+  endif
+
+
+
+  if (!reset) then
+    !this.tidyPositioning()
+    !this.newPosition = object POSITION()
+    !this.resetPicks()
+    !this.setPositioningOrigin(!this.getPositioningOrigin(), '')
+    if (defined(!this.aidNumber[3])) then
+      !!aidNumbers.hide(!this.aidNumber[3])
+    endif
+    !this.form.resetAlign.active = FALSE
+  endif
+  return TRUE
+
+endmethod
+
+define method .resetPicks()
+  -- Clear the pick boxes and reset them
+  !line = 'unset'
+  !this.form.pick1.val = !line
+  !this.form.pick1Icon.addPixmap('AvevaSharedIcons>ID_INCOMPLETE>16')
+  !this.form.pick2.val = !line
+  !this.form.pick2Icon.addPixmap('AvevaSharedIcons>ID_INCOMPLETE>16')
+endmethod
+
+define method .alignByDistance()
+
+  -- We cant move the support by a distance if the align support member were moving it by is not set
+  if (!this.form.pick1.val eq 'unset') then
+    !!alert.error('The element to align from is unset, please choose a support member to align from.')
+    !this.form.aDistance.val = 0mm
+    return
+  endif
+
+  -- If a distance of 0 has been entered then don't move it
+  if (!this.form.aDistance.val.string() eq '0mm') then
+    !!alert.error('No distance entered')
+    return
+  endif
+
+  -- Set pick 2 to show that it is being moved by a distance not by aligning with an EDG pick
+  !this.form.pick2.val = 'Distance ' + !this.form.aDistance.val.string()
+  !this.form.pick2Icon.addPixmap('AvevaSharedIcons>ID_COMPLETE>16')
+
+  -- Get the new position after we move by distance
+  !this.newPosition = !this.getDistancePosition()
+
+  -- Create the graphical aid line to give the user a preview of the movement
+  !line = object LINE(!this.startPosition, !this.newPosition)
+
+  -- Draw the graphical aids
+  !this.align(!line)
+
+endmethod
+
+define method .setPositioningOrigin(!data is EDGPOSITIONDATA)
+
+  -- Perform checks to make sure that the selected element is part of the support being positioned
+  !text = !this.checkOriginElement(!data)
+  if (!text.neq('')) then
+
+    -- Set the start position object to the position that were going to align from
+    !this.startPosition = !data.position.wrt(/* )
+
+    !this.setPositioningOrigin(!data.item, !text)
+    !!edgCntrl.remove('Choose Align Origin')
+
+    if (undefined(!this.aidNumber[2])) then
+      !this.aidNumber[2] = !!aidNumbers.next()
+    endif
+
+    AID TEXT NUMBER $!this.aidNumber[2] 'From' AT $!this.startPosition
+    !this.outline.drawVolumeBoxes()
+
+  endif
+
+endmethod
+
+define method .setPositioningOrigin(!element is DBREF, !text is STRING)
+
+  if (defined(!element)) then
+    if (!text.eq('')) then
+      -- if we have a pre-selected gensec, get the position of the NA
+      if (!element.type inset('ANCI','LUANCI')) then
+        var !pos pos $!element wrt /*
+      elseif (!element.type.eq('TRANCI')) then
+        -- for trunnions we want to draw line from tpos of TRUNNI
+        !pos = !element.owner.tpos.wrt(world).string()
+      else
+        var !pos pos ppli NA of $!element wrt /*
+      endif
+
+      if (defined(!pos)) then
+        !startPos = object POSITION(!pos)
+      else
+        !startPos = object POSITION()
+      endif
+
+      -- set the pick gadget to the element were going to align from
+      if (!element.type inset ('ANCI','TRANCI')) then
+        !this.form.pick1.val = !element.type & ' ' & !element.name
+      else
+        !this.form.pick1.val = 'pline NA of element ' + !element.name
+      endif
+
+    else
+      !this.form.pick1.val = !text
+    endif
+
+    !this.form.pick1Icon.addPixmap('AvevaSharedIcons>ID_COMPLETE>16')
+
+  else
+    -- If we havent been able to identify a support member, get the user to select one themselves
+    !this.changePositioningOrigin()
+  endif
+
+  -- set the initial starting positions
+  if (defined(!startPos)) then
+    !this.startPosition = !startPos
+  endif
+  if (!this.resetPosition.unset())then
+    !this.resetPosition = !this.form.support.datum.pos.wrt(/* )
+    !this.drawStartPosition = !startPos
+  endif
+
+  if (undefined(!this.aidNumber[2])) then
+    !this.aidNumber[2] = !!aidNumbers.next()
+  endif
+
+  AID TEXT NUMBER $!this.aidNumber[2] 'From' AT $!this.startPosition
+  !this.outline.drawVolumeBoxes()
+
+endmethod
+
+define method .tidyPositioning()
+
+  do !aidNum values !this.aidNumber
+    -- Remove aid numbers
+    !!aidNumbers.hide(!aidNum)
+  enddo
+endmethod
+
+define method .updateAlignElement()
+
+  -- Check if the FIRST Pick textpane gadget '.pick1'a is NOT 'unset'
+  !pick1 = !this.form.pick1.val
+  if (!pick1.neq('unset')) then
+
+    -- Add the SECOND Picked Item to the !!mdsSupportEditor Form
+    !text2  = ''
+
+    --Check whether a distance has been set
+    if (!this.form.pick2.val.match('Distance') eq 1) then
+      return
+    endif
+
+    -- Format the string to be placed into the second pick text field
+    if (!!edgCntrl.pickData.position.set()) then
+      !text2 = 'Position' & $!!edgCntrl.pickData.position
+    elseif (!!edgCntrl.pickData.item.badRef()) then
+      -- Item2 is a DESIGN AID element
+      if (!!edgCntrl.pickData.type.eq('3D_LINE')) then
+        !pos = !!edgCntrl.pickData.pickline.position.wrt(world)
+        !precPos = object POSITION('E ' + !pos.east.string('D0') + ' N ' + !pos.north.string('D0') + ' U ' + !pos.up.string('D0'))
+        !text2 = !precPos.string()
+      else
+        !text2 = 'Design Aid' & !!edgCntrl.pickData.aidtype & ' ' & !!edgCntrl.pickData.point
+      endif
+    else
+      -- Item2 is a <DBREF> element or belongs to a <DBREF> element
+      !dbref2 = !!edgCntrl.pickData.item
+      !xTyp2  = ''
+      !dbnam2 = !dbref2.fullname
+
+      -- Get the type of the pick
+      if (!dbnam2.match('/').eq(1)) then
+        !xTyp2 = !dbref2.fulltype.lowcase()
+      endif
+
+      -- Format the string based on the type
+      if (!!edgCntrl.pickData.type.upcase().eq('ELEMENT')) then
+        !text2 = !xTyp2 & ' ' & !dbnam2
+        !text2 = !text2.trim()
+      else
+        !objType  =  !!edgCntrl.pickData.type.lowcase()
+        -- The FIRST Pick above, uses the EDG OBJECT !!edgCntrl.state, where the OBJECT member is named 'ppoint',
+        -- However this SECOND Pick uses the EDG OBJECT !!edgCntrl.pickData, where the OBJECT member is named 'point',
+        -- Hence the check for 'ppoint' below.
+        if (!objType.eq('ppoint')) then
+          !objType = 'point'
+        endif
+        !text2 = !!edgCntrl.pickData.type.lowcase() & ' ' & !!edgCntrl.pickData.$!objType
+        !text2 = !text2 + ' of Element ' & !dbnam2
+      endif
+
+    endif
+
+    -- Populate the SECOND text pane gadget '.pick2'
+    !this.form.pick2.val = !text2
+    !this.form.pick2Icon.addPixmap('AvevaSharedIcons>ID_COMPLETE>16')
+
+  endif
+
+endmethod

@@ -1,0 +1,133 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:     Mdsnearestpline.pmlfnc
+-- Type:     Function Definition
+-- Group:    Multi Discipline Supports Application
+-- Keyword:  MDS
+-- Module:   design
+-- Replaces:
+--
+-- Author:   Andrew Kirkland
+-- Created:  Thu 15th June 1998
+--
+--
+-- Description:
+-- Function to find nearest pline to section end
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R        DBREF        [Section to connect to]
+--     2     R        DBREF        [Support vertical to connect]
+--     3     R        String       [Null default section poss/pose, but set will
+--                                  use the mid/centre of the attached section]
+-- Return:
+--    [Data Type]   [Description]
+--      STRING      [Returns String of Pline calculated as the nearest pline which is possible for a connection to be made]]
+--
+--------------------------------------------------------------------------------
+
+define function !!mdsNearestPline(!joint is DBREF, !sectionPos is POSITION, !mid is STRING) is STRING
+
+  -- Find current units and set the distance unit to metric
+
+  !currentUnits = !!kgetSetUnits()
+  !nearestPline = STRING()
+  !refe = !!ce
+
+  -- Initialise Variables
+  !distChk = 0
+  if(!mid.eq('')) then
+    !position = !sectionPos
+  else
+    -- use mid point of attached section
+    !unusedattached = !joint.cref
+    handle Any
+      !position = !sectionPos
+    elsehandle NONE
+      -- find midpoint at section end/start
+      !!ce = !joint.cref
+      !midPoint = !!mdsBeamCentre(!!ce)
+      !attPoss = Poss wrt worl
+      !attPose = Pose wrt worl
+      if(!!ce.jois.eq(!joint)) then
+        var !attachedDir const dir $!attPose to $!attPoss
+        var !endPlane const plane $!attachedDir thro $!attPoss
+      else
+        var !attachedDir const dir $!attPoss to $!attPose
+        var !endPlane const plane $!attachedDir thro $!attPose
+      endif
+      var !midLine const line $!attachedDir thro $!midPoint
+      var !position const pos inter $!midLine $!endPlane
+    endhandle
+  endif
+  -- goto section
+  !!ce = !joint.owner.ownref
+  -- get plines
+  !allPlines = plnam
+  !plines = ARRAY()
+
+  -- Filter the P-Lines by direction
+  do !pline indices !allPlines
+    !gensec = object MDSGENSEC(!!ce)
+    if (!joint.eq(!joint.cref.jois)) then
+      !dir = !joint.cref.drns
+    else
+      !dir = !joint.cref.drne
+    endif
+    !plineDir = !gensec.getPlineDir(!allPlines[!pline])
+    if (!plineDir.eq(!dir)) then
+      !plines.append(!allPlines[!pline])
+    endif
+  enddo
+
+  -- construct line of section
+  !poss = poss wrt worl
+  !pose = pose wrt worl
+  var !sectionLine const line join $!poss to $!pose
+  var !sectionDir const dir $!sectionLine
+  var !plane const plane $!sectionDir thro $!position
+
+  --loop thro ppline list and evaluate which is closest
+  !i = 1
+  do !pline indices !plines
+    var !valid plco $!plines[$!pline]
+    var !type :MDSSuppType of STRU of $!joint
+    skip if(!valid.upcase().neq('ANY') and !type.neq('FT28'))
+
+    !poss = plstart $!plines[$!pline] wrt worl
+    !pose = plend $!plines[$!pline] wrt worl
+    var !line const line join $!poss to $!pose
+    var !inter const pos inter $!line $!plane
+    !dist = !!kstrReal('Const dist $!inter to $!position')
+    if(!i.eq(1)) then
+      !distChk = !dist
+      !nearestPline = !plines[!pline]
+    else
+      if(!dist.lt(!distChk)) then
+        !nearestPline = !plines[!pline]
+        !distChk = !dist
+      endif
+    endif
+    !i = !i + 1
+  enddo
+
+  -- Reset units
+  !!kRestoreUnits(!currentUnits)
+
+  !!ce = !refe
+
+  if !nearestPline.unset() then
+    -- To account for joint on CHS
+    !!alert.message('Nearest pline taken as NA')
+    !nearestPline = 'NA'
+  endif
+
+  return !nearestPline
+
+endfunction

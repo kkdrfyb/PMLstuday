@@ -1,0 +1,191 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkRunningPipeOverStanchionsObject.pmlobj
+--    Type:          Object Definition
+--    Group:         DC
+--      Keyword:     DC
+--    Module:        design
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:     object for check running pipe over stanchions
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  chkRunPipeOverStanObject(DBREF,ARRAY,CHKGETRULE) -                   chk run pipe over stan object
+--  evaluateStanchions(DBREF,STRING,ARRAY,STRING) ARRAY               evaluate stanchions
+--  inputErrorMessage(DBREF,DBREF,BOOLEAN) -                   input error message
+--  inputErrorMessage(STRING,STRING) -                   input error message
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKRUNPIPEOVERSTANOBJECT
+    member .checkResult   is CHKRETURN
+    member .getRuleObject is CHKGETRULE
+    member .aidNumber     is REAL
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkRunPipeOverStanObject
+-- Description: chk run pipe over stan object
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     ARRAY       check param
+--    3    R     CHKGETRULE  get rule object
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkRunPipeOverStanObject(!element is DBREF, !checkParam is ARRAY, !getRuleObject is CHKGETRULE)
+  -- initialise check result
+  !this.checkResult.passed = true
+  !this.checkResult.messages.clear()
+
+  !this.aidNumber = !!comGetAidNumber('PipeOverStanchion')
+  !this.getRuleObject = !getRuleObject
+
+  -- check whether element is connected with given equipment
+  do !param values !checkParam
+    !gType           = !param[1]
+    !columnAttName   = !param[2]
+    !columnAttVal    = !param[3]
+    !checkMaxHeight  = !param[4]
+    !searchScope     = !param[5]
+
+    -- check gType
+    if (!this.getRuleObject.isValidInputVariables(!gType).not()) then
+      !this.inputErrorMessage('Invalid Gtype in Rule : ' & !gType, 'Check Rule')
+      skip
+    endif
+
+    -- check max height
+    if (!this.getRuleObject.isValidInputVariables(!checkMaxHeight).not()) then
+      !this.inputErrorMessage('Invalid Check Max Height in Rule : ' & !checkMaxHeight, 'Check Rule')
+      skip
+    endif
+
+    -- check search scope
+    if (!this.getRuleObject.isValidInputVariables(!searchScope).not()) then
+      !searchScope = 'SITE'
+    endif
+
+    if (not (!searchScope inset ('SITE','ZONE','WORLD','/*'))) then
+      !this.inputErrorMessage('Invalid Search Scope in Rule : ' & !searchScope, 'Check Rule')
+    endif
+
+    -- collect stanchions
+     !unusedStanchions = !this.evaluateStanchions(!element, !columnAttName, !columnAttVal, !searchScope)
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateStanchions
+-- Description: evaluate stanchions
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      column att name
+--    3    R     ARRAY       column att value
+--    4    R     STRING      scan level
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY
+--
+------------------------------------------------------------------------
+define method .evaluateStanchions(!element is DBREF, !columnAttName is STRING, !columnAttValue is ARRAY, !scanLevel is STRING) is ARRAY
+  !result = object ARRAY()
+
+  !attributeList[1] = !columnAttName
+  !operatorList[1]  = 'eq'
+  !attributeValues[1] = !columnAttValue
+
+  !scope = $!<scanLevel> of $!<element>
+
+  !result = !getRuleObject.collectSourceElements(!scope, 'INST', !attributeList, !operatorList, !attributeValues)
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      error message
+--    2    R     STRING      tip message
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!errorMessage is STRING, !tipMessage is STRING)
+  !this.checkResult.passed = false
+
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('')
+  endif
+
+  !this.checkResult.messages.append(!errorMessage)
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('-.Tip : ' & !tipMessage)
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       from element
+--    2    R     DBREF       to element
+--    3    R     BOOLEAN     vent highest point
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!fromElement is DBREF, !toElement is DBREF, !ventHighestPoint is BOOLEAN)
+  !fromEntryName = !fromElement.flnm
+  !toEntryName   = !toElement.flnm
+
+  -- draw error tip on 3d view
+  !midPoint = !fromElement.pos.wrt( /* ).midPoint(!toElement.pos.wrt( /* ))
+  AID TEXT NUMBER $!<this.aidNumber> '[VENT]' at $!<midPoint>
+
+  !aidDiameter = max(!fromElement.aOd, !toElement.aOd) + 10mm
+  AID SPHERE NUMBER $!<this.aidNumber> $!<midPoint> DIAM $!<aidDiameter>
+
+  if (!ventHighestPoint) then
+    !ruleVentPoint = 'the highest point'
+  else
+    !ruleVentPoint = 'the high point'
+  endif
+
+  !this.checkResult.passed = false
+  !this.checkResult.messages.append('')
+  !this.checkResult.messages.append('This line should be vented at ' & !ruleVentPoint)
+  !this.checkResult.messages.append('-.Tip : Need to consider venting on below area')
+  !this.checkResult.messages.append('-.From element : ' & !fromEntryName )
+  !this.checkResult.messages.append('-.To element : ' & !toEntryName )
+endmethod
+-- End of method

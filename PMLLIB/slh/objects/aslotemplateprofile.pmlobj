@@ -1,0 +1,631 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslotemplateprofile.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Wed Mar 26 17:11:11 2008
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslotemplateprofile(DBREF)       -
+--  aslotemplateprofile(STRING,DBREF,STRING,REAL,ARRAY,REAL) -
+--  aslotemplateprofile(STRING,DBREF,STRING,REAL,REAL,REAL) -
+--  display(REAL,REAL,BOOLEAN,POSITION,POSITION) -
+--  findRule(DBREF)                  REAL
+--  findSpineMember(REAL,REAL,ARRAY) DBREF
+--  getLine()                        ARRAY
+--  getLongRow()                     ARRAY
+--  getRow()                         ARRAY
+--  remove()                         -
+--  save(DBREF,BOOLEAN)              -
+--  setEndPoint(REAL)                -
+--  setName(DBREF,STRING,DBREF,BOOLEAN) -
+--  setStartPoint(REAL)              -
+--
+define object ASLOTEMPLATEPROFILE
+
+member .mLname is STRING
+member .mSpref is DBREF
+member .mJustification is STRING
+member .mBangle is REAL
+member .mStartPoint is REAL
+member .mEndPoint is REAL
+member .mPoints is ARRAY
+member .mPositions is ARRAY
+member .mRadii is ARRAY
+member .mStartPosition is POSITION
+member .mEndPosition is POSITION
+member .mToBeDeleted is BOOLEAN
+
+endobject
+--------------------------------------------------
+define method .aslotemplateprofile(!aGENSEC is DBREF)
+-- Constructor
+!this.mToBeDeleted = false
+!this.mLname = !aGENSEC.lname
+if (!aGENSEC.spref.badref() ) then
+    !this.mToBeDeleted = true
+else
+    !this.mSpref = !aGENSEC.spref
+endif
+!this.mJustification = !aGENSEC.jusl
+!this.mBangle = !aGENSEC.bangle
+
+!this.mPoints = object ARRAY()
+!this.mPositions = object ARRAY()
+!this.mRadii = object ARRAY()
+do !vMember values !aGENSEC.members
+    skip if (!vMember.type ne 'SPINE' )
+    !vSpine = !vMember
+    do !vPoint values !vSpine.members
+        !this.mPoints.append( !this.findRule(!vPoint) )
+        if (!vPoint.type eq 'CURVE' ) then
+            !this.mRadii.append( !vPoint.radius)
+        else
+            !this.mRadii.append( 0 )
+        endif
+        !this.mPositions.append( !vPoint.position )
+    enddo
+enddo
+
+if (!vSpine.mcount gt 0) then
+    !this.mStartPoint = !this.mPoints[1]
+    !this.mStartPosition = !this.mPositions[1]
+else
+    !this.mToBeDeleted = true
+endif
+if (!vSpine.mcount gt 1) then
+    !this.mEndPoint = !this.mPoints[2]
+    !this.mEndPosition = !this.mPositions[2]
+else
+    !this.mToBeDeleted = true
+endif
+
+endmethod
+--------------------------------------------------
+define method .aslotemplateprofile(!aLname is STRING, !aSpref is DBREF, !aJustification is STRING, !aBangle is REAL, !aStartPoint is REAL, !aEndPoint is REAL)
+-- Constructor
+!this.mToBeDeleted = false
+!this.mLname = !aLname.replace(' ', '_' )
+!this.mSpref = !aSpref
+!this.mJustification = !aJustification
+!this.mBangle = !aBangle
+!this.mPoints[1] = !aStartPoint
+!this.mPoints[2] = !aEndPoint
+!this.mPositions[1] = object POSITION()
+!this.mPositions[2] = object POSITION()
+!this.mRadii[1] = 0
+!this.mRadii[2] = 0
+!this.mStartPoint = !aStartPoint
+!this.mEndPoint = !aEndPoint
+-- Positions need to be calculated later
+!this.mStartPosition = object POSITION()
+!this.mEndPosition = object POSITION()
+
+endmethod
+--------------------------------------------------
+define method .aslotemplateprofile(!aLname is STRING, !aSpref is DBREF, !aJustification is STRING, !aBangle is REAL, !aPoints is ARRAY, !aRadius is REAL)
+-- Constructor
+!this.mToBeDeleted = false
+!this.mLname = !aLname.replace(' ', '_' )
+!this.mSpref = !aSpref
+!this.mJustification = !aJustification
+!this.mBangle = !aBangle
+!this.mPoints = !aPoints
+!this.mStartPoint = !this.mPoints[1]
+!this.mEndPoint = !this.mPoints[2]
+!this.mPositions = object ARRAY()
+!this.mRadii = object ARRAY()
+do !vPoint values !aPoints
+    !this.mPositions.append( object POSITION() )
+enddo
+-- Radius
+!vSize = !aPoints.size()
+!this.mRadii[1] = 0mm
+!this.mRadii[3] = 0mm
+!this.mRadii[5] = 0mm
+if (!aRadius.unset() or !aRadius le 0mm ) then
+    !this.mRadii[2] = 0mm
+    !this.mRadii[4] = 0mm
+elseif (!vSize gt 4) then
+    !this.mRadii[2] = !aRadius
+    !this.mRadii[4] = !aRadius
+elseif (!vSize gt 2) then
+    !this.mRadii[2] = !aRadius
+    !this.mRadii[4] = 0mm
+else
+    !this.mRadii[2] = 0mm
+    !this.mRadii[4] = 0mm
+endif
+
+-- Positions need to be calculated later
+!this.mStartPosition = object POSITION()
+!this.mEndPosition = object POSITION()
+
+endmethod
+------------------------------------------------------------------------
+define method .findRule(!aPoint is DBREF) is REAL
+-- Find ppoint references
+!rPoint = object REAL()
+!vReference = !!ce
+!!ce = !aPoint
+-- Find rule for position
+!vIndex = !aPoint.rlist.findfirst('POS')
+if (!vIndex.set() ) then
+    var !vRules rules
+    if( !vIndex eq !aPoint.rcount ) then
+-- Last rule
+        !vRule = !vRules.after('POS')
+    else
+        !vRule = !vRules.after('POS').before(!aPoint.rlist[!vIndex + 1] )
+    endif
+    !vStart = !vRule.match(' DPPS ')
+    if (!vStart.set() and !vStart gt 0 ) then
+-- References ppoint
+        !rPoint = !vRule.substring(!vStart).part(2).real()
+    endif
+endif
+!!ce = !vReference
+
+return !rPoint
+
+endmethod
+------------------------------------------------------------------------
+define method .getLongRow() is ARRAY
+-- Return description of element as array of 10 strings
+!rRow = !this.getRow()
+if (!this.mRadii[2].set() ) then
+    !rRow.insert(5, !this.mRadii[2].string(!!distanceFmt) )
+else
+    !rRow.insert(5, '      ' )
+endif
+
+
+if (!this.mPoints.size() gt 4 and !this.mPoints[5].set() ) then
+    !rRow[10] = !this.mPoints[5].string('d0')
+else
+    !rRow[10] = '          '
+endif
+
+return !rRow
+
+endmethod
+------------------------------------------------------------------------
+define method .getRow() is ARRAY
+-- Return description of element as array of 8 strings
+!rRow = !this.getLine()
+
+if (!this.mPoints.size() gt 2 and !this.mPoints[3].set() ) then
+    !rRow[7] = !this.mPoints[3].string('d0')
+else
+    !rRow[7] = '          '
+endif
+
+
+if (!this.mPoints.size() gt 3 and !this.mPoints[4].set() ) then
+    !rRow[8] = !this.mPoints[4].string('d0')
+else
+    !rRow[8] = '          '
+endif
+
+return !rRow
+
+endmethod
+------------------------------------------------------------------------
+define method .getLine() is ARRAY
+-- Return description of element as array of 6 strings
+!rRow = object ARRAY()
+
+if (!this.mLname.set() ) then
+    !rRow[1] = !this.mLname
+else
+    !rRow[1] = '          '
+endif
+if (not !this.mSpref.badref() ) then
+    !rRow[2] = !this.mSpref.flnn
+else
+    !rRow[2] = '                              '
+endif
+if (!this.mJustification.set() ) then
+    !rRow[3] = !this.mJustification
+else
+    !rRow[3] = '          '
+endif
+if (!this.mBangle.set() ) then
+    !rRow[4] = !this.mBangle.string(!!anglefmt)
+else
+    !rRow[4] = '0'
+endif
+if (!this.mStartPoint.set() ) then
+    !rRow[5] = !this.mStartPoint.string('d0')
+elseif (!this.mPoints.size() gt 0 and !this.mPoints[1].set() ) then
+    !rRow[5] = !this.mPoints[1].string('d0')
+else
+    !rRow[5] = '          '
+endif
+if (!this.mEndPoint.set() ) then
+    !rRow[6] = !this.mEndPoint.string('d0')
+elseif (!this.mPoints.size() gt 1 and !this.mPoints[2].set() ) then
+    !rRow[6] = !this.mPoints[2].string('d0')
+else
+    !rRow[6] = '          '
+endif
+
+return !rRow
+
+endmethod
+------------------------------------------------------------------------
+define method .setStartPoint(!aPoint is REAL)
+!this.mStartPoint = !aPoint
+!this.mPoints[1] = !aPoint
+
+endmethod
+------------------------------------------------------------------------
+define method .setEndPoint(!aPoint is REAL)
+!this.mEndPoint = !aPoint
+!this.mPoints[2] = !aPoint
+
+endmethod
+------------------------------------------------------------------------
+define method .remove()
+!this.mToBeDeleted = true
+
+endmethod
+------------------------------------------------------------------------
+define method .setName(!aTarget is DBREF, !aSuffix is STRING, !aTemplate is DBREF, !aAutoName is BOOLEAN)
+-- Set local name of passed element
+if (!this.mLname.set() ) then
+    !aTarget.lname = !this.mLname & !aSuffix
+    handle (2,185)
+--        Local name already in use
+        !vIndex = 1
+        do
+            !aTarget.lname = !aTarget.lname & !vIndex
+            handle (2,185)
+--        Local name already in use
+                !vIndex = !vIndex + 1
+                if (!vIndex gt 100 ) then
+                    !!alert.warning( 'Problem in finding local name for template profile' )
+                    break
+                endif
+            elsehandle (41,95)
+--         Name too long, truncated to 20 characters.
+                !this.mLname = !aTarget.lname
+                break
+            elsehandle NONE
+                !this.mLname = !aTarget.lname
+                break
+            endhandle
+        enddo
+    elsehandle (41,95)
+--         Name too long, truncated to 20 characters.
+    endhandle
+    if (!aAutoName and !aTemplate.isnamed ) then
+        !aTarget.name = !aTemplate.name & !this.mLname
+        handle (41,303)
+-- Too many values specified for attribute NAME - it has been truncated
+        elsehandle (41,12)
+-- Name  already used.
+        endhandle
+    endif
+endif
+
+endmethod
+------------------------------------------------------------------------
+define method .save(!aTemplate is DBREF, !aAutoName is BOOLEAN)
+-- Save profile as GENSEC
+
+!vPointSize = 0
+do !vPoint values !this.mPoints
+    if (!vPoint.set() and !vPoint gt 0) then
+        !vPointSize = !vPointSize + 1
+    endif
+enddo
+!vTarget = object DBREF()
+!vSpine = object DBREF()
+!vFirst = object DBREF()
+!vSecond = object DBREF()
+!vThird = object DBREF()
+!vFourth = object DBREF()
+!vFifth = object DBREF()
+!vPoinsps = object ARRAY()
+!vCurves = object ARRAY()
+-- Look for existing GENSEC to use
+do !vGENSEC values !aTemplate.members
+    skip if (!vGENSEC.type ne 'GENSEC')
+    skip if (!vGENSEC.lname ne !this.mLname )
+    !vTarget = !vGENSEC
+    do !vMember values !vTarget.members
+        skip if (!vMember.type ne 'SPINE')
+-- List points and curves
+        !vSpine = !vMember
+        do !vSpineMember values !vSpine.members
+            if (!vSpineMember.type eq 'POINSP' ) then
+                !vPoinsps.append(!vSpineMember)
+            elseif (!vSpineMember.type eq 'CURVE' ) then
+                !vCurves.append(!vSpineMember)
+            endif
+        enddo
+        if (!vSpine.mcount gt 0) then
+            !vFirst = !this.findSpineMember( !vSpine.mcount, 1, !vPoinsps )
+        endif
+        if (!vSpine.mcount gt 1) then
+            if (!this.mRadii[2] gt 0mm and !vPointSize gt 2 ) then
+                !vSecond = !this.findSpineMember( !vSpine.mcount, 2, !vCurves )
+            else
+                !vSecond = !this.findSpineMember( !vSpine.mcount, 2, !vPoinsps )
+            endif
+        endif
+        if (!vSpine.mcount gt 2) then
+            !vThird = !this.findSpineMember( !vSpine.mcount, 3, !vPoinsps )
+        endif
+        if (!vSpine.mcount gt 3) then
+            if (!this.mRadii[4] gt 0mm and !vPointSize gt 4 ) then
+                !vFourth = !this.findSpineMember( !vSpine.mcount, 4, !vCurves )
+            else
+                !vFourth = !this.findSpineMember( !vSpine.mcount, 4, !vPoinsps )
+            endif
+        endif
+        if (!vSpine.mcount gt 4) then
+            !vFifth = !this.findSpineMember( !vSpine.mcount, 5, !vPoinsps )
+        endif
+        break
+    enddo
+    break
+enddo
+
+!vReference = !!ce
+if (!this.mToBeDeleted ) then
+    if (not !vTarget.badref() ) then
+        !!ce = !vTarget
+        delete GENSEC
+    endif
+else
+    if (!vTarget.badref() ) then
+        !!ce = !aTemplate
+        NEW GENSEC
+        !vTarget = !!ce
+        !this.setName(!vTarget, '', !aTemplate, !aAutoName)
+        NEW SPINE
+        !vSpine = !!ce
+        NEW POINSP
+        !vFirst = !!ce
+        if (!vPointSize gt 2 and !this.mRadii[2] gt 0mm ) then
+            NEW CURVE
+        else
+            NEW POINSP
+        endif
+        !vSecond = !!ce
+        if (!vPointSize gt 2) then
+            NEW POINSP
+            !vThird = !!ce
+        endif
+        if (!vPointSize gt 3) then
+            if (!vPointSize gt 4 and !this.mRadii[4] gt 0mm ) then
+                NEW CURVE
+            else
+                NEW POINSP
+            endif
+            !vFourth = !!ce
+        endif
+        if (!vPointSize gt 4) then
+            NEW POINSP
+            !vFifth = !!ce
+        endif
+    endif
+    if (!vSpine.badref() ) then
+        !!ce = !vTarget
+        NEW SPINE
+        !vSpine = !!ce
+        NEW POINSP
+        !vFirst = !!ce
+        if (!vPointSize gt 2 and !this.mRadii[2] gt 0mm ) then
+            NEW CURVE
+        else
+            NEW POINSP
+        endif
+        if (!vPointSize gt 2) then
+            NEW POINSP
+            !vThird = !!ce
+        endif
+        if (!vPointSize gt 3) then
+            if (!vPointSize gt 4 and !this.mRadii[4] gt 0mm ) then
+                NEW CURVE
+            else
+                NEW POINSP
+            endif
+            !vFourth = !!ce
+        endif
+        if (!vPointSize gt 4) then
+            NEW POINSP
+            !vFifth = !!ce
+        endif
+    endif
+    if (!vFirst.badref() ) then
+        !!ce =!vSpine
+        if (!vSpine.mcount eq 1) then
+            NEW POINSP
+        else
+            NEW POINSP BEFORE FIRST MEMBER
+        endif
+        !vFirst = !!ce
+    endif
+    if (!vSecond.badref() ) then
+        !!ce =!vSpine
+        if (!vPointSize gt 2 and !this.mRadii[2] gt 0mm ) then
+            NEW CURVE AFTER FIRST MEMBER
+        else
+            NEW POINSP AFTER FIRST MEMBER
+        endif
+        !vSecond = !!ce
+    endif
+    if (!vPointSize gt 2 and !vThird.badref() ) then
+        !!ce =!vSecond
+        NEW POINSP
+        !vThird = !!ce
+    endif
+    if (!vPointSize gt 3 and !vFourth.badref() ) then
+        !!ce =!vThird
+        if (!vPointSize gt 4 and !this.mRadii[4] gt 0mm ) then
+            NEW CURVE
+        else
+            NEW POINSP
+        endif
+        !vFourth = !!ce
+    endif
+    if (!vPointSize gt 4 and !vFifth.badref() ) then
+        !!ce =!vFourth
+        NEW POINSP
+        !vFifth = !!ce
+    endif
+    !vTarget.spref = !this.mSpref
+    !vTarget.jusl = !this.mJustification
+    !vTarget.bangle = !this.mBangle
+    if (!vTarget.lname.set() ) then
+        !vTarget.rseqnumber = 3
+    endif
+    -- Tidy unwanted elements
+    do !vPoinsp values !vPoinsps
+        !!ce = !vPoinsp
+        delete POINSP
+    enddo
+    do !vCurve values !vCurves
+        !!ce = !vCurve
+        delete CURVE
+    enddo
+    -- Rules and Positions
+    if (!this.mPoints[1].set() ) then
+        !!ce = !vFirst
+        !vPoint = !this.mPoints[1]
+        rule set pos (DPPS $!vPoint OF TMPL)
+        !vFirst.position = !this.mPositions[1]
+        !this.setName(!vFirst, '/1', !aTemplate, false)
+        !vFirst.rseqnumber = 4
+    endif
+    if (!this.mPoints[2].set() ) then
+        !!ce = !vSecond
+        !vPoint = !this.mPoints[2]
+        rule set pos (DPPS $!vPoint OF TMPL)
+        !vSecond.position = !this.mPositions[2]
+        !this.setName(!vSecond, '/2', !aTemplate, false)
+        !vSecond.rseqnumber = 4
+        if (!vSecond.type eq 'CURVE') then
+            !vSecond.curtype = 'FILL'
+            !vSecond.radius = !this.mRadii[2]
+        endif
+    endif
+    if (!vPointSize gt 2 and !this.mPoints[3].set() ) then
+        !!ce = !vThird
+        !vPoint = !this.mPoints[3]
+        rule set pos (DPPS $!vPoint OF TMPL)
+        !vThird.position = !this.mPositions[3]
+        !this.setName(!vThird, '/3', !aTemplate, false)
+        !vThird.rseqnumber = 4
+    endif
+    if (!vPointSize gt 3 and !this.mPoints[4].set() ) then
+        !!ce = !vFourth
+        !vPoint = !this.mPoints[4]
+        rule set pos (DPPS $!vPoint OF TMPL)
+        !vFourth.position = !this.mPositions[4]
+        !this.setName(!vFourth, '/4', !aTemplate, false)
+        !vFourth.rseqnumber = 4
+        if (!vFourth.type eq 'CURVE') then
+            !vFourth.curtype = 'FILL'
+            !vFourth.radius = !this.mRadii[4]
+        endif
+    endif
+    if (!vPointSize gt 4 and !this.mPoints[5].set() ) then
+        !!ce = !vFifth
+        !vPoint = !this.mPoints[5]
+        rule set pos (DPPS $!vPoint OF TMPL)
+        !vFifth.position = !this.mPositions[5]
+        !this.setName(!vFifth, '/5', !aTemplate, false)
+        !vFifth.rseqnumber = 4
+    endif
+    -- Direction
+    if (!this.mPositions[1].distance(!this.mPositions[2]) lt 1mm ) then
+        !vDirection = E wrt TMPL
+    else
+        !vDirection = !this.mPositions[1].direction(!this.mPositions[2])
+    endif
+    !vAngle = !vDirection.angle( U wrt WORLD )
+    if (!vAngle lt 1deg or !vAngle gt 179deg ) then
+        !vSpine.ydir = !vDirection.orthogonal( N wrt WORLD )
+    else
+        !vSpine.ydir = !vDirection.orthogonal( U wrt WORLD )
+    endif
+endif
+if (not !vReference.badref() ) then
+    !!ce = !vReference
+endif
+
+return
+
+endmethod
+------------------------------------------------------------------------
+define method .findSpineMember(!aSize is REAL, !aOrder is REAL, !aCandidates is ARRAY) is DBREF
+-- Find best POINSP/CURVE element
+!vBest = !aSize
+!rElement = object DBREF()
+!vUsed = object REAL()
+do !vIndex indices !aCandidates
+    !vCandidate = !aCandidates[!vIndex]
+    if (!vCandidate.order eq !aSize) then
+        !rElement = !vCandidate
+        !vUsed = !vIndex
+        break
+    elseif( !vCandidate.order lt !vBest) then
+        !rElement = !vCandidate
+        !vBest = !vCandidate.order
+        !vUsed = !vIndex
+    endif
+enddo
+if (!vUsed.set() ) then
+    !aCandidates.remove( !vUsed )
+endif
+if (not !rElement.badref() and !rElement.order ne !aOrder) then
+    !vReference = !!ce
+    !!ce = !rElement.owner
+    if (!aOrder gt !rElement.owner.mcount) then
+        reorder $!rElement after last member
+    else
+        !vTarget = !rElement.owner.members[!aOrder]
+        reorder $!rElement before $!vTarget
+    endif
+    !!ce = !vReference
+endif
+return !rElement
+
+endmethod
+------------------------------------------------------------------------
+define method .display(!aSolidNumber is REAL, !aWirelineNumber is REAL, !aIsSolid is BOOLEAN, !aStartPosition is POSITION, !aEndPosition is POSITION)
+-- Display profile
+    if (!aStartPosition.unset() or !aEndPosition.unset() ) then
+        return
+    endif
+    !vLine = !aStartPosition.line(!aEndPosition)
+    !vHeight = !vLine.length()
+    if (!vHeight eq 0mm ) then
+        return
+    endif
+    !vDirection = !vLine.direction()
+    !vPosition = !vLine.proportion( 0.5 )
+-- Draw Cylinder
+    if (!aIsSolid) then
+        aid cylinder number $!aSolidNumber diameter 50mm filled on position $!vPosition orientation z is $!vDirection height $!vHeight
+    else
+        aid cylinder number $!aWirelineNumber diameter 50mm filled off position $!vPosition orientation z is $!vDirection height $!vHeight
+    endif
+endmethod

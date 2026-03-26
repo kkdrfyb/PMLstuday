@@ -1,0 +1,666 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:      mdsCreateAncillary.pmlfnc
+-- Type:      Function Definition
+-- Group:     Multi Discipline Supports Application
+-- Keyword:   MDS
+-- Module:    Model
+-- Replaces:
+--
+-- Author:    Neale Morris
+-- Created:   Tue May 06 2013
+--
+--
+-- Description:
+-- Function to create ancillary component
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R          FORM        Form holding pipe support data
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+define function !!mdsCreateAncillary(!softType is STRING)
+
+  !currentUnits = !!kGetSetUnits()
+
+  !selectedElement = !!mdsAncill.selectedElement
+
+  --Ancillary type is always "AC55" when create FT50 support.
+  if (!softType inset ('FT50','FT58','FT59','FT60')) then
+    !selectedAncillaryType = 'AC55'
+  else
+    !selectedAncillaryType = !!mdsAncill.currRtext
+  endif
+
+  if (!!mdsSupportEditor.ancillaryMode.eq('CREATE')) then
+    !selectedAncillary = !!mdsAncill.suppElement
+  elseif (!!mdsSupportEditor.ancillaryMode.eq('RESELECT')) then
+    !contDbrefArr = !!mdsSupportEditor.dimContDbref
+    !currentTab = !!mdsSupportEditor.getTab()
+    !selectedAncillary = !contDbrefArr[!currentTab]
+
+    do !index index !!mdsSupportEditor.support.alignNudgeDistance
+      if (!!mdsSupportEditor.support.alignNudgeDistance[!index][1].eq(!selectedAncillary)) then
+        !alignNudgeDist = !!mdsSupportEditor.support.alignNudgeDistance[!index][2]
+        if (!alignNudgeDist.string().match('-').eq(1)) then
+          !alignNudgeDist = !alignNudgeDist.abs()
+        else
+          !alignNudgeDist = -!alignNudgeDist
+        endif
+        !ce = !!ce
+        !!ce = !selectedAncillary
+        move $!!mdsSupportEditor.support.pldir dist $!alignNudgeDist
+        !!ce = !ce
+        !!mdsSupportEditor.support.alignNudgeDistance[!index][2] = 0
+        !selectedAncillary.:mdsNudgeDist = !selectedAncillary.:mdsNudgeDist + !alignNudgeDist
+        !!mdsdistance(!!mdsSupportEditor)
+        break
+      endif
+    enddo
+
+    !reselectedAncillaryType = !selectedAncillary.stype
+  elseif (!softType inset ('PIPE','HVAC','RACK','SPECIAL')) then
+    !selectedAncillary = !!mdsAncill.suppElement
+  else
+    !selectedAncillary = !!mdsAncill.suppElement
+  endif
+
+  if (!selectedAncillaryType.substring(1,2) inset ('LT') AND !selectedAncillary.type.eq('ANCI')) then
+    SUPC OF $!selectedAncillary
+    delete SUPC
+    !!mdsCreateSuppElement(!selectedAncillaryType, !!mdsAncill.selectedElement)
+    !selectedAncillary = !!ce
+  endif
+
+  if (!softType.substring(1,2) inset ('FT','VT','CT','DT') or (!softType inset ('GT05','GT09','GT10'))) then
+    !frameWorkType = true
+  elseif (!softType eq 'ADD') then
+    !supportMem = object MDSSUPPORTMEMBERS(!selectedAncillary)
+    !frameWorkType = !supportMem.stru.empty().not()
+  else
+    !frameWorkType = false
+  endif
+
+  if (!frameWorkType.not()) then
+    if (!softType.substring(1,2) inset ('GT', 'LT') OR !softType.eq('ADD')) then
+      -- pass element to be guided to the validate function
+      !selectedCompref = !!mdsAncill.selectedElement
+    elseif (!selectedAncillary.compref.set()) then
+      --initialise the compref variable to be the selected ANCI compref (this can change if for instance we need to select another ANCI for validation)
+      !selectedCompref = !selectedAncillary.compref
+    else
+      --if the compref isnt set then we are creating a trunnion base component
+      !ref = !!ce
+      !!ce = !!mdsAncill.suppElement
+      PREVIOUS
+      !selectedCompref = !!ce
+      !!ce = !ref
+    endif
+    do
+      !current = !!ce
+      !validationObject = object MDSVALIDATESTANDALONEANCI()
+      !valid = !validationObject.mdsValidateStandaloneAnci(!selectedAncillaryType, !selectedAncillary, !selectedCompref)
+      --if we get an error in the above line then we probably do not have the required validation method defined
+      !!ce = !current
+
+      if (!valid.not()) then
+        do
+
+          --MJB put ABORTTRANCI in here to delete tranci and remove tab added
+          --if we get an 'ABORT' message then we don't want to continue with creation so quit
+          if (!validationObject.idMessage.eq('ABORTTRANCI')) then
+            !!kRestoreUnits(!currentUnits)
+            -- 999 Is the specific error code for returning from mdscreateancillary and to tidy up properly
+            !!mdsSupportEditor.remSuppFromTab(!selectedAncillary)
+            !!ce =!selectedAncillary
+            delete TRANCI
+            return error 999
+          endif
+
+          --if we get an 'ABORT' message then we don't want to continue with creation so quit
+          if (!validationObject.idMessage.eq('ABORT')) then
+            !!kRestoreUnits(!currentUnits)
+            -- 999 Is the specific error code for returning from mdscreateancillary and to tidy up properly
+            return error 999
+          endif
+
+          if (!softType.eq('ADD')) then
+            !!kRestoreUnits(!currentUnits)
+            return
+          endif
+
+          prompt off
+          prompt load escape |$!<validationObject.idMessage>|
+          !newSelection = ref of id @
+          handle (61,528)
+            prompt on
+            !!kRestoreUnits(!currentUnits)
+            -- 999 Is the specific error code for returning from mdscreateancillary and to tidy up properly
+            return error 999
+          endhandle
+          prompt on
+
+          if (!newSelection.type.eq('ANCI')) then
+            --Check that the selection is on the same branch
+            if (!selectedAncillary.compref.owner.name eq !newSelection.compref.owner.name) then
+              !selectedAncillary.compref = !newSelection.compref
+            else
+              !!alert.error('Selected component is not on the same branch, please select a component on the same branch.')
+              skip
+            endif
+          else
+            --Check that the selection is on the same branch
+            --If new selection.owner.type is bran then compare with owner of selectedancillary.compref if its owner is bran, or just selectedancillary.compref if its type is bran
+            --If new selection.type is bran then compare with as above
+
+            if (!newSelection.owner.type.eq('BRAN')) then
+              !branOfSelection = !newSelection.owner
+            else
+              !branOfSelection = !newSelection
+            endif
+
+            if (!selectedAncillary.compref.owner.type.eq('BRAN')) then
+              !branOfAnci = !selectedAncillary.compref.owner
+            else
+              !branOfAnci = !selectedAncillary.compref
+            endif
+
+            if (!branOfAnci.name eq !branOfSelection.name) then
+              !selectedAncillary.compref = !newSelection
+              handle (41,52)
+                !!alert.error('Selected component is not valid, please select a valid branch component.')
+                skip
+              endhandle
+            else
+              !!alert.error('Selected component is not on the same branch, please select a component on the same branch.')
+              skip
+            endif
+          endif
+          !selectedCompref = !newSelection
+
+          !pass = !!checkElementReselection(!selectedAncillaryType, !selectedAncillary, !softType)
+          if (!pass) then
+            break
+          else
+            !!alert.error('cannot select ancillary of type $!selectedAncillaryType for the selected element please try again')
+          endif
+        enddo
+      else
+        break
+      endif
+    enddo
+
+    !secondaryComponent = !selectedCompref
+  endif
+
+  !selectedRest = !selectedAncillary.owner.owner
+  handle(2,759)
+    !!kRestoreUnits(!currentUnits)
+    -- 999 Is the specific error code for returning from mdscreateancillary and to tidy up properly
+    return error 999
+  endhandle
+
+  -- Access selected element
+  if (!selectedElement.badref().not()) then
+    !!ce = !selectedElement
+  endif
+
+  -- retrieve preliminary support reference from !!mdsAncill and set it to nulref as its a single usage from variable
+  !preliminary = !!mdsAncill.preliminarySupp
+  !!mdsAncill.preliminarySupp = nulref
+
+  !isDatum = !!mdsSupportEditor.support.datum.badref()
+
+  if (!frameWorkType) then
+    -- Perform Any actions required BEFORE the Creation of an MDS ANCILLARY Standard ANCI
+    !where = ''
+    !set   = object MDSFRAMEANCILLS()
+
+    !set.before(!!mdsSupportEditor,!selectedAncillaryType)
+    if (!set.return) then
+      !idComp = !set.idComp
+      !where  = !set.where
+    else
+      -- Creation Aborted by USER during Identification via the Graphical View
+      !!kRestoreUnits(!currentUnits)
+      return error 999
+    endif
+  endif
+
+  if (!preliminary.set()) then
+    !!ce = !preliminary
+
+    --Remember information of original preliminary ancillary to restore when user cancelling.
+    if (undefined(!!mdsPrevPrelimAncil)) then
+      !!mdsPrevPrelimAncil = object ARRAY()
+    endif
+    !!mdsPrevPrelimAncil.append(!!mdsSupportEditor.support.attaRefPrelimStore)
+
+  else
+    if (!selectedElement.badref().not()) then
+      !!ce = !selectedElement
+    endif
+  endif
+
+  if (undefined(!!mdsNewAncilArr)) then
+    !!mdsNewAncilArr = object ARRAY()
+  endif
+  !!mdsNewAncilArr.append(!selectedAncillary)
+
+  !!ce = !selectedAncillary
+  spref =0/0
+
+
+
+  if (!!ce.type.eq('LUANCI')) then
+    sel spref with type 'ANCI' styp '$!selectedAncillaryType' SPEC /MDS-Ancillaries
+  else
+
+    sel spref with styp '$!selectedAncillaryType' SPEC /MDS-Ancillaries
+    handle any
+      !currentUnits = !!kGetSetUnits()
+      !bore = !!ce.owner.hbor
+      !nameOfSpref = '/MDS-ANCILLARIES/$!selectedAncillaryType-$!bore'
+      !!kRestoreUnits(!currentUnits)
+      spref $!nameOfSpref
+      handle ANY
+      endhandle
+    endhandle
+  endif
+
+  if (!!mdsAncill.suppElement.type.neq('PLAT')) then
+
+    --set :MDSSuppFunc
+    !preSuppFunc = !!ce.:MDSSuppFunc
+
+    --try and find the SUPF entry for the current ancillary type in the MDS/APPDEFAULTS db
+    !choice = !!ce.spref.tans
+
+    if (!choice.match('PR').eq(0)) then
+      !appDefName = '/MDS/ATTA/DEFAULTS/' + '$!choice' + '/GEN/SUPF'
+      !appDefRef = !appDefName.dbref()
+      handle ANY
+        !ancilSuppFunc = 'UNDEFINED'
+      elsehandle NONE
+        !ancilSuppFunc = $!appDefRef.ppro
+      endhandle
+
+      --if the ancilSuppFunc does not match the prelim value then the user has
+      --opted to change the original type specified by the ancillary so reset the suppfunc value to
+      --the appdefaults definition of the ancillary supf
+      if (!ancilSuppFunc.neq(!preSuppFunc)) then
+        :MDSSuppFunc '$!ancilSuppFunc'
+        handle any
+        endhandle
+      else
+        :MDSSuppFunc '$!preSuppFunc'
+        handle any
+        endhandle
+      endif
+    else
+      :MDSSuppFunc '$!preSuppFunc'
+      handle any
+      endhandle
+    endif
+
+  endif
+
+  --set :MDSSuppType
+  !!ce.:MDSSuppType = !selectedAncillaryType
+
+  -- set the design parameters for the selected ANCI
+  if (!!mdsSetDesPars(!!ce).not()) then
+    !!kRestoreUnits(!currentUnits)
+    -- 999 Is the specific error code for returning from mdscreateancillary and to tidy up properly
+    return error 999
+  endif
+
+  if (!softType.eq('ADD')) then
+
+    if (!selectedAncillaryType.substring(1,2) inset('GT')) then
+      !guide = !!ce
+      !!ce = !!mdsAncill.selectedElement
+      !guideArray[1] = !guide
+      !result = !!mdsResetGuide(!guideArray)
+
+      -- delete guide due its not valid
+      if (!result.not()) then
+        return error 999
+      endif
+      !!ce = !guide
+
+      !!mdsLinkRefEdit(!guide,!!mdsAncill.selectedElement,TRUE)
+      !!mdsLinkRefEdit(!!mdsAncill.selectedElement,!guide,TRUE)
+    elseif (!selectedAncillaryType.substring(1,2) inset ('SU') or !selectedAncillaryType inset ('AT30')) then
+      !!mdsLinkRefEdit(!!ce,!!mdsAncill.selectedElement,TRUE)
+      !!mdsLinkRefEdit(!!mdsAncill.selectedElement,!!ce,TRUE)
+      !slipsArray[1] =  !!ce
+      !!mdsAlignSUnit(!slipsArray)
+    elseif (!selectedAncillaryType.substring(1,2) inset ('ST')) then
+      !!mdsLinkRefEdit(!!ce,!!mdsAncill.selectedElement,TRUE)
+      !!mdsLinkRefEdit(!!mdsAncill.selectedElement,!!ce,TRUE)
+    else
+      !!mdsLinkRefEdit(!!ce,!!mdsAncill.selectedElement,TRUE)
+      !!mdsLinkRefEdit(!!mdsAncill.selectedElement,!!ce,TRUE)
+    endif
+
+  elseif (!softType.substring(1,2).eq('TT')) then
+    if (!selectedAncillary.badref().not() and  not(!selectedAncillary.compref.set())) then
+      -- for trunnion guides need to assign :MDSLinkRef
+      !basePlate = prev
+      !guide = !!mdsAncill.selectedElement
+      --Add references to :MDSLinkRef on both guide and plate
+      !!mdsLinkRefEdit(!guide,!basePlate,TRUE)
+      !!mdsLinkRefEdit(!basePlate,!guide,TRUE)
+    endif
+  endif
+
+  if (!selectedAncillaryType.substring(1,2) inset('LT') and !!mdsSupportEditor.shown()) then
+    --Add references to :MDSLinkRef on both lug and ancillary
+    !!mdsLinkRefEdit(!!ce,!!mdsAncill.selectedElement,TRUE)
+    !!mdsLinkRefEdit(!!mdsAncill.selectedElement,!!ce,TRUE)
+  endif
+
+  -- Set initial position and orientation
+  !param1 = !!ce
+  if (!softType.eq('ADD')) then
+    !!mdsSetSuppPosOri(!param1, !selectedAncillaryType)
+  else
+    !!mdsSetSuppPosOri(!param1, !softType)
+  endif
+
+  -- Set the :MDSMtoRef attribute where necessary
+  !!mdsSelLstu(!selectedAncillary)
+
+  --certain standalone ancillary types require additional selection, positioning and parameter actions to be performed
+  --these are carried out below. The ancillary TYPE is passed to the object below and any actions are performed against the current softtype
+  if (!frameWorkType.not()) then
+    !currentElement = !!ce
+
+    !ancillaryActionsObject = object MDSANCILLARYACTIONS()
+    !valid = !ancillaryActionsObject.mdsAncillaryActions(!selectedAncillaryType, !selectedAncillary, !secondaryComponent)
+
+    !!ce = !currentElement
+    if (!valid.not()) then
+
+      -- test if mdsAncill.selectedElement have .:MdsLinkRef att, (PIPE,ELBO..) do not have such
+      !unusedMdsLinkRefTest = !!mdsAncill.selectedElement.:MdsLinkRef
+      handle ANY
+      elsehandle NONE
+        if (!softType.substring(1,2).eq('TT')) then
+          if (!selectedAncillary.badref().not() and  not(!selectedAncillary.compref.set())) then
+            !basePlate = prev
+            !!mdsLinkRefEdit(!basePlate,!!mdsAncill.selectedElement,FALSE)
+            !!mdsLinkRefEdit(!!mdsAncill.selectedElement,!basePlate,FALSE)
+            if (!selectedAncillary.type.eq('TRANCI')) then
+              delete TRANCI
+            endif
+          endif
+        else
+          !!mdsLinkRefEdit(!!ce,!!mdsAncill.selectedElement,FALSE)
+          !!mdsLinkRefEdit(!!mdsAncill.selectedElement,!!ce,FALSE)
+        endif
+      endhandle
+
+      !!kRestoreUnits(!currentUnits)
+      -- 999 Is the specific error code for returning from mdscreateancillary and to tidy up properly
+      return error 999
+    endif
+  endif
+
+  !uniqueNames = !!mdsuniquenames()
+
+  if (!selectedElement.type.neq('TRANCI')) then
+
+    -- Name the support rest
+    if(!selectedRest.isNamed) then
+      !!mdsSetSupportNames(!selectedRest, !selectedRest.name)
+    else
+      if (!isDatum.not() AND !uniqueNames) then
+        if (!!mdsAncill.name.val eq 'unset') then
+          -- if ancillary name is unset, support name will be decided without ancillary name
+          !!mdsSetSupportNames(!selectedRest,'')
+        else
+          !!mdsSetSupportNames(!selectedRest, !!mdsAncill.name.val)
+        endif
+      else
+        !!mdsSetSupportNames(!selectedRest,'')
+      endif
+    endif
+  endif
+
+  --we only want to initialise the supporteditor here if the type we are creating is not a hanger
+  --mdsSupportEditor initialisation for hangers is done from within the mdshangersupportobject instance associated with the support
+  if (!softType.match('FH').gt(0).not() and !softType.match('VH').gt(0).not()) then
+    if(!!mdsSupportEditor.shown().not()) then
+      -- Initialise the support editor form
+      !!mdsSupportEditor.initialise('CREATE', !softType, !selectedRest)
+    else
+      !!mdsSupportEditor.support.atta.append(!selectedAncillary)
+      !!mdsSupportEditor.support.atta.unique()
+      if (!!mdsSupportEditor.support.stru.set()) then
+        -- Always add atta to datum cross bar
+        if (!!mdsSupportEditor.support.bars.empty())then
+          !!mdsSupportEditor.support.bars[1][1] = !selectedAncillary
+        else
+          if (!!mdsSupportEditor.support.atta[1].stype inset('ST09A','ST09B') and !selectedAncillaryType.substring(1,2).eq('BT')) then
+            -- no append when Bolts are connected with Stops
+          elseif (!!mdsSupportEditor.ancillaryMode.eq('CREATE')) then
+            !!mdsSupportEditor.support.bars[1].append(!selectedAncillary)
+          elseif (!!mdsSupportEditor.ancillaryMode.eq('RESELECT')) then
+            --No append.
+          endif
+        endif
+      endif
+    endif
+  endif
+
+  -- Add the associations from the stru to the ancillary if the ancillary is a reference support
+  -- Only if a structural type is being created
+  if (!!mdsSupportEditor.support.stru.badref().not()) then
+    if (!isDatum.not() AND !uniqueNames) then
+      !assoc = object MDSASSOCIATION(!!mdsSupportEditor.support.stru, FALSE)
+      !assoc.addAssociation(!selectedAncillary)
+    endif
+  endif
+
+  !!ce = !selectedAncillary
+  handle any
+    -- ANCI has been deleted, e.g. if no MDS templates found so exit cleanly
+    !!kRestoreUnits(!currentUnits)
+    -- 999 Is the specific error code for returning from mdscreateancillary and to tidy up properly
+    return error 999
+  endhandle
+
+  -- Turn off pipe rest from material list
+  if (!selectedAncillaryType.eq('PIPE-REST')) then
+    !selectedAncillary.mtoc = 'OFF'
+  elseif (!selectedAncillaryType.eq('PIPE-REST-INLINE')) then
+    !selectedAncillary.mtoc = 'OFF'
+  elseif (!selectedAncillaryType.eq('RACK-REST')) then
+    !selectedAncillary.mtoc = 'OFF'
+    handle ANY
+    endhandle
+  endif
+
+  -- Set the SUPPORT material
+  !!mdssetmatref(!!ce)
+
+  --set Insulation spec...?
+  if (!selectedAncillary.type.eq('ANCI')) then
+    !!mdsSetIspe()
+  endif
+
+  ----------------------------------------------------------------------------------------------
+  if (!frameWorkType) then
+    -- Perform ANY actions required AFTER the Creation of a MDS ANCILLARY Standard ATTA
+    if (!set.return) then
+      !set.form = !!mdsAncill
+      !set.after(!idComp, !selectedAncillary)
+      !!ce = !selectedAncillary
+    endif
+  endif
+
+  ----------------------------------------------------------------------------------------------
+
+  -- Set the transport text
+  if (!selectedAncillary.type inset('ANCI','LUANCI')) then
+    !!mdsTransport(!selectedAncillary, !selectedAncillary.owner.owner.name)
+  endif
+
+  -- add new tab because old one was removed
+  if (!!mdsSupportEditor.ancillaryMode.eq('RESELECT')) then
+
+    !!mdsSupportEditor.addSuppToTab(!selectedAncillary,!selectedAncillary.stype)
+    !!mdsSupportEditor.updateDistanceValue(!!mdsSupportEditor.distanceValue)
+
+    if (!reselectedAncillaryType inset ('ST09A','ST09B','AT154','AT155')) then
+      if (!selectedAncillary.:mdslinkref.set()) then
+        !bolts = false
+        do !linkref values !selectedAncillary.:mdslinkref
+          if (!linkref.stype.substring(1,2) inset ('BT')) then
+            !bolts = true
+          else
+            !bolts = false
+            break
+          endif
+        enddo
+        if (!bolts) then
+          !ce = !!ce
+          if (defined(!selectedAncillary.:mdslinkref[2])) then
+            !!mdsSupportEditor.remSuppFromTab(!selectedAncillary.:mdslinkref[2])
+            !arrayNum = !!mdsSupportEditor.support.atta.findFirst(!selectedAncillary.:mdslinkref[2])
+            !!mdsSupportEditor.support.atta.remove(!arrayNum)
+            !!mdsUnLinkAtta(!!mdsSupportEditor, !selectedAncillary.:mdslinkref[2])
+            !!ce = !selectedAncillary.:mdslinkref[2]
+            --    delete anci
+            SUPC
+            handle ANY
+              delete $!selectedAncillary.:mdslinkref[2].type
+            elsehandle NONE
+              SUPC
+              delete SUPC
+            endhandle
+            !!mdsLinkRefEdit(!selectedAncillary,!selectedAncillary.:mdslinkref[2],FALSE)
+
+          endif
+
+          !!mdsSupportEditor.remSuppFromTab(!selectedAncillary.:mdslinkref[1])
+          !arrayNum = !!mdsSupportEditor.support.atta.findFirst(!selectedAncillary.:mdslinkref[1])
+          !!mdsSupportEditor.support.atta.remove(!arrayNum)
+          !!mdsUnLinkAtta(!!mdsSupportEditor, !selectedAncillary.:mdslinkref[1])
+          !!ce = !selectedAncillary.:mdslinkref[1]
+          --    delete anci
+          SUPC
+          handle ANY
+            delete $!selectedAncillary.:mdslinkref[1].type
+          elsehandle NONE
+            SUPC
+            delete SUPC
+          endhandle
+          !!mdsLinkRefEdit(!selectedAncillary,!selectedAncillary.:mdslinkref[1],FALSE)
+          !!ce = !ce
+          !!mdsSupportEditor.updateDistanceValue(!!mdsSupportEditor.distanceValue)
+          !!mdsSupportEditor.formSetup.updateAssociatedButtons()
+        endif
+      endif
+    endif
+  endif
+
+  --Special case for ST09A/B where it requires the creation of two u-bolts
+  if (!selectedAncillaryType inset ('ST09A','ST09B','AT154','AT155')) then
+
+    --Once ST09A/B has been selected create first u-bolt
+    --!array[1] = !!mdsSupportEditor.support.datum.compref
+    !array[1] = !selectedAncillary.compref
+    !sofType = !!mdsSupportEditor.support.softType
+    !!mdsSupportEditor.boltReference = !selectedAncillary
+    !action = !!mdsAncill.action
+    !action.remove(1)
+    !!mdsSelectAncillary('BT',!array,'BT')
+    !!mdsAncill.action.appendArray(!action)
+    !!mdsAncill.action.append(|!!mdsAncill.show()|)
+    !!mdsSupportEditor.support.softType = !sofType
+
+  elseif (!selectedAncillaryType.substring(1,2).eq('BT') and !!mdsSupportEditor.boltReference.set() and !!mdsSupportEditor.boltReference.badref().not() and !!mdsSupportEditor.boltReference.stype inset('ST09A','ST09B','AT154','AT155')) then
+
+    !stop = !!mdsSupportEditor.boltReference
+    !!ce = !selectedAncillary
+
+    if (!!mdsSupportEditor.boltReference.stype inset('AT154','AT155')) then
+
+      !!mdsLinkRefEdit(!selectedAncillary,!!mdsSupportEditor.boltReference,TRUE)
+      !!mdsLinkRefEdit(!!mdsSupportEditor.boltReference,!selectedAncillary,TRUE)
+
+      --Add new tab for first u-bolt
+      !!mdsSupportEditor.addSuppToTab(!selectedAncillary,!selectedAncillary.stype)
+      !!mdsSupportEditor.updateDistanceValue(!!mdsSupportEditor.distanceValue)
+      !!mdsAncill.action.clear()
+      !!mdsAncill.action[10] = |!!mdsAncill.hide()|
+
+    elseif (!!mdsSupportEditor.boltReference.stype inset('ST09A','ST09B')) then
+
+      !hasBolt = false
+      if (!!mdsSupportEditor.boltReference.:mdslinkref.set()) then
+        do !linkref values !!mdsSupportEditor.boltReference.:mdslinkref
+          if (!linkref.badref().not() and !linkref.stype.substring(1,2) inset('BT')) then
+            !hasBolt = true
+            break
+          endif
+        enddo
+      endif
+
+      if (!hasBolt.not()) then
+        --Position first u-bolt
+        !pos = p4 pos of $!stop
+        !b1 = !pos.midpoint(p5 pos of $!stop)
+        pos p9 at $!b1
+        move p0 thr pa of $!stop
+        SUPC
+        pos ph at pa of 1
+        pos pt at pl of 1
+
+        !!mdsLinkRefEdit(!selectedAncillary,!stop,TRUE)
+        !!mdsLinkRefEdit(!stop,!selectedAncillary,TRUE)
+        --Add new tab for first u-bolt
+        !!mdsSupportEditor.addSuppToTab(!selectedAncillary,!selectedAncillary.stype)
+        !!mdsSupportEditor.updateDistanceValue(!!mdsSupportEditor.distanceValue)
+        !!mdsAncill.action.clear()
+        !!mdsAncill.action[10] = |!!mdsAncill.hide()|
+        --Create 2nd u-bolt - this involves running this function again
+        !!mdsCreateSuppElement('BT', !!mdsSupportEditor.support.idComp)
+        !!mdsAncill.suppElement = !!ce
+        !!mdsCreateAncillary('BT')
+      else
+        --Now this function has been run again for 2nd bolt, position 2nd u-bolt
+        !pos = p6 pos of $!stop
+        !b1 = !pos.midpoint(p7 pos of $!stop)
+        pos p9 at $!b1
+        move p0 thr pa of $!stop
+        SUPC
+        pos ph at pa of 1
+        pos pt at pl of 1
+
+        !!mdsLinkRefEdit(!selectedAncillary,!stop,TRUE)
+        !!mdsLinkRefEdit(!stop,!selectedAncillary,TRUE)
+        --Add new tab for second u-bolt
+        !!mdsSupportEditor.addSuppToTab(!selectedAncillary,!selectedAncillary.stype)
+        !!mdsSupportEditor.updateDistanceValue(!!mdsSupportEditor.distanceValue)
+      endif
+    endif
+    !!mdsSupportEditor.boltReference = object DBREF()
+  endif
+
+  --Reset current element to selected ancillary as this might be required by the next step
+  !!ce = !selectedAncillary
+
+endfunction

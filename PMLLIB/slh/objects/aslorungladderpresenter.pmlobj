@@ -1,0 +1,3161 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslorungladderpresenter.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          jenni.hennings / joe.wyatt
+--  Created:         Tue Jul 13 12:11:28 2010
+
+--
+--  Description:     MVP Presenter for Rung Ladders
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslorungladderpresenter(FORM,ARRAY) -                   Object constructor
+--  calculateHoops()                 -                   Calculate the hoop spacing and number of hoops
+--  calculateRungs()                 -
+--  changeHoopSpacing()              -                   Change the hoop spacing values if other dependent dimensions change,
+--  checkPage(REAL)                  BOOLEAN
+--  checkValue(STRING,REAL)          ARRAY
+--  close()                          -                   Actions to perform when form is closed
+--  createEdgData(POSITION)          -
+--  createLadder()                   -
+--  draw()                           -
+--  drawAttribute(STRING,BOOLEAN)    -                   Draw a graphical representation of the given attribute
+--  drawAxis(BOOLEAN)                -
+--  drawLabels(BOOLEAN)              -                   Draw labels for pick positions
+--  evaluateElevations()             -
+--  flipDirection()                  -
+--  getDefaultNames()                ARRAY
+--  getStandard()                    STRING
+--  loadElement(DBREF)               BOOLEAN             Load model data from passed element
+--  offsetPosition(POSITION,REAL)    -
+--  offsetPosition(REAL)             -
+--  processEDG(REAL,EDGPOSITIONDATA) -
+--  processEDG(STRING,EDGPOSITIONDATA) -
+--  processEdge(STRING,LINE,POSITION) -
+--  setAssembly(DBREF)               -
+--  setAssemblyDraw()                ARRAY
+--  setCageClearance(REAL)           -                   Set the cage clearance and adjust ladder position accordingly
+--  setDefault(DBREF)                -                   Set the default on the model
+--  setDesc(STRING)                  -
+--  setElevation(STRING,REAL)        -                   Set the respective elevation
+--  setExitOptimums()                -
+--  setExitType(STRING)              -
+--  setFlaredCage(BOOLEAN)           -                   Remove or add flaring of cage from ladder model
+--  setFlaredCageType(BOOLEAN)       -
+--  setFootRoom(REAL)                -                   Set the foot room value and adjust ladder position accordingly
+--  setForm(FORM)                    -
+--  setGate(DBREF)                   -                   Set the selected gate on the model
+--  setHoopSpacing(REAL)             -                   Calculate the hoop spacing of the model and display on view
+--  setHoopSpacingEqual()            -                   Calculate the hoop spacing of the model and display on view
+--  setLadderDetail(STRING,REAL)     -
+--  setLayoutMode(BOOLEAN)           -                   Set in the model whether the ladder is layout mode
+--  setName(STRING)                  -
+--  setOmitCage(BOOLEAN)             -                   Remove or add cage from ladder model
+--  setOmitTopRung(BOOLEAN,REAL)     -                   Remove or add top rung from ladder model
+--  setPitch(REAL)                   -
+--  setPosition(POSITION)            -
+--  setProfileSpec(STRING,DBREF,STRING) -
+--  setRungSpacing(REAL)             -
+--  setRungSpacingEqual()            -                   Calculate the rung spacing of the model and display on view
+--  setSafetyGate(STRING)            -                   Remove or add safety gate from ladder model
+--  setSpecs(STRING)                 -
+--  setTruncStile(BOOLEAN)           -                   Truncate stiles on the ladder
+--  setTruncValue(REAL,BOOLEAN)      -                   Give truncate stile values to the model
+--  showAidText(POSITION,STRING)     -
+--  tidyAids(STRING)                 -                   Tidy aid graphics
+--
+
+define object ASLORUNGLADDERPRESENTER
+  member .model       is ASLOLADDER
+  member .form        is FORM
+  member .fromEDG     is EDGPOSITIONDATA
+  member .toEDG       is EDGPOSITIONDATA
+  member .fromSupEDG  is EDGPOSITIONDATA
+  member .toSupEDG    is EDGPOSITIONDATA
+  member .planeEDG    is EDGPOSITIONDATA
+  member .edgeEDG     is EDGPOSITIONDATA
+  member .fromIsOnTop is BOOLEAN
+  member .aids        is ARRAY $* of REALs
+  member .drawAid     is STRING
+
+  member .fromEle     is REAL
+  member .toEle       is REAL
+
+  member .isModify    is BOOLEAN
+  member .ladderPosVal is POSITION
+  member .oriPosition is POSITION
+  member .footRoom    is REAL
+
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      aslorungladderpresenter
+--
+-- Description: Object constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .aslorungladderpresenter(!form is FORM, !aids is ARRAY)
+
+  -- Initialise the ladder model
+  !this.model = object ASLOLADDER()
+
+  -- Save the aid numbers locally
+  !this.aids = !aids
+
+  -- Set modify mode flag to false for now
+  !this.isModify = FALSE
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getDefaultNames
+--
+-- Description: Return list of default names from model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--     ARRAY      Array of Default Names
+--
+------------------------------------------------------------------------
+define method .getDefaultNames() is ARRAY
+
+  !names = !this.model.getDefaultNames()
+  -- Note: If no defaults are found code in the form will notify user
+
+  return !names
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getStandard
+--
+-- Description: Return standard name from model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--     STRING     Standard name
+--
+------------------------------------------------------------------------
+define method .getStandard() is STRING
+
+  -- Get the name of the standard from the model
+  !standard = !this.model.getStandard()
+
+  if (!standard.neq('')) then
+    -- If there is a standard then continue to load all the values from the
+    -- Defaults on to the form and into the model
+    !this.form.setOptimums(!this.model.currentDefault.mConstraints)
+
+  else
+    -- If there is no standard then alert user and stop
+    !!alert.warning('Selected Default is incomplete!')
+    !this.form.setPageValidated(false, 1)
+    !this.form.setPageValidated(false, 2)
+    !this.form.setPageValidated(false, 3)
+    !this.form.setPageValidated(false, 4)
+    !this.form.setPageValidated(false, 5)
+    !this.form.tidy()
+  endif
+
+  return !standard
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setDefault
+--
+-- Description: Set the default on the model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Default
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setDefault(!ref is DBREF)
+
+  -- Set the default in the model
+  !this.model.setDefault(!ref)
+
+  -- Save the default selection on the form so it can be automatically reloaded when the form is next used
+  !this.form.lastDefaultSelection = !ref.string()
+
+  -- Fill the assemblies list on the form with assemblies from given default
+  if (!this.model.assemblies.set()) then
+    !this.form.setAssemblies(!this.model.assemblies)
+  endif
+
+  -- Fill the cage specs option gadgets on the form with specs from given default
+  !this.setSpecs('CAGE')
+
+  !this.form.setPageValidated(true, 1)
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setSpecs
+--
+-- Description: Get the specs from the model and send to the form to update gadgets
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Element type
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setSpecs(!type is STRING)
+
+--  !this.model.filterSpecs(!type)
+
+  if !type.eq('RUNG') then
+    if (!this.model.rungSpecs.set()) then
+      -- Set the rung spec gadget with specs from the model/default
+      !this.form.setSpecGadget('rung', !this.model.rungSpecs)
+      -- Select the first rung spec on the list
+      !this.form.setSpec(!this.form.rungSpec, |SELECT|)
+    endif
+  elseif !type.eq('STILE') then
+    if (!this.model.stileSpecs.set()) then
+      !this.form.setSpecGadget('stile', !this.model.stileSpecs)
+      !this.form.setSpec(!this.form.stileSpec, |SELECT|)
+    endif
+  elseif !type.eq('CAGE') then
+    if (!this.model.barSpecs.set()) then
+      !this.form.setSpecGadget('bar', !this.model.barSpecs)
+      !this.form.setSpec(!this.form.barSpec, |SELECT|)
+    endif
+    if (!this.model.hoopSpecs.set()) then
+      !this.form.setSpecGadget('hoop', !this.model.hoopSpecs)
+      !this.form.setSpec(!this.form.hoopSpec, |SELECT|)
+    endif
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setForm
+--
+-- Description: Set the view for the presenter
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     FORM        Rung Ladder Form
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setForm(!form is FORM)
+  !this.form = !form
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setName
+--
+-- Description: Set the name of the ladder model and display on the view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Ladder Name
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setName(!name is STRING)
+
+  !state = 'NEW'
+  if (!this.isModify) then
+    if (!this.model.mLadderElement.name.eq(!name) or !this.model.mLadderElement.namn.eq(!name)) then
+      !state = 'OLD'
+    endif
+  endif
+
+  -- Check if name already exists
+  !newName = !!checkName(!name, !state)
+  if (!newName.unset()) then
+    !newName = ''
+  endif
+
+  -- Update model and form
+  !this.model.name = !newName
+  !this.form.setDetail('NAME', !newName)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setDesc
+--
+-- Description: Set the desc of the ladder model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Ladder Description
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setDesc(!val is STRING)
+  !this.model.desc = !val
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setPitch
+--
+-- Description: Set the pitch of the ladder model and display on view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     REAL        Ladder Pitch
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setPitch(!val is REAL)
+  !value = !val
+
+  -- For a front exit ladder the pitch must be 90degrees. User should not be able
+  -- to change the pitch for a side exit ladder as the gadget should be inactive,
+  -- but just in case we'll not allow it here as well:
+  if (!this.model.mExitType.neq('FRONT')) then
+    !value = 90degrees
+  endif
+
+  -- Set the pitch value in the model and on the form
+  !this.model.mPitch = !value
+  !this.form.setDetail('PITC', !value)
+
+  -- Re-calculate the rung spacing and hoop spacing
+  !this.calculateRungs()
+  !this.calculateHoops()
+
+  -- Re-calculate the ladder shape and draw the resulting aids
+  !this.model.calculateShape()
+  !this.draw()
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setRungSpacing
+--
+-- Description: Set the rung spacing in the model and display on view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     REAL        Rung Spacing
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setRungSpacing(!val is REAL)
+
+  if (!this.model.height.set()) then
+    !botRungValues = !this.model.setRungSpacing(!val)
+
+    -- !botRungValues will only have a value if rung spacing calc has not passed check
+    if !botRungValues.set() then
+      !!alert.error('Given Rung Spacing (' & !val & ') results in a Bottom Rung Spacing $
+(' & !botRungValues[1] & ') that exceeds the minimum (' & !botRungValues[2] & ') and maximum (' & !botRungValues[3] & ') given by the selected standard.
+Please try another value or use another standard!')
+    endif
+
+    -- Set rung spacing and bottom rung spacing gadgets on form
+    !this.form.setDetail('RISE', !this.model.mRiser)
+    !this.form.setDetail('FOOT', !this.model.mBotRung)
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setRungSpacingEqual
+--
+-- Description: Calculate the rung spacing of the model and display on view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     REAL        Rung Spacing
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setRungSpacingEqual()
+
+  if (!this.model.height.set()) then
+    -- Re-calculate the rung spacing
+    !this.calculateRungs()
+
+    if (!this.model.mPosition.set() and !this.model.mDirection.set()) then
+      -- Re-calculate the ladder shape and draw the resulting aids if there is enough information to do so
+      !this.model.calculateShape()
+      !this.draw()
+    endif
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setHoopSpacing
+--
+-- Description: Calculate the hoop spacing of the model and display on view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     REAL        Rung Spacing
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setHoopSpacing(!val is REAL)
+
+  if (!this.model.height.set()) then
+    -- Set hoop spacing in model - this will also calculate the top hoop spacing
+    !this.model.setHoopSpacing(!val)
+
+    -- Set hoop spacing and top hoop spacing gadgets on form
+    !this.form.setDetail('HOOP', !this.model.mHoopSpacing)
+    if (!this.model.mTopHoopSpacing.eq(0)) then
+      !this.setHoopSpacingEqual()
+    else
+      !this.form.setDetail('THOO', !this.model.mTopHoopSpacing)
+    endif
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setHoopSpacingEqual
+--
+-- Description: Calculate the hoop spacing of the model and display on view
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setHoopSpacingEqual()
+
+  if (!this.model.height.set()) then
+    -- Re-calculate the hoop spacing
+    !this.calculateHoops()
+
+    if (!this.model.mPosition.set() and !this.model.mDirection.set()) then
+      -- Re-calculate the ladder shape and draw the resulting aids if there is enough information to do so
+      !this.model.calculateShape()
+      !this.draw()
+    endif
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      changeHoopSpacing
+--
+-- Description: Change the hoop spacing values if other dependent dimensions change,
+--              e.g. headroom or top hoop offset
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .changeHoopSpacing()
+
+  if !this.model.mHoopSpacing.eq(!this.model.mTopHoopSpacing) then
+    !this.setHoopSpacingEqual()
+  else
+    if(!this.model.mHoopSpacing.set()) then
+     !this.setHoopSpacing(!this.model.mHoopSpacing)
+    endif
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setOmitTopRung
+--
+-- Description: Remove or add top rung from ladder model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Top Rung Included?
+--    2    R     REAL        Truncate value
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setOmitTopRung(!flag is BOOLEAN, !cutDistance is REAL)
+
+  !this.model.mOmitTopRung = !flag
+
+  -- If omitting top rung then set the truncation distance above the top rung
+  if !flag then
+    !this.model.mTopStileCut = !cutDistance
+  endif
+
+  -- Adjust the number of rungs accordingly
+  if !this.model.mNumber.set() then
+    if !flag then
+      !this.model.mNumber = !this.model.mNumber - 1
+    else
+      !this.model.mNumber = !this.model.mNumber + 1
+    endif
+  endif
+
+  -- Re-calculate the ladder shape and draw the resulting aids
+  !this.model.calculateShape()
+  !this.draw()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setSafetyGate
+--
+-- Description: Remove or add safety gate from ladder model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Gate type
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setSafetyGate(!gateType is STRING)
+
+  -- Set safety gate type in model
+  !this.model.mSafetyGate = !gateType
+
+  -- If the user doesn't want a safety gate then blank the spec in the model
+  if !gateType.eq('None') then
+    !dbref = object DBREF()
+    !this.model.mGateSpec = !dbref
+  endif
+
+  if (!this.model.mPosition.set() and !this.model.mDirection.set() and !this.model.height.set()) then
+    -- Re-calculate the ladder shape and draw the resulting aids if there is enough information to do so
+    !this.model.calculateShape()
+    !this.draw()
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setOmitCage
+--
+-- Description: Remove or add cage from ladder model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Omit Cage?
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setOmitCage(!flag is BOOLEAN)
+
+  if (!flag) then
+    !this.model.mOmitCage = TRUE
+  elseif (!flag.not()) then
+
+    --Check that having a cage is possible with current elevation picks.
+    if (!this.fromEle.set() and !this.toEle.set()) then
+
+      -- Get the minimum headroom and the currently set headroom (or optimum if not set)
+      !headroomConstraint = !this.model.currentDefault.getConstraint('HEAD')
+      !headroomMin = !headroomConstraint.mMinimum
+      !headroomCurrent = !this.model.mHeadroom
+      if !headroomCurrent.unset() then
+        !headroomCurrent = !headroomConstraint.mOptimum
+      endif
+
+      -- Get the ladder height to the top of where the cage should be
+      !cHeight = ( abs(!this.fromEle - !this.toEle) - !this.model.mTopHoopOffset )
+
+      -- Check that the ladder height is greater than the minimum headroom
+      if !cHeight.lt(!headroomMin) then
+        -- If ladder height is less than the minimum headroom then tell the user that
+        -- current picked elevations will be invalid and ask if they wish to proceed.
+        !omitCage = !!alert.confirm('Cage cannot be created with selected Elevations as Climbing Height is smaller than Cage Headroom.  If you omit the cage you will need to re-pick elevations.
+
+Are you sure you would like to continue?')
+        if !omitCage.eq('YES') then
+          -- Make the picked elevations invalid, add the evaluation message and warning triangle and make the page invalid.
+          !this.model.mOmitCage = FALSE
+          !this.form.posEvalText.val = 'Climbing Height has to be greater than the Cage Headroom (' & !headroomMin.string() & ').  Please re-pick elevations or omit cage.'
+          !this.model.height = object REAL()
+          !this.tidyAids('ALL')
+          !this.drawLabels(TRUE)
+          !this.form.setPageValidated(FALSE, 2)
+          !this.form.toolsPosFrame.active = FALSE
+          !this.form.highlightWarning('EVAL', TRUE)
+        else
+          -- Reverse the decision to add the cage back in and stay with an omitted cage.
+          !this.form.setDetail('OMITCAGE', TRUE)
+          return
+        endif
+
+      elseif !cHeight.lt(!headroomCurrent) then
+        -- If ladder height is less than the current headroom then ask the user to switch it to the minimum
+        !changeHeadroom = !!alert.confirm('Cage Headroom needs to be changed from current/optimum value to the minimum value to accommodate the cage:
+
+Current Value = ' & !headroomCurrent '
+Proposed Value = ' & !headroomMin '
+
+Would you like to proceed with this change?')
+        if !changeHeadroom.eq('YES') then
+        -- Switch to minimum headroom and continue to add cage.
+          !this.model.mHeadroom = !headroomMin
+          !this.form.setDetail('HEAD', !headroomMin)
+          !this.model.mOmitCage = FALSE
+        else
+          -- Reverse the decision to add the cage back in and stay with an omitted cage.
+          !this.form.setDetail('OMITCAGE', TRUE)
+          return
+        endif
+
+      else
+        -- If elevation picks are okay then go ahead
+        !this.model.mOmitCage = FALSE
+      endif
+
+    else
+      -- If elevation picks have not yet been made then go ahead
+      !this.model.mOmitCage = FALSE
+    endif
+    !this.calculateHoops()
+  endif
+
+  -- Re-calculate ladder shape and draw respective aids
+  !this.model.calculateShape()
+  !this.draw()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setFlaredCage
+--
+-- Description: Remove or add cage flare from ladder model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Flare Cage?
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setFlaredCage(!flag is BOOLEAN)
+
+  !this.model.mFlaredCage = !flag
+
+  -- Re-calculate ladder shape and draw respective aids
+  !this.model.calculateShape()
+  !this.draw()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setFlaredCageType
+--
+-- Description: Tell the model if flared cage is eccentric or concentric
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Eccentric fare?
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setFlaredCageType(!flag is BOOLEAN)
+
+  !this.model.mFlareEcc = !flag
+
+  -- Re-calculate ladder shape and draw respective aids
+  !this.model.calculateShape()
+  !this.draw()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      setTruncStile
+--
+-- Description: Truncate stiles on the ladder
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Truncate stile?
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setTruncStile(!flag is BOOLEAN)
+
+  !this.model.mTruncateStiles = !flag
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setTruncValue
+--
+-- Description: Give truncate stile values to the model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     Real        Truncate distance
+--    2    R     BOOLEAN     Truncate from rung? Else from floor.
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setTruncValue(!value is REAL, !fromRung is BOOLEAN)
+
+  !this.model.mTruncFromRung = !fromRung
+  !this.model.mBotStileCut   = !value
+
+  -- Re-calculate ladder shape and draw respective aids
+  !this.model.calculateShape()
+  !this.draw()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setLayoutMode
+--
+-- Description: Set in the model whether the ladder is layout mode
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN     Layout mode
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setLayoutMode(!layout is BOOLEAN)
+
+  !this.model.mLayoutMode = !layout
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setGate
+--
+-- Description: Set the selected gate on the model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Assembly reference
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setGate(!spref is DBREF)
+
+  !this.model.mGateSpec = !spref
+
+  -- Re-calculate ladder shape and draw respective aids
+  !this.model.calculateShape()
+  !this.draw()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setAssembly
+--
+-- Description: Set the selected assembly in the model and form and display in the preview
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Assembly reference
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setAssembly(!assembly is DBREF)
+
+  -- Set assembly in model and on form
+  !this.model.assembly(!assembly)
+  !this.form.setAssembly(!assembly)
+
+  -- Re-calculate ladder shape and draw respective aids
+  !this.model.calculateShape()
+  !this.draw()
+
+  -- Stile specs will now have been filtered so they can be displayed on the form.
+  -- These specs are reliant on the GTYPE of the stiles in the assembly.
+  !this.setSpecs('STILE')
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setAssemblyDraw
+--
+-- Description: Return to the form which elements should not be displayed in the
+--              assembly 3D preview.  These differ depending on exit type.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY       Items to be removed
+--
+------------------------------------------------------------------------
+define method .setAssemblyDraw() is ARRAY
+
+  if (!this.model.mPosition.set().not() or !this.model.mDirection.set().not()) then
+    !blankArray = ARRAY()
+    return !blankArray
+  endif
+
+  -- Find which items need to be removed from assembly preview
+  !previewElements = ARRAY()
+
+  --Always show rungs
+  !previewElements.append(!this.model.mAssemblyRungset)
+
+  if !this.model.mExitType.eq('FRONT') then
+    !previewElements.append(!this.model.mAssemblyFrontStiles)
+    if !this.model.mOmitCage.not() then
+      !previewElements.append(!this.model.mAssemblyExitFront)
+      !previewElements.append(!this.model.mAssemblyTube)
+    endif
+
+  elseif !this.model.mExitType.eq('LEFT') then
+    !previewElements.append(!this.model.mAssemblySideStiles)
+    if !this.model.mOmitCage.not() then
+      !previewElements.append(!this.model.mAssemblyExitLeft)
+      !previewElements.append(!this.model.mAssemblyTube)
+    endif
+
+  elseif !this.model.mExitType.eq('RIGHT') then
+    !previewElements.append(!this.model.mAssemblySideStiles)
+    if !this.model.mOmitCage.not() then
+      !previewElements.append(!this.model.mAssemblyExitRight)
+      !previewElements.append(!this.model.mAssemblyTube)
+    endif
+  endif
+
+  return !previewElements
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      createLadder
+--
+-- Description: Create or modify the ladder from the model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createLadder()
+
+  -- Start Undo
+  !undo = object UNDOABLE()
+  !undo.description('SLH Rung Ladder Creation/Modification')
+  !undo.add()
+
+  !rError = object STRING()
+  if (!this.model.create(!rError)) then
+    !this.tidyAids('ALL')
+    !this.form.dismiss()
+  else
+    !!alert.warning(!rError)
+  endif
+
+  -- End undo mark
+  !undo.endUndoable()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      processEDG
+--
+-- Description: Process the EDG picks for elevations
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      FROM/TO
+--    2    R   EDGPOSITIONDATA Position Data
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .processEDG(!type is STRING, !data is EDGPOSITIONDATA)
+  -- The picked data will not be stored in the model before both the to and from position
+  -- is picked. If the user re-picks a position, the new values will be evaluated here, and
+  -- both will be stored in the model, possibly with switched top and bottom position.
+  if (!type.eq('FROM')) then
+    !this.form.setDetail('FROMELE', !data.position.wrt(!this.model.mOwnerElement).up)
+    !this.setElevation('FROM', !data.position.wrt(!this.model.mOwnerElement).up)
+
+  elseif (!type.eq('TO')) then
+    !this.toEDG = !data
+    !this.form.setDetail('TOELE', !data.position.wrt(!this.model.mOwnerElement).up)
+    !this.setElevation('TO', !data.position.wrt(!this.model.mOwnerElement).up)
+
+  elseif (!type.eq('FRONTEDGE') or !type.eq('SIDEEDGE')) then
+    if (!data.line.set()) then
+      !this.fromEDG = !data
+      --Checks if a panel was picked and if so will make sure the ladder is positioned
+      --on the outer side of the panel
+      !line = !data.line
+      !plooColl = object COLLECTION()
+      !plooColl.scope(!data.item)
+      !plooColl.addType('PLOO')
+      if (!plooColl.results().set()) then
+        !ploo = !plooColl.results()[1]
+        !testProfile = object PROFILE(!ploo)
+        !orthDir = object DIRECTION('D')
+        !testDir = !line.direction().cross(!orthDir)
+        !testPos = !data.position.offset(!testDir, 1)
+        if (!testProfile.iswithin(!testPos)) then
+          --reversing line direction flips the position later
+          !line = !line.reverseSense()
+          !this.fromEDG.line = !line
+        endif
+      endif
+      !this.processEdge(!type, !line, !data.position)
+    else
+      !!alert.warning('Please pick an edge!')
+    endif
+
+  elseif (!type.eq('FOOT')) then
+    if (!data.line.set()) then
+      !this.processEdge(!type, !data.line, !data.position)
+    else
+      !!alert.warning('Please pick an edge!')
+    endif
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      processEDG
+--
+-- Description: Position the ladder model according to the line and position
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      EDGE/EXIT/FOOT
+--    2    R     LINE        Edge Line
+--    3    R     POSITION    Picked Position
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .processEdge(!type is STRING, !line is LINE, !linePos is POSITION)
+
+  !edgStartPos = !line.startPosition.wrt(world)
+  !edgEndPos = !line.endPosition.wrt(world)
+
+--  if (!this.fromEle.gt(!this.toEle)) then
+--    !edgStartPos.up = !this.fromEle
+--    !edgEndPos.up = !this.fromEle
+--  else
+--    !edgStartPos.up = !this.toEle
+--    !edgEndPos.up = !this.toEle
+--  endif
+
+  !edgeLine = object LINE(!edgStartPos, !edgEndPos)
+
+  if (!this.ladderPosVal.unset()) then
+    !this.oriPosition = !!dtbGetOwnerType(!!ce,|RLADDR|).pos.wrt(world)
+    handle any
+    endhandle
+    !this.footRoom = !this.model.mFootroom
+  endif
+  -- Front Exit, Foot Clearance Edge - simplest option
+  if (!type eq 'FRONTEDGE') then
+    !xDir = !edgeLine.direction()
+    !zDir = object DIRECTION('U WRT /*')
+    !yDir = !xDir.orthogonal(!zDir)
+
+    !ladderPos = !linePos.offset(!yDir.opposite(), !this.model.mFootroom)
+    !this.ladderPosVal = !ladderPos
+    !this.oriPosition = !ladderPos
+    !this.footRoom = !this.model.mFootroom
+
+    !this.model.mExitEdgeDist  = !this.model.mFootroom
+    !this.model.mDirection = !yDir
+    !this.model.mPosition  = !ladderPos
+
+    if !this.fromEDG.item.set() then
+      !this.fromEDG.item
+      !pos = !ladderPos.wrt(!!dtbgetownertype(!this.fromEDG.item, 'STRU'))
+      !this.form.setDetail('POSITION', !pos.string())
+    else
+      !this.form.setDetail('POSITION', !ladderPos.string())
+    endif
+
+    !this.form.setDetail('FROMELE', !linePos.wrt(!this.model.mOwnerElement).up)
+    !this.setElevation('FROM', !linePos.wrt(!this.model.mOwnerElement).up)
+
+   -- Side Exit, Exit Edge, ladder positioned a given offset from the EDGE, perpendicular to EDGE
+  elseif (!type eq 'SIDEEDGE') then
+    !zDir = object DIRECTION('U WRT /*')
+    !xDir = !edgeLine.direction().cross(!zDir)
+    if (!this.model.mExitType.eq('LEFT')) then
+      !yDir = !edgeLine.direction().opposite()
+    elseif (!this.model.mExitType.eq('RIGHT')) then
+      !yDir = !edgeLine.direction()
+    endif
+
+    !offset = !this.model.mCageWidth / 2 + !this.model.mCageClearance
+
+    !ladderPos = !linePos.offset(!xDir.opposite(), !offset)
+    !this.ladderPosVal = !ladderPos
+    !this.oriPosition = !ladderPos
+    !this.model.mExitEdgeDist  = !offset
+    !this.model.mDirection = !yDir
+    !this.model.mPosition = !ladderPos
+
+    !this.form.setDetail('POSITION', !ladderPos.string())
+    !this.form.setDetail('FROMELE', !linePos.wrt(!this.model.mOwnerElement).up)
+    !this.setElevation('FROM', !linePos.wrt(!this.model.mOwnerElement).up)
+
+  -- Front and Side Exit, Foot Clearance Edge, ladder moved away from EDGE by foot clearance
+  elseif (!type eq 'FOOT') then
+    !ladderPos = !this.model.mPosition
+
+    !ladderLine = !ladderPos.line(!ladderPos.offset(!this.model.mDirection, 100mm))
+
+    !newPos = !ladderLine.intersection(!edgeLine).wrt(!this.model.mOwnerElement)
+    handle (2,870)
+      !!alert.error('Picked Foot Clearance Edge is not valid as it is perpendicular to the ladder.  Please pick again.')
+      return
+    endhandle
+
+    !heightDiff = !this.model.mPosition.wrt(!this.model.mOwnerElement).up - !linePos.wrt(!this.model.mOwnerElement).up
+    !pitchOffset = !this.model.calculateGoing(!heightDiff)
+    !newPos = !newPos.offset(!this.model.mDirection, (!pitchOffset - !this.model.mFootroom))
+    !newPos = !newPos.wrt(!this.model.mOwnerElement)
+    !newPos.up = !this.model.mPosition.wrt(!this.model.mOwnerElement).up
+    if (!this.isModify) then
+      !endValPosition = !this.oriPosition.offset(!this.model.mDirection,!this.model.mLadderElement.exDistance)
+      !line = object line(!endValPosition,!newPos)
+      if (!line.direction().eq(!this.model.mDirection)) then
+        return
+      endif
+    endif
+    if (!newPos.neq(!this.model.mPosition)) then
+      !lineCheck = object LINE(!newPos, !this.oriPosition)
+      if (!lineCheck.length().neq(0)) then
+        if !this.model.mExitType.neq('FRONT') then
+          !this.model.mPosition = !newPos
+          !this.form.setDetail('POSITION', !newPos.string())
+         -- For front exits, check that the picked foot room edge is further away than the previously picked edge
+        elseif (!lineCheck.direction().string().trim().substring(1,1).eq(!this.model.mDirection.string().trim().substring(1,1))) then
+           !this.model.mPosition = !newPos
+           !northPos = !this.oriPosition.north - !newPos.north
+           !eastPos = !this.oriPosition.east - !newPos.east
+           if (!this.isModify) then
+             !this.model.mExitEdgeDist = !this.model.mLadderElement.exDistance + !lineCheck.length()
+           else
+             !this.model.mExitEdgeDist = !lineCheck.length() + !this.footRoom
+           endif
+           !this.form.setDetail('POSITION', !newPos.string())
+        elseif (!lineCheck.direction().string().trim().substring(1,1).direction().opposite().string().trim().substring(1,1).eq(!this.model.mDirection.string().trim().substring(1,1))) then
+          if (!this.isModify) then
+             !this.model.mPosition = !newPos
+             !northPos = !this.oriPosition.north - !newPos.north
+             !eastPos = !this.oriPosition.east - !newPos.east
+             !this.model.mExitEdgeDist = !this.model.mLadderElement.exDistance - !lineCheck.length()
+             !this.form.setDetail('POSITION', !newPos.string())
+          endif
+        else
+           !northPos = !this.oriPosition.north - !newPos.north
+           !eastPos = !this.oriPosition.east - !newPos.east
+           if (!northPos.eq(0) or !eastPos.eq(0)) then
+             !this.model.mExitEdgeDist = !this.footRoom
+           else
+             !this.model.mExitEdgeDist = !lineCheck.length() + !this.footRoom
+           endif
+           if (!northPos.eq(0)) then
+             if (!eastPos.lt(0)) then
+             else
+               !this.model.mPosition = !newPos
+               !this.form.setDetail('POSITION', !newPos.string())
+             endif
+           endif
+           if (!eastPos.eq(0)) then
+             if (!northPos.lt(0)) then
+             else
+               !this.model.mPosition = !newPos
+               !this.form.setDetail('POSITION', !newPos.string())
+             endif
+           endif
+        endif
+      else
+        !this.model.mPosition = !newPos
+        if (!this.isModify) then
+          !this.model.mExitEdgeDist = !this.model.mLadderElement.exDistance
+        else
+          !this.model.mExitEdgeDist = !this.footRoom
+        endif
+        !this.form.setDetail('POSITION', !newPos.string())
+      endif
+
+    endif
+    !this.model.calculateShape()
+    !this.draw()
+
+  endif
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      processEDG
+--
+-- Description: Process the EDG picks for offsets
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     REAL        Offset distance
+--    2    R   EDGPOSITIONDATA Pick Data
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .processEDG(!offset is REAL, !data is EDGPOSITIONDATA)
+  !this.offsetPosition(!data.position.wrt(world), !offset)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      calculateRungs
+--
+-- Description: Calculate the rung spacing and number of rungs
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .calculateRungs()
+
+  if (!this.model.height.set() and !this.set()) then
+    !this.model.calculateRungSpacing()
+    if !this.model.mRiser.set() then
+      !this.form.setDetail('RISE', !this.model.mRiser)
+      !this.form.setDetail('FOOT', !this.model.mBotRung)
+    else
+      !!alert.error('Valid rung spacing values cannot be found for selected default and climbing height.
+Please contact administrator!')
+    endif
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      calculateHoops
+--
+-- Description: Calculate the hoop spacing and number of hoops
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .calculateHoops()
+
+  if (!this.model.mPosition.set() and !this.model.mDirection.set() and !this.model.height.set() and !this.model.mOmitCage.not()) then
+    !this.model.calculateHoopSpacing()
+    if !this.model.mHoopSpacing.set() and !this.model.mTopHoopSpacing.set() then
+      !this.form.setDetail('HOOP', !this.model.mHoopSpacing)
+      !this.form.setDetail('THOO', !this.model.mTopHoopSpacing)
+    else
+      !!alert.error('Valid hoop spacing values cannot be found for selected default and climbing height.
+Please contact administrator!')
+    endif
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateEvaluations
+--
+-- Description: Set the ladder elevations on the model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .evaluateElevations()
+
+  !height = abs(!this.fromEle - !this.toEle)
+  !this.form.setDetail('HEIGHT', !height)
+
+--First, check that height is within allowable limits
+  !retArr = !this.checkValue('HIGH', !height)
+  if (!retArr[1].not()) then
+    !this.form.posEvalText.val = 'Climbing Height: ' & !height & '. ' & !retArr[2] & ' to comply with standard, please re-pick elevations.'
+    !this.tidyAids('ALL')
+    !this.drawLabels(TRUE)
+    !this.form.setPageValidated(FALSE, 2)
+    !this.form.toolsPosFrame.active = FALSE
+    !this.form.highlightWarning('EVAL', TRUE)
+    return
+  endif
+
+--Second, check that cage can be built given this height and the minimum headroom
+
+  -- Get the ladder height to the top of where the cage should be
+  !cHeight = !height - !this.model.mTopHoopOffset
+
+  -- Get the minimum headroom and the currently set headroom (or optimum if not set)
+  !headroomConstraint = !this.model.currentDefault.getConstraint('HEAD')
+  !headroomMin = !headroomConstraint.mMinimum
+  !omitCageAllowed = !this.model.currentDefault.getConstraint('OCAG').mAllowed
+  !headroomCurrent = !this.model.mHeadroom
+  if !headroomCurrent.unset() then
+    !headroomCurrent = !headroomConstraint.mOptimum
+  endif
+
+  if !this.model.mOmitCage then
+    -- Do nothing
+  elseif (!cHeight.lt(!headroomMin) and !omitCageAllowed.not()) then
+    -- If ladder height is less than the minimum headroom and we cannot omit the cage then the current picked elevations are invalid
+    !this.form.posEvalText.val = 'Climbing Height is smaller than minimum Cage Headroom.  Ladder cage cannot be created and Omit Cage is not allowed.  Please re-pick elevations.'
+    !this.model.height = object REAL()
+    !this.tidyAids('ALL')
+    !this.drawLabels(TRUE)
+    !this.form.setPageValidated(FALSE, 2)
+    !this.form.toolsPosFrame.active = FALSE
+    !this.form.highlightWarning('EVAL', TRUE)
+    return
+
+  elseif (!cHeight.lt(!headroomMin) and !omitCageAllowed) then
+    -- If ladder height is less than the minimum headroom then tell the user that
+    -- the cage has to be omitted if they wish to proceed.
+    !omitCage = !!alert.confirm('Cage cannot be created as Climbing Height is smaller than minimum Cage Headroom.  Would you like to omit cage to continue?')
+    if !omitCage.eq('YES') then
+      -- Omit cage and proceed
+      !this.model.mOmitCage = TRUE
+      !this.form.setDetail('OMITCAGE', TRUE)
+    else
+      -- Make the picked elevations invalid, add the evaluation message and warning triangle and make the page invalid.
+      !this.form.posEvalText.val = 'Climbing Height has to be greater than the Cage Headroom (' & !headroomMin.string() & ').  Please re-pick elevations or omit cage.'
+      !this.model.height = object REAL()
+      !this.tidyAids('ALL')
+      !this.drawLabels(TRUE)
+      !this.form.setPageValidated(FALSE, 2)
+      !this.form.toolsPosFrame.active = FALSE
+      !this.form.highlightWarning('EVAL', TRUE)
+      return
+    endif
+
+  elseif !cHeight.lt(!headroomCurrent) then
+    -- If ladder height is less than the current headroom then ask the user to switch it to the minimum
+    !changeHeadroom = !!alert.confirm('Cage Headroom needs to be changed from current/optimum value to the minimum value to accommodate a cage:
+
+Current Value = ' & !headroomCurrent '
+Proposed Value = ' & !headroomMin '
+
+Would you like to proceed with this change?')
+    if !changeHeadroom.eq('YES') then
+      -- Switch to minimum headroom and continue.
+      !this.model.mHeadroom = !headroomMin
+      !this.form.setDetail('HEAD', !headroomMin)
+    else
+      -- Make the picked elevations invalid, add the evaluation message and warning triangle and make the page invalid.
+      !this.form.posEvalText.val = 'Climbing Height is smaller than Cage Headroom so ladder cage cannot be created.  Please re-pick elevations.'
+      !this.model.height = object REAL()
+      !this.tidyAids('ALL')
+      !this.drawLabels(TRUE)
+      !this.form.setPageValidated(FALSE, 2)
+      !this.form.toolsPosFrame.active = FALSE
+      !this.form.highlightWarning('EVAL', TRUE)
+      return
+    endif
+  endif
+
+  -- If we've got this far then set the elevations and height in the model
+  if (!this.fromEle.gt(!this.toEle)) then
+    !this.model.setElevations(!this.fromEle, !this.toEle)
+  else
+    !this.model.setElevations(!this.toEle, !this.fromEle)
+  endif
+  !this.model.setHeight(!height)
+
+  -- Now we have a climbing height we can load the stile specs as their ranges are height dependant
+  if (!this.model.stileSpecs.set()) then
+    !this.form.setSpecGadget('stile', !this.model.stileSpecs)
+    !this.form.setSpec(!this.form.stileSpec, |SELECT|)
+  endif
+
+  !this.drawLabels(TRUE)
+
+  -- Re-calculate rung spacing and hoop spacing
+  !this.calculateRungs()
+  !this.calculateHoops()
+
+  if (!this.model.mPosition.set() and !this.model.mDirection.set() and !this.model.mRiser.set()) then
+    -- Re-calculate ladder shape and draw respective aids
+    !this.model.calculateShape()
+    !this.draw()
+
+    -- Make Position and Elevation page compete and set evaluation gadget to complete
+    !this.form.posEvalText.val = 'Climbing height complies with the standard.'
+    !this.form.toolsPosFrame.active = TRUE
+    !this.form.highlightWarning('EVAL', FALSE)
+    !this.form.setPageValidated(true, 2)
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setElevation
+--
+-- Description: Set the respective elevation
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Elevation type
+--    2    R     REAL        Elevation value
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setElevation(!type is STRING, !elevation is REAL)
+
+  if !type.eq('FROM') then
+    if !elevation.set() then
+      !this.fromEle = !elevation
+    else
+      !this.form.setDetail('FROMELE', !this.fromEle)
+      return
+    endif
+  elseif !type.eq('TO') then
+    if !elevation.set() then
+      !this.toEle = !elevation
+    else
+      !this.form.setDetail('TOELE', !this.fromEle)
+      return
+    endif
+  endif
+
+  if (!this.fromEle.set() and !this.toEle.set()) then
+    !this.evaluateElevations()
+  else
+    !this.drawLabels(TRUE)
+    if (!this.fromEle.set()) then
+      !this.form.posEvalText.val = 'Bottom Elevation not specified.'
+    elseif (!this.toEle.set()) then
+      !this.form.posEvalText.val = 'Top Exit Edge not specified.'
+    endif
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setProfileSpec
+--
+-- Description: Set the from elevation
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Element Type
+--    2    R     DBREF       Specification
+--    3    R     STRING      Justification
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setProfileSpec(!type is STRING, !spec is DBREF, !jusl is STRING)
+
+  if (!type eq 'Rung') then
+    !this.model.mRungSpec = !spec
+    !this.model.mRungJusl = !jusl
+  elseif (!type eq 'Stile') then
+    !this.model.mStileSpec = !spec
+    !this.model.mStileJusl = !jusl
+  elseif (!type eq 'Hoop') then
+    !this.model.mHoopSpec = !spec
+    !this.model.mHoopJusl = !jusl
+  elseif (!type eq 'Bar') then
+    !this.model.mBarSpec = !spec
+    !this.model.mBarJusl = !jusl
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      showAidText
+--
+-- Description: Show aid graphics at a given position
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     POSITION    Aid Position
+--    2    R     STRING      Aid Type
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .showAidText(!position is POSITION, !type is STRING)
+  !i = 0
+  if (!type eq 'FROM') then
+    !i = 1
+  elseif (!type eq 'TO') then
+    !i = 2
+  elseif (!type eq 'EDGE') then
+    !i = 3
+  endif
+
+  -- Keep track of old aids
+  if( !this.aids[!i] ne 0 ) then
+    !!aidNumbers.hide(!this.aids[!i])
+  else
+    !this.aids[!i] = !!aidNumbers.add(!type)
+  endif
+
+  -- Add new aid
+  !num = !this.aids[!i]
+  AID TEXT NUMBER $!num |$!type| AT $!position
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      setLadderDetail
+--
+-- Description: Set the supplied attribute on the ladder model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Attribute Key
+--    2    R     REAL        Attribute Value
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setLadderDetail(!detType is STRING, !detVal is REAL)
+
+  if (!detType.eq('EXTE')) then
+    !this.model.mExtension = !detVal
+  elseif (!detType.eq('PITC')) then
+    !this.setPitch(!detVal)
+  elseif (!detType.eq('RISE')) then
+    !this.setRungSpacing(!detVal)
+  elseif (!detType.eq('HOOP')) then
+    !this.setHoopSpacing(!detVal)
+  elseif (!detType.eq('COFF')) then
+    !this.model.mCageDepth = !detVal
+  elseif (!detType.eq('CWID')) then
+    !this.model.mCageWidth = !detVal
+  elseif (!detType.eq('SWID')) then
+    !this.model.mOpenWidth = !detVal
+    -- Check that the cage exit width (front exit) value is valid
+    if !this.model.mExitType.eq(|FRONT|) and !this.model.mPosition.set() then
+      !this.form.cageExitWidth.setValue(!this.form.cageExitWidth.val, TRUE)
+    endif
+  elseif (!detType.eq('FWID')) then
+    !this.model.mCageExitWidthFront = !detVal
+  elseif (!detType.eq('EWID')) then
+    !this.model.mCageExitWidthSide = !detVal
+  elseif (!detType.eq('ROOM')) then
+    !this.setFootRoom(!detVal)
+  elseif (!detType.eq('WIDT')) then
+    !this.model.setWidth(!detVal)
+    !this.form.setDetail('WIDT', !detVal)
+    !this.form.setSpecGadget('rung', !this.model.rungSpecs)
+    !this.form.setSpec(!this.form.rungSpec, |SELECT|)
+    !this.form.setSpecGadget('gate', !this.model.gateSpecs)
+    !this.form.setSpec(!this.form.gateSpec, |SELECT|)
+  elseif (!detType.eq('FEXI')) then
+    !this.model.mExitHoopExtension = !detVal
+  elseif (!detType.eq('SEXI')) then
+    !this.setCageClearance(!detVal)
+  elseif (!detType.eq('CFLR')) then
+    !this.model.mFlareOffset = !detVal
+  elseif (!detType.eq('HEAD')) then
+    !this.model.mHeadroom = !detVal
+    !this.changeHoopSpacing()
+  elseif (!detType.eq('TEXI')) then
+    !this.model.mTopHoopOffset = !detVal
+    !this.changeHoopSpacing()
+  endif
+
+  if (!this.model.mPosition.set() and !this.model.mDirection.set()) then
+    !this.model.calculateShape()
+    !this.draw()
+  endif
+
+endmethod
+-- End of method definition
+
+------------------------------------------------------------------------
+--
+-- Method:      draw
+--
+-- Description: Draw a graphical representation of the ladder model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .draw()
+
+  if (!this.model.mNoUpdate) then
+    return
+  endif
+
+  !this.tidyAids('ALL')
+
+  if (!this.model.mPosition.unset() or !this.model.mDirection.unset() or !this.model.height.unset()) then
+    !this.drawLabels(TRUE)
+    return
+  endif
+
+  if (!this.model.mLeftStile.set()) then
+    !this.model.mLeftStile.draw(!this.aids[1],1,2)
+  endif
+
+  if (!this.model.mRightStile.set()) then
+    !this.model.mRightStile.draw(!this.aids[1],1,2)
+  endif
+
+  do !rung values !this.model.mRungSet
+    !rung.draw(!this.aids[1],1,2)
+  enddo
+
+  do !hoop values !this.model.mHoopSet
+    !hoop.draw(!this.aids[1],1,2)
+  enddo
+
+  do !bar values !this.model.mBarSet
+    !bar.draw(!this.aids[1],1,2)
+  enddo
+
+  do !bar values !this.model.mGate
+    !bar.draw(!this.aids[1],1,2)
+  enddo
+
+  do !bar values !this.model.mCageExtras
+    !bar.draw(!this.aids[1],1,2)
+    handle ANY
+      -- Some combination of dimensions may give zero length lines
+      skip
+    endhandle
+  enddo
+
+  if (!this.model.mPosition.set().and(!this.model.mWidth.set()).and(!this.form.currentPage.eq(2))) then
+    !this.drawAxis(TRUE)
+    !this.drawLabels(FALSE)
+  endif
+
+  -- Redraw attribute if one was being displayed
+  if !this.drawAid.set() then
+    !this.drawAttribute(!this.drawAid, TRUE)
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      flipDirection
+--
+-- Description: Reverse the direction of the ladder model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .flipDirection()
+
+  !cDir = !this.model.mDirection
+  !cPos = !this.model.mPosition
+
+  !upDir = object DIRECTION('UP WRT /*')
+  !xDir = !cDir.orthogonal(!upDir)
+
+  if (!this.model.mExitType.eq(|FRONT|)) then
+    !nPos = !cPos.offset(!cDir, !this.model.mExitEdgeDist * 2)
+
+  elseif (!this.model.mExitType.eq(|LEFT|)) then
+    !nPos = !cPos.offset(!xDir.opposite(), !this.model.mCageWidth + !this.model.mCageClearance * 2)
+
+  elseif (!this.model.mExitType.eq(|RIGHT|)) then
+    !nPos = !cPos.offset(!xDir, !this.model.mCageWidth + !this.model.mCageClearance * 2)
+
+  endif
+
+  --!this.model.setDirection(!this.model.mDirection.opposite())
+  !this.model.mDirection = !this.model.mDirection.opposite()
+  --!this.model.setPosition(!nPos)
+  !this.model.mPosition = !nPos
+
+  --Try and maintain position WRT value on form
+  !wrt = !this.form.fExitPos.after('WRT ')
+  if !wrt.neq('') then
+    !nPos = !nPos.wrt(!wrt.dbref())
+  endif
+
+  !this.form.setDetail('POSITION', !nPos.string())
+
+  !this.model.calculateShape()
+  !this.draw()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      offsetPosition
+--
+-- Description: Offset the ladder position by the given value
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     REAL        Offset value
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .offsetPosition(!nudge is REAL)
+
+  !upDir = object DIRECTION('U WRT /*')
+
+  if !this.model.mExitType.eq('FRONT') then
+    !xDir = !this.model.mDirection.orthogonal(!upDir)
+  elseif !this.model.mExitType.eq('LEFT') or !this.model.mExitType.eq('RIGHT') then
+    !xDir = !this.model.mDirection
+  endif
+
+  !ladderVector = object POINTVECTOR(!this.model.mPosition, !xDir)
+
+  !newPos = !ladderVector.offset(!nudge).position
+
+  --!this.model.setPosition(!newPos)
+  !this.model.mPosition    = !newPos
+
+  --Try and maintain position WRT value on form
+  !wrt = !this.form.fExitPos.after('WRT ')
+  if !wrt.neq('') then
+    !newPos = !newPos.wrt(!wrt.dbref())
+  endif
+  !this.form.setDetail('POSITION', !newPos.string())
+
+  !this.model.calculateShape()
+  !this.draw()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      offsetPosition
+--
+-- Description: Offset the ladder by the given value from the given position
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     POSITION    Offset position
+--    2    R     REAL        Offset value
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .offsetPosition(!pos is POSITION, !nudge is REAL)
+
+  !upDir = object DIRECTION('U WRT /*')
+
+  if !this.model.mExitType.eq('FRONT') then
+    !yDir = !this.model.mDirection
+    !xDir = !this.model.mDirection.orthogonal(!upDir)
+  elseif !this.model.mExitType.eq('LEFT') or !this.model.mExitType.eq('RIGHT') then
+    !yDir = !this.model.mDirection.orthogonal(!upDir.opposite())
+    !xDir = !this.model.mDirection
+  endif
+
+  !planeOri = object ORIENTATION('Y is $!upDir and Z is $!yDir')
+  !planePos = !this.model.mPosition
+
+  !plane = object PLANE(!planePos, !planeOri)
+
+  !posOnPlane = !plane.near(!pos).wrt(!this.model.mOwnerElement)
+  !posOnPlane.up = !this.model.mPosition.wrt(!this.model.mOwnerElement).up
+
+  !posPlaneVector = object POINTVECTOR(!posOnPlane, !xDir)
+  !newPos = !posPlaneVector.offset(!nudge).position
+
+  --!this.model.setPosition(!newPos)
+  !this.model.mPosition    = !newPos
+
+  --Try and maintain position WRT value on form
+  !wrt = !this.form.fExitPos.after('WRT ')
+  if !wrt.neq('') then
+    !newPos = !newPos.wrt(!wrt.dbref())
+  endif
+  !this.form.setDetail('POSITION', !newPos.string())
+
+  !this.model.calculateShape()
+  !this.draw()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkValue
+--
+-- Description: Check the attribute value against the constraint
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Constraint key
+--    1    R     REAL        Current value
+-- Return:
+--   [Data Type] [Description]
+--     ARRAY      Valid Result and Error
+--
+------------------------------------------------------------------------
+define method .checkValue(!constraintKey is STRING, !value is REAL) is ARRAY
+
+  !valid     = TRUE
+  !rError    = object STRING()
+  !mAssembly = object DBREF()
+  !mReturn   = object REAL()
+  !newValue  = object REAL()
+
+  if (!value.dimension().string().upcase().eq('LENGTH')) then
+    !measure = !!distanceFmt
+  elseif (!value.dimension().string().upcase().eq('ANGLE')) then
+    !measure = !!angleFmt
+  endif
+  !newValue = !value.string(!measure).real()
+  handle ANY
+    !newValue = !value
+  endhandle
+
+  !exit    = !this.model.mExitType
+  !cage    = !this.model.mOmitCage.not()
+  !topRung = !this.model.mOmitTopRung.not()
+
+  if (!constraintKey.eq(|FWID|) and !exit.eq(|FRONT|) and !cage and !topRung) then
+    !minValue = !this.model.mOpenWidth
+    if !newValue.lt(!minValue) then
+      !valid  = FALSE
+      !rError = 'Cage Exit Width Value (' & !newValue.string(!!distanceFmt) & ') must be greater than Stile Exit Width: ' & !minValue.string(!!distanceFmt)
+    endif
+  else
+    !valid = !this.model.currentDefault.getConstraint(!constraintKey).checkReal(!newValue, !mAssembly, !mReturn, !rError)
+  endif
+
+  !retArr = ARRAY()
+  !retArr.append(!valid)
+  !retArr.append(!rError)
+  return !retArr
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setExitType
+--
+-- Description: Set the exit type of the ladder model
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Exit Type
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setExitType(!exitType is STRING)
+
+  !oldExitType = !this.model.mExitType
+  !this.model.mExitType = !exitType
+
+  -- Filter assemblies to this exit type
+  !this.model.filterAssemblies()
+
+  if (!this.model.assemblies.set()) then
+    !this.form.setAssemblies(!this.model.assemblies)
+  elseif !this.model.currentDefault.set() then
+    !!alert.error('The selected default has no assemblies with this exit type!')
+    !this.model.mExitType = !oldExitType
+    !this.form.setExitType(!oldExitType)
+    return
+  endif
+
+  if (!exitType.neq('FRONT')) then
+    !this.setPitch(90degree)
+    if !this.fromEDG.set() then
+      !this.processEdge('SIDEEDGE', !this.fromEDG.line, !this.fromEDG.position)
+    endif
+  else
+    if !this.fromEDG.set() then
+      !this.processEdge('FRONTEDGE', !this.fromEDG.line, !this.fromEDG.position)
+    endif
+  endif
+
+  !this.model.calculateShape()
+  !this.draw()
+
+endmethod
+-- End of method
+
+define method .setExitOptimums()
+
+  if !this.model.currentDefault.set() then
+    !constraints[1] = !this.model.currentDefault.getConstraint('EWID')
+    !constraints[2] = !this.model.currentDefault.getConstraint('SWID')
+    !this.form.setOptimums(!constraints)
+  endif
+
+endmethod
+-- End of method
+
+
+------------------------------------------------------------------------
+--
+-- Method:      drawAxis
+--
+-- Description: Draw a graphical axis on the rladdr origin
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN      Shown Flag
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .drawAxis(!shown is BOOLEAN)
+  if !shown.and(!this.model.mPosition.east.set()) then
+    !!aidNumbers.hide(!this.aids[3])
+    !length = !this.model.mWidth
+    !length = !length * 2
+    !startPos = !this.model.mPosition
+    !upDir = object DIRECTION('U WRT /*')
+
+    if !this.model.mExitType.eq('FRONT') then
+      !moveDir = !this.model.mDirection
+      !posLabel = '+X'
+      !negLabel = '-X'
+    elseif !this.model.mExitType.eq('LEFT') or !this.model.mExitType.eq('RIGHT') then
+      !moveDir = !this.model.mDirection.orthogonal(!upDir.opposite())
+      !posLabel = '+Y'
+      !negLabel = '-Y'
+    endif
+
+    !dirPositive = !moveDir.orthogonal(!upDir)
+    !dirNegative = !dirPositive.opposite()
+    !labelPosPositive = !startPos.offset(!dirPositive, !length)
+    !labelPosNegative = !startPos.offset(!dirNegative, !length)
+
+    AID SPHERE NUMBER $!this.aids[3] $!startPos DIA 100mm
+    AID TEXT NUMBER   $!this.aids[3] '$!posLabel' AT $!<labelPosPositive>
+    AID ARROW NUMBER  $!this.aids[3] AT $!<startPos> DIRECTION $!<dirPositive> HEIGHT $!<length> PROP 0.25
+    AID TEXT NUMBER   $!this.aids[3] '$!negLabel' AT $!<labelPosNegative>
+    AID ARROW NUMBER  $!this.aids[3] AT $!<startPos> DIRECTION $!<dirNegative> HEIGHT $!<length> PROP 0.25
+  elseif !shown.not() then
+    !!aidNumbers.hide(!this.aids[3])
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      drawLabels
+--
+-- Description: Draw labels for pick positions
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN      Shown Flag
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .drawLabels(!shown is BOOLEAN)
+
+  -- Clear aids
+  !!aidNumbers.hide(!this.aids[4])
+  if !shown.not() then
+    return
+  endif
+
+  if (!shown and !this.fromEDG.set()) then
+    !pos = !this.fromEDG.position
+
+    AID SPHERE NUMBER $!this.aids[4] $!pos DIA 100mm
+    AID TEXT NUMBER $!this.aids[4] 'TOP Edge' AT $!pos
+  endif
+
+  if (!shown and !this.fromEDG.set() and !this.toEDG.set()) then
+    !pos = !this.fromEDG.position.wrt(!this.model.mOwnerElement)
+    !pos.up = !this.toEDG.position.up
+
+    AID SPHERE NUMBER $!this.aids[4] $!pos DIA 100mm
+    AID TEXT NUMBER   $!this.aids[4] 'BOTTOM Elevation' AT $!pos
+
+  elseif (!shown and !this.toEDG.set()) then
+    !planeOri = object ORIENTATION('Z is U and Y is N')
+    !planePos = !this.toEDG.position
+    !plane = object PLANE(!planePos, !planeOri)
+    !pos = !this.toEDG.pointvector.intersection(!plane)
+
+    AID SPHERE NUMBER $!this.aids[4] $!pos DIA 100mm
+    AID TEXT NUMBER   $!this.aids[4] 'Bottom Elevation' AT $!pos
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      drawAttribute
+--
+-- Description: Draw a graphical representation of the given attribute
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      Attribute
+--    2    R     BOOLEAN     Display flag
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .drawAttribute(!attr is STRING, !disp is BOOLEAN)
+
+  -- Clear all dimension aids
+  !this.tidyAids('DIMS')
+
+  -- Remember which attribute is being displayed
+  if !disp then
+    !this.drawAid = !attr
+  else
+    !this.drawAid = STRING()
+    return
+  endif
+
+  if (!this.model.mPosition.set() and !this.model.height.set() and !disp) then
+
+    !upDir = object DIRECTION('U WRT /*')
+    if (!this.model.mDirection.set()) then
+      !zDir = !this.model.mDirection.orthogonal(!upDir)
+    endif
+
+    !bottomPos = !this.model.mPosition.offset(!this.model.mDirection.opposite(), !this.model.calculateGoing(!this.model.height))
+    !bottomPos = !bottomPos.offset(!upDir.opposite(), !this.model.height)
+    !topPos = !this.model.mPosition
+
+    !ladderLine = !bottomPos.line(!topPos)
+    !ladderDir  = !ladderLine.direction().opposite()
+
+    !hoopDir = !this.model.mDirection
+    !hoopString = !hoopDir.string()
+    !angleDiff = 90 - !this.model.mPitch
+    !hoopString = !hoopString.replace('WRT /*', '$!angleDiff D WRT /*')
+    !hoopDir = object DIRECTION(!hoopString)
+    !hoopDir = !hoopDir.opposite()
+
+    !extensionPos = !topPos.offset(!ladderLine.direction(), !this.model.mExtension)
+    !topHoopPos   = !topPos.offset(!ladderLine.direction().opposite(), !this.model.mTopHoopOffset)
+    !headroomPos  = !bottomPos.offset(!ladderLine.direction(), !this.model.mHeadroom)
+
+    if (!attr.eq('PITC')) then
+      !ladderDir = !this.model.ladderDirection()
+      !offsetPos = !this.model.mPosition.offset(!upDir.opposite(), !this.model.height)
+      !offsetPos = !offsetPos.offset(!this.model.mDirection.opposite(), !this.model.calculateGoing(!this.model.height))
+      !upPos     = !offsetPos.offset(!ladderDir, 500mm)
+      !awayPos   = !offsetPos.offset(!this.model.mDirection, 500mm)
+      !ladderLine = !offsetPos.line(!upPos)
+      !ladderLine = !ladderLine.extendEnd(200mm)
+      !lLineEnd = !ladderLine.endPosition
+      !awayLine = !offsetPos.line(!awayPos)
+      !awayLine = !awayLine.extendEnd(200mm)
+      !aLineEnd = !awayLine.endPosition
+
+      !ori         = object ORIENTATION('Y is $!upDir and Z is $!zDir')
+      !angleArc    = object ARC(!offsetPos, !ori, 0, $!this.model.mPitch, 500mm, TRUE)
+      !midArcAngle = !this.model.mPitch / 2
+      !aidPos      = !angleArc.anglePosition(!midArcAngle)
+      !val         = !this.model.mPitch.string(!!angleFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Pitch: $!val| AT $!<aidPos>
+      AID ARC NUMBER $!this.aids[2] $!upPos TO $!awayPos THRU $!aidPos
+      AID LINE NUMBER $!this.aids[2] $!offsetPos TO $!lLineEnd
+      AID LINE NUMBER $!this.aids[2] $!offsetPos TO $!aLineEnd
+
+    elseif (!attr.eq('WIDT')) then
+      !attPosition = !topPos
+      !posPosition = !attPosition.offset(!zDir, !this.model.mWidth / 2)
+      !negPosition = !attPosition.offset(!zDir.opposite(), !this.model.mWidth / 2)
+      !widthLine   = !posPosition.line(!negPosition)
+
+      !dir    = !widthLine.direction()
+      !oppDir = !dir.opposite()
+      !length = !widthLine.length() / 2
+      !val    = !this.model.mWidth.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Width: $!val| AT $!<attPosition>
+      AID ARROW NUMBER $!this.aids[2] AT $!<attPosition> DIRECTION $!<dir> HEIGHT $!<length> PROP 0.25
+      AID ARROW NUMBER $!this.aids[2] AT $!<attPosition> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.25
+
+    elseif (!attr.eq('RISE')) then
+      !length = !this.model.mRiser / 2
+      !dir    = !ladderDir
+      !oppDir = !dir.opposite()
+      !midPos = !topPos.offset(!dir, !length)
+      !val    = !this.model.mRiser.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Rung Spacing: $!val| AT $!<midPos>
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPos> DIRECTION $!<dir> HEIGHT $!<length> PROP 0.5
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPos> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.5
+
+    elseif (!attr.eq('RBOT')) then
+      !length = !this.model.mBotRung / 2
+      !dir    = !ladderDir
+      !oppDir = !dir.opposite()
+      !midPos = !bottomPos.offset(!oppDir, !length)
+      !val    = !this.model.mBotRung.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Bottom Rung Spacing: $!val| AT $!<midPos>
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPos> DIRECTION $!<dir> HEIGHT $!<length> PROP 0.5
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPos> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.5
+
+    elseif (!attr.eq('EXTE')) then
+      !exitPosition  = !topPos.offset(!this.model.mDirection, !this.model.mExitEdgeDist + !this.model.mExitHoopExtension)
+      !exitHeightPosition = !exitPosition.offset(!upDir, !this.model.mExtension)
+      !extensionLine = !exitPosition.line(!exitHeightPosition)
+      !midPoint      = !extensionLine.proportion(0.5)
+
+      !dir    = !extensionLine.direction()
+      !oppDir = !dir.opposite()
+      !length = !extensionLine.length() / 2
+      !val    = !this.model.mExtension.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Extension: $!val| AT $!<midPoint>
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<dir> HEIGHT $!<length> PROP 0.25
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.25
+
+    elseif (!attr.eq('HEAD')) then
+      !headroomLine = !bottomPos.line(!headroomPos)
+      !midPoint     = !headroomLine.proportion(0.5)
+
+      !dir    = !headroomLine.direction()
+      !oppDir = !dir.opposite()
+      !length = !headroomLine.length() / 2
+      !val    = !this.model.mHeadroom.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Headroom: $!val| AT $!<midPoint>
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<dir> HEIGHT $!<length> PROP 0.25
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.25
+
+    elseif (!attr.eq('HOOP')) then
+      !centreHoopPos = !headroomPos.offset(!hoopDir, !this.model.mCageDepth / 2)
+      !spacingPos  = !centreHoopPos.offset(!ladderLine.direction(), !this.model.mHoopSpacing)
+      !spacingLine = !centreHoopPos.line(!spacingPos)
+      !midPoint    = !spacingLine.proportion(0.5)
+
+      !dir    = !spacingLine.direction()
+      !oppDir = !dir.opposite()
+      !length = !spacingLine.length() / 2
+      !spacingVal  = !this.model.mHoopSpacing.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Cage Hoop Spacing: $!spacingVal| AT $!<midPoint>
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<dir> HEIGHT $!<length> PROP 0.25
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.25
+
+    elseif (!attr.eq('THOO')) then
+      !centreHoopPos = !topHoopPos.offset(!hoopDir, !this.model.mCageDepth / 2)
+      !spacingPos  = !centreHoopPos.offset(!ladderLine.direction().opposite(), !this.model.mTopHoopSpacing)
+      !spacingLine = !centreHoopPos.line(!spacingPos)
+      !midPoint    = !spacingLine.proportion(0.5)
+
+      !dir    = !spacingLine.direction()
+      !oppDir = !dir.opposite()
+      !length = !spacingLine.length() / 2
+      !spacingVal  = !this.model.mTopHoopSpacing.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Top Cage Hoop Spacing: $!spacingVal| AT $!<midPoint>
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<dir> HEIGHT $!<length> PROP 0.25
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.25
+
+    elseif (!attr.eq('CWID')) then
+      !cageWidthPos = !topHoopPos.offset(!hoopDir, !this.model.mCageDepth - !this.model.mCageWidth / 2)
+
+      !oppDir = !zDir.opposite()
+      !length = !this.model.mCageWidth / 2
+      !val    = !this.model.mCageWidth.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Cage Width: $!val| AT $!<cageWidthPos>
+      AID ARROW NUMBER $!this.aids[2] AT $!<cageWidthPos> DIRECTION $!<zDir> HEIGHT $!<length> PROP 0.25
+      AID ARROW NUMBER $!this.aids[2] AT $!<cageWidthPos> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.25
+
+    elseif (!attr.eq('COFF')) then
+      !depthPos  = !topHoopPos.offset(!hoopDir, !this.model.mCageDepth)
+      !depthLine = !topHoopPos.line(!depthPos)
+      !midPoint  = !depthLine.proportion(0.5)
+
+      !dir    = !depthLine.direction()
+      !oppDir = !dir.opposite()
+      !length = !depthLine.length() / 2
+      !val    = !this.model.mCageDepth.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Cage Depth: $!val| AT $!<midPoint>
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<dir> HEIGHT $!<length> PROP 0.25
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.25
+
+    elseif (!attr.eq('SWID')) then
+      !negExtPos = !extensionPos.offset(!zDir, !this.model.mOpenWidth / 2)
+      !posExtPos = !extensionPos.offset(!zDir.opposite(), !this.model.mOpenWidth / 2)
+
+      !openWidthLine = !negExtPos.line(!posExtPos)
+      !midPoint = !openWidthLine.proportion(0.5)
+
+      !dir    = !openWidthLine.direction()
+      !oppDir = !dir.opposite()
+      !length = !openWidthLine.length() / 2
+      !val    = !this.model.mOpenWidth.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Stile Exit Width: $!val| AT $!<midPoint>
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<dir> HEIGHT $!<length> PROP 0.25
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.25
+
+    elseif (!attr inset ('FWID','EWID')) then
+
+      !exitHeightPosition = !topPos.offset(!upDir, !this.model.mExtension)
+
+      if (!this.model.mExitType.eq('RIGHT')) then
+        !dir = !this.model.mDirection
+        !length = !this.model.mOpenWidth / 2
+        !exitPosition = !exitHeightPosition.offset(!zDir, !this.model.mExitEdgeDist + !this.model.mExitHoopExtension)
+        !midPoint = !exitPosition.offset(!dir.opposite(), !length)
+      elseif (!this.model.mExitType.eq('LEFT')) then
+        !dir = !this.model.mDirection
+        !length = !this.model.mOpenWidth / 2
+        !exitPosition = !exitHeightPosition.offset(!zDir.opposite(), !this.model.mExitEdgeDist + !this.model.mExitHoopExtension)
+        !midPoint = !exitPosition.offset(!dir.opposite(), !length)
+      else
+        !dir = !zDir
+        !length = !this.model.mCageExitWidthFront / 2
+        !midPoint = !exitHeightPosition.offset(!this.model.mDirection, !this.model.mExitEdgeDist + !this.model.mExitHoopExtension)
+      endif
+
+      !oppDir = !dir.opposite()
+      !val    = !this.model.mCageExitWidthFront.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Cage Exit Width: $!val| AT $!<midPoint>
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<dir> HEIGHT $!<length> PROP 0.25
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.25
+
+    elseif (!attr.eq('ROOM')) then
+      !footPos       = !topPos.offset(!this.model.mDirection, !this.model.mFootroom)
+      !clearanceLine = !topPos.line(!footPos)
+      !midPoint      = !clearanceLine.proportion(0.5)
+
+      !dir    = !clearanceLine.direction()
+      !oppDir = !dir.opposite()
+      !length = !clearanceLine.length() / 2
+      !val = !this.model.mFootroom.string(!!distanceFmt)
+      AID TEXT NUMBER $!this.aids[2] |Foot Clearance: $!val| AT $!<midPoint>
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<dir> HEIGHT $!<length> PROP 0.5
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.5
+
+    elseif (!attr.eq('CBOT')) then
+      !oppDir = !ladderDir.opposite()
+      !length = 100mm
+
+      !floorPosition = !bottomPos.offset(!zDir, !this.model.mWidth / 2 + 40mm)
+
+      if !this.model.mTruncFromRung then
+        !floorPosition = !floorPosition.offset(!oppDir, !this.model.mBotRung - !this.model.mBotStileCut)
+      endif
+
+      !aidPos1 = !floorPosition.offset(!ladderDir, !length)
+      !aidPos2 = !floorPosition.offset(!oppDir, !this.model.mBotStileCut + !length)
+      !val     = !this.model.mBotStileCut.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Truncate Stile: $!val| AT $!<aidPos2>
+      AID ARROW NUMBER $!this.aids[2] AT $!<aidPos1> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.5
+      AID ARROW NUMBER $!this.aids[2] AT $!<aidPos2> DIRECTION $!<ladderDir> HEIGHT $!<length> PROP 0.5
+
+    elseif (!attr.eq('CTOP')) then
+      !oppDir = !ladderDir.opposite()
+      !length = 100mm
+
+      !topRungPosition   = !topPos.offset(!ladderDir, !this.model.mRiser)
+      !topRungPosition   = !topRungPosition.offset(!zDir, !this.model.mWidth / 2 + 40mm)
+      !rungPosition      = !topRungPosition.offset(!ladderDir, !length)
+      !extensionPosition = !topRungPosition.offset(!oppDir, !this.model.mTopStileCut + !length)
+      !val               = !this.model.mTopStileCut.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Stile Extension: $!val| AT $!<extensionPosition>
+      AID ARROW NUMBER $!this.aids[2] AT $!<rungPosition> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.5
+      AID ARROW NUMBER $!this.aids[2] AT $!<extensionPosition> DIRECTION $!<ladderDir> HEIGHT $!<length> PROP 0.5
+
+    elseif (!attr.eq('CFLR')) then
+      !oppDir = !zDir.opposite()
+      !length = 200mm
+
+      !offsetPos = !headroomPos.offset(!zDir, !this.model.mCageWidth / 2)
+      if !this.model.mFlareEcc then
+        !offsetPos = !offsetPos.offset(!hoopDir, !this.model.mCageDepth + !this.model.mFlareOffset - !this.model.mCageWidth / 2)
+      else
+        !offsetPos = !offsetPos.offset(!hoopDir, !this.model.mCageDepth - !this.model.mCageWidth / 2)
+      endif
+
+      !aidPos1 = !offsetPos.offset(!oppDir, !length)
+      !aidPos2 = !offsetPos.offset(!zDir, !length + !this.model.mFlareOffset)
+      !val     = !this.model.mFlareOffset.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Flare Offset: $!val| AT $!<aidPos2>
+      AID ARROW NUMBER $!this.aids[2] AT $!<aidPos1> DIRECTION $!<zDir> HEIGHT $!<length> PROP 0.5
+      AID ARROW NUMBER $!this.aids[2] AT $!<aidPos2> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.5
+
+    elseif (!attr.eq('FEXI')) then
+      if ( !this.model.mExitType.eq('FRONT') ) then
+        !value     = !this.model.mExitHoopExtension
+        !length    = !value / 2
+        !dir       = !this.model.mDirection
+        !oppDir    = !dir.opposite()
+        !midPoint  = !topPos.offset(!dir, !this.model.mExitEdgeDist + !length)
+        !length    = !this.model.mExitHoopExtension / 2
+        !val       = !this.model.mExitHoopExtension.string(!!distanceFmt)
+        AID TEXT NUMBER $!this.aids[2] |Exit Hoop Extension: $!val| AT $!<midPoint>
+        AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<dir> HEIGHT $!<length> PROP 0.5
+        AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.5
+      elseif (!this.model.mExitType.eq('RIGHT') ) then
+        !value     = !this.model.mExitHoopExtension
+        !length    = !value / 2
+        !oppDir    = !zDir.opposite()
+        !midPoint  = !topPos.offset(!zDir, !this.model.mExitEdgeDist + !length)
+        !length    = !this.model.mExitHoopExtension / 2
+        !val       = !this.model.mExitHoopExtension.string(!!distanceFmt)
+        AID TEXT NUMBER $!this.aids[2] |Exit Hoop Extension: $!val| AT $!<midPoint>
+        AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<zDir> HEIGHT $!<length> PROP 0.5
+        AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.5	
+      else
+        !value     = !this.model.mExitHoopExtension
+        !length    = !value / 2
+        !oppDir    = !zDir.opposite()
+        !midPoint  = !topPos.offset(!oppDir, !this.model.mExitEdgeDist + !length)
+        !length    = !this.model.mExitHoopExtension / 2
+        !val       = !this.model.mExitHoopExtension.string(!!distanceFmt)
+        AID TEXT NUMBER $!this.aids[2] |Exit Hoop Extension: $!val| AT $!<midPoint>
+        AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<zDir> HEIGHT $!<length> PROP 0.5
+        AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.5
+      endif
+
+    elseif (!attr.eq('SEXI')) then
+      !oppDir = !zDir.opposite()
+
+      !clearancePos = !topPos.offset(!hoopDir, !this.model.mCageDepth - !this.model.mCageWidth / 2)
+      if (!this.model.mExitType.eq('RIGHT')) then
+        !midPoint = !clearancePos.offset(!zDir, (!this.model.mCageWidth + !this.model.mCageClearance) / 2)
+      else
+        !midPoint = !clearancePos.offset(!oppDir, (!this.model.mCageWidth + !this.model.mCageClearance) / 2)
+      endif
+
+      !length = !this.model.mCageClearance / 2
+      !val    = !this.model.mCageClearance.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Cage Clearance: $!val| AT $!<midPoint>
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<zDir> HEIGHT $!<length> PROP 0.6
+      AID ARROW NUMBER $!this.aids[2] AT $!<midPoint> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.6
+
+    elseif (!attr.eq('TEXI')) then
+      !length = 200mm
+      !dir    = !ladderDir
+      !oppDir = !dir.opposite()
+      !topRungPos = !topPos.offset(!zDir, !this.model.mWidth / 2 + 50mm)
+      !aidPos1 = !topRungPos.offset(!oppDir, !length)
+      !aidPos2 = !topRungPos.offset(!dir, !this.model.mTopHoopOffset + !length)
+      !val    = !this.model.mTopHoopOffset.string(!!distanceFmt)
+
+      AID TEXT NUMBER $!this.aids[2] |Top Hoop Offset: $!val| AT $!<aidPos2>
+      AID ARROW NUMBER $!this.aids[2] AT $!<aidPos1> DIRECTION $!<dir> HEIGHT $!<length> PROP 0.5
+      AID ARROW NUMBER $!this.aids[2] AT $!<aidPos2> DIRECTION $!<oppDir> HEIGHT $!<length> PROP 0.5
+
+    endif
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      tidyAids
+--
+-- Description: Tidy aid graphics
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Which aids to hide
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .tidyAids(!which is STRING)
+
+  if !this.aids.unset() then
+    return
+  endif
+
+  if ( !which.eq('ALL') ) then
+    !!aidNumbers.hide(!this.aids[1])
+  endif
+  !!aidNumbers.hide(!this.aids[2])
+  !!aidNumbers.hide(!this.aids[3])
+  !!aidNumbers.hide(!this.aids[4])
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      close
+--
+-- Description: Actions to perform when form is closed
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .close()
+
+  !this.tidyAids('ALL')
+
+  if !this.model.mLadderElement.set() then
+    ADD $!this.model.mLadderElement
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      loadElement
+--
+-- Description: Load model data from passed element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Ladder Element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .loadElement(!rladdr is DBREF) is BOOLEAN
+
+  if (!rladdr.type.neq('RLADDR')) then
+    return false
+  endif
+
+  !this.isModify = TRUE
+
+  --Load values from default
+  !this.model.mNoUpdate = TRUE
+  !this.form.setDefault(!rladdr.aslsbstandard.string())
+  !this.model.setDefault(!rladdr.aslsbstandard)
+  !this.form.setOptimums(!this.model.currentDefault.mConstraints)
+  !this.model.mNoUpdate = FALSE
+
+  -- Load details into model
+  !this.model.asloladder(!rladdr)
+  !standard = !this.model.getStandard()
+  !this.form.setDetail('STANDARD', !standard)
+
+  -- Do not allow recalculations until after all variables are set
+  !this.model.mNoUpdate = TRUE
+
+  -- Hide RLADDR from 3d view
+  REM $!this.model.mLadderElement
+
+  !p1Okay = TRUE
+  !p2Okay = TRUE
+  !p3Okay = TRUE
+  !p4Okay = TRUE
+  !p5Okay = TRUE
+  !messageArray = ARRAY()
+  !errorArray   = ARRAY()
+
+  -- PAGE 1 - Fill and check
+  if !this.model.name.set() then
+    !this.form.setDetail('NAME', !this.model.name)
+  endif
+  if !this.model.desc.set() then
+    !this.form.setDetail('DESC', !this.model.desc)
+  endif
+  !this.form.setExitType(!this.model.mExitType)
+  !this.form.setDetail('PITC', !this.model.mPitch)
+  !this.form.setDetail('WIDT', !this.model.mWidth)
+
+  !check = !this.checkValue('PITC', !this.model.mPitch)
+  if !check[1].not() then
+    !messageArray.append('Pitch: ' & !this.model.mPitch & '. ' & !check[2])
+    !this.form.highlightWarning('PITC', TRUE)
+    !p1Okay = FALSE
+    !errorArray.append('PITC')
+  endif
+  !check = !this.checkValue('WIDT', !this.model.mWidth)
+  if !check[1].not() then
+    !messageArray.append('Width: ' & !this.model.mWidth & '. ' & !check[2])
+    !this.form.highlightWarning('WIDT', TRUE)
+    !p1Okay = FALSE
+    !errorArray.append('WIDT')
+  endif
+  if !p1Okay then
+    !this.form.setPageValidated(true, 1)
+  endif
+
+  -- PAGE 2 - Fill and check
+  !this.form.setDetail('POSITION', !this.model.mPosition.string())
+  !this.form.setDetail('FROMELE', !this.model.mTopElevation)
+  !this.fromEle = !this.model.mTopElevation
+  !this.form.setDetail('TOELE', !this.model.mBottomElevation)
+  !this.toEle = !this.model.mBottomElevation
+  !this.form.setDetail('HEIGHT', !this.model.height)
+
+  !check = !this.checkValue('HIGH', !this.model.height)
+  if !check[1].not() then
+    !messageArray.append('Height: ' & !this.model.height & '. ' & !check[2])
+    !this.form.posEvalText.val = 'Climbing Height: ' & !this.model.height & '. ' & !check[2] & ' to comply with standard, please re-pick elevations!'
+    !this.form.highlightWarning('EVAL', TRUE)
+    !p2Okay = FALSE
+    !errorArray.append('HIGH')
+  endif
+  if !p2Okay then
+    !this.form.setPageValidated(true, 2)
+  endif
+
+  -- PAGE 3 - Fill and check
+  if (!this.model.assemblies.set()) then
+    !this.form.setAssemblies(!this.model.assemblies)
+  endif
+  -- If an assembly has been defined, we're in detail mode
+  if (!this.model.mAssembly.set()) then
+    !this.form.setMode('DETAILLOCK')
+    if !this.form.setAssembly(!this.model.mAssembly) then
+      !this.form.setPageValidated(true, 3)
+    else
+      !messageArray.append('Assembly: ' & !this.model.mAssembly.name & ' not available for this default.')
+      !this.form.highlightWarning('ASSEM', TRUE)
+      !this.model.mAssembly = object DBREF()
+      !this.model.filterSpecs('STILE')
+    endif
+  else
+    !this.form.setMode('LAYOUT')
+  endif
+
+  -- PAGE 4 - Fill and check
+  -- Select current ladder specifications
+  if (!this.model.rungSpecs.set()) then
+    !this.form.setSpecGadget('rung', !this.model.rungSpecs)
+  endif
+  if (!this.model.mRungSpec.set()) then
+    if (not !this.form.setRungSpec(!this.model.mRungSpec.name, !this.model.mRungJusl)) then
+      !messageArray.append('Rung Spec: ' & !this.model.mRungSpec.name & ' not available for this default.')
+      !this.form.highlightWarning('RUNG', TRUE)
+      !this.model.mRungSpec = object DBREF()
+      !this.model.mRungJusl = object STRING()
+      !p4Okay = FALSE
+      !errorArray.append('RUNG')
+    endif
+  endif
+
+  if (!this.model.stileSpecs.set()) then
+    !this.form.setSpecGadget('stile', !this.model.stileSpecs)
+  endif
+  if (!this.model.mStileSpec.set()) then
+    if (not !this.form.setStileSpec(!this.model.mStileSpec.name, !this.model.mStileJusl)) then
+      !messageArray.append('Stile Spec: ' & !this.model.mStileSpec.name & ' not available for this default.')
+      !this.form.highlightWarning('STILE', TRUE)
+      !this.model.mStileSpec = object DBREF()
+      !this.model.mStileJusl = object STRING()
+      !p4Okay = FALSE
+    endif
+  endif
+
+  if (!this.model.hoopSpecs.set()) then
+    !this.form.setSpecGadget('hoop', !this.model.hoopSpecs)
+  endif
+  if (!this.model.mHoopSpec.set()) then
+    if (not !this.form.setHoopSpec(!this.model.mHoopSpec.name, !this.model.mHoopJusl)) then
+      !messageArray.append('Hoop Spec: ' & !this.model.mHoopSpec.name & ' ' & !this.model.mHoopJusl & ' not available for this default.')
+      !this.form.highlightWarning('HOOP', TRUE)
+      !this.model.mHoopSpec = object DBREF()
+      !this.model.mHoopJusl = object STRING()
+      !p4Okay = FALSE
+    endif
+  endif
+
+  if (!this.model.barSpecs.set()) then
+    !this.form.setSpecGadget('bar', !this.model.barSpecs)
+  endif
+  if (!this.model.mBarSpec.set()) then
+    if (not !this.form.setBarSpec(!this.model.mBarSpec.name, !this.model.mBarJusl)) then
+      !messageArray.append('Bar Spec: ' & !this.model.mBarSpec.name & ' ' & !this.model.mBarJusl & ' not available for this default.')
+      !this.form.highlightWarning('BAR', TRUE)
+      !this.model.mBarSpec = object DBREF()
+      !this.model.mBarJusl = object STRING()
+      !p4Okay = FALSE
+    endif
+  endif
+
+  -- add gate spec
+  !safetyGate = !this.model.mSafetyGate
+  if (!safetyGate eq 'RIGH') then
+    !safetyGate = 'RIGHT'
+  endif
+
+  if !p4Okay then
+    !this.form.setPageValidated(true, 4)
+  endif
+
+  -- PAGE 5 - Fill and check
+  if(!this.model.mHoopSpacing.set()) then
+    !this.setHoopSpacing(!this.model.mHoopSpacing)
+  endif
+  -- Set ladder details
+  !this.form.setDetail('EXTE', !this.model.mExtension)
+  !this.form.setDetail('HEAD', !this.model.mHeadroom)
+  !this.form.setDetail('ROOM', !this.model.mFootroom)
+  !this.form.setDetail('RISE', !this.model.mRiser)
+  !this.form.setDetail('FOOT', !this.model.mBotRung)
+  !this.form.setDetail('SWID', !this.model.mOpenWidth)
+  !this.model.mHeadroom = !this.model.mHeadroom + 0.001mm
+
+  !check = !this.checkValue('EXTE', !this.model.mExtension)
+  if !check[1].not() then
+    !messageArray.append('Extension above Top Landing: ' & !this.model.mExtension & '. ' & !check[2])
+    !this.form.highlightWarning('EXTE', TRUE)
+    !p5Okay = FALSE
+    !errorArray.append('EXTE')
+  endif
+  !check = !this.checkValue('HEAD', !this.model.mHeadroom)
+  if !check[1].not() then
+    !messageArray.append('Headroom: ' & !this.model.mHeadroom & '. ' & !check[2])
+    !this.form.highlightWarning('HEAD', TRUE)
+    !p5Okay = FALSE
+    !errorArray.append('HEAD')
+  endif
+  !check = !this.checkValue('ROOM', !this.model.mFootroom)
+  if !check[1].not() then
+    !messageArray.append('Foot Clearance: ' & !this.model.mFootroom & '. ' & !check[2])
+    !this.form.highlightWarning('ROOM', TRUE)
+    !p5Okay = FALSE
+    !errorArray.append('ROOM')
+  endif
+  !check = !this.checkValue('RISE', !this.model.mRiser)
+  if !check[1].not() then
+    !messageArray.append('Rung Spacing: ' & !this.model.mRiser & '. ' & !check[2])
+    !this.form.highlightWarning('RISE', TRUE)
+    !p5Okay = FALSE
+    !errorArray.append('RISE')
+  endif
+  !check = !this.checkValue('FOOT', !this.model.mBotRung)
+  if !check[1].not() then
+    !messageArray.append('Bottom Rung Spacing: ' & !this.model.mBotRung & '. ' & !check[2])
+    !this.form.highlightWarning('FOOT', TRUE)
+    !p5Okay = FALSE
+    !errorArray.append('FOOT')
+  endif
+  !check = !this.checkValue('SWID', !this.model.mOpenWidth)
+  if !check[1].not() then
+    !messageArray.append('Front Exit Width (Stiles): ' & !this.model.mOpenWidth & '. ' & !check[2])
+    !this.form.highlightWarning('SWID', TRUE)
+    !p5Okay = FALSE
+    !errorArray.append('SWID')
+  endif
+
+  !this.form.setDetail('OMITCAGE', !this.model.mOmitCage)
+  !this.form.setDetail('OMITRUNG', !this.model.mOmitTopRung)
+  !this.form.setDetail('TRUNCSTILE', !this.model.mTruncateStiles)
+
+  if !this.model.mOmitCage.not() then
+
+    if (!this.model.mExitType.eq('FRONT')) then
+      !this.form.setDetail('FWID', !this.model.mCageExitWidthFront)
+      !check = !this.checkValue('FWID', !this.model.mCageExitWidthFront)
+      if !check[1].not() then
+        !messageArray.append('Cage Exit Width (Front): ' & !this.model.mCageExitWidthFront & '. ' & !check[2])
+        !this.form.highlightWarning('FWID', TRUE)
+        !p5Okay = FALSE
+        !errorArray.append('FWID')
+      endif
+    else
+      !this.form.setDetail('EWID', !this.model.mCageExitWidthSide)
+      !check = !this.checkValue('EWID', !this.model.mCageExitWidthSide)
+      if !check[1].not() then
+        !messageArray.append('Cage Exit Width (Side): ' & !this.model.mCageExitWidthSide & '. ' & !check[2])
+        !this.form.highlightWarning('EWID', TRUE)
+        !p5Okay = FALSE
+        !errorArray.append('EWID')
+      endif
+    endif
+
+    !this.form.setDetail('HOOP', !this.model.mHoopSpacing)
+    !this.form.setDetail('COFF', !this.model.mCageDepth)
+    !this.form.setDetail('CWID', !this.model.mCageWidth)
+
+    !check = !this.checkValue('HOOP', !this.model.mHoopSpacing)
+    if !check[1].not() then
+      !messageArray.append('Hoop Spacing: ' & !this.model.mHoopSpacing & '. ' & !check[2])
+      !this.form.highlightWarning('HOSP', TRUE)
+      !p5Okay = FALSE
+      !errorArray.append('HOOP')
+    endif
+    !check = !this.checkValue('COFF', !this.model.mCageDepth)
+    if !check[1].not() then
+      !messageArray.append('Cage Depth: ' & !this.model.mCageDepth & '. ' & !check[2])
+      !this.form.highlightWarning('COFF', TRUE)
+      !p5Okay = FALSE
+      !errorArray.append('COFF')
+    endif
+    !check = !this.checkValue('CWID', !this.model.mCageWidth)
+    if !check[1].not() then
+      !messageArray.append('Cage Width: ' & !this.model.mCageWidth & '. ' & !check[2])
+      !this.form.highlightWarning('CWID', TRUE)
+      !p5Okay = FALSE
+      !errorArray.append('CWID')
+    endif
+
+    !this.form.setDetail('FEXI', !this.model.mExitHoopExtension)
+    !this.form.setDetail('CFLR', !this.model.mFlareOffset)
+    !this.form.setDetail('TEXI', !this.model.mTopHoopOffset)
+  endif
+  if !this.model.mOmitTopRung then
+    !this.form.setDetail('OMITRUNGVALUE', !this.model.mTopStileCut)
+  endif
+  if !this.model.mTruncateStiles then
+    !this.form.setDetail('TRUNCVALUE', !this.model.mBotStileCut)
+  endif
+
+  if !p5Okay then
+    !this.form.setPageValidated(true, 5)
+  endif
+
+  -- Calculations allowed now model is up to date
+  !this.model.mNoUpdate = FALSE
+
+  !this.form.setSafetyGate(!safetyGate)
+  !this.model.calculateShape()
+  !this.draw()
+
+  -- Return any errors
+  !message1 = ''
+  !message2 = ''
+  !standardDbref = !this.model.currentDefault.mStandard
+  !standardAttribute = !rladdr.aslstandard
+
+  if !standardDbref.neq(!standardAttribute) then
+    if !standardDbref.description.set() and !standardDbref.description.neq('') then
+      !newStandard = !standardDbref.description
+    else
+      !newStandard = !standardDbref.flnn
+    endif
+    if !standardAttribute.description.set() and !standardAttribute.description.neq('') then
+      !oldStandard = !standardAttribute.description
+    else
+      !oldStandard = !standardAttribute.flnn
+    endif
+
+    !message1 = 'The Standard referenced by the default has changed since the rung ladder was created.
+Old Standard: ' & !oldStandard & '
+New Standard: ' & !newStandard & '
+
+'
+  endif
+
+  if !messageArray.set() then
+    !message2 = 'Some values do not comply with the standard (' & !standard & '):
+'
+    do !error values !messageArray
+      !message2 = !message2 & !error & '
+'
+    enddo
+  endif
+
+  -- WARNING MESSAGES
+  -- If only message1 then show it as a warning
+  if !message1.neq('') and !message2.eq('') then
+    !!alert.warning(!message1)
+
+  -- If message2 is set then there are errors that need to be considered by the user...
+  elseif !message2.neq('') then
+
+    -- ... in layout mode the user is asked if the errors should be fixed
+    if !this.model.mLayoutMode then
+      !changeValues = !!alert.confirm(!message1 & !message2 & '
+Return these to default values to continue?')
+
+      -- If selected, change invalid values to default values
+      if !changeValues.boolean() then
+        !constraints = ARRAY()
+        do !dkey values !errorArray
+          !constraints.append(!this.model.currentDefault.getConstraint(!dkey))
+        enddo
+        !this.form.setOptimums(!constraints)
+        !this.form.setPageValidated(TRUE, 1)
+        !this.form.setPageValidated(TRUE, 2)
+
+      -- If not selected, return false (this will close form)
+      else
+        return false
+      endif
+
+    -- ... in detailed mode the user is just warned and asked to fix them manually
+    else
+      !!alert.warning(!message1 & !message2 & '
+These values need to comply before modification can be completed.')
+    endif
+  endif
+
+  return true
+
+endmethod
+-- End of method
+
+define method .checkPage(!page is REAL) is BOOLEAN
+
+--  if !this.isModify then
+--    return TRUE
+--  endif
+
+  !ok = true
+
+  if (!page eq 1) then
+    if (!this.model.currentDefault.mDBref.unset()) then
+      !this.form.highlightWarning('DEFAULT', TRUE)
+      !this.form.highlightWarning('WIDT', FALSE)
+      !this.form.highlightWarning('PITC', FALSE)
+      !ok = false
+    else
+      !this.form.highlightWarning('DEFAULT', FALSE)
+    endif
+    if !this.form.rungLadStan.val.neq('') then
+      if (!this.model.mWidth.set().not() or !this.checkValue('WIDT', !this.model.mWidth)[1].not()) then
+        !this.form.highlightWarning('WIDT', TRUE)
+        !valid = FALSE
+      else
+        !this.form.highlightWarning('WIDT', FALSE)
+      endif
+      if (!this.model.mPitch.set().not() or !this.checkValue('PITC', !this.model.mPitch)[1].not()) then
+        !this.form.highlightWarning('PITC', TRUE)
+        !valid = FALSE
+      else
+        !this.form.highlightWarning('PITC', FALSE)
+      endif
+    endif
+
+  elseif (!page eq 2) then
+--    if (!this.model.mPosition.unset()) then
+    if (!this.fromEle.unset()) then
+      !this.form.highlightWarning('TOPPICK', TRUE)
+      !ok = false
+    else
+      !this.form.highlightWarning('TOPPICK', FALSE)
+    endif
+
+--    if (!this.model.mBottomElevation.unset()) then
+    if (!this.toEle.unset()) then
+      !this.form.highlightWarning('BOTPICK', TRUE)
+      !ok = false
+    else
+      !this.form.highlightWarning('BOTPICK', FALSE)
+    endif
+
+    if (!this.form.posEvalText.val.neq('Climbing height complies with the standard.')) then
+      !this.form.highlightWarning('EVAL', TRUE)
+      !ok = FALSE
+    else
+      !this.form.highlightWarning('EVAL', FALSE)
+    endif
+
+  elseif (!page eq 3) then
+    if (!this.model.mAssembly.unset()) then
+      !this.form.highlightWarning('ASSEMBLY', TRUE)
+      !ok = false
+    else
+      !this.form.highlightWarning('ASSEMBLY', FALSE)
+    endif
+
+  elseif (!page eq 4) then
+    if (!this.model.mRungSpec.unset()) then
+      !this.form.highlightWarning('RUNG', TRUE)
+      !ok = false
+    else
+      !this.form.highlightWarning('RUNG', FALSE)
+    endif
+    if (!this.model.mStileSpec.unset()) then
+      !this.form.highlightWarning('STILE', TRUE)
+      !ok = false
+    else
+      !this.form.highlightWarning('STILE', FALSE)
+    endif
+
+    if (!this.model.mOmitTopRung.not() and !this.model.mOmitCage.not()) then
+      if (!this.model.mHoopSpec.unset()) then
+        !this.form.highlightWarning('HOOP', TRUE)
+        !ok = false
+      else
+        !this.form.highlightWarning('HOOP', FALSE)
+      endif
+      if (!this.model.mBarSpec.unset()) then
+        !this.form.highlightWarning('BAR', TRUE)
+        !ok = false
+      else
+        !this.form.highlightWarning('BAR', FALSE)
+      endif
+    endif
+
+  elseif (!page eq 5) then
+    if (!this.model.mExtension.set().not() or !this.checkValue('EXTE', !this.model.mExtension)[1].not()) then
+      !ok = FALSE
+    else
+      !this.form.highlightWarning('EXTE', FALSE)
+    endif
+    if (!this.model.mHeadroom.set().not() or !this.checkValue('HEAD', !this.model.mHeadroom)[1].not()) then
+      !ok = FALSE
+    else
+      !this.form.highlightWarning('HEAD', FALSE)
+    endif
+    if (!this.model.mFootroom.set().not() or !this.checkValue('ROOM', !this.model.mFootroom)[1].not()) then
+      !ok = FALSE
+    else
+      !this.form.highlightWarning('ROOM', FALSE)
+    endif
+    if (!this.model.mRiser.set().not() or !this.checkValue('RISE', !this.model.mRiser)[1].not()) then
+      !ok = FALSE
+    else
+      !this.form.highlightWarning('RISE', FALSE)
+    endif
+
+    if !this.model.mExitType.eq('FRONT') then
+      if (!this.model.mOpenWidth.set().not() or !this.checkValue('SWID', !this.model.mOpenWidth)[1].not()) then
+        !ok = FALSE
+      else
+        !this.form.highlightWarning('SWID', FALSE)
+      endif
+    endif
+
+    -- Only need to validate cage items if there is a cage
+    if !this.model.mOmitCage.not() then
+
+      if !this.model.mExitType.eq('FRONT') then
+        !this.form.highlightWarning('EWID', FALSE)
+        if (!this.model.mCageExitWidthFront.set().not() or !this.checkValue('FWID', !this.model.mCageExitWidthFront)[1].not()) then
+          !ok = FALSE
+        else
+          !this.form.highlightWarning('FWID', FALSE)
+        endif
+      else
+        !this.form.highlightWarning('FWID', FALSE)
+        if (!this.model.mCageExitWidthSide.set().not() or !this.checkValue('EWID', !this.model.mCageExitWidthSide)[1].not()) then
+          !ok = FALSE
+        else
+          !this.form.highlightWarning('EWID', FALSE)
+        endif
+      endif
+
+      if (!this.model.mHoopSpacing.set().not() or !this.checkValue('HOOP', !this.model.mHoopSpacing)[1].not()) then
+        !ok = FALSE
+      else
+        !this.form.highlightWarning('HOSP', FALSE)
+      endif
+      if (!this.model.mCageDepth.set().not() or !this.checkValue('COFF', !this.model.mCageDepth)[1].not()) then
+        !ok = FALSE
+      else
+        !this.form.highlightWarning('COFF', FALSE)
+      endif
+      if (!this.model.mCageWidth.set().not() or !this.checkValue('CWID', !this.model.mCageWidth)[1].not()) then
+        !ok = FALSE
+      else
+        !this.form.highlightWarning('CWID', FALSE)
+      endif
+    else
+      !this.form.highlightWarning('HOSP', FALSE)
+      !this.form.highlightWarning('COFF', FALSE)
+      !this.form.highlightWarning('CWID', FALSE)
+    endif
+  endif
+
+  !this.form.setPageValidated(!ok, !page)
+
+  return !ok
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setPosition
+--
+-- Description: Set position value in the model and update ladder
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     POSITION    New Position
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setPosition(!newPos is POSITION)
+
+  !this.model.mPosition = !newPos
+  !this.createEdgData(!newPos)
+
+  !this.form.setDetail('POSITION', !newPos.string())
+  !this.model.calculateShape()
+  !this.draw()
+
+endmethod
+-- End of method
+
+define method .createEdgData(!newPos is POSITION)
+  !this.fromEDG = object EDGPOSITIONDATA()
+
+  !exitDir = !this.model.mDirection
+  !upDir   = object DIRECTION('U WRT /*')
+  !lineDir = !exitDir.orthogonal(!upDir.opposite())
+
+  !edgePos  = !newPos.offset(!exitDir, !this.model.mExitEdgeDist)
+  !edgeLineStartPos = !edgePos.offset(!lineDir.opposite(), 0.5m)
+  !edgeLine = !edgeLineStartPos.line(!edgePos.offset(!lineDir, 1m))
+
+  !this.fromEDG.position = !edgePos
+  !this.fromEDG.line     = !edgeLine
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      setFootRoom
+--
+-- Description: Set the foot room value and adjust ladder position accordingly
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     REAL        Foot room Value
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setFootRoom(!val is REAL)
+
+  !oldVal = !this.model.mFootroom
+  !this.model.mFootroom = !val
+
+  if !oldVal.unset() then
+    return
+  endif
+
+  !diff = !oldVal - !val
+  if !diff.neq(0) and !this.model.mPosition.set() then
+    !ladderPos = !this.model.mPosition
+    !newPos = !this.model.mPosition.offset(!this.model.mDirection, !diff)
+    !this.model.mPosition = !newPos
+
+    --Try and maintain position WRT value on form
+    !wrt = !this.form.fExitPos.after('WRT ')
+    if !wrt.neq('') then
+      !newPos = !newPos.wrt(!wrt.dbref())
+    endif
+    !this.form.setDetail('POSITION', !newPos.string())
+
+    if !this.model.mExitType.eq('FRONT') then
+      !this.model.mExitEdgeDist = !this.model.mExitEdgeDist - !diff
+    endif
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setCageClearance
+--
+-- Description: Set the cage clearance and adjust ladder position accordingly
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     REAL        Cage Clearance Value
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setCageClearance(!cageClearance is REAL)
+
+  if !this.model.mPosition.unset() or !this.model.mCageClearance.unset() then
+    !this.model.mCageClearance = !cageClearance
+
+  else
+    !oldClearance = !this.model.mCageClearance
+    !this.model.mCageClearance = !cageClearance
+    !diff = !oldClearance - !cageClearance
+
+    !exit = !this.model.mExitType
+    !dir  = !this.model.mDirection
+    !dirUp = object DIRECTION('U')
+
+    if (!exit.eq('FRONT')) then
+      return
+    elseif (!exit.eq('RIGHT')) then
+      !exitDir = !dir.orthogonal(!dirUp)
+    elseif (!exit.eq('LEFT')) then
+      !exitDir = !dir.orthogonal(!dirUp.opposite())
+    endif
+
+    !newPos = !this.model.mPosition.offset(!exitDir, !diff)
+    !this.model.mPosition = !newPos
+
+    --Try and maintain position WRT value on form
+    !wrt = !this.form.fExitPos.after('WRT ')
+    if !wrt.neq('') then
+      !newPos = !newPos.wrt(!wrt.dbref())
+    endif
+    !this.form.setDetail('POSITION', !newPos.string())
+
+    !this.model.mExitEdgeDist = !this.model.mCageWidth / 2 + !cageClearance
+  endif
+endmethod
+-- End of method

@@ -1,0 +1,223 @@
+---------------------------------------------------------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+---------------------------------------------------------------------------------------------------------------------------
+-- File:          mdsCreateSupport.pmlfnc
+--   Type:        Function Definition
+--   Group:       Multi Discipline Supports Application
+--     Keyword:   MDS
+--   Module:      design
+--   Replaces:
+--
+-- Author:        Neale Morris
+-- Created:       Tue 9th Apr 2013
+--
+--
+-- Description:
+-- Function to create a support
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+--
+-- Define Function
+define function !!mdsCreateSupport(!softType is STRING, !stdType is STRING)
+
+  !elementsToSupport = object ARRAY()
+
+  -- Check to see if the support editor form has been loaded
+  if (not defined(!!mdsSupportEditor)) then
+    pml load form !!mdsSupportEditor
+  endif
+  -- Check if Support Editor form already shown (is a creation/modification already in progress?)
+
+  if (!!mdsSupportEditor.shown()) then
+    !!alert.error('Support currently being created/modified using the Support Editor form, please complete support creation/modification before creating another support')
+    return
+  endif
+
+  !!mdsUndo('MARK', 'MDSCANCEL', FALSE)
+  !!mdsSupportEditor.ancillaryMode = 'CREATE'
+  !!mdsSupportEditor.cancel.callback = | call !!mdsUndo('UNDOCREATE', 'MDSCANCEL', FALSE)|
+  !!mdsSupportEditor.quitCall = | call !!mdsUndo('UNDOCREATE', 'MDSCANCEL', TRUE)|
+
+  -- Clear support object
+  !!mdsSupportEditor.support = object MDSSUPPORT()
+
+  -- Store the element we enter the function at
+  !ce = !!ce
+
+  -- Check and abort the MDS creation procedure if the there is a problem with the MDS Default zone.
+  -- Only of we need to create structural steel
+  --revisit need to add more here
+  if (!!mdsZoneCheck().not()) then
+    !!ce = !ce
+    return
+  endif
+
+  --Variable to remember old ancillary information before changing.
+  !!mdsPrevPrelimAncil = object ARRAY()
+  !!mdsNewAncilArr = object ARRAY()
+
+  --The following statements are for types that have their own special creation processes and do not
+  --rely on !!mdsSelectAncillary to open the support editor form.
+
+  --Types that do rely on !!mdsSelectAncillary are in the final else statement.
+  if (!stdType.eq('TT')) then
+
+    !elementToSupportObj = object MDSELEMENTTOSUPPORT()
+    !elementsToSupport = !elementToSupportObj.find(!softType)
+
+    --If element selection was unsuccessful then return
+    if (!elementsToSupport.unset()) then
+      !!ce = !ce
+      return
+    endif
+
+    !!ce = !elementsToSupport[1]
+    --create the trunnion (this is the entry point to the support editor so return after this call)
+    !!mdsCreateTrunnion(!softType, !elementsToSupport)
+    return
+
+  elseif (!stdType.match('HT').gt(0)) then
+    --this is a hanger type support.
+    --first identify if we are creating an MDS template hanger or an interface.
+    if (!!mdshangif.eq('MDS')) then
+      --it's a template
+      !elementToSupportObj = object MDSELEMENTTOSUPPORT()
+      !elementsToSupport = !elementToSupportObj.find(!stdType)
+
+      --If element selection was unsuccessful then return
+      if (!elementsToSupport.unset()) then
+        !!ce = !ce
+        return
+      endif
+
+      !!ce = !elementsToSupport[1]
+      --create the trunnion (this is the entry point to the support editor so return after this call
+      !!mdsCreateTemplateHanger(!softType, !elementsToSupport)
+      return
+    else
+      --it's one of the interfaces
+    endif
+
+  elseif (!stdType.eq('PR')) then
+    -- Identify the pipe, HVAC, Cable Tray, CableWay we want to support
+    -- This will give us the type of frame we need to populate the framework form with
+    !elementToSupportObj = object MDSELEMENTTOSUPPORT()
+    !elementsToSupport = !elementToSupportObj.find(!softType)
+
+    --If element selection was unsuccessful then return
+    if (!elementsToSupport.unset()) then
+      !!ce = !ce
+      return
+    endif
+
+    !!ce = !elementsToSupport[1]
+    !!mdsCreatePR(!softType)
+
+  elseif (!stdType.eq('SPECIAL')) then
+    !!mdsCallSpecialSupport(!softType, !stdType)
+    --create the special (this is the entry point to the support editor so return after this call)
+    return
+
+  elseif (!stdType eq 'FT22') then
+    !!mdsCreateFt('FT22', 'CREATE')
+    return
+
+  elseif (!stdType.eq('FT44')) then
+    !!mdsCreateFt44 = object MDSCREATEFTFORTYFOUR()
+    !!mdsCreateFt44.edgEntry()
+    return
+
+  else
+    --Selection mechanism for all other types
+
+    if (!stdType inset(|FT47|)) then
+      if (!!ce.type inset(|FLAN|, |FBLI|)) then
+        !elementsToSupport[1] = !!ce
+      else
+        !pickType = |FLAN FBLI|
+        !elementsToSupport[1] = !!mdsSinglePick(!pickType, |Identify Flange component to support|)
+        if (!elementsToSupport.unset()) then
+          return
+        endif
+        !!ce = !elementsToSupport[1]
+      endif
+
+      -- Check if a VALID "Flange/Valve" type Component has been Identified
+      -- Check that either the Arrive or Leave Connection Type is either 'Flanged' or 'Wafer Flanged'
+      if (!!ce.acon.match(|F|).neq(1) and !!ce.acon.match(|WF|).neq(1) and !!ce.lcon.match(|F|).neq(1) and !!ce.lcon.match(|WF|).neq(1)) then
+        --        !!alert.error(|Identified ''$!<fullType>'' does NOT have Flange type connections. Please identify a Flange component to support.|)
+        return
+      endif
+
+      -- Identify the pipe, HVAC, Cable Tray, CableWay we want to support
+      -- This will give us the type of frame we need to populate the framework form with
+      --Current element is preliminary SUPPORT, then skip user picking.
+    elseif (!!ce.type.eq('ANCI') and !!ce.spref.badRef().not() and !!ce.spref.name.match('MDP/PR').gt(0)) then
+
+      if (!stdType inset('FT45','FT46')) then
+        !!alert.error('Cannot create an $!stdType from a preliminary support')
+        return
+      endif
+
+      !elementsToSupport[1] = !!ce
+
+    else
+      if (!stdType.eq('FT45')) then
+        --Global object created so EDG can access it
+        !!mdsCreateFt45 = object MDSCREATEFTFORTYFIVE()
+        !!mdsCreateFt45.edgEntry()
+        !elementsToSupport[1] = !!mdsCreateFt45.flange
+      elseif (!stdType.eq('FT46')) then
+        --Global object created so EDG can access it
+        !!mdsCreateFt46 = object MDSCREATEFTFORTYSIX()
+        !!mdsCreateFt46.edgEntry()
+        !elementsToSupport[1] = !!mdsCreateFt46.flange
+      else
+        !elementToSupportObj = object MDSELEMENTTOSUPPORT()
+        !elementsToSupport = !elementToSupportObj.find(!softType)
+      endif
+
+    endif
+
+    --If element selection was unsuccessful then return
+    if (!elementsToSupport.unset()) then
+      !!ce = !ce
+      return
+    endif
+
+    -- Access the element selected or identified
+    -- Made an array because in the future we may identify more than one piece of tube
+    !!ce = !elementsToSupport[1]
+
+    -- If we're creating a framework and we've selected a tranci at the bottom of a trunnion, select the plate as the selected element
+    if (!stdType.match('FT').eq(1) and !!ce.type.eq('TRANCI')) then
+      !elementsToSupport[1] = prev PLAT
+      handle ANY
+        !ce = !!ce
+        !!alert.error('Cannot create a framework on the bottom of the selected trunnion support')
+        return
+      endhandle
+
+      !!ce = !elementsToSupport[1]
+    endif
+
+    --Standards AT++
+    --Set the ancillary mode to "CREATE"
+    !!mdsSupportEditor.ancillaryMode = 'CREATE'
+    --Standards AT--
+
+    !!mdsSelectAncillary(!softType, !elementsToSupport, !stdType)
+    -- Cant add anything after this call as it shows the ancillary form
+  endif
+
+endfunction

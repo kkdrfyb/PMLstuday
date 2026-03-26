@@ -1,0 +1,403 @@
+-------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            mdsiancillForHangers.pmlfnc
+--  Type:            Function Definition
+--  Group:           Undefined
+--  Keyword:         Undefined
+--  Module:          Undefined
+--  Author:          Richard Martin
+--  Created:         11 November 2014
+--
+--  Description:  <sets up the MDSANCILL form for creation of ancillaries associated with a hanger. For example a welded lug>
+--
+-------------------------------------------------------------------
+define function !!mdsiancillForHangers(!inSoftType is STRING, !id is DBREF, !associatedAncillaries is ARRAY)
+
+  --the softtype for a hanger selection is always AT. the list of valid styps always returns AT and LT ancillaries for an AT !softType which is what we need.
+  --we will compare the list of valid styps against the associatedAncillaries list to ensure that we are only displaying those ancillaries that can be created for this hanger.
+  !softType = ''
+
+  -- Set title text to default
+  !!mdsAncill.formtitle  = 'Ancillary Selection '
+  !!mdsAncill.hide()
+
+  -- clear existing list entries
+  !!mdsAncill.ancilDataGrid.allGridEvents(FALSE)
+  !!mdsAncill.ancilDataGrid.clearGrid()
+  !!mdsAncill.ancilDataGrid.allGridEvents(TRUE)
+  !!mdsAncill.ok.active = true
+  !!mdsAncill.view.active = true
+
+  !identifiedElement = !id
+
+  !attaType = 'ANCI'
+  !cbore = !identifiedElement.lbor
+  handle ANY
+    !cbore = !identifiedElement.hbor
+    handle any
+      return
+    endhandle
+  endhandle
+
+  !saveCeName = !!ce.name
+  if (!!mdsAncill.suppElement.badref() or !!mdsAncill.suppElement.isNamed) then
+    if (!!mdsSupportEditor.ancillaryMode.neq('RESELECT')) then
+      if (!inSoftType.eq('LUANCI')) then
+        !!mdsCreateSuppElement('LT', !id)
+      else
+        !!mdsCreateSuppElement('AT', !id)
+      endif
+    endif
+  else
+    !!ce = !!mdsAncill.suppElement
+  endif
+  if (!!ce.name ne !saveCeName) then
+    !isCreatedAncillary = TRUE
+  else
+    !isCreatedAncillary = FALSE
+  endif
+
+  if (!!ce.type eq 'SUPC') then
+    return
+  endif
+  if (!!mdsSupportEditor.ancillaryMode.neq('RESELECT')) then
+    do !q from 1 to 60
+      despar n $!q 0
+    enddo
+    SPKBRK TRUE
+    handle ANY
+    endhandle
+  endif
+  !supp = !!ce
+
+  -- The forms !!mdsAllAncill contains all the available ancillaries and the
+  -- form !!mdsMatl contains a sorted list into materials types
+  -- cycle through attachment list and attempt to select each type for
+  -- current line N.b. and only add valid attachment types into list gadget
+
+  !dtext = ARRAY()
+  !rtext = ARRAY()
+  !description = ARRAY()
+  !foundSome = FALSE
+
+  -- Set Units
+  !currentUnits = !!kgetsetunits()
+
+  -- Standard selection
+  -- Find out of !!mdsMatl is loaded and if so use that
+  !formGadget = object GADGET()
+
+  if (!id.type.neq('BRAN')) then
+    if (!id.spref.unset().not()) then
+      if (!id.spref.name.match('/MDP/PR').eq(0)) then
+        !material = :mdsPipeMat of pspe of bran of compref
+        if (!supp.type.eq('LUANCI')) then
+          !choices = SELECT SPEC /MDS-Ancillaries WITH TYPE 'ANCI' STYP 'PIPE-REST'
+        else
+          !choices = SELECT SPEC /MDS-Ancillaries WITH STYP 'PIPE-REST'
+        endif
+        !supp.spref = !choices[1]
+      else
+        !material = :mdsPipeMat of pspe of bran of compref
+      endif
+    else
+      !material = :mdsPipeMat of pspe of bran of compref
+      if (!supp.type.eq('LUANCI')) then
+        !choices = SELECT SPEC /MDS-Ancillaries WITH TYPE 'ANCI' STYP 'PIPE-REST'
+      else
+        !choices = SELECT SPEC /MDS-Ancillaries WITH STYP 'PIPE-REST'
+      endif
+      !supp.spref = !choices[1]
+    endif
+  else
+    !material = :mdsPipeMat of pspe of bran of compref
+    if (!supp.type.eq('LUANCI')) then
+      !choices = SELECT SPEC /MDS-Ancillaries WITH TYPE 'ANCI' STYP 'PIPE-REST'
+    else
+      !choices = SELECT SPEC /MDS-Ancillaries WITH STYP 'PIPE-REST'
+    endif
+    !supp.spref = !choices[1]
+  endif
+
+  !formGadget = !!mdsMatl.findMat(!material)
+  handle ANY
+  endhandle
+
+  if (!formGadget.unset()) then
+    !ancillGadgetRtext = !!mdsAllAncill.standard.rtext
+    !ancillGadgetDtext = !!mdsAllAncill.standard.dtext
+    !ancillGadgetDescription = !!mdsAllAncill.description
+    !usingForm = TRUE
+  else
+    !ancillGadgetDtext = !formGadget.dtext
+    !ancillGadgetRtext = !formGadget.rtext
+    !ancillGadgetDescription = !!mdsMatl.findmatDescs(!material)
+    !usingForm = FALSE
+  endif
+
+  --revisit, the following was introduced due to bugfix 100807 and needs to be tested if !!mdsAncill.form.support.softType.eq('FT30') then
+  if (defined(!!mdsSupportEditor)) then
+    if (!!mdsSupportEditor.shown()) then
+      !isDatum = !!mdsSupportEditor.support.datum.badref()
+    else
+      !isDatum = TRUE
+    endif
+  else
+    !isDatum = TRUE
+  endif
+
+  if (undefined(!!mdsSelectionCriteria)) then
+    !!mdsSelectionCriteria = object MDSSELECTIONCRITERIA()
+  endif
+
+  --produce a validated list of support types from all active support types for the current selection in the branch
+  --perform the object based validation of the spcoArray list
+  !!mdsAncillaryObj.validateHangerAncill(!!ce.name, !associatedAncillaries, FALSE, !softType, !!mdsOptions.slope.val)
+  !!mdsFilterInvalidAnciTypes(!!mdsAncillaryObj.validSupportStrings(), !isDatum, !softType, !identifiedElement)
+
+  --restore units to check user criteria
+  !!kRestoreUnits(!currentUnits)
+  if (!!mdsAncillaryObj.validSupportStrings().size().gt(0)) then
+
+    --perform filtering on the returned list of valid stypes to ensure that we only display valid support type categories
+    --i.e. if AT is passed we only want valid ancillaries to appear in the list
+    --ensure that we have the correct ancillary lists for the passed !softType
+    do !validStyp values !!mdsAncillaryObj.validSupportStrings()
+      --check against any user defined selection criteria
+      !tempErrList = !!mdsSelectionCriteria.passed(!supp, !supp.compref)
+      if (!tempErrList.empty().not()) then
+        do !error values !tempErrList
+          !!mdsAncillaryObj.appendErrorMessage(!validStyp, !error)
+        enddo
+        skip
+      endif
+
+      --finally check that if we are picking a lug then we have a hanger template associated with this lug type
+      --the lug type suffix i.e. A,B,C etc is used in the template name so if we can't find this name then we shouldn't display the lug in the list
+      if(!!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.weldedElbowLug OR !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.weldedPipeLug) then
+        !suffix = '/' + !validStyp.substring(-1,1)
+
+        --get the template name associated with the hanger
+        !templateName = !!mdsSupportEditor.support.mdsHangerSupportObject.currentMdsHangerConfiguration.getTemplateRef().name
+        --get the template bore
+        if (!id.type.eq('BRAN')) then
+          !boreString = !id.hbore.real().value().string()
+        else
+          !boreString = !id.lbore.real().value().string()
+        endif
+
+        if (!boreString inset ('76.2')) then
+          !boreString = '80'
+        endif
+
+        --get the hanger template name and append the lug suffix to it
+        !templateRefString = !templateName + '/' + !boreString + !suffix
+
+        --try and initialise the dbref from the string if we can't find the template then skip
+        !templateRefString.dbref()
+        handle (2,109)
+          !!mdsAncillaryObj.appendErrorMessage(!validStyp, 'there are no valid templates associated with the current ancillary type')
+          skip
+        endhandle
+      endif
+    enddo
+
+    --final validation step is to ensure that the ancillary selections in the list pass the validation checks for insulation etc.
+    !validationObject = object MDSVALIDATESTANDALONEANCI()
+
+    --loop through any valid styps in the list and run them through the standalone ancillary validation object
+    do !validStyp values !!mdsAncillaryObj.validSupportStrings()
+      !validationObject.mdsValidateStandaloneAnci(!validStyp, !supp, !supp.compref)
+    enddo
+
+    --special case for LT05 stypes. we only want to display LT05 types if our compref is an ELBO. if not just show valid LT08 types.
+    do !validStyp values !!mdsAncillaryObj.validSupportStrings()
+      if (!validStyp.match('LT05').gt(0) and !supp.compref.type.neq('ELBO')) then
+        !!mdsAncillaryObj.appendErrorMessage(!validStyp, 'The LT05 lug can only be placed on an elbow')
+        skip
+      endif
+    enddo
+
+    !currentUnits = !!kgetsetunits()
+    do !validStyp values !!mdsAncillaryObj.validSupportStrings()
+      !index = !ancillGadgetRtext.findFirst(!validStyp)
+      !rtext.append(!ancillGadgetRtext[!index])
+      !dtext.append(!ancillGadgetDtext[!index])
+      !description.append(!ancillGadgetDescription[!index])
+    enddo
+
+  endif
+
+  !rtext.compress()
+  !dtext.compress()
+  !description.compress()
+  !dtextSortedIndices = !dtext.sortedIndices()
+  !dtext.reIndex(!dtextSortedIndices)
+  !rtext.reIndex(!dtextSortedIndices)
+  !description.reIndex(!dtextSortedIndices)
+  if (!rtext.size().gt(0)) then
+    !foundSome = true
+  else
+    !foundSome = false
+  endif
+
+  -- If no support atta can be found then error, delete and exit
+  if (!!ce.spref.unset()) then
+    !!alert.error('Unable to find support at the bore')
+    delete ANCI
+    return
+  endif
+
+  -- Set the criteria variables
+  !critInsu = inth of compref
+  if (!!ce.compref.type.eq('BRAN')) then
+    !temp = !!ce.compref.temp
+  else
+    !temp = !!ce.compref.owner.temp
+  endif
+
+  !critMate = !material
+
+  if (!critInsu.unset()) then
+    !critInsu = 0
+  endif
+
+  !critZ = !!ce.position.wrt(world).up.nint()
+
+  !!kRestoreUnits(!currentUnits)
+
+  !irtext = ARRAY()
+  !idtext = ARRAY()
+  !idescription = ARRAY()
+  -- Organise and prepare invalid styps for adding to the grid
+  do !invalidStyp values !!mdsAncillaryObj.invalidSupportStrings()
+    !index = !ancillGadgetRtext.findFirst(!invalidStyp)
+    if (!index.unset()) then
+      skip
+    endif
+    !irtext.append(!ancillGadgetRtext[!index])
+    !idtext.append(!ancillGadgetDtext[!index])
+    !idescription.append(!ancillGadgetDescription[!index])
+  enddo
+
+  !irtext.compress()
+  !idtext.compress()
+  !idescription.compress()
+  !dtextSortedIndices = !idtext.sortedIndices()
+  !idtext.reIndex(!dtextSortedIndices)
+  !irtext.reIndex(!dtextSortedIndices)
+  !idescription.reIndex(!dtextSortedIndices)
+
+  --set the invalid gadget list
+  !!mdsAncill.allidtext = !idtext
+  !!mdsAncill.allirtext = !irtext
+  !!mdsAncill.alliDescription = !idescription
+  !!mdsAncill.setInvalidGrid(!idtext, !irtext, !idescription)
+
+  !!ce = !supp
+  -- Set the criteria paragraph gadget to display the criteria to the user
+  if(!softType.substring(1,2) inset ('CT', 'DT')) then
+    -- Don't set the criteria
+    !!mdsAncill.criteria.clear()
+    !!mdsAncill.information.clearGrid()
+  else
+    !!mdsAncill.criteria.clear()
+    !!mdsAncill.criteria.append(!cbore.string())
+    !!mdsAncill.criteria.append(!critMate)
+    !!mdsAncill.criteria.append(!critInsu.string())
+    !!mdsAncill.criteria.append(!temp.string())
+    !!mdsAncill.criteria.append(!critZ.string())
+  endif
+
+  -- set the list gadget display and replacement texts with the valid attachments
+  !!mdsAncill.alldtext = !dtext
+  !!mdsAncill.allrtext = !rtext
+  !!mdsAncill.allDescription = !description
+  !!mdsAncill.setGrid(!dtext, !rtext, !description)
+
+  if (!foundSome.not()) then
+    !!mdsAncill.ok.active = false
+    !!mdsAncill.view.active = false
+    !!alert.error('No supports found in spec matching this pipe''s nominal bore ($!cbore), material ($!critMate), insulation ($!critInsu) and temp ($!temp) ')
+    -- We need to tidy up the newly created ancillary or it will cause problems the next time we create a support
+    if (!isCreatedAncillary) then
+      !!mdsAncill.deleteRest()
+    endif
+    !!kRestoreUnits(!currentUnits)
+    return error 1 || noalert
+  endif
+
+  -- Append the Hide Form Command to the .action array
+  !!mdsAncill.action[10] = '!!mdsAncill.hide()'
+
+  -- Store the OK callback array
+  !!mdsAncill.storeaction = !!mdsAncill.action
+
+  --set up of the cancel actions
+  !!mdsAncill.cancelAction.clear()
+
+  if (defined(!!mdsAncilFilter)) then
+    !!mdsAncill.cancelAction.append('!!mdsAncilFilter.mat.val = TRUE')
+    !!mdsAncill.cancelAction.append('!!mdsAncilFilter.insu.val = TRUE')
+    !!mdsAncill.cancelAction.append('!!mdsAncilFilter.temp.val = TRUE')
+    !!mdsAncill.cancelAction.append('!!mdsAncilFilter.elev.val = TRUE')
+    !!mdsAncill.cancelAction.append('!!mdsAncilFilter.none.val = FALSE')
+  endif
+
+  --Delete the newly created rest object
+  if (!isCreatedAncillary) then
+    --Delete the newly created rest object
+    !!mdsAncill.cancelAction.append('!!mdsAncill.deleteRest()')
+    !!mdsAncill.cancel.callback = '!!kActionCommands(!this.cancelAction)'
+  else
+    !!mdsAncill.cancel.callback = ''
+  endif
+
+  !!mdsAncill.iconfilter('ALL')
+
+  -- enable/disable unique naming
+  !uniqueNames = !!mdsuniquenames()
+
+  !enableNaming = !uniqueNames.and(!isDatum.not())
+  if (!attaType.eq('ANCI')) then
+    !idSprefName = !id.spref.name
+    handle (2,759)
+      !idSprefName = ''
+    endhandle
+    if (!idSprefName.match('/MDP/PR').eq(0)) then
+      !!mdsAncill.name.val = 'unset'
+      !!mdsAncill.name.visible = !enableNaming
+      !!mdsAncill.autoname.visible = !enableNaming
+      !!mdsAncill.ok.active = !enableNaming.not()
+    else
+      !!mdsAncill.name.visible = false
+      !!mdsAncill.autoname.visible = false
+      !!mdsAncill.ok.active = true
+    endif
+  else
+    !!mdsAncill.name.visible = false
+    !!mdsAncill.autoname.visible = false
+    !!mdsAncill.ok.active = true
+  endif
+
+  --if there are no items in the grid then disable the ok button in the ancill form
+  if (!rtext.unset()) then
+    !!mdsAncill.ok.active = false
+  else
+    !!mdsAncill.ok.active = true
+  endif
+
+  --ensure that the selected element in the mdsAncill form is set
+  !!mdsAncill.selectedElement = !id
+
+  if (!!mdsAncill.ancilDataGrid.getrows().size().eq(1) AND !!mdsOptions.ancilSelect.val.not()) then
+    !!mdsAncill.ancilDataGrid.selectRow(1)
+    !!mdsAncill.apply()
+  else
+    !!mdsAncill.show()
+    !!mdsAncill.ancilType.selected = true
+    !!mdsAncill.ancilDataGrid.setColumnWidth(2, 100)
+  endif
+endfunction

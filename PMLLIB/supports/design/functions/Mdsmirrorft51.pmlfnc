@@ -1,0 +1,202 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdsmirrorft51.pmlfnc
+--   Type:    Function Definition
+--   Group:   Multi Discipline Supports Application
+--     Keyword:   MDS
+--   Module:    design
+--   Replaces:          MMIRPS131
+--
+-- Author:    I.Osborne
+-- Created:   Wed Jul 02
+--
+--
+-- Description:
+-- function to reverse steelwork in support frame
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsMirrorft51()
+
+  -- Initialise variables
+  !support  = !!mdsSupportEditor.support
+  !stru     = !support.stru
+  !name     = !stru.name
+  !frame    = !name & '/MAIN'
+  -- this function uses othdirs from mdsremovegrad, so we need to make sure they are set
+  if (!support.datumorthdirs.unset()) then
+    !support.datumorthdirs = !!mdsremovegrad( !support.datum )
+  endif
+  !origin   = !!ce
+  !bars     = !!kCollectAllFor('GENSEC', '((match(name, |-BAR-|) gt 0) and type of owner eq |FRMW|)', !support.stru)
+  !vertical = !!kCollectAllFor('GENSEC', '((match(name, |-V|) gt 0) and type of owner eq |FRMW|)', !support.stru)
+  VAR !supportFrame  EXISTS $!frame
+
+  -- Check that support structure has been created
+  if (!supportFrame eq 'FALSEA')then
+    !!alert.message('Support structure has not been created')
+    return
+  endif
+
+  -- Check the template selected can be mirrored
+  if (!stru.:mdsFraMirror.not()) then
+    !!alert.message('The currently selected template cannot be mirrored')
+    return
+  endif
+
+  -- Cross-Bars
+  -- this bit works ok in new format
+  do !v values !bars
+
+    !!ce = !v
+    !sctnDrne = drne wrt world
+    !sctnDrns = drns wrt world
+    -- pin 9 is positioned at p9 of the datum and pointed in the direction of p11 of the datum
+    PIN 9 AT STRU
+    PIN 9 DIR $!support.p11Dir
+    -- this bit gets the midposition along the member
+    VAR !midp DERI MIDP
+    -- position a pin at the mid point
+    PIN 8 AT $!midp
+    -- move pin 9 in the direction of p11 until its through the midpoint
+    PIN 9 PLANE PIN 9 THRO PIN 8
+    -- rotate the sctn
+    -- ROTATE THRO PIN 9 ABOUT $!support.P9DIR BY 180
+    ROTATE THRO PIN 9 ABOUT $!support.datumorthdirs[3] BY 180
+    Drne $!sctnDrns
+    Drns $!sctnDrne
+
+  enddo
+
+  -- Vertical members
+  do !v values !vertical
+
+    !joie = !v.joie
+    !jois = !v.jois
+    -- temporarily remove joint ref
+    !!ce = !v
+
+    --<K.Pleschner> June 2005
+    -- handle pads of angle profiles
+    !!mdsMirrorPads(!v,'PREPROCESS')
+
+    -- Remove the cut back on the joints so that the section can be flipped correctly
+    if (!!ce.jois.badref().not()) then
+      !joisCutb = !!ce.jois.cutb
+      !!ce.jois.cutb = 0
+      reconn
+    endif
+    if (!!ce.joie.badref().not()) then
+      !joieCutb = !!ce.joie.cutb
+      !!ce.joie.cutb = 0
+      reconn
+    endif
+
+    !drns = !!ce.poss.wrt(/* ).direction(!!ce.pose.wrt(/* ))
+    !cross = !drns.cross(!support.datumorthdirs[1] )
+    -- position pin 9 at the stru
+    PIN 9 AT STRU
+    -- set pin 9 direction to be in the direction of p11 of the support
+    PIN 9 DIR $!support.p11Dir
+    -- get the mid point of the section
+    VAR !midp DERI MIDP
+    -- position pin 8 at the midpoint of the section
+    PIN 8 AT $!midp
+    -- move pin 9 through pin 8 in p11 direction
+    PIN 9 PLANE PIN 9 THRO PIN 8
+    -- set pin 9 direction  not necessary
+    PIN 9 DIR $!cross
+    pin 8 dir $!support.datumorthdirs[1]
+    -- pin 8 dir $!support.pldir
+    pin 8 thro pin 9
+    pin 8 dir $!cross
+
+    !sctnDrne = drne
+    !sctnDrns = drns
+    ROTATE about PIN 8 thro pin 8 BY 180
+    JOIS $!jois
+    JOIE $!joie
+    !!mdsFrigConns(!v)
+    Drne $!sctnDrns
+    Drns $!sctnDrne
+
+    -- <K.Pleschner>  June2005  PADs of angle profiles
+    !!mdsMirrorPads(!v,'EXECUTE')
+
+    -- Re-instate the cut back
+    if (defined(!joisCutb)) then
+      !v.joie.cutb = !joisCutb
+      !joisCutb.delete()
+    endif
+    if (defined(!joieCutb)) then
+      !v.jois.cutb = !joieCutb
+      !joieCutb.delete()
+    endif
+
+  enddo
+
+  !!ce = !support.stru
+
+  -------------------------------------------------------------
+  -------------------------------------------------------------
+  -- Mirror Packing Pieces if any Associated with the Framework
+  call !!mdsMirrorft25(!!mdsSupportEditor, 'FRAME')
+
+  -- If the support is mirrored and contains joints because the joints remain on the same side then
+  -- the cross bars will require and extra flip
+
+  do !flip values !bars
+    !!ce = !flip
+    if (!!ce.jois.badref().not() or !!ce.joie.badref().not()) then
+      !gensecObj = object MDSGENSEC(!flip)
+      !gensecObj.flip()
+      -- <K.Pleschner>  June2005  PADs of angle profiles
+      !!mdsMirrorPads(!flip,'EXECUTE')
+
+    endif
+  enddo
+
+
+  -- Reset pins
+  Call !!mdsResetPins(7,9)
+
+  !!ce = !origin
+
+  -- Reset Form Gadget
+  if (!support.mirror)then
+    !support.mirror = false
+  else
+    !support.mirror = true
+  endif
+
+  -- If a joint is being used and it is handed then their will be a alternative spref of the
+  -- opposite hand joint and the bang to set separated by a ,
+
+  !!mdsSwapIntJoi(!support.stru,!support.mirror,!support.softType)
+
+  -- Reconnect all connections for the support
+  do !conn values !support.connections
+    !conn.reconnect()
+  enddo
+
+  -- Modify weld positions if needed
+
+  !!mdsWeldPositions(!!mdsSupportEditor,!support.stru,!support.mirror)
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !support
+
+endfunction

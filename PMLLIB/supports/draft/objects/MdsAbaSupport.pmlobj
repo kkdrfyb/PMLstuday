@@ -1,0 +1,966 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    MdsAbaSupport.pmlobj
+--   Type:    Object Definition
+--   Group:   Multi Discipline Supports Application
+--     Keyword:   MDS
+--   Module:    Draft MDS using ABA for Drawing production
+--   Replaces:
+--
+-- Author:    Wayne Dodwell
+-- Created:   Wednesday 22nd May 2002
+--
+--
+-- Description:
+-- Object of MDS support data to Generate an ABA Drawing for the Selected Support
+--
+--------------------------------------------------------------------------------
+-- Define Object
+  define object MDSABASUPPORT
+
+    member .support is DBREF
+    member .mdsdata is MDSABADESDATA
+    member .abadata is MDSABADRADATA
+
+--------------------------------------------------------------------------------
+  endobject
+-- End of Object - mdsabasupport
+
+--------------------------------------------------------------------------------
+-- Constructor
+--
+-- Arguments:
+-- 1    STRING        SUPPO name
+-- 2    DBREF         Draw area
+-- 3    STRING        Drawing template name
+--
+--------------------------------------------------------------------------------
+define method .mdsabasupport(!support is STRING, !area is DBREF, !tmpl is STRING)
+
+    !suppname       = '/' & !support
+    !this.support = !suppname.dbref()
+
+    -- Find out the type of support passed
+    !typeofsupport = !!mdsabatype(!this.support)
+
+    -- Set the MDS Design Data for the Support
+    !desData          = !this.mdsdata
+    !desData.suppname = !suppname
+    !desData.supptype = !typeofsupport
+    !!ce              = !suppname.dbref()
+    -- Set ".mdsgroup" to the Default Setting, i.e. an "INDIVIDUAL" MDS SUPPORT TYPE
+    !desData.mdsgroup = FALSE
+
+    --*** NOTE ***-- The EXISTING PML CODE for creating the MTO<"STEEL/HANGER components list"> for "INDIVIDUAL" MDS SUPPORTS
+    --************-- uses either the "STRU" element for MDS FRAMEWORK STRUCTURE supports, OR the "CONNECTING MDS ATTA"
+    --************-- for MDS HANGER supports.
+    --************-- Therefore the SAME elements will be used for the creating of the MTO <"STEEL/HANGER components list"> etc...
+    --************-- for "MDS GROUPS", i.e. ".mainGroupMem[1]" will always be the MASTER MDS STRU support and the other member, i.e.
+    --************-- ".mainGroupMem[index]", will ALWAYS be the "CONNECTING MDS ATTA" for the other MDS GROUP -- MDS HANGER supports
+
+    -- Get the MAIN GROUP MEMBERS of the MDS Support for a NEW MDS Group
+    if (!support.match('[1]').gt(1) ) then
+      -- Support Framework is the master FRAMEWORK STRUCTURE in a MDS GROUP
+      -- Collect ALL MDS Group MAIN members, i.e. Master MDS STRU plus any additional MDS RESTRAINT "ATTAS"
+      !groupname  = !suppname.before('[')
+      !grouparray = ARRAY()
+      !suppmem    = ARRAY()
+
+      -- CHECK for a MAXIMUM of 30 MDS MAIN GROUP MEMBERS,i.e. Master MDS STRU plus any additional MDS RESTRAINT HANGER "ATTAS"
+      do !gnum from 1 to 30
+        if ((!gnum.eq(1)) and (!typeofsupport.eq('FRAME'))) then
+          -- Master MDS GROUP FRAMEWORK "STRUCTURE" element
+          !cename = !groupname + '[$!gnum]'
+          !!ce    = !cename.dbref()
+          !grouparray[!gnum] = !!ce
+
+          -- Populate the MDSABASUPPORT object member ".members" with the MASTER MDS GROUP STRUCTURE,
+          -- as if it were an "INDIVIDUAL" normal MDS FRAMEWORK STRUCTURE
+          !desData.members  = !!mdsabasupportmem(!this.support)
+        else
+          -- Additional MDS GROUP RESTRAINT HANGER "ATTAS"
+          !cename = !groupname + '[$!gnum]'
+          !!ce    = !cename.dbref()
+          handle ANY
+            -- Restraint DOES NOT EXIST so SKIP
+            skip
+          elsehandle NONE
+            -- Restraint EXISTS so add it to the GROUP ARRAY
+            !grouparray[!gnum] = !!ce
+          endhandle
+        endif
+      enddo
+
+      -- Navigate to the Master MDS GROUP Framework Structure
+      !!ce = !grouparray[1]
+
+      -- Append the MDS Support ANCIs for EACH of the other MAIN MDS GROUP MEMBERS<MDS HANGERS>
+      do !maincomp indices !grouparray
+        !groupsuppmem = !!mdsabasupportmem(!grouparray[!maincomp])
+        !suppmem.appendarray(!groupsuppmem)
+      enddo
+      !desData.mainGroupMem = !grouparray
+      !desData.allGroupMem  = !suppmem
+      !desData.mdsgroup     = TRUE
+    else
+      -- ORIGINAL CODE -- Support is either an "INDIVIDUAL Stand-Alone" MDS HANGER or MDS FRAMEWORK STRUCTURE
+      !!ce = !suppname.dbref()
+      !desData.members  = !!mdsabasupportmem(!this.support)
+      !desData.mdsgroup = FALSE
+    endif
+
+    -- If the support has a ancillary on a trunnion then find the height of the trunnion
+    -- If it is more than 500mm use this to increase the volume instead.
+    !expandViewBy = !!supportDef.viewolap.real()
+    handle ANY
+      !expandViewBy = 500
+    endhandle
+    if (!!supportDef.viewolap.real().unset()) then
+      !expandViewBy = 500
+    endif
+    do !loopThroughMembers values !desData.members
+      if (!loopThroughMembers.type.eq('TRANCI')) then
+        !!ce = !loopThroughMembers.compref.owner
+        !trunLength = !!kStrReal('const dist ph to plane pt')
+        if (!trunLength.gt(!expandViewBy)) then
+          !expandViewBy = !trunLength
+        endif
+        same
+      endif
+    enddo
+
+    -- Enlarge MDS Support VOLUME by 500mm in every Direction e.g. 1000mm on existing VOLUME values
+    -- get Volume for ALL Supports if it is a MDS GROUP
+    if (!desData.mdsgroup) then
+      !desData.volume = object VOLUME(!desData.allGroupMem)
+    else
+      !desData.volume = object VOLUME(!desData.members)
+    endif
+    !dist           = !expandViewBy
+    !expVol         = !this.expVolume(!desData.volume,!dist)
+    !desData.volume = !expVol
+
+    -- Get the MDS Support datum ANCI or TRANCI
+    !!ce = !this.support
+    !datumname = !suppname & '.1'
+    !datum     = !datumname.dbref()
+    handle (2,109)
+      -- Undefined Name
+      return
+    endhandle
+
+    -- MDS Object Datum data
+    !desData.datum = !datum
+    !oDirection    = !!mdsabaorthdir(!datum)
+
+    -- This tests for a vertical pipe angle of 89.9 via it's cosine
+    -- angle of the Northing and Easting and assumes that it is
+    -- vertical and resets the Easting and Northing correctly back
+    -- too 0 as they have become a small exponential number
+    -- i.e. EAST <REAL> 0.174000EX-01
+    -- This then prevents it from passing any of the look tests
+    if (!oDirection[1].up.eq(1) or !oDirection[1].up.eq(-1)) then
+      if (!oDirection[1].east.leq(0.001745) and !oDirection[1].east.geq(-0.001745)  ) then
+        !oDirection[1].east = 0
+      elseif (!oDirection[1].north.leq(0.001745) and !oDirection[1].north.geq(-0.001745)) then
+        !oDirection[1].north = 0
+      endif
+    endif
+
+    -- Returns something like - [1] N WRT /* and [2] S WRT /*
+    !desData.datumOrthDir = !oDirection[1]
+    !desData.datumOppDir  = !oDirection[2]
+
+    -- Populate the !desData OBJECT, the !oDirection ARRAY and set the ABA VIEW variables !mainADeg and !planADeg
+    !arrayData = !this.enuDirections(!desData, !oDirection)
+
+    -- Loop Through the returned ARRAY !arrayData and set the Appropriate Variables
+    do !rindx indices !arrayData
+      -- The FIRST indices in the ARRAY always contains the !desData MDSDATA OBJECT
+      if(!rindx.eq(1)) then
+        !desData = !arrayData[1]
+      elseif(!rindx.eq(2)) then
+        -- The SECOND indices in the ARRAY always contains the !oDirection ARRAY
+        !oDirection = !arrayData[2]
+      elseif(!rindx.eq(3)) then
+        -- The THIRD indices in the ARRAY always contains the ABA ADEG ARRAY
+        do !aindx indices !arrayData[3]
+          if (!aindx.eq(1)) then
+            !mainADeg = !arrayData[3][1]
+          elseif (!aindx.eq(2)) then
+            !planADeg = !arrayData[3][2]
+
+            -- NEW ADEG Value for the SIDE VIEW (DRTMPL default VIEW Direction is E or X wrt /*
+            !sideadeg = !arrayData[3][3]
+
+          endif
+        enddo
+      endif
+
+    enddo
+
+    -- Set the MDS Draft ABA Data for the Support
+    !draData              = !this.abadata
+    !draData.template     = !tmpl.dbref()
+    !draData.area         = !area
+    !draData.mainviewadeg = !mainADeg
+    !draData.planviewadeg = !planADeg
+
+    -- NEW ADEG Value for the SIDE VIEW (DRTMPL default VIEW Direction is E or X wrt /*
+    !draData.sideviewadeg = !sideadeg
+
+    -- Build up the MDS ABA Drawing Name
+    !draData.drawing  = !tmpl & '-' & !area.flnn
+    !draData.sheet    = !draData.drawing & '/S1'
+
+    -- ONLY Get the MAIN MDS ABA 'DETAIL' Template Views, i.e. where the view task is set to "mdsabaviewtask"
+    !taskname = 'mdsabaviewtask'
+    var !coll collect all task where (pmlfunction eq |$!taskname|) for $!draData.template
+    var !eval eval name of views for all from !coll
+    !tviews = ARRAY()
+    -- Build up the MDS ABA View Name strings from the Template Views found above
+    !views = ARRAY()
+    do !numb indices !eval
+      !tviews.append(!eval[!numb].dbref())
+      -- Get the View Suffix e.g. 'V4'
+      !vnum  = !eval[!numb].after('/S1/')
+      !vnam  = !draData.sheet & '/' & !vnum
+      !views.append(!vnam)
+    enddo
+    !draData.tviews = !tviews
+    !draData.views  = !views
+
+    -- Get the Drawing Projection Required from the Selected ABA SHTMPL
+    !shtmplname = !tmpl & '/S1'
+    !projection = !shtmplname.dbref().:mdsabaoption.trim().split(',')
+
+    handle (99,532)  $* Undefined UDA or undefined UDET at PDMS12 TEST14
+      !xxce       = !!ce
+      !xshtdbrf   = !shtmplname.dbref()
+      !!ce        = !xshtdbrf
+      !projection = :mdsabaoption
+      !projection = !projection.trim()
+      !!ce        = !xxce
+    endhandle
+
+    if (!projection.objecttype().eq('STRING')) then
+      if (!projection.trim().eq('')) then
+        -- Default Projection
+        !draData.projection = 'THIRD'
+      else
+        if (!projection.eq('1')) then
+          !draData.projection = 'FIRST'
+        elseif (!projection.eq('3')) then
+          !draData.projection = 'THIRD'
+        else
+          -- Default Projection
+          !draData.projection = 'THIRD'
+        endif
+      endif
+    elseif (!projection.objecttype().eq('ARRAY')) then
+      if (!projection.empty()) then
+        -- Default Projection
+        !draData.projection = 'THIRD'
+      else
+        if (!projection[1].eq('1')) then
+          !draData.projection = 'FIRST'
+        elseif (!projection[1].eq('3')) then
+          !draData.projection = 'THIRD'
+        else
+          -- Default Projection
+          !draData.projection = 'THIRD'
+        endif
+      endif
+    endif
+
+    -- Append Each MDS Support Object to the ARRAY
+    !this.mdsdata = !desData
+    !this.abadata = !draData
+
+endmethod
+
+--------------------------------------------------------------------------------
+define method .expVolume(!volume is VOLUME,!dist is REAL) is VOLUME
+
+  -- Expand the VOLUME by !dist in every Direction on the FROM and TO members on the existing VOLUME values
+  -- FROM member
+  if (!volume.from.north.string().match('-').eq(1)) then
+    !volume.from.north = !volume.from.north - $!dist
+  else
+    !volume.from.north = !volume.from.north - $!dist
+  endif
+
+  if (!volume.from.east.string().match('-').eq(1)) then
+    !volume.from.east = !volume.from.east - $!dist
+  else
+    !volume.from.east = !volume.from.east - $!dist
+  endif
+  if (!volume.from.up.string().match('-').eq(1)) then
+    !volume.from.up = !volume.from.up - $!dist
+  else
+    !volume.from.up = !volume.from.up - $!dist
+  endif
+
+  -- TO member
+  if (!volume.to.north.string().match('-').eq(1)) then
+    !volume.to.north = !volume.to.north + $!dist
+  else
+    !volume.to.north = !volume.to.north + $!dist
+  endif
+  if (!volume.to.east.string().match('-').eq(1)) then
+    !volume.to.east = !volume.to.east + $!dist
+  else
+    !volume.to.east = !volume.to.east + $!dist
+  endif
+  if (!volume.to.up.string().match('-').eq(1)) then
+    !volume.to.up = !volume.to.up + $!dist
+  else
+    !volume.to.up = !volume.to.up + $!dist
+  endif
+
+  -- Return the Volume Object
+  return !volume
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------
+define method .enuDirections(!designdata is MDSABADESDATA, !orthdirections is ARRAY) is ARRAY
+
+-- Modified to cater for MDS supports on NON ORTHOGONAL Horizontal Pipes and
+-- MDS supports on VERTICAL pipes, for flow directions DOWN(-Z) and UP(Z)
+-- whether using either the ENU or the XYX co-ordinate system.
+
+  -- Determine the Co-Ordinates System in use,
+  --"ENU" (Normally used for AVEVA PLANT) or "XYZ" (Normally used for AVEVA MARINE)
+  var !coord COORD
+
+  -- Test for which Co-Ordinates System is in use, and Initialise Variables '
+  if (!coord.upcase().eq('ENU')) then
+    !east  = 'E'
+    !west  = 'W'
+    !north = 'N'
+    !south = 'S'
+    !up    = 'U'
+    !down  = 'D'
+  elseif (!coord.upcase().eq('XYZ')) then
+    !east  = 'X'
+    !west  = '-X'
+    !north = 'Y'
+    !south = '-Y'
+    !up    = 'Z'
+    !down  = '-Z'
+  endif
+
+  -- Initialise Variables, Passed and Default Values
+  !desData     = !designdata
+  !datum       = !desData.datum
+  !oDirection  = !orthdirections
+  !reverse     = FALSE
+  !lookDownDir = object DIRECTION()
+  !lookDown    = '$!down WRT /*'
+  !lookDownDir = !lookDown.direction()
+
+  -- Check if the DATUM Atta is for a HANGER and if necessary "REDEFINE" the directions
+  -- stored in the !oDirection ARRAY variable to produce the MDS ABA View Directions.
+  if (!datum.type.eq('STRU')) then
+    --This is a MDS Lighting Support, which is the Only MDS Support type where the !datum is a STRU and NOT an ATTA )
+    --so do nothing
+  elseif (!datum.cref.set()) then
+    -- Some MDS Lug Standards i.e. 'LT*', CONNECTS its P3 of the 'ATTA' to a MDS HANGER 'HANG' element
+    -- MDS HANGER Manufacturers INTERFACE CHECK add, i.e. 'MH'
+    if ((!datum.styp.match('FH').gt(0)) or (!datum.styp.match('VH').gt(0)) or (!datum.styp.match('MH').gt(0)) and (!datum.cref.type.eq('HANG'))) then
+      !datumP3Dir = !datum.pdir[3].wrt(/* )
+      !datumLDir  = !datum.ldir.wrt(/* )
+      if (!datumP3Dir.eq(!oDirection[1])) then
+
+        -- Determine the current COORD system, XYZ or ENU????
+        !downDirection = !down.direction().wrt(/* )
+        !updirection   = !up.direction().wrt(/* )
+        if ((!datumLDir.eq(!downDirection)) or (!datumLDir.eq(!updirection))) then
+
+          -- The Hanger Atta is connected to a VERTICAL PIPE with a "TWIN" Hanger type or a Similar arrangement etc...
+          -- Therefore "REDEFINE" the directions stored in the ARRAY variable ** !oDirection **
+          !oDirection[1] = !datum.pdir[9].wrt(/* )
+          !oDirection[2] = !oDirection[1].opposite()
+          -- Reset !desData values to the new !oDirection values
+          !desData.datumOrthDir = !oDirection[1]
+          !desData.datumOppDir  = !oDirection[2]
+        endif
+      endif
+    endif
+  endif
+
+  -- Determine the Side View Direction - Depending on the Selected Drawing Projection
+  !ddire     = !oDirection[1].string()
+  !ds        = !ddire.split()
+  !mainADeg  = 0
+  !planADeg  = 0
+
+  -- NEW ADEG Value for the SIDE VIEW (DRTMPL default VIEW Direction is E or X wrt /*
+  !sideadeg  = 0
+
+  -- Always Set Main View Direction to 'North' if !desData.datumOrthDir is 'South',
+  -- or to 'East' if !desData.datumOrthDir is 'West'
+  -- and to 'Down' if !desData.datumOrthDir is 'Up',
+  -- i.e. The Opposite Direction
+
+  if (!ds.size().eq(3)) then
+    -- A True Orthogonal Direction i.e. E, N, W or S WRT /* or X, Y, -X or -Y WRT /*
+    if (!ds[1].eq('$!east')) then
+      -- Looking 'North' Direction
+      !lookWestStr = '$!east (90) $!north WRT /*'
+      !lookWestDir = $!lookWestStr
+      handle (2,779)
+        !lookWestDir = axis $!lookWestStr
+      endhandle
+      -- Looking 'South' Direction
+      !lookEastStr = '$!east (-90) $!north WRT /*'
+      !lookEastDir = $!lookEastStr
+      handle (2,779)
+        !lookEastDir = axis $!lookEastStr
+      endhandle
+      -- Set the Plan view Adeg Attribute
+      !planADeg =  90
+
+    elseif (!ds[1].eq('$!north')) then
+      -- Looking 'West' Direction
+      !lookWestStr = '$!north (90) $!west WRT /*'
+      !lookWestDir = $!lookWestStr
+      handle (2,779)
+        !lookWestDir = axis $!lookWestStr
+      endhandle
+      -- Looking 'East' Direction
+      !lookEastStr = '$!north (-90)$!west WRT /*'
+      !lookEastDir = $!lookEastStr
+      handle (2,779)
+        !lookEastDir = axis $!lookEastStr
+      endhandle
+      -- Set the Plan view Adeg Attribute
+      !planADeg =  0
+
+      -- Main View Direction to be set to East
+    elseif (!ds[1].eq('$!west')) then
+      -- Reverse Directions
+      !desData.datumOrthDir = !oDirection[2]
+      !desData.datumOppDir  = !oDirection[1]
+      !reverse  = true
+      -- Looking 'North' Direction
+      !lookWestStr = '$!east (90) $!north WRT /*'
+      !lookWestDir = $!lookWestStr
+      handle (2,779)
+        !lookWestDir = axis $!lookWestStr
+      endhandle
+      -- Looking 'South' Direction
+      !lookEastStr = '$!east (-90) $!north WRT /*'
+      !lookEastDir = $!lookEastStr
+      handle (2,779)
+        !lookEastDir = axis $!lookEastStr
+      endhandle
+      -- Set the Plan view Adeg Attribute
+      !planADeg =  90
+
+      -- Main View Direction to be set to North
+    elseif (!ds[1].eq('$!south')) then
+      -- Reverse Directions
+      !desData.datumOrthDir = !oDirection[2]
+      !desData.datumOppDir  = !oDirection[1]
+      -- Looking 'West' Direction
+      !lookWestStr = '$!north (90) $!west WRT /*'
+      !lookWestDir = $!lookWestStr
+      handle (2,779)
+        !lookWestDir = axis $!lookWestStr
+      endhandle
+      -- Looking 'East' Direction
+      !lookEastStr = '$!north (-90) $!west WRT /*'
+      !lookEastDir = $!lookEastStr
+      handle (2,779)
+        !lookEastDir = axis $!lookEastStr
+      endhandle
+      -- Set the Plan view Adeg Attribute
+      !planADeg =  0
+
+    elseif (!ds[1].eq('$!down')) then
+      -- The MAIN View <VIEW No. 4> will be Labelled - 'Plan View' and 'NORTH' will always be at the TOP of the Sheet
+      !p3dir = !datum.pdir[3].wrt(/* )
+      !p3spl = !p3dir.string().split()
+
+      if (!p3spl.size().eq(3)) then
+        if (!p3spl[1].eq('$!east')) then
+          !mainADeg = 0
+          -- Looking 'East' Direction
+          !lookEastDir = !p3dir
+          -- Looking 'West' Direction
+          !lookWestDir = !p3dir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownStr = '$!east (90) $!south WRT /*'
+          !lookDownDir = $!lookDownStr
+          handle (2,779)
+            !lookDownDir = axis $!lookDownStr
+          endhandle
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!north')) then
+          !mainADeg = 0
+          -- Looking 'East' Direction
+          !lookEastStr = '$!north (-90) $!west WRT /*'
+          !lookEastDir = $!lookEastStr
+          handle (2,779)
+            !lookEastDir = axis $!lookEastStr
+          endhandle
+          -- Looking 'West' Direction
+          !lookWestStr = '$!north (90) $!west WRT /*'
+          !lookWestDir = $!lookWestStr
+          handle (2,779)
+            !lookWestDir = axis $!lookWestStr
+          endhandle
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownStr = '$!east (90) $!south WRT /*'
+          !lookDownDir = $!lookDownStr
+          handle (2,779)
+            !lookDownDir = axis $!lookDownStr
+          endhandle
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!west')) then
+          !mainADeg = 0
+          -- Looking 'East' Direction
+          !lookEastDir = !p3dir.opposite()
+          -- Looking 'West' Direction          !lookWestDir = !p3dir.opposite()
+          !lookWestDir = !p3dir
+          -- Looking 'North' Direction is Opposite to the P3 Direction
+          !lookDownStr = '$!east (90) $!south WRT /*'
+          !lookDownDir = $!lookDownStr
+          handle (2,779)
+            !lookDownDir = axis $!lookDownStr
+          endhandle
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!south')) then
+          !mainADeg = 0
+          -- Looking 'East' Direction
+          !lookEastStr = '$!north (-90) $!west WRT /*'
+          !lookEastDir = $!lookEastStr
+          handle (2,779)
+            !lookEastDir = axis $!lookEastStr
+          endhandle
+          -- Looking 'West' Direction
+          !lookWestStr = '$!north (90) $!west WRT /*'
+          !lookWestDir = $!lookWestStr
+          handle (2,779)
+            !lookWestDir = axis $!lookWestStr
+          endhandle
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownStr = '$!east (90) $!south WRT /*'
+          !lookDownDir = $!lookDownStr
+          handle (2,779)
+            !lookDownDir = axis $!lookDownStr
+          endhandle
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!down')) then
+          !mainADeg = 0
+          -- Looking 'East' Direction
+          !lookEastStr = '$!north (90) $!west WRT /*'
+          !lookEastDir = $!lookEastStr
+          handle (2,779)
+            !lookEastDir = axis $!lookEastStr
+          endhandle
+          -- Looking 'West' Direction
+          !lookWestStr = '$!north (-90) $!west WRT /*'
+          !lookWestDir = $!lookWestStr
+          handle (2,779)
+            !lookWestDir = axis $!lookWestStr
+          endhandle
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownStr = '$!east (90) $!north WRT /*'
+          !lookDownDir = $!lookDownStr
+          handle (2,779)
+            !lookDownDir = axis $!lookDownStr
+          endhandle
+          !planADeg    = 0
+
+        endif
+
+      else
+        -- Non Orthogonal P3 Direction of Datum Atta on a Vertical Pipe (HDIR = DOWN) - Plan View e.g. P3 Dir = E 30 N WRT /*
+        -- The P3 Direction of the DATUM atta on a Vertical Pipe is to be directed to the Bottom of the Sheet
+        if (!p3spl[1].eq('$!east') and !p3spl[3].eq('$!north')) then
+          !mainADeg = 90 - $!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir)
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownStr = '$!west $!<p3spl[2]> $!south wrt /* '
+          !lookDownDir = !lookDownStr.direction()
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!north') and !p3spl[3].eq('$!east')) then
+          !mainADeg = $!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir)
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownStr = '$!south $!mainADeg $!west wrt /* '
+          !lookDownDir = !lookDownStr.direction()
+          !planADeg = 180
+          !sideadeg = 90
+
+        elseif (!p3spl[1].eq('$!east') and !p3spl[3].eq('$!south')) then
+          !mainADeg = -90 + $!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir).opposite()
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownStr = '$!east $!<p3spl[2]> $!south wrt /* '
+          !lookDownDir = !lookDownStr.direction()
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!south') and !p3spl[3].eq('$!east')) then
+          !mainADeg = -$!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir).opposite()
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownDir = !p3dir
+          !planADeg    = 180
+          !sideadeg = 90
+
+        elseif (!p3spl[1].eq('$!west') and !p3spl[3].eq('$!north')) then
+          !mainADeg = -90 + $!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir)
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownStr = '$!east $!<p3spl[2]> $!south wrt /* '
+          !lookDownDir = !lookDownStr.direction()
+          !planADeg    = 180
+          !sideadeg = 90
+
+        elseif (!p3spl[1].eq('$!north') and !p3spl[3].eq('$!west')) then
+          !mainADeg = -$!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir)
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownDir = !p3dir.opposite()
+          !planADeg    = 180
+          !sideadeg = 90
+
+        elseif (!p3spl[1].eq('$!west') and !p3spl[3].eq('$!south')) then
+          !mainADeg = 90 - $!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir).opposite()
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownStr = '$!west $!<p3spl[2]> $!south wrt /* '
+          !lookDownDir = !lookDownStr.direction()
+          !planADeg = 180
+          !sideadeg = 90
+
+        elseif (!p3spl[1].eq('$!south') and !p3spl[3].eq('$!west')) then
+          !mainADeg = $!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookWestDir = !ddire.direction().cross(!p3dir)
+          -- Looking 'West' Direction
+          !lookEastDir = !lookWestDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownStr = '$!south $!mainADeg $!west wrt /* '
+          !lookDownDir = !lookDownStr.direction()
+          !planADeg    = 180
+          !sideadeg = 90
+
+        endif
+      endif
+
+    elseif (!ds[1].eq('$!up')) then
+      -- Reverse Directions
+      !desData.datumOrthDir = !oDirection[2]
+      !desData.datumOppDir  = !oDirection[1]
+      !reverse = true
+
+      -- The MAIN View <VIEW No. 4> will be Labelled - 'Plan View' and 'NORTH' will always be at the TOP of the Sheet
+      !p3dir = !datum.pdir[3].wrt(/* )
+      !p3spl = !p3dir.string().split()
+      if (!p3spl.size().eq(3)) then
+
+        if (!p3spl[1].eq('$!east')) then
+          !mainADeg = 0
+          -- Looking 'East' Direction
+          !lookEastDir = !p3dir
+          --!lookEastDir = !ddire.direction().cross(!p3dir)
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownDir = !ddire.direction().cross(!p3dir).opposite()
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!north')) then
+          !mainADeg = 0
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir).opposite()
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownDir = !p3dir.opposite()
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!west')) then
+          !mainADeg = 0
+          -- Looking 'East' Direction
+          !lookEastDir = !p3dir.opposite()
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Opposite to the P3 Direction
+          !lookDownDir = !ddire.direction().cross(!p3dir)
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!south')) then
+          !mainADeg = 0
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir)
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownDir = !p3dir
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        endif
+      else
+        -- Non Orthogonal P3 Direction of a Datum Atta of a Vertical Pipe (HDIR = UP ) - Plan View e.g. P3 Dir = E 30 N WRT /*
+        -- The P3 Direction of the DATUM atta on a Vertical Pipe is to be directed to the Bottom of the Sheet
+        if (!p3spl[1].eq('$!east') and !p3spl[3].eq('$!north')) then
+          !mainADeg    = 90 - $!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir).opposite()
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownDir =!p3dir.opposite()
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!north') and !p3spl[3].eq('$!east')) then
+          !mainADeg    = $!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir).opposite()
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownDir = !p3dir.opposite()
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!east') and !p3spl[3].eq('$!south')) then
+          !mainADeg = -90 + $!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir)
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownDir = !p3dir
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!south') and !p3spl[3].eq('$!east')) then
+          !mainADeg = -$!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir)
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownDir = !p3dir
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!west') and !p3spl[3].eq('$!north')) then
+          !mainADeg = -90 - -$!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir).opposite()
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownDir = !p3dir.opposite()
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!north') and !p3spl[3].eq('$!west')) then
+          !mainADeg = -$!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir).opposite()
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownDir = !p3dir.opposite()
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!west') and !p3spl[3].eq('$!south')) then
+          !mainADeg = (90 - $!<p3spl[2]>)
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir)
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownDir = !p3dir
+          !planADeg    = 180
+          !sideadeg    = 90
+
+        elseif (!p3spl[1].eq('$!south') and !p3spl[3].eq('$!west')) then
+          !mainADeg = $!<p3spl[2]>
+          -- Looking 'East' Direction
+          !lookEastDir = !ddire.direction().cross(!p3dir)
+          -- Looking 'West' Direction
+          !lookWestDir = !lookEastDir.opposite()
+          -- Looking 'North' Direction is Same as the P3 Direction
+          !lookDownDir = !p3dir
+          !planADeg    = 180
+          !sideadeg = 90
+
+        endif
+      endif
+    endif
+
+  else
+
+    -----------------------------------------------------------------------------
+    -- Calculate Plan View ADEG Required for NON-Orthogonal Horizontal Datum Atta
+    -----------------------------------------------------------------------------
+    if (!ds[1].eq('$!east') and !ds[3].eq('$!north')) then
+      !planADeg = (90 - $!<ds[2]>)
+    elseif (!ds[1].eq('$!north') and !ds[3].eq('$!east')) then
+      !planADeg = ($!<ds[2]>)
+    elseif (!ds[1].eq('$!east') and !ds[3].eq('$!south')) then
+      -- Not Reverse Directions
+      !planADeg = (90 + $!<ds[2]>)
+    elseif (!ds[1].eq('$!south') and !ds[3].eq('$!east')) then
+      -- Reverse Directions
+      !desData.datumOrthDir = !oDirection[2]
+      !desData.datumOppDir  = !oDirection[1]
+      !planADeg = (-$!<ds[2]>)
+      !reverse  = true
+    elseif (!ds[1].eq('$!west') and !ds[3].eq('$!north')) then
+      -- Reverse Directions
+      !desData.datumOrthDir = !oDirection[2]
+      !desData.datumOppDir  = !oDirection[1]
+      !planADeg = (90 + $!<ds[2]>)
+      !reverse  = true
+    elseif (!ds[1].eq('$!north') and !ds[3].eq('$!west')) then
+      !planADeg = (-$!<ds[2]>)
+    elseif (!ds[1].eq('$!west') and !ds[3].eq('$!south')) then
+      -- Reverse Directions
+      !desData.datumOrthDir = !oDirection[2]
+      !desData.datumOppDir  = !oDirection[1]
+      !planADeg = (90 - $!<ds[2]>)
+      !reverse  = true
+    elseif (!ds[1].eq('$!south') and !ds[3].eq('$!west')) then
+      -- Reverse Directions
+      !desData.datumOrthDir = !oDirection[2]
+      !desData.datumOppDir  = !oDirection[1]
+      !planADeg = ($!<ds[2]>)
+      !reverse  = true
+    endif
+
+    if (!reverse) then
+      if ((!ds[1].eq('$!south') and !ds[3].eq('$!west')) or  (!ds[1].eq('$!west') and !ds[3].eq('$!north'))) then
+        !westPlusOrMinus = '+'
+        !eastPlusOrMinus =  '-'
+      elseif ((!ds[1].eq('$!west') and !ds[3].eq('$!south')) or (!ds[1].eq('$!south') and !ds[3].eq('$!east'))  ) then
+        !westPlusOrMinus = '-'
+        !eastPlusOrMinus =  '+'
+      endif
+
+    else
+      if ((!ds[1].eq('$!north') and !ds[3].eq('$!east')) or (!ds[1].eq('$!east') and !ds[3].eq('$!south'))) then
+        !westPlusOrMinus = '-'
+        !eastPlusOrMinus =  '+'
+      elseif ((!ds[1].eq('$!east') and !ds[3].eq('$!north')) or (!ds[1].eq('$!north') and !ds[3].eq('$!west'))) then
+        !westPlusOrMinus = '+'
+        !eastPlusOrMinus =  '-'
+      endif
+    endif
+    -- Looking 'West' Direction
+    !lookWestStr = !ds[1] & ' ( ' & !ds[2] & !westPlusOrMinus & ' 90 )' & ' ' & !ds[3] & ' ' & !ds[4] & ' ' & !ds[5]
+    !lookWestDir = !lookWestStr.direction()
+    -- Looking 'East' Direction
+    !lookEastStr = !ds[1] & ' ( ' & !ds[2] & !eastPlusOrMinus & ' 90 )' & ' ' & !ds[3] & ' ' & !ds[4] & ' ' & !ds[5]
+    !lookEastDir = !lookEastStr.direction()
+
+  endif
+
+  -- Set the Object Direction values
+  !desData.lookWestDir = !lookWestDir
+  !desData.lookEastDir = !lookEastDir
+  !desData.lookDownDir = !lookDownDir
+
+  -- Populate the ABA ADEG ARRAY !abaDegData
+  !abaDegData    = ARRAY()
+  !abaDegData[1] = !mainADeg
+  !abaDegData[2] = !planADeg
+
+  -- NEW ADEG Value for the SIDE VIEW (DRTMPL default VIEW Direction is E or X wrt /*
+  !abaDegData[3] = !sideadeg
+
+  -- Populate the DESIGN DATA ARRAY !designArray
+  !designArray = ARRAY()
+  !designArray[1] = !desData
+  !designArray[2] = !oDirection
+  !designArray[3] = !abaDegData
+
+  -- Return the DESIGN DATA ARRAY !designArray
+  return !designArray
+
+endmethod
+-- End of method definition for .enuDirections(MDSABADESDATA, ARRAY) ARRAY
+
+--------------------------------------------------------------------------------
+
+-- method to get target element for setting of UDA (:mdsadp, :mdsadprem,:mdsviewflip,etc.)
+-------------------------------------------------------------------------------------------
+-- Neale Morris/Karel Pleschner
+--
+define method .getElemForUDA() is DBREF
+
+   if (!this.supportType().eq('ANCILL')) then
+     if (!this.mdsdata.datum.cref.badref().not()) then
+       return !this.mdsdata.datum.cref.owner
+     else
+        return !this.mdsdata.datum
+     endif
+   endif
+
+   return !this.support
+
+endmethod
+
+--------------------------------------------------------------------------------
+--
+-- Method to get support type
+--
+-------------------------------------------------------------------------------------------
+
+define method .supportType() is STRING
+
+   return !this.mdsdata.supptype
+
+endmethod

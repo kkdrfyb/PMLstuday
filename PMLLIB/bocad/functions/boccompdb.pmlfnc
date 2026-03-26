@@ -1,0 +1,454 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: boccompdb.pmlfnc
+--   Type:          Function Definition
+--   Group:         Interfaces
+--   Keyword: Bocad
+--   Module:        design
+--   Replaces:
+--
+-- Author:          D.Wilson
+-- Created:         Fri Mar 06 14:07:39 1998
+--
+-- Description:
+--   Loops through Target and Reference data structures comparing
+--   and merging as necessary.
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    2   R      STRING      Message mode [BRIEF|FULL]
+--    3   R      ARRAY of BOOLEAN Attribute comparison list for Linear Members
+--    4   R      ARRAY of BOOLEAN Attribute comparison list for Plates
+--
+-- Return:
+--   [Data Type]   [Description]
+--    BOCERROROBJ Error object
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!bocCompDB( !mergeFile is FILE, !logFile is FILE, !messageMode is STRING, $
+                              !linMemAttr is ARRAY, !plateAttr is ARRAY ) is BOCERROROBJ
+
+  -- Initialise Error object
+  !error          = object BOCERROROBJ( )
+  !error.severity = !!bocSevOK
+  !error.status   = !!bocErrOK
+  !error.query    = !!bocQueNone
+
+  !initProgress = STRING( )
+  !incProgress = STRING( )
+  !!bocSetProgress( !initProgress, !incProgress )
+
+  -- Set initial status
+  !origin = ( ref )
+
+  -- Minor operation list
+  !minorOpList = ARRAY( )
+  !minorOpList.append( |CHANGES| )
+  !minorOpList.append( |ADDITIONS| )
+  !minorOpList.append( |DELETIONS| )
+
+  -- Collect all SCTNs, PANEs not forgetting the AddedObjArea
+  !origSctnRef = ARRAY( )
+  !origPaneRef = ARRAY( )
+  !origSctnMark = ARRAY( )
+  !origPaneMark = ARRAY( )
+  !refSctnRef  = ARRAY( )
+  !refPaneRef  = ARRAY( )
+  !refSctnMark = ARRAY( )
+  !refPaneMark = ARRAY( )
+
+  -- Does the original Site still exist - may not if we import bypassing the compare/merge process first time.
+  if( !!bocOrigSite.badRef( ) )then
+    -- Set error flag
+    !error.severity = !!bocSevError
+    !error.status   = !!bocErrCompFail
+    !error.query    = !!bocQueNone
+    !unusedReply = !!bocError( !error )
+    golabel /Finished
+  endif
+
+  -- Yes, we do the next bit twice for each array to keep the original
+  -- Ref and Mark arrays in step with each other as an incoming item
+  -- may be identified by either its :FABMARK or :FABEMARK value.
+  var !origSctnRef append eval ( ref ) for all SCTN for $!!bocOrigSite
+  var !origSctnRef append eval ( ref ) for all GENSEC for $!!bocOrigSite
+  var !origSctnRef append eval ( ref ) for all SCTN for $!!bocOrigSite
+  var !origSctnRef append eval ( ref ) for all GENSEC for $!!bocOrigSite
+  var !origPaneRef append eval ( ref ) for all PANE for $!!bocOrigSite
+  var !origPaneRef append eval ( ref ) for all PANE for $!!bocOrigSite
+  var !origSctnMark append eval ( :FABMARK ) for all SCTN for $!!bocOrigSite
+  var !origSctnMark append eval ( :FABMARK ) for all GENSEC for $!!bocOrigSite
+  var !origSctnMark append eval ( :FABEMARK ) for all SCTN for $!!bocOrigSite
+  var !origSctnMark append eval ( :FABEMARK ) for all GENSEC for $!!bocOrigSite
+  var !origPaneMark append eval ( :FABMARK ) for all PANE for $!!bocOrigSite
+  var !origPaneMark append eval ( :FABEMARK ) for all PANE for $!!bocOrigSite
+
+  -- After the Comparison, Reference items may be in either RefSite or
+  -- AddedObjArea, so we must pick them up from both places.
+  var !refSctnRef append eval ( ref ) for all SCTN for $!!bocRefSite
+  var !refSctnRef append eval ( ref ) for all GENSEC for $!!bocRefSite
+  var !refSctnRef append eval ( ref ) for all SCTN for $!!bocAddedObjArea
+  var !refSctnRef append eval ( ref ) for all GENSEC for $!!bocAddedObjArea
+  var !refPaneRef append eval ( ref ) for all PANE for $!!bocRefSite
+  var !refPaneRef append eval ( ref ) for all PANE for $!!bocAddedObjArea
+  var !refSctnMark append eval ( :FABEMARK ) for all SCTN for $!!bocRefSite
+  var !refSctnMark append eval ( :FABEMARK ) for all GENSEC for $!!bocRefSite
+  var !refSctnMark append eval ( :FABEMARK ) for all SCTN for $!!bocAddedObjArea
+  var !refSctnMark append eval ( :FABEMARK ) for all GENSEC for $!!bocAddedObjArea
+  var !refPaneMark append eval ( :FABEMARK ) for all PANE for $!!bocRefSite
+  var !refPaneMark append eval ( :FABEMARK ) for all PANE for $!!bocAddedObjArea
+
+  -- Convert :FABEMARK to refnos
+  do !i index !origSctnMark
+    !origSctnMark[ !i ] = |=| + !origSctnMark[ !i ]
+  enddo
+  do !i index !origPaneMark
+    !origPaneMark[ !i ] = |=| + !origPaneMark[ !i ]
+  enddo
+  do !i index !refSctnMark
+    !refSctnMark[ !i ] = |=| + !refSctnMark[ !i ]
+  enddo
+  do !i index !refPaneMark
+    !refPaneMark[ !i ] = |=| + !refPaneMark[ !i ]
+  enddo
+
+  -- sort original lists to speed up searching
+  -- !origSctnRef <-> !origSctnMark
+  !sortedIndices = !origSctnMark.sortedIndices( )
+  !origSctnMark.reIndex( !sortedIndices )
+  !origSctnRef.reIndex( !sortedIndices )
+  -- !origPaneRef <-> !origPaneMark
+  !sortedIndices = !origPaneMark.sortedIndices( )
+  !origPaneMark.reIndex( !sortedIndices )
+  !origPaneRef.reIndex( !sortedIndices )
+  -- !refSctnRef <-> !refSctnMark
+  !sortedIndices = !refSctnMark.sortedIndices( )
+  !refSctnMark.reIndex( !sortedIndices )
+  !refSctnRef.reIndex( !sortedIndices )
+  -- !refPaneRef <-> !refPaneMark
+  !sortedIndices = !refPaneMark.sortedIndices( )
+  !refPaneMark.reIndex( !sortedIndices )
+  !refPaneRef.reIndex( !sortedIndices )
+
+  -- Loop for each minorOperation
+  !!bocTotalOpCount = ( 0 )
+  do !minorOperation values !minorOpList
+
+    -- Set global variables
+    !!bocOpCount = ( 0 )
+    var !sctnList delete
+    var !otherSctnList delete
+    var !paneList delete
+    var !otherPaneList delete
+    !sctnList = ARRAY( )
+    !otherSctnList = ARRAY( )
+    !paneList = ARRAY( )
+    !otherPaneList = ARRAY( )
+    !start      = |$!!bocRefSite|
+
+    -- Start depends on whether we are comparing additions or deletions
+    if( !minorOperation eq |CHANGES| )then
+      do !i index !refSctnMark
+--         !test = !origSctnMark.findFirst( !refSctnMark[ !i ] )
+         !test = !!bocBinarySearch( !origSctnMark, !refSctnMark[ !i ] )
+         if( !test.set( ) )then
+           -- Is in both lists
+           !sctnList.append( !origSctnRef[ !test ] )
+           !otherSctnList.append( !refSctnRef[ !i ] )
+         endif
+      enddo
+      do !i index !refPaneMark
+--         !test = !origPaneMark.findFirst( !refPaneMark[ !i ] )
+         !test = !!bocBinarySearch( !origPaneMark, !refPaneMark[ !i ] )
+         if( !test.set( ) )then
+           -- Is in both lists
+           !paneList.append( !origPaneRef[ !test ] )
+           !otherPaneList.append( !refPaneRef[ !i ] )
+         endif
+      enddo
+    elseif( !minorOperation eq |ADDITIONS| )then
+      do !i index !refSctnMark
+--         !test = !origSctnMark.findFirst( !refSctnMark[ !i ] )
+         !test = !!bocBinarySearch( !origSctnMark, !refSctnMark[ !i ] )
+         if( !test.unset( ) )then
+           -- Is in new list, but not in old one
+           !sctnList.append( !refSctnRef[ !i ] )
+         endif
+      enddo
+      do !i index !refPaneMark
+--         !test = !origPaneMark.findFirst( !refPaneMark[ !i ] )
+         !test = !!bocBinarySearch( !origPaneMark, !refPaneMark[ !i ] )
+         if( !test.unset( ) )then
+           -- Is in new list, but not in old one
+           !paneList.append( !refPaneRef[ !i ] )
+         endif
+      enddo
+    elseif( !minorOperation eq |DELETIONS| )then
+      !start      = |$!!bocOrigSite|
+      do !i index !origSctnMark
+--         !test = !refSctnMark.findFirst( !origSctnMark[ !i ] )
+         !test = !!bocBinarySearch( !refSctnMark, !origSctnMark[ !i ] )
+         if( !test.unset( ) )then
+           -- Is in old list, but not in new
+           !sctnList.append( !origSctnRef[ !i ] )
+         endif
+      enddo
+      do !i index !origPaneMark
+--         !test = !refPaneMark.findFirst( !origPaneMark[ !i ] )
+         !test = !!bocBinarySearch( !refPaneMark, !origPaneMark[ !i ] )
+         if( !test.unset( ) )then
+           -- Is in old list, but not in new
+           !paneList.append( !origPaneRef[ !i ] )
+         endif
+      enddo
+    endif
+
+    -- Find the list of which there are two entries
+    if( !minorOperation eq |DELETIONS| )then
+
+      -- Sort SCTNs
+      !dupArray = ARRAY( )
+      !indexList = !sctnList.sortedIndices( )
+      !prev = ||
+      do !i values !indexList
+        !this = !sctnList[ !i ]
+        if( !this eq !prev )then
+          !dupArray.append( !sctnList[ !i ] )
+        endif
+        !prev = !this
+      enddo
+      !sctnList = !dupArray
+
+      -- Sort PANEs
+      !dupArray = ARRAY( )
+      !indexList = !paneList.sortedIndices( )
+      !prev = ||
+      do !i values !indexList
+        !this = !paneList[ !i ]
+        if( !this eq !prev )then
+          !dupArray.append( !paneList[ !i ] )
+        endif
+        !prev = !this
+      enddo
+      !paneList = !dupArray
+
+    endif
+
+    !in           = |in|
+    !prName       = ( fullname of $!!bocOrigSite )
+
+    -- Go to Start
+    $!start
+    handle( 2,109 )
+      -- Does not exist - for some reason
+      !logFile.writeRecord( || )
+      !logFile.writeRecord( | Element $!start does not exist| )
+      !logFile.writeRecord( || )
+      -- Set error flag
+      !error.severity = !!bocSevError
+      !error.status   = !!bocErrCompFail
+      !error.query    = !!bocQueNone
+      !!bocError( !error )
+      golabel /Finished
+    endhandle
+
+    -- Write header
+    if( !messageMode eq |FULL| )then
+      !logFile.writeRecord( || )
+      !logFile.writeRecord( || )
+      !logFile.writeRecord( |$!minorOperation to mapped entities in $!prName| )
+      !logFile.writeRecord( || )
+    endif
+
+    !bocType = |SCTN|
+    !lc       = ( 0 )
+    !tlc      = !sctnList.size( )
+    do !i index !sctnList
+      !lc = !lc + 1
+      !ref = |$!sctnList[ $!i ]|
+      if( !minorOperation eq |CHANGES| )then
+        -- Compare item more closely
+        !otherRef = |$!otherSctnList[ $!i ]|
+        !!bocCompLinMem( !bocType, !in, !prName, !otherRef, !ref, !mergeFile, !logFile, !messageMode, !linMemAttr )
+      else
+        skip if( !ref.dbref( ).type neq |SCTN| )
+        if( !minorOperation eq |ADDITIONS| )then
+          !!bocConvPlines( !ref )
+          !!bocAddItem( !ref, !mergeFile, !logFile, !messageMode )
+        elseif( !minorOperation eq |DELETIONS| )then
+          !!bocDeleteItem( !ref, !mergeFile, !logFile, !messageMode )
+        endif
+      endif
+      -- Progress report
+      !promptMessage = |$!!bocShortProduct Import: Linear Members - COMPARE - $!minorOperation|
+      !!bocUpdateProgress( !lc, !tlc, !incProgress, !promptMessage )
+    enddo
+
+    !bocType = |PANE|
+    !pc       = ( 0 )
+    !tpc      = !paneList.size( )
+    do !i index !paneList
+      !ref = |$!paneList[ $!i ]|
+      if( !minorOperation eq |CHANGES| )then
+        -- Compare item more closely
+        !otherRef = |$!otherPaneList[ $!i ]|
+        !!bocCompPlate( !bocType, !in, !prName, !otherRef, !ref, !mergeFile, !logFile, !messageMode, !plateAttr )
+      elseif( !minorOperation eq |ADDITIONS| )then
+        !!bocAddItem( !ref, !mergeFile, !logFile, !messageMode )
+      elseif( !minorOperation eq |DELETIONS| )then
+        !!bocDeleteItem( !ref, !mergeFile, !logFile, !messageMode )
+      endif
+      -- Progress report
+      !pc = !pc + 1
+      !promptMessage = |$!!bocShortProduct Import: Plates - COMPARE - $!minorOperation|
+      !!bocUpdateProgress( !pc, !tpc, !incProgress, !promptMessage )
+    enddo
+
+    !bocType = |GENSEC|
+    !lc       = ( 0 )
+    !tlc      = !sctnList.size( )
+    do !i index !sctnList
+      !lc = !lc + 1
+      !ref = |$!sctnList[ $!i ]|
+      if( !minorOperation eq |CHANGES| )then
+        -- Compare item more closely
+        !otherRef = |$!otherSctnList[ $!i ]|
+        !!bocCompCurMem( !bocType, !in, !prName, !otherRef, !ref, !mergeFile, !logFile, !messageMode, !linMemAttr )
+      else
+        skip if( !ref.dbref( ).type neq |GENSEC| )
+        if( !minorOperation eq |ADDITIONS| )then
+          !!bocConvPlines( !ref )
+          !!bocAddItem( !ref, !mergeFile, !logFile, !messageMode )
+        elseif( !minorOperation eq |DELETIONS| )then
+          !!bocDeleteItem( !ref, !mergeFile, !logFile, !messageMode )
+        endif
+      endif
+      -- Progress report
+      !promptMessage = |$!!bocShortProduct Import: Curved Members - COMPARE - $!minorOperation|
+      !!bocUpdateProgress( !lc, !tlc, !incProgress, !promptMessage )
+    enddo
+
+    -- Print result summary
+    if( !messageMode eq |FULL| )then
+      !logFile.writeRecord( |===========================| )
+      !logFile.writeRecord( |$!minorOperation >>>> $!!bocOpCount detected| )
+    endif
+    !!bocTotalOpCount = ( !!bocTotalOpCount + !!bocOpCount )
+
+  enddo
+
+  -- Now incorporate all the additions
+  -- Update Transfer details
+  !traNo = ( :FABTRANO of $!!bocConfigSite )
+  !revNo = ( :FABREVNO of $!!bocConfigSite + 1 )
+  -- Build text version
+  !trrvNo = !!bocVersionList.substring( !traNo, 1 ) + |.| + |$!revNo|
+  !mergeFile.writeRecord( |$!!bocConfigSite| )
+  !mergeFile.writeRecord( |UNLOCK| )
+  if( !!bocTotalOpCount gt 0 )then
+    !mergeFile.writeRecord( |:FABREVNO  ( $!revNo )| )
+    !mergeFile.writeRecord( |:FABTRRVNO  '$!trrvNo'| )
+    -- Update header details
+    call !!bocMergeHdr( !mergeFile, |$!!bocRefSite|, |$!!bocOrigSite| )
+  endif
+  !mergeFile.writeRecord( |LOCK| )
+
+  -- Transfer all those new items from holding area
+  -- Only proceed if there are new items
+  !struName = !!bocAddedObjArea + |/| + !trrvNo.trim( )
+  !struName = !!bocValidateName( !struName )
+  if( !!bocAddedObj.size( ) gt 0 )then
+    !mergeFile.writeRecord( |$!!bocOrigSite| )
+    $!!bocOrigSite
+    !type = ( type )
+    if( !type eq |SITE| )then
+      !mergeFile.writeRecord( |NEW ZONE| )
+    endif
+    !mergeFile.writeRecord( |NEW STRU $!struName| )
+    !mergeFile.writeRecord( |at E 0 WRT /*| )
+    !mergeFile.writeRecord( |ori Y is N WRT /* and Z is U WRT /*| )
+    if( !!bocImpdata.sortMode )then
+      -- Sort into FRMW according to :FABMgrade
+      !mergeFile.writeRecord( |!targetStru = ( ref )| )
+      !mergeFile.writeRecord( |call !!bocSortNewItems( $$!targetStru )| )
+    else
+      -- Just transfer the lot without sorting
+      !mergeFile.writeRecord( |new FRMW copy FRMW 1 of $!!bocSessAddedObj| )
+      !mergeFile.writeRecord( |rem ce add ce col $!!bocColAdded| )
+      !mergeFile.writeRecord( |FRMW 1 of $!!bocSessAddedObj| )
+      !mergeFile.writeRecord( |delete FRMW| )
+      handle( 2,113 )
+        -- Nothing added
+      endhandle
+    endif
+  endif
+
+  -- Shuffle deleted items to dead area
+  !struName = !!bocDeadObjArea + |/| + !trrvNo.trim( )
+  if( !!bocDeletedObj.size( ) gt 0 )then
+
+    -- Check we have a dead object area
+    $!!bocDeadObjArea
+    handle( 2,109 )
+      -- Dead object area does not exist
+      !error = !!bocMakeDeadArea( )
+    endhandle
+
+    !iDate = STRING( )
+    !iTime = STRING( )
+    !!bocgetdatetime( !iDate, !iTime )
+    !mergeFile.writeRecord( |ZONE 1 of $!!bocDeadObjArea| )
+    !mergeFile.writeRecord( |NEW STRU $!struName| )
+    !mergeFile.writeRecord( |at E 0 WRT /*| )
+    !mergeFile.writeRecord( |ori Y is N WRT /* and Z is U WRT /*| )
+    call !!bocMergeHdr( !mergeFile, |$!!bocRefSite|, |$!struName| )
+    !mergeFile.writeRecord( |$!struName| )
+    !mergeFile.writeRecord( |NEW FRMW| )
+    !mergeFile.writeRecord( |!ref = ( ref )| )
+    do !val values !!bocDeletedObj
+      !mergeFile.writeRecord( |$!val| )
+      !mergeFile.writeRecord( |!pos = ( pos $!!bocWRT )| )
+      !mergeFile.writeRecord( |!ori = ( ori $!!bocWRT )| )
+      !mergeFile.writeRecord( |$$!ref| )
+      !mergeFile.writeRecord( |include $!val| )
+      !mergeFile.writeRecord( |$!val| )
+
+      -- If this is deleted, the IDATE and ITIME variables will not have been set
+      !mergeFile.writeRecord( |:FABIDATE '$!iDate'| )
+      !mergeFile.writeRecord( |:FABITIME '$!iTime'| )
+
+      -- If necessary, unhitch it
+      if( !!bocUnhitchAll )then
+        !type = ( type of $!val )
+        if( !type eq |SCTN| )then
+          !mergeFile.writeRecord( |jois nulref| )
+          !mergeFile.writeRecord( |joie nulref| )
+        elseif( !type eq |PANE| )then
+        endif
+      endif
+
+      !mergeFile.writeRecord( |at $$!pos| )
+      -- this fails in debug mode for SCTN
+      !mergeFile.writeRecord( |ori $$!ori| )
+
+    enddo
+  endif
+
+  -- Return to base
+  !mergeFile.writeRecord( |$!!bocOrigSite| )
+
+  -- Finished
+  label /Finished
+  $!origin
+  return !error
+
+endfunction
+
+------------------------------------------------------------------------

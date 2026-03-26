@@ -1,0 +1,268 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+--  File:    mdsframeworkchecker.pmlobj
+--  Type:    Object Definition
+--  Group:    Multi Discipline Supports Application
+--  Keyword: MDS
+--  Module:   Design
+--  Replaces:
+--
+--  Author:   Carl Purseglove
+--  Created: Monday 8th July 2013
+--
+--
+--  Description:
+--  Object to hold the different checks which are performed when creating different types
+--  of frameworks.
+--  These checks have been turned into a global object from the files, mdsSetDat
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  check()                          BOOLEAN
+--  checkBore()                      BOOLEAN
+--  directionAllowed()               BOOLEAN
+--  directionAllowedSimple()         BOOLEAN
+--  getTemplate(STRING)              STRING
+--  mdsFrameworkChecker(STRING)      -
+--  mdsFrameworkChecker(STRING,FORM) -
+--  populateCheckCalls()             -
+--
+
+define object MDSFRAMEWORKCHECKER
+
+  member .softType is STRING
+  member .valid is BOOLEAN
+  member .template is STRING
+  member .config is MDSFRAMEWORKCHECKERCONFIG
+  member .checkCalls is ARRAY
+  member .currentUnits is COMUNITS
+  member .form is FORM
+  member .fromAtta is BOOLEAN
+
+endobject
+
+--removed because we need to investigate the prelim mechanism in the re-designed architecture
+--revisit
+$(
+define method .mdsFrameworkChecker(!softType is STRING, !form is FORM)
+$)
+
+define method .mdsFrameworkChecker(!softType is STRING)
+
+  --removed because we need to investigate the prelim mechanism in the re-designed architecture
+  --revisit
+  $(
+  !this.form = !form
+  $)
+
+  !this.softType = !softType
+  !this.currentUnits = !!kGetSetUnits()
+  !this.config = object MDSFRAMEWORKCHECKERCONFIG()
+  !this.getTemplate(!softType)
+  !this.populateCheckCalls()
+
+  --removed because we need to investigate the prelim mechanism in the re-designed architecture
+  --revisit
+  $(
+    !this.fromAtta = !this.form.support.preliminaryStore.set()
+  $)
+
+
+endmethod
+
+define method .check() is BOOLEAN
+
+  !checks = !this.config.$!this.softType
+  !checksArray = !checks.split(',')
+
+  do !i indices !checksArray
+    if !checksArray[!i].eq('1') then
+      !call = !this.checkCalls[!i]
+      !ok = $!call
+      if !ok eq FALSE then
+        return FALSE
+      endif
+    endif
+  enddo
+
+  return TRUE
+
+endmethod
+
+define method .populateCheckCalls()
+
+  !this.checkCalls[1] = '!this.directionAllowed()'
+  !this.checkCalls[2] = '!this.directionAllowedSimple()'
+  !this.checkCalls[3] = '!this.checkBore()'
+
+endmethod
+
+define method .getTemplate(!softType is STRING) is STRING
+
+  !templateAppldwName = !!mdsOptions.templates.val
+
+  !possibleSuffix = ARRAY()
+  !possibleSuffix.append('')
+  !possibleSuffix.append('H')
+  !possibleSuffix.append('V')
+  !possibleSuffix.append('A')
+  !possibleSuffix.append('B')
+  !possibleSuffix.append('C')
+  !possibleSuffix.append('D')
+
+  !this.template = ''
+
+  do !setTemplate values !possibleSuffix
+    !dbref = object DBREF()
+    !stringDbref = !templateAppldwName & '/' & !softType & !setTemplate
+    !dbref = !stringDbref.dbref()
+      handle any
+      elsehandle none
+        !this.template = !dbref.name
+        break
+      endhandle
+  enddo
+
+  return !this.template
+
+--revisit These can be deleted before release as this is an example of a point solution being replaced by a generic solution.
+  --if(!this.softType.eq('FT03')) then
+    --!this.template = '/MDS/FRAMES/FT03-HORI'
+  --elseif(!this.softType.eq('FT04')) then
+    --!this.template = '/MDS/FRAMES/FT04-HORI'
+  --else
+    --!this.template = '/MDS/FRAMES/$!softType'
+  --endif
+
+endmethod
+
+--CHECK 1
+define method .directionAllowed() is BOOLEAN
+
+  -- Check if element to support is NOT Vertical and within the Maximum Slope Allowed,
+  -- for Horizontal elements, displayed on the 'Settings>Options...' form.
+  if (!!ce.ahlist.findFirst('STRU').set()) then
+    !!alert.message ('Invalid type picked.')
+    return FALSE
+  endif
+
+  !currcomp = !!ce
+  if (!!ce.type eq 'BRAN') then
+    !hdir = hdir wrt /*
+  else
+    !hdir = pl dir wrt /*
+    handle ANY
+      !hdir = !!ce.pdir[2].wrt(world)
+    endhandle
+  endif
+
+  if !this.softType inset ('FT19','CT04','CT05') then
+    if (!hdir neq U and !hdir neq D ) then
+      if (!!mdsgradient(!currcomp)) then
+        !!alert.message ('The rack identified is not within the maximum slope for horizontal rack as defined in the application defaults ($!!mdsOptions.slope.val)')
+        !!kRestoreUnits(!this.currentUnits)
+
+        --removed because we need to investigate the prelim mechanism in the re-designed architecture
+        --revisit
+        $(
+        if !this.fromAtta then
+          !!mdsCancelSupp(!this.form)
+        endif
+        $)
+
+        return FALSE
+      endif
+    endif
+  endif
+
+  -- Check that the :MDSHv attribute of the template zone to see if horizontal
+  -- or vertical pipes are allowed
+
+  if !!mdschecktemp(!this.template, '$!hdir').not() then
+    !!kRestoreUnits(!this.currentUnits)
+
+    --removed because we need to investigate the prelim mechanism in the re-designed architecture
+    --revisit
+    $(
+    if !this.fromAtta then
+      !!mdsCancelSupp(!this.form)
+    endif
+    $)
+
+    return FALSE
+  endif
+
+  return TRUE
+
+endmethod
+
+--CHECK 2
+define method .directionAllowedSimple() is BOOLEAN
+
+  -- Check that HVAC or Rack is within the Maximum Slope Allowed,
+  -- for Horizontal Pipes, displayed on the 'Settings>Options...' form.
+  !currcomp = !!ce
+
+  if (!!mdsgradient(!currcomp)) then
+    !!alert.message ('The element identified is not within the maximum slope for horizontal elements as defined in the application defaults ($!!mdsOptions.slope.val)')
+    !!kRestoreUnits(!this.currentUnits)
+
+    --removed because we need to investigate the prelim mechanism in the re-designed architecture
+    --revisit
+    $(
+    if !this.fromAtta then
+      !!mdsCancelSupp(!this.form)
+    endif
+    $)
+
+    return FALSE
+  endif
+  return TRUE
+endmethod
+
+--CHECK 3
+define method .checkBore() is BOOLEAN
+
+  -- Check if the bore of the identified pipe does not exceed the maximum allowed bore
+  !checkBore = object MDSCHECKFRAME()
+
+  if !checkBore.bores('$!this.template').not() then
+    !!kRestoreUnits(!this.currentUnits)
+    !bore = abore
+    handle any
+      !bore = hbore
+    endhandle
+    !minBore = :MDSMinBore of $!this.template
+    !maxBore = :MDSMaxBore of $!this.template
+    if(!this.currentUnits.isImperialSavedBore().not()) then
+      !sMinBore = !minBore
+      !sMaxBore = !maxBore
+    else
+      !sMinBore = ( DIST ( NOMBORE ( false , $!minBore ) , false , false , true , 4 , false ) )
+      !sMaxBore = ( DIST ( NOMBORE ( false , $!maxBore ) , false , false , true , 4 , false ) )
+    endif
+    !!alert.error('Standard not available at this bore! ($!bore). Minimum ($!sMinBore) Maximum ($!sMaxBore)')
+    !!kRestoreUnits(!this.currentUnits)
+
+    --removed because we need to investigate the prelim mechanism in the re-designed architecture
+    --revisit
+    $(
+    if !this.fromAtta then
+      !!mdsCancelSupp(!this.form)
+    endif
+    $)
+
+    return FALSE
+  endif
+
+  return TRUE
+
+endmethod

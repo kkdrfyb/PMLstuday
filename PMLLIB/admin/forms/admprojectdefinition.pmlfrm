@@ -1,0 +1,541 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            admprojectdefinition.pmlfrm
+--    Type:          Form Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Mon Dec 16 16:29:20 2013
+--
+--  Description:     View project definition data to check validity of the structure
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  admProjectDefinition()           -                   Constructor Method
+--  createMDB()                      -                   Run COR MDB setup
+--  delete()                         -                   Delete COR setup (for hub or satellite)
+--  init()                           -                   Initialise Method
+--  mdbPopupRightClick(ARRAY)        -                   Right click options
+--  popupRightClick(ARRAY)           -                   Right click options
+--  selectLocation()                 -                   Callback for change to target location
+--  update()                         -                   Update the form
+--
+------------------------------------------------------------------------
+
+!globalProject = !!admControl.isValid('Global')
+!isHub         = true
+if( !globalProject ) then
+  !isHub = !!dbrGlbCurLocRf().eq(!!dbrGlbHubLocRf())
+endif
+
+import 'GridControl'
+handle any
+endhandle
+using namespace 'Aveva.Core.Presentation'
+
+layout form !!admProjectDefinition resize
+
+  -- base name for this COR configuration
+  frame .baseNameFrame panel at xmin ymin anchor t+l+r width 99
+    paragraph .baseName              at x0.5 y0.2         anchor l+t  text |Base Name: |  width 24
+    paragraph .projectDefinitionDate at xmax+2 ymin       anchor t+l+r text '' width 25 lines 1
+  exit
+
+  frame .tabs tabset  anchor all at xmin.baseName ymax+0.25
+    -- disciplines
+    frame .tableFrame 'Project Definition'  anchor all width 99 height 16
+     frame .tableGridFrame panel anchor all width 98
+       container .tableGridContainer nobox PmlNetControl 'NET' dock fill height 15 width 50
+     exit
+    exit
+    -- baselines
+    frame .baselineFrame 'Baseline Definition'  anchor all width 99 height 16
+     frame .baselineGridFrame panel anchor all width 98
+       container .baselineGridContainer nobox PmlNetControl 'NET' dock fill height 15 width 50
+     exit
+    exit
+    -- MDB
+    frame .mdbFrame 'MDB Definition' anchor all width 99 height 16
+     frame .mdbGridFrame panel anchor all width 98
+       container .mdbGridContainer nobox PmlNetControl 'NET' dock fill height 15 width 50
+     exit
+    exit
+  exit
+
+  button .refresh at xmax form-size y0 pixmap height 32 width 32 anchor t+r
+
+  -- table content management objects
+  member .tableGrid      is NETGRIDCONTROL
+  member .projectTable   is ADMTABLE
+  member .mdbGrid        is NETGRIDCONTROL
+  member .mdbTable       is ADMTABLE
+  member .baselineGrid   is NETGRIDCONTROL
+  member .baselineTable  is ADMTABLE
+  -- object that calculates the teams, MDBs and databases that are required and creates them
+  member .commonObjectRevisioning is ADMENGINEERINGDATABASES
+
+exit
+
+------------------------------------------------------------------------
+--
+-- Method:      .admProjectDefinition()
+--
+-- Description: Constructor Method
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .admProjectDefinition()
+
+  -- Initialise variables
+  !globalProject  = !!admControl.isValid('Global')
+
+  -- Form Properties
+  !this.formTitle = 'Interdisciplinary Project Data'
+  !this.initCall  = '!this.init()'
+
+  -- Callbacks
+  !this.refresh.callback    = '!this.init()'
+
+  -- Icons
+  !this.refresh.addPixmap('AvevaSharedIcons>ID_REFRESH>32')
+  !this.refresh.setTooltip('Refresh')
+
+  -- Initialise NETGRIDCONTROL
+  using namespace 'Aveva.Core.Presentation'
+  !this.tableGrid = object NETGRIDCONTROL()
+  !this.tableGridContainer.control = !this.tableGrid.handle()
+
+  -- Discipline Grid Properties
+  !this.tableGrid.columnExcelFilter(true)
+  !this.tableGrid.displayNulrefAs('Nulref')
+  !this.tableGrid.displayUnsetAs('Unset')
+  !this.tableGrid.editableGrid(false)
+  !this.tableGrid.fixedHeaders(true)
+  !this.tableGrid.fixedRows(false)
+  !this.tableGrid.headerSort(true)
+  !this.tableGrid.outlookGroupStyle(true)
+  !this.tableGrid.setLabelVisibility(true)
+  !this.tableGrid.singleRowSelection(true)
+  !this.tableGrid.updates(true)
+  !this.tableGrid.columnSummaries(false)
+
+  -- Discipline Grid Headings
+  !this.projectTable.clearHeadings()
+  !this.projectTable.addColumn('Type', |( IFTRUE(TYPE EQ 'PRADIS', 'Consumer Extract', 'Discipline Data' ))|)
+  !this.projectTable.addColumn('Discipline/Baseline', |IFTRUE(TYPE EQ 'PRDISL', ATTRIB NAMN OF DISCIF, IFTRUE(TYPE OF PDISLF EQ 'PRBASL', ATTRIB NAMN OF BASELF OF PDISLF, ATTRIB NAMN OF DISCIF OF PDISLF))|)
+  if(!globalProject) then
+    !this.projectTable.addColumn('Location', |IFTRUE(TYPE EQ 'PRDISL', ATTRIB NAMN OF LOCRF, ATTRIB NAMN OF LOCRF OF PDISLF)|)
+  endif
+  !this.projectTable.addColumn('Code', |IFTRUE(TYPE EQ 'PRDISL', ATTRIB PRCODE OF DISCIF, IFTRUE(TYPE OF PDISLF EQ 'PRBASL', ATTRIB PRCODE OF BASELF OF PDISLF, ATTRIB PRCODE OF DISCIF OF PDISLF))|)
+  !this.projectTable.addColumn('Database', |IFTRUE(TYPE EQ 'PRDISL', ATTRIB NAMEDB OF PRDDBF, ATTRIB NAMEDB OF PCONXF)|)
+  if(!globalProject) then
+    !this.projectTable.addColumn('Primary at', |IFTRUE(TYPE EQ 'PRDISL', ATTRIB PRMLOC OF PRDDBF, ATTRIB PRMLOC OF PCONXF)|)
+  endif
+
+  -- Baseline table
+  !this.baselineGrid = object NETGRIDCONTROL()
+  !this.baselineGridContainer.control = !this.baselineGrid.handle()
+
+  -- Baseline Grid Properties
+  !this.baselineGrid.columnExcelFilter(true)
+  !this.baselineGrid.displayNulrefAs('Nulref')
+  !this.baselineGrid.displayUnsetAs('Unset')
+  !this.baselineGrid.editableGrid(false)
+  !this.baselineGrid.fixedHeaders(true)
+  !this.baselineGrid.fixedRows(false)
+  !this.baselineGrid.headerSort(true)
+  !this.baselineGrid.outlookGroupStyle(true)
+  !this.baselineGrid.setLabelVisibility(true)
+  !this.baselineGrid.singleRowSelection(true)
+  !this.baselineGrid.updates(true)
+  !this.baselineGrid.columnSummaries(false)
+
+  -- Baseline Grid Headings
+  !this.baselineTable.clearHeadings()
+  !this.baselineTable.addColumn('Baseline', |IFTRUE(TYPE EQ 'PRBASL', ATTRIB NAMN OF BASELF, ATTRIB NAMN OF DISCIF OF PDISLF)|)
+  if(!globalProject) then
+    !this.baselineTable.addColumn('Location', |IFTRUE(TYPE EQ 'PRBASL', ATTRIB NAMN OF LOCRF, ATTRIB NAMN OF LOCRF OF PDISLF)|)
+  endif
+  !this.baselineTable.addColumn('Code', |IFTRUE(TYPE EQ 'PRBASL', ATTRIB PRCODE OF BASELF, ATTRIB PRCODE OF DISCIF OF PDISLF)|)
+
+  -- MDB table
+  !this.mdbGrid = object NETGRIDCONTROL()
+  !this.mdbGridContainer.control = !this.mdbGrid.handle()
+
+  -- Discipline Grid Properties
+  !this.mdbGrid.columnExcelFilter(true)
+  !this.mdbGrid.displayNulrefAs('Nulref')
+  !this.mdbGrid.displayUnsetAs('Unset')
+  !this.mdbGrid.editableGrid(false)
+  !this.mdbGrid.fixedHeaders(true)
+  !this.mdbGrid.fixedRows(false)
+  !this.mdbGrid.headerSort(true)
+  !this.mdbGrid.outlookGroupStyle(true)
+  !this.mdbGrid.setLabelVisibility(true)
+  !this.mdbGrid.singleRowSelection(true)
+  !this.mdbGrid.updates(true)
+  !this.mdbGrid.columnSummaries(false)
+
+  -- Discipline Grid Headings
+  !this.mdbTable.clearHeadings()
+  !this.mdbTable.addColumn('Type', |IFTRUE(NOT UNSET(BASELF), 'Baseline', IFTRUE(NOT UNSET(DISCIF), 'Discipline', 'Error'))|)
+  !this.mdbTable.addColumn('Discipline/Baseline', |IFTRUE(NOT UNSET(BASELF), ATTRIB NAMN OF BASELF, ATTRIB NAMN OF DISCIF)|)
+  !this.mdbTable.addColumn('Code', |IFTRUE(NOT UNSET(BASELF), ATTRIB PRCODE OF BASELF, ATTRIB PRCODE OF DISCIF)|)
+  !this.mdbTable.addColumn('Maturity Level', |ATTRIB NAMN OF MATURF|)
+  !this.mdbTable.addColumn('M.Code', |ATTRIB PRCODE OF MATURF|)
+  !this.mdbTable.addColumn('MDB', |ATTRIB NAMN OF PRMDBF|)
+  !this.mdbTable.addColumn('Description', |ATTRIB DESC OF PRMDBF|)
+
+  -- Events handled
+  !this.tableGrid.addEventHandler('onPopup', !this, 'popupRightClick')
+
+  !projectMenu = !this.newMenu('corProjectMenu')
+  !projectMenu.add( 'CALLBACK', 'Export to Excel...', '!!exportToExcel(!this.tableGrid, |.xls|, |Save Project Definition As|)' )
+  !projectMenu.add( 'CALLBACK', 'Print Preview...',|!this.tableGrid.printPreview()| )
+  !this.tableGridContainer.popup = !projectMenu
+
+  -- Events handled
+  !this.baselineGrid.addEventHandler('onPopup', !this, 'popupRightClick')
+
+  !baselineMenu = !this.newMenu('corBaselineMenu')
+  !baselineMenu.add( 'CALLBACK', 'Export to Excel...', '!!exportToExcel(!this.baselineGrid, |.xls|, |Save Baseline Definition As|)' )
+  !baselineMenu.add( 'CALLBACK', 'Print Preview...',|!this.baselineGrid.printPreview()| )
+  !this.baselineGridContainer.popup = !baselineMenu
+
+  -- Events handled
+  !this.mdbGrid.addEventHandler('onPopup', !this, 'mdbPopupRightClick')
+
+  !mdbMenu = !this.newMenu('corMdbMenu')
+  !mdbMenu.add( 'CALLBACK', 'Export to Excel...', '!!exportToExcel(!this.mdbGrid, |.xls|, |Save Project Definition As|)' )
+  !mdbMenu.add( 'CALLBACK', 'Print Preview...',|!this.mdbGrid.printPreview()| )
+  !this.mdbGridContainer.popup = !projectMenu
+
+  -- initialise global locations
+  if( !globalProject ) then
+    !hubRef = !!dbrGlbHubLocRf()
+    !isHub  = !!dbrGlbCurLocRf().eq(!hubRef)
+    if( !isHub ) then
+      !project   = CURRENT PROJECT
+      !locations = !project.locations()
+      !rText     = ARRAY()
+      !dText     = ARRAY()
+      do !loc values !locations
+        !locRef = !loc.refno.dbref()
+        !rText.append(!loc.refno)
+        if (!locRef eq !hubRef) then
+          !dText.append( !locRef.namn + ' (Hub)' )
+        else
+          if( !locRef.linit ) then
+            !dText.append( !locRef.namn )
+          else
+            !dText.append( !locRef.namn + ' (Uninitialised)' )
+          endif
+        endif
+      enddo
+    else
+      -- at a satellite
+
+    endif
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .init()
+--
+-- Description: Initialise Method
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .init()
+
+  -- update form gadgets
+  !this.update()
+
+  -- if this is a global project, initialise allocate to inactive
+  !isGlobalProject = !!admControl.isValid('Global')
+  if( !isGlobalProject ) then
+    !this.selectLocation()
+  endif
+
+endmethod
+------------------------------------------------------------------------
+--
+-- Method:      .update()
+--
+-- Description: Update the form
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .update()
+
+  -- initialise the project definition
+  !projectDefinition = !this.commonObjectRevisioning.getProjectDefinitions()
+  if( !projectDefinition.empty() ) then
+    -- no project definition found
+    !this.commonObjectRevisioning.initialiseForProjectDefinition(object DBREF())
+    !this.projectDefinitionDate.val = ''
+  else
+    !this.commonObjectRevisioning.initialiseForProjectDefinition(!projectDefinition[1])
+    !this.projectDefinitionDate.val = 'Created on: ' + !this.commonObjectRevisioning.getProjectDefinitionDateString(!this.commonObjectRevisioning.getBaseName())
+  endif
+  !baseName = !this.commonObjectRevisioning.getBaseName()
+  !this.baseName.val = 'Base Name: ' + !baseName
+
+  -- PROJECT
+  !definitionRef = !this.commonObjectRevisioning.getProjectDefinitionForBaseName(!baseName)
+  !collection    = object COLLECTION()
+  !collection.scope(!definitionRef)
+  !collection.addType('PRDISL')
+  !collection.addType('PRADIS')
+  !disciplineElements = !collection.results()
+  !this.projectTable.setReferences(!disciplineElements)
+
+  using namespace 'Aveva.Core.Presentation'
+  !ndsd = object NETDATASOURCE('CORProjectReview', !this.projectTable.getExpressions(), !this.projectTable.getHeadings(), !this.projectTable.getReferences())
+  !this.tableGrid.bindToDataSource(!ndsd)
+  !this.tableGrid.refreshAllFilters()
+  !this.tableGrid.refreshVisibleRegion()
+  !this.tableGrid.autoFitColumns()
+
+  -- BASELINE
+  !collection       = object COLLECTION()
+  !collection.scope(!definitionRef)
+  !collection.addType('PRBASL')
+  !baselineElements = !collection.results()
+  !this.baselineTable.setReferences(!baselineElements)
+
+  !ndsb = object NETDATASOURCE('CORProjectReview', !this.baselineTable.getExpressions(), !this.baselineTable.getHeadings(), !this.baselineTable.getReferences())
+  !this.baselineGrid.bindToDataSource(!ndsb)
+  !this.baselineGrid.refreshAllFilters()
+  !this.baselineGrid.refreshVisibleRegion()
+  !this.baselineGrid.autoFitColumns()
+
+  -- MDB
+  !mdbRef        = !this.commonObjectRevisioning.getDefinitionMDB(!baseName)
+  !collection    = object COLLECTION()
+  !collection.scope(!mdbRef)
+  !collection.addType('MATMDB')
+  !mdbElements   = !collection.results()
+  !this.mdbTable.setReferences(!mdbElements)
+
+  !ndsm = object NETDATASOURCE('CORMdbReview', !this.mdbTable.getExpressions(), !this.mdbTable.getHeadings(), !this.mdbTable.getReferences())
+  !this.mdbGrid.bindToDataSource(!ndsm)
+  !this.mdbGrid.refreshAllFilters()
+  !this.mdbGrid.refreshVisibleRegion()
+  !this.mdbGrid.autoFitColumns()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .createMDB()
+--
+-- Description: Run COR MDB setup
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createMDB()
+
+  -- run the COR MDB set up
+  !result = !this.commonObjectRevisioning.createOnlyMDB()
+
+  if( !result.not() ) then
+    -- COR run failed
+    if( !this.commonObjectRevisioning.errorMessages.empty() ) then
+      !this.summary1.val = 'Unspecified error found during COR MDB configuration'
+    else
+      !this.summary1.val = !this.commonObjectRevisioning.errorMessages[1]
+    endif
+    !this.summary2.val = ' '
+    !this.summary3.val = ' '
+    !this.summary3.val = !this.commonObjectRevisioning.mdbMessage[1]
+    !!alert.error(!this.summary1.val)
+    !this.logButton.visible = false
+  else
+    -- COR run OK
+    if( !this.commonObjectRevisioning.mdbMessage.empty() ) then
+      !this.summary3.val = 'MDBs created'
+    else
+      !this.summary3.val = 'At least one MDB was not created'
+    endif
+    -- output log file
+    !this.writeLogFile()
+    -- show log file details link
+    !this.logButton.visible = !this.lastLogFile.trim().empty().not()
+  endif
+
+  !this.updateAdminElementsGrid()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .selectLocation()
+--
+-- Description: Callback for change to target location
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .selectLocation()
+return
+  -- set single location  for COR configuration
+  !isGlobalProject = !!admControl.isValid('Global')
+  if( !isGlobalProject.not() ) then
+    return
+  endif
+
+  -- location selection only at the hub
+  if(!!dbrGlbCurLocRf() neq !!dbrGlbHubLocRf() ) then
+    return
+  endif
+
+  -- get location record and set DB allocation option
+  !locRef = !this.location.selection().dbref()
+  !hubRef = !!dbrGlbHubLocRf()
+  -- allocate not needed if at the bub
+  if (!locRef eq !hubRef) then
+  else
+  endif
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      .delete()
+--
+-- Description: Delete COR setup (for hub or satellite)
+--
+-- Method Type: Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .delete()
+
+  !isGlobalProject = !!admControl.isValid('Global')
+
+  if( !this.commonObjectRevisioning.isCreated().not() ) then
+    !!alert.warning('No interdisciplinary project database found, so nothing has been deleted')
+    return
+  endif
+
+  if( !isGlobalProject ) then
+    if(!!dbrGlbCurLocRf() neq !!dbrGlbHubLocRf() ) then
+      !answer = !!alert.confirm('Databases can only be deleted at the hub. MDBs can be deleted at a satellite. Are you sure that you want to delete the project definition MDBs?')
+      if( !answer eq 'YES' ) then
+        !this.commonObjectRevisioning.deleteEngineeringMDB()
+        -- update admin elements form
+        !this.updateAdminElementsGrid()
+      endif
+      return
+    endif
+  endif
+
+  if( !this.commonObjectRevisioning.isPopulated() ) then
+    if( !isGlobalProject ) then
+      !message = 'Databases cannot be deleted because data has been stored in at least one database or databases have been allocated to another location'
+    else
+      !message = 'Databases cannot be deleted because data has been stored in at least one database'
+    endif
+    !!alert.warning(!message)
+    return
+  endif
+
+  !answer = !!alert.confirm('Are you sure that you want to delete the project definition and all databases for base name ' + !this.commonObjectRevisioning.getBaseName() + '?')
+  if( !answer eq 'NO' ) then
+    return
+  endif
+
+  -- delete all data related to this base name
+  !this.commonObjectRevisioning.deleteAll()
+  -- update admin elements form
+  !this.updateAdminElementsGrid()
+  -- update this form
+  !this.init()
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      popupRightClick
+--
+-- Description: Right click options
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       Popup position and selected element references
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .popupRightClick(!data is ARRAY)
+
+  if( not defined(!data[2]) ) then
+    !!alert.error('Cannot perform this operation on an empty list')
+    return
+  endif
+
+  !this.tableGridContainer.showPopup(!data[0], !data[1])
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      mdbPopupRightClick
+--
+-- Description: Right click options
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       Popup position and selected element references
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .mdbPopupRightClick(!data is ARRAY)
+
+  if( not defined(!data[2]) ) then
+    !!alert.error('Cannot perform this operation on an empty list')
+    return
+  endif
+
+  !this.mdbGridContainer.showPopup(!data[0], !data[1])
+
+endmethod

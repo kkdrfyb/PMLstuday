@@ -1,0 +1,241 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:       Mdsspllist.pmlfnc
+-- Type:       Function Definition
+-- Group:      Multi Discipline Supports Application
+-- Keyword:    MDS
+-- Module:     design
+-- Replaces:
+--
+-- Author:     Wayne Dodwell
+-- Created:    Tuesday 21st April 1998
+--
+--
+-- Description:
+-- Function to ADD or REMOVE an Existing Support to Create a Special
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1     R         STRING       ADD    - Add existing support to the list
+--                              or  REMOVE - Remove selected support from the list
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+define function !!mdsspllist(!option is STRING)
+
+  -- Initialise Variables
+  !form  = !!mdsSupportEditor
+  !dtext = !form.supportList.dtext
+  !stru  = false
+
+  ---- Check that SPECIAL Structure Currently being Created is NOT Added to the List
+  --    if (!form.strname.val.trim() eq !!mdsSupportEditor.existName.val.trim()) then
+  --      !!alert.error('Cannot $!option the SPECIAL Structure being Created to the Support List')
+  --      return
+  --    endif
+
+  -- Add Existing Standard Support to List
+  --------------------------------------------------------------------------------
+  if (!option.eq('ADD')) then
+
+    if (!!mdsSupportEditor.existName.val.eq('unset')) then
+      !!alert.error('Nothing to Add. Select a Standard Support')
+      !!mdsSupportEditor.existName.val   = 'unset'
+      return
+    else
+      !string = '/' & !!mdsSupportEditor.existName.val
+      !dbref  = !string.dbref()
+      if (!dbref.badref()) then
+        -- Invalid DBREF
+        !!alert.error('Element does not exist. Nothing to Add. Select a Standard Support')
+        !!mdsSupportEditor.existName.val   = 'unset'
+        return
+      else
+        -- Check for WRITE access to database
+        var !write exists $!dbref update
+        if ('$!write' neq 'TRUEC') then
+          !!alert.error('The selected support is in a read-only database and may not be included in this Special Support')
+          !!mdsSupportEditor.existName.val   = 'unset'
+          return
+        endif
+        -- Valid DBREF
+        !dtext.append(!!mdsSupportEditor.existName.val)
+        !dtext.unique()
+        !form.supportList.dtext = !dtext
+        !!mdsSupportEditor.existName.val   = 'unset'
+      endif
+      -- Enhance All Support Members Included in Special Framework Support Type
+      !spldata = !!mdssplcollect(!dtext)
+      !!mdsSpecial.specialmem = !spldata
+      !!mdsSpecial.specialmem.unique()
+      !!kenhancelist(!!mdsSpecial.specialmem)
+      !!mdsSpecial.supportmem.clear()
+    endif
+
+  elseif (!option.eq('REMOVE')) then
+
+    -- Remove Existing Standard Support from List
+    --------------------------------------------------------------------------------
+    if (!form.supportList.dtext.empty().not()) then
+
+      ------------------------------------
+      -- Added code - 16june1998 - wd -
+
+      -- Check if REMOVING '1st' in List that the NEW '1st' in LIST(ie. the new MASTER Support),
+      -- eg. 2nd in List, has an ASSOCIATED STRUCTURE
+      if (!form.supportList.dtext.size().gt(1)) then
+        if (!!mdsSupportEditor.supportList.val.eq(1)) then
+          -- Check type of 2nd in List is a STRU and not an ATTA only Support
+          !numtwo = '/' & !form.supportList.dtext[2]
+          !members = object MDSSUPPORTMEMBERS(!numtwo.dbref())
+          !xsupptyp = !!mdsSupportEditor.selectA.selection('dtext').upcase()
+          if (!members.stru.size().eq(0)) then
+            if (!form.supportList.dtext.size().eq(2)) then
+              !!alert.error('Unable to remove the Selected Support, as the remaining Support in the list does not have an Associated Structure.')
+              return
+            else
+              -- Make the next Support with a Structure and of the Correct Support Type the MASTER, or if 'ATTA' ONLY supports exist, then abort
+              do !num index !dtext
+                skip if (!num.eq(1))
+                !string$!num = '/' & !dtext[!num]
+                !currname  = !string$!num
+                !currdbref = !currname.dbref()
+                !members = object MDSSUPPORTMEMBERS(!currdbref)
+                if (!members.stru.size().neq(0)) then
+                  !spectype  = !!mdsspltype(!!mdsSupportEditor.selectA.selection('rtext'),!currdbref,'REMOVE')
+                  if (!spectype[1]) then
+                    !stru = true
+                    -- The !master variable contains the name of the new MASTER Support, which is to be made FIRST
+                    -- in the LIST at the end of this function.
+                    !master = !currdbref.namn
+                    break
+                  else
+                    !stru = false
+                    skip
+                  endif
+                endif
+              enddo
+              if (!stru.not()) then
+                !!alert.error('Unable to remove the Selected Support, as none of the remaining Supports in the list have an Associated Structure, or none are of the correct type to be the Master for a $!xsupptyp')
+                return
+              endif
+            endif
+            ------------------------------------
+
+          else
+            -- Element '!numtwo.dbref().type.string().eq('STRU')'
+            if (!form.supportList.dtext.size().eq(2)) then
+              -- Support is a Structure - However Is the Support Type Allowable in the Current Special being Constructed
+              !currdbref = !numtwo.dbref()
+              !spectype  = !!mdsspltype(!!mdsSupportEditor.selectA.selection('rtext'),!currdbref,'REMOVE')
+              if (!spectype[1]) then
+                !stru = true
+                !master = !currdbref.namn
+              else
+                !!alert.error('Unable to remove the Selected Support, as the remaining Support in the list is a $!spectype[2] Support, which may not be the Master for a $!<xsupptyp>')
+                return
+              endif
+
+            else
+
+              -- If Number of Supports in List is Greater than '2'
+              -- Make the next 'MDS' or 'SPECIAL' Support the MASTER, or if NONE exist in the list, then abort
+              do !index index !dtext
+                skip if (!index.eq(1))
+                !next$!index = '/' & !dtext[!index]
+                !currname      = !next$!index
+                !currdbref     = !currname.dbref()
+                !spectype      = !!mdsspltype(!!mdsSupportEditor.selectA.selection('rtext'),!currdbref,'REMOVE')
+                if (!spectype[1]) then
+                  !stru = true
+                  -- The !master variable contains the name of the new MASTER Support, which is to be made FIRST
+                  -- in the LIST at the end of this function.
+                  !master = !currdbref.namn
+                  break
+                else
+                  !stru = false
+                  skip
+                endif
+              enddo
+              if (!stru.not()) then
+                !!alert.error('Unable to remove the Selected Support, as all of the remaining Supports in the list are either HVAC or RACKING Supports, which may not be the Master for a $!<xsupptyp>')
+                return
+              endif
+            endif
+          endif
+          ------------------------------------
+        endif
+      endif
+
+      -- Added code - 16june1998 -wd - END
+      ------------------------------------
+
+      -- Enhance All Support Members Remaining in Special Framework Support Type
+      unenhance all
+      !removesupp   = ARRAY()
+      !supportsleft = ARRAY()
+      do !col index !!mdsSpecial.specialmem
+        if (!!mdsSpecial.specialmem[!col].namn.match(!form.supportList.selection('dtext')).eq(1)) then
+
+          -- Put all REMOVED References into an array
+          !removesupp.append(!!mdsSpecial.specialmem[!col])
+
+        endif
+      enddo
+      -- Remove all References to Support being REMOVED from List
+      !supportsleft    = !!mdsSpecial.specialmem.difference(!removesupp)
+      !!mdsSpecial.specialmem = !supportsleft
+      !dtext.remove(!form.supportList.val)
+      !dtext.unique()
+
+      aid clear all $!!<mdsSpecial.aidNumber>
+
+      ------------------------------------
+      -- Added code - 16june1998 - wd -
+
+      -- Ensure the new MASTER support is set correctly in the List gadget, ie. FIRST in the List
+      -- ReOrder the LIST Gadget if required, (ie: !master has an associated structure or is a 'MDS' or a 'SPECIAL' Support).
+      if (!stru) then
+        !xnum = !dtext.findfirst(!master)
+        !dtext.remove(!xnum)
+        !dtext.insert(1,!master)
+      endif
+
+      -- Added code - 16june1998 - wd - END
+      ------------------------------------
+
+      -- Reset Display List of Support Names
+      !form.supportList.dtext = !dtext
+      !!mdsSpecial.specialmem.unique()
+      -- Reset Master Support to the First in the List
+      if (!form.supportList.dtext.empty().not()) then
+        !!mdsSupportEditor.masterSupportName.val = 'Master Support is: ' & !!mdsSupportEditor.supportList.dtext[1]
+      endif
+    else
+      -- Empty Gadget
+      !!mdsSpecial.supportmem.clear()
+      !!mdsSpecial.specialmem.clear()
+      !!mdsSupportEditor.masterSupportName.val = 'Master Support is :'
+      unenhance all
+    endif
+  endif
+
+  --------------------------------------------------------------------------------
+
+  -- Set Support Master if Only One Support in the List
+  if (!form.supportList.dtext.size().eq(1)) then
+    !!mdsSupportEditor.masterSupportName.val = 'Master Support is : ' & !!mdsSupportEditor.supportList.dtext[1]
+  elseif (!form.supportList.dtext.empty()) then
+    !!mdsSupportEditor.masterSupportName.val = 'Master Support is :'
+  endif
+
+endfunction

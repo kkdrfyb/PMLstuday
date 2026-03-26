@@ -1,0 +1,159 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File: boccomparemerge.pmlfnc
+--   Type:          Function Definition
+--   Group:         Interfaces
+--   Keyword: Bocad
+--   Module:        Design
+--   Replaces:
+--
+-- Author:          D.Wilson
+-- Created:         Fri Mar 06 14:07:39 1998
+--
+-- Description:
+--   Manages the Compare and Merge options.
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Log file name
+--    2   R      STRING      Merge Command file name
+--    3   R      STRING      Message mode [BRIEF|FULL]
+--
+-- Return:
+--   [Data Type]   [Description]
+--    BOCERROROBJ Error object
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!bocCompareMerge( !logFileF is FILE, !mrgFile is STRING, !messageMode is STRING, $
+    !linMemAttr is ARRAY, !plateAttr is ARRAY ) is BOCERROROBJ
+
+  -- Initialise Error object
+  !error          = object BOCERROROBJ( )
+  !error.severity = !!bocSevOK
+  !error.status   = !!bocErrOK
+  !error.query    = !!bocQueNone
+
+  -- Set local variables
+  !origin     = ( ref )
+  trace off
+  WORL
+
+  -- Get Form variables as to what to do with the data
+  !compare = false
+  !merge = false
+  if( !!bocImpdata.mainFunc eq |COMPARE| )then
+    !compare = true
+  elseif( !!bocImpdata.mainFunc eq |MERGE| )then
+    !merge = true
+  endif
+
+  -- Merge Command File
+  !mrgFileF = object FILE( !mrgFile )
+  !mrgFileF.open( |OVERWRITE| )
+  if( !!bocDebug )then
+    !mrgFileF.writeRecord( |$$R6| )
+  endif
+
+  !savedMrgFile = false
+  if( !compare )then
+
+    -- Replace SCTNs with GENSECs
+    if( !!bocSCTNtoGENSEC )then
+      !!bocreplacesctn( true )
+    endif
+
+    -- Go and compare models
+    call !!bocCompDB( !mrgFileF, !logFileF, !messageMode, !linMemAttr, !plateAttr )
+    -- Close Merge Command file
+    if( !!bocDebug )then
+      !mrgFileF.writeRecord( |$$R0| )
+    endif
+    !mrgFileF.close( )
+
+    if( not !!boctty) then
+      -- Update graphics
+      refresh
+    endif
+
+    if( not !!bocImpdata.reviewDiffs )then
+       -- Go ahead and merge?  Do not offer chance to merge if we are reviewing differences
+       !error.severity = !!bocSevConfirm
+       !error.status   = !!bocErrCompDone
+       !error.query    = !!bocQueMerge
+       !error.default  = |NO|
+       !reply = !!bocError( !error )
+       -- Manage reply
+       if( !reply eq |YES| )then
+         -- Merge models
+         call !!bocMergeDB( !mrgFile, !logFileF, !messageMode )
+       else
+         -- Save Merge file
+         !error.severity = !!bocSevConfirm
+         !error.status   = !!bocErrSavMrgFil
+         !error.query    = !!bocQueSave
+         !error.default  = |YES|
+         !reply = !!bocError( !error )
+         if( !reply eq |YES| )then
+           -- Save it per this session
+           !savedMrgFile = true
+           -- Saved under a different prefix
+           var !unique  unique
+           !newFile = !mrgFile.replace( |BOC$!unique|, |COB$!unique|, 1, 1 )
+           call !!bocSaveMrgFile( !mrgFile, !newFile )
+         endif
+       endif
+    endif
+  elseif( !merge )then
+    -- Replace new SCTNs with GENSECs
+    if( !!bocSCTNtoGENSEC )then
+      !!bocreplacesctn( true )
+    endif
+
+    -- Just go ahead and merge them
+    call !!bocCompDB( !mrgFileF, !logFileF, !messageMode, !linMemAttr, !plateAttr )
+    -- Close Merge Command file
+    if( !!bocDebug )then
+      !mrgFileF.writeRecord( |$$R0| )
+    endif
+    !mrgFileF.close( )
+
+    -- Go and Merge it all
+    call !!bocMergeDB( !mrgFile, !logFileF, !messageMode )
+  endif
+
+  -- Need to clean up the mess, but don't delete reference site if
+  -- merge command file saved as we need it later on
+  if( !savedMrgFile or !!bocImpdata.reviewDiffs )then
+    -- Keep it whatever
+--    golabel /Finished
+  else
+    -- Delete Reference SITE (on request)
+    call !!bocImpDelRefSit( !!bocImpdata.saveModel )
+  endif
+
+  if( not !!boctty) then
+    -- Update graphics
+    refresh
+  endif
+
+  -- Restore original units
+  !origin
+  trace on
+  -- Reset error flag
+  !error.severity = !!bocSevOK
+  !error.status   = !!bocErrOK
+  !error.query    = !!bocQueNone
+
+  -- Done
+  return !error
+
+endfunction
+
+------------------------------------------------------------------------

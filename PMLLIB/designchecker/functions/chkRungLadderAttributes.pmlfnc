@@ -1,0 +1,154 @@
+------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+-- File:            chkRungLadderAttributes.pmlfnc
+--   Type:          Function Definition
+--   Group:         Checking routines
+--     Keyword:     CHECK
+--   Module:        design
+--   Replaces:
+--
+-- Author:          J.Wyatt
+-- Created:         Thu May 03 09:00:00 BST 2012
+--
+--
+-- Description:
+-- Check Rung Ladder Attributes.
+--
+------------------------------------------------------------------------
+--
+-- Function Type:   Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element to be checked
+--    2   R      CHECK       Check object
+-- Return:
+--   [Data Type] [Description]
+--    CHECKRETURN Return data from check function.
+--
+------------------------------------------------------------------------
+
+-- Define function
+define function !!chkRungLadderAttributes (!element is DBREF, !dummyCheck is CHKDEFINITION) is CHKRETURN
+
+  -- Initialise Variables
+  !return         = object CHKRETURN()
+  !return.passed  = true
+
+  --Load constraint keys
+  !constrKeys = ARRAY()
+
+  -- RLADDR attribute checks
+  !constrKeys.append('PITC')  $* 1  - Angle of Pitch
+  !constrKeys.append('WIDT')  $* 2  - Width inside Stiles
+  !constrKeys.append('HIGH')  $* 3  - Vertical Climbing Height
+  !constrKeys.append('RISE')  $* 4  - Rung Spacing
+  !constrKeys.append('ROOM')  $* 5  - Foot Clearance
+  !constrKeys.append('EXTE')  $* 6  - Stile Extension above Top FFL
+  !constrKeys.append('HEAD')  $* 7  - Headroom to First Cage Hoop
+  !constrKeys.append('FOOT')  $* 8  - Height of first rung
+  !constrKeys.append('EWID')  $* 9  - Exit Width
+
+  -- RLCAGE attribute checks
+  !constrKeys.append('COFF')  $* 10 - Cage Depth
+  !constrKeys.append('CWID')  $* 11 - Cage Width
+  !constrKeys.append('HOOP')  $* 12 - Cage Hoop Spacing
+
+  -- Extra checks
+--  !constrKeys.append('OCAG')  $* 13 - Allow Omit Cage
+--  !constrKeys.append('CTOP')  $* 14 - Top Curtail Distance
+
+  !default = !element.aslSbStandard
+  !defaultValues = object ASLODEFAULT(!default, 'RLADDR', !constrKeys)
+
+  --Find if rung ladder has cage
+  !rlcage = object DBREF()
+  do !member values !element.members
+    skip if (!member.type.neq('RLCAGE'))
+    !rlcage = !member
+    break
+  enddo
+
+  !error     = object STRING()
+  !assembly  = object DBREF()
+  !returnVal = object REAL()
+
+  do !i index !defaultValues.mconstrKeys
+    !key = !defaultValues.mconstrKeys[!i]
+
+    if !key.eq('PITC') then
+      !val = !element.lPitch
+    elseif !key.eq('WIDT') then
+      !val = !element.width
+    elseif !key.eq('HIGH') then
+      !val = !element.height
+    elseif !key.eq('RISE') then
+      !val = !element.rungSpacing
+    elseif !key.eq('ROOM') then
+      !val = !element.footRoom
+    elseif !key.eq('EXTE') then
+      !val = !element.exHeight
+    elseif !key.eq('HEAD') then
+      !val = !element.headroom
+
+    elseif !key.eq('EWID') then
+      if !element.extDirection.eq('SIDE') then
+        !val = !element.stilExitWidth
+      else
+        !val = !element.exWidth
+      endif
+    elseif !key.eq('FOOT') then
+      !length = !element.height / sine(!element.lPitch)
+      !numberRungs = 0
+
+      -- Find number of rungs if a detailed ladder...
+      do !rungse values !element.members
+        if !rungse.type.eq('RUNGSE') then
+          do !ldrrun values !rungse.members
+            if !ldrrun.type.eq('LDRRUN') then
+              if !ldrrun.pos.up.lt(0) then
+                !numberRungs = !numberRungs + 1
+              endif
+            endif
+          enddo
+          break
+        endif
+      enddo
+
+      -- ...else find number of rungs if layout ladder
+      if !numberRungs.leq(0) then
+        !numberRungs = (!length - 5mm)/ !element.rungSpacing
+        !numberRungs = !numberRungs.int()
+      endif
+
+      !val = !length - !numberRungs * !element.rungSpacing
+    endif
+
+    if !rlcage.set() then
+      if !key.eq('COFF') then
+        !val = !rlcage.depth
+      elseif !key.eq('CWID') then
+        !val = !rlcage.width
+      elseif !key.eq('HOOP') then
+        !val = !rlcage.hoopSpacing
+      endif
+    endif
+
+    !valid = !defaultValues.mconstraints[!i].checkReal(!val, !assembly, !returnVal, !error)
+
+    if !valid.not() then
+      !return.passed = false
+      !name = !defaultValues.getConstraintDescription(!key)
+      !return.messages.append(!name & ' (' & !val & '): ' & !error & '.')
+    endif
+  enddo
+
+  if !return.passed.not() then
+    !return.messages.insert(1, 'Attributes on rung ladder do not comply with standard.  Please modify in SLH to rectify.')
+  endif
+
+  return !return
+
+endfunction
+-- End of function definition for !!chkRungLadderAttributes

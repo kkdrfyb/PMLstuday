@@ -1,0 +1,233 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslfexplicitposition.pmlfrm
+--    Type:          Form Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Mon Nov 29  9:48:18 2010
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  action()                         -
+--  aslfexplicitposition()           -
+--  close()                          -
+--  drawAid(STRING)                  -
+--  positionControl()                -
+--  reset()                          -
+--  setAction(STRING)                -
+--  setFormTitle(STRING)             -
+--  setPosition(POSITION)            -
+--  setPosition(POSITION,STRING)     -
+--  setTag(STRING)                   -
+--  setWrt(GADGET,STRING)            -
+--
+import 'PositionControl'
+handle ANY
+endhandle
+
+setup form !!aslfexplicitposition
+  !this.cancelCall   = '!this.close()'
+  !this.killingCall  = '!this.close()'
+
+  using namespace 'Aveva.Core.Presentation'
+
+  path down
+  container .positionFrame nobox PMLNetControl 'NET'              width 36 height 4
+  text   .wrt 'WRT:' tagwidth 4 at x0                             width 27 is STRING
+  if (!!appdesmain.isribbon()) then
+    button .ce  'CE'           at xmax+0.5 ymin pixmap call '!this.setWrt(' tooltip 'Current Element' width 16 height 16
+  else
+    button .ce  'CE'           at xmax+0.5 ymin call '!this.setWrt(' tooltip 'Current Element'
+  endif
+
+  button .apply    'Apply'   at xmin form-0    ymax form+0.5 call '!this.action()'
+  button .dismiss  'Dismiss' at xmax form-size ymin          call '!this.close()' ok
+
+  member .posControl is POSITIONCONTROL
+  member .position   is POSITION
+  member .action     is STRING
+  member .tag        is STRING
+  member .aids       is ARRAY
+exit
+
+define method .aslfexplicitposition()
+
+  -- If there is a ribbon bar we use a different mechanism to get icons
+  if (!!appdesmain.isribbon()) then
+    !this.ce.addPixmap('AVEVASHAREDICONS>ID_CURRENT_ELEMENT>16')
+  endif
+
+  !this.tag = ''
+  !this.wrt.val = '/*'
+  !this.positionControl()
+
+  !this.aids[1] = !!aidNumbers.add('Initial position')
+  !this.aids[2] = !!aidNumbers.add('New Position')
+endmethod
+
+define method .setWrt(!dummyGadget is GADGET, !dummySelect is STRING)
+  !this.wrt.val = !!ce.flnm
+  !this.setPosition(!this.position)
+  !!aidNumbers.hide(!this.aids[2])
+endmethod
+
+define method .setPosition(!position is POSITION, !wrt is STRING)
+  !this.position = !position
+  !this.wrt.val = !wrt
+  !this.setPosition(!position)
+endmethod
+
+define method .setAction(!action is STRING)
+  !this.action = !action
+endmethod
+
+define method .setFormTitle(!title is STRING)
+  !this.formTitle = !title
+endmethod
+
+define method .setTag(!tag is STRING)
+  !this.tag = !tag & ' '
+endmethod
+
+define method .setPosition(!position is POSITION)
+  !this.position = !position
+  !this.drawAid('ORIGINAL')
+
+  !dbref = object DBREF(!this.wrt.val)
+
+  !eastWest   = object REAL(!position.wrt(!dbref).east.string() , !!distanceFmt)
+  !northSouth = object REAL(!position.wrt(!dbref).north.string(), !!distanceFmt)
+  !upDown     = object REAL(!position.wrt(!dbref).up.string()   , !!distanceFmt)
+
+  !this.posControl.xyz(!eastWest, !northSouth, !upDown)
+endmethod
+
+define method .close()
+  !!aidNumbers.hide(!this.aids[1])
+  !!aidNumbers.hide(!this.aids[2])
+
+  !this.hide()
+endmethod
+
+define method .action()
+  !posArray = !this.posControl.xyz()
+  !this.position.east = !posArray[0]
+  !this.position.north = !posArray[1]
+  !this.position.up = !posArray[2]
+
+  -- The .NET gadget don't take wrt into account
+  !this.position.origin = object DBREF(!this.wrt.val)
+
+  !this.drawAid('ORIGINAL')
+
+  -- Carry out action
+  $!<this.action>
+
+  -- Close Form
+  !this.close()
+endmethod
+
+define method .reset()
+  kill !!aslfexplicitposition
+  pml reload form !!aslfexplicitposition
+  show !!aslfexplicitposition
+endmethod
+
+define method .positionControl()
+  using namespace 'Aveva.Core.Presentation'
+
+  -- Create new instance of position control
+  !this.posControl = object POSITIONCONTROL()
+
+  -- Load ship grid data, in case the model has ship coordinates
+  !grid         = object SHIPGRID()
+  !gridDefined  = !grid.position.set()
+
+  -- Only populate the grid data if a ship reference grid is available
+  if(!gridDefined) then
+    do !i indices !grid.xID
+      !xGridData[!i][1]     = !grid.xID[!i]
+      !xGridData[!i][2]     = !grid.xOffset[!i]
+    enddo
+
+    do !i indices !grid.yID
+      !yGridData[!i][1]     = !grid.yID[!i]
+      !yGridData[!i][2]     = !grid.yOffset[!i]
+    enddo
+
+    do !i indices !grid.zID
+      !zGridData[!i][1]     = !grid.zID[!i]
+      !zGridData[!i][2]     = !grid.zOffset[!i]
+    enddo
+
+    -- Set grid data
+    !this.posControl.gridData(!xGridData,!yGridData,!zGridData)
+
+    -- Initialise as grid control and Specify tags
+    !this.posControl.gridFormat(!grid.xTag, !grid.yTag, !grid.zTag)
+
+    -- Set position column heading
+    !this.posControl.heading('World Position')
+
+    !this.posControl.gridFormat()
+
+  else
+    -- No ship coordinates found, getting ENU or XYZ coordinates
+    var !coordinate coordinate
+    if(!coordinate.eq('ENU'))then
+      !this.posControl.enuFormat()
+    else
+      !this.posControl.xyzFormat()
+    endif
+
+    !this.posControl.gridVisible(false)
+  endif
+
+  !this.posControl.changeAction('!!$!this.drawAid(|NEW|)')
+
+  -- Add PMLNet control to PML frame
+  !this.positionFrame.control = !this.posControl.handle()
+
+  -- Set position to default E0N0U0
+  !this.posControl.xyz(0,0,0)
+
+endmethod
+
+define method .drawAid(!type is STRING)
+
+  if !type.eq('NEW') then
+    !aidNumber = !this.aids[2]
+    !!aidNumbers.hide(!aidNumber)
+
+    !posArray = !this.posControl.xyz()
+    !pos = object POSITION()
+    !pos.east = !posArray[0]
+    !pos.north = !posArray[1]
+    !pos.up = !posArray[2]
+    -- The .NET gadget don't take wrt into account
+    !pos.origin = object DBREF(!this.wrt.val)
+
+    !text = 'New ' & !this.tag & 'Position'
+
+    AID SPHERE NUMBER $!aidNumber $!pos DIA 100mm
+    AID TEXT NUMBER $!aidNumber |$!text| AT $!pos
+  else
+    !aidNumber = !this.aids[1]
+    !!aidNumbers.hide(!aidNumber)
+    !pos = !this.position
+
+    AID SPHERE NUMBER $!aidNumber $!pos DIA 100mm
+  endif
+
+endmethod

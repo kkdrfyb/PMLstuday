@@ -1,0 +1,284 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            Mdssetdespar.pmlfnc
+--    Type:          Function Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--------------------------------------
+--
+-- File             : Mdssetdespar.pmlfnc
+--   Type           : Function Definition
+--   Group          : Multi Discipline Supports Application
+--     Keyword      : MDS
+--   Module         : design
+--   Replaces       :
+--
+-- Author:          : Steve Robinson
+-- Created:         : Oct 7 1997
+--
+--
+-- Description:
+-- set design individual design parameters for a given SUPPORT element
+--
+----------------------------------------------------------------------------------
+-- Arguments:
+--    [#]   [R/RW] [Data Type] [Description]
+--     1     R      DBREF       Reference of SUPPORT at which design params will be set
+--     2     R      REAL        Design parameter number to be set
+--     3     R      STRING      Value of design parameter (DPs can be WORDs...)
+--     4     R      BOOLEAN     Set to closest in case of the value exceeds the limit
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+-- Define Function
+define function !!mdsSetDesPar(!supp is DBREF, !number is REAL, !value is REAL, !setClosest is BOOLEAN) is BOOLEAN
+
+  !currentunits = !!kgetsetunits()
+
+  -- Initialise variables
+  !startRef = !!ce
+
+  -- Function main
+
+  -- check that passed SUPPORT exists
+  if (!supp.badRef()) then
+    !!alert.error('[!!mdsSetDesPar] Could not navigate to support ancillary "$!supp"')
+    !!kRestoreUnits(!currentunits)
+    return false
+  endif
+
+  -- check passed element type is a valid support ancill, plate or cable tray
+  if (not(!supp.type inset('ANCI','PLAT','CTSUPP','TRANCI','SSREFE','LUANCI'))) then
+    !!alert.error('[!!mdsSetDesPar] Passed element type is not a Support/Plate')
+    !!kRestoreUnits(!currentunits)
+    return false
+  endif
+
+  -- Navigate to !supp
+  !!ce = !supp
+
+  !stype = !!ce.styp
+  handle any
+    !!alert.error('[!!mdsSetDesPar] Unable to determine SUPPORT selection type from spec')
+    !!ce = !startRef
+    !!kRestoreUnits(!currentunits)
+    return false
+  endhandle
+
+  if(!stype.eq('SP01A') or !stype.eq('SP02A')) then
+    !stype = !stype.before('A')
+  endif
+
+  --> DO NOT Substring 'STYPE' variable if Guide TYPE is 'GT04'
+  if (match(!stype,'GT04') gt 0) then
+  elseif (!stype.substring(1,4) inset ('GT05','GT09','GT10')) then
+    !stype = !stype.substring(1,4)
+  elseif (!stype.length().eq(6)) then
+    !stype = !stype.substring(1,6)
+  else
+    !stype = !stype.substring(1,5)
+  endif
+
+
+  -- Determine SUPPORT nominal bore
+  !nomBore = !supp.catref.param[1]
+
+  -- Determine the MDS Standard DEFAULT DATA Object for a SINGLE BORE SIZE
+  !suppstype = !supp.stype
+  if (!suppstype.matchwild('TT*')) then
+    if (!supp.type.eq('SSREFE')) then
+      !branch = !supp.owner.owner
+    else
+      !branch = !supp.owner
+    endif
+    !brahbor = !branch.hbor
+    !mds$!<stype>defs = object MDSREADTRUNDATA()
+    !mdstrundata = !mds$!<stype>defs.mdstrundata(!suppstype, !brahbor.real().value())
+    --true check
+    if (!mdstrundata.not()) then
+      -- ERROR with the MDS DEFAULTS in the PARAGON CATALOGUE "SECTION" or "CATEGORY" element
+      if (!mdstrunobj.mdsstd.sactive.not()) then
+        -- ERROR with the MDS DEFAULTS in the PARAGON CATALOGUE "SECTION" element
+        !errormessage = !mdstrunobj.mdsstd.smess
+      elseif (!mdstrunobj.mdsstd.cactive.not()) then
+        -- ERROR with the MDS DEFAULTS in the PARAGON CATALOGUE "CATEGORY" element
+        !errormessage = !mdstrunobj.mdsstd.cmess
+      endif
+      !!kRestoreUnits(!currentunits)
+      !!ce = !startRef
+      !!alert.error(!errormessage)
+      return FALSE
+    endif
+    !valueToBeSet = !value
+  else
+    !mds$!<stype>defs = object MDSREADPARSDATA()
+
+    -- why mdsdefsdata use unsubstringed !suppstype ? for other types
+    if (!stype inset ('GT05','GT09','GT10')) then
+      !mdscheckdefs = !mds$!<stype>defs.mdsdefsdata(!stype, !nomBore)
+    else
+      !mdscheckdefs = !mds$!<stype>defs.mdsdefsdata(!suppstype, !nomBore)
+    endif
+
+    if (!mdscheckdefs.not()) then
+      !!kRestoreUnits(!currentunits)
+      !!ce = !startRef
+      return FALSE
+    endif
+
+
+    --<Alex Oh> 14th Nov 2013
+    --(110378) Ancillaries - Min and Max dimensions are checked for compliance
+    --It is related to 'mdsSupportEditor.pmlfrm'
+    if (!mds$!<stype>defs.objectType().upCase().eq(|MDSREADPARSDATA|)) then
+      !userDesignParameters = !mds$!<stype>defs.userDps
+      !minValue = !userDesignParameters[!number].min
+      handle any
+        !minValue = !value
+      endhandle
+      !maxValue = !userDesignParameters[!number].max
+      handle any
+        !maxValue = !value
+      endhandle
+    endif
+
+    !format = !!distanceFmt
+
+    !collection = object COLLECTION()
+    !collection.scope(!supp.dtRef)
+    !collection.type(|DATA|)
+    !collection.filter(object EXPRESSION(|purp eq 'DESP' and number eq $!<number>|))
+    !dataRef = !collection.results().first()
+
+    if (!dataRef.dKey.upCase().eq(|ADEG|)) then
+      !format = !!angleFmt
+
+    endif
+
+    !valueToBeSet = !value
+    !limitError = ''
+    if (!valueToBeSet.lt(!minValue)) then
+      !inputValue = !valueToBeSet.string(!format)
+      !withinValue = !minValue.string(!format)
+
+      if (!setClosest.not()) then
+        -- Standard way of handling errors - value not changed
+        !!alert.error(|Value of $!<inputValue> is less than the minimum $!<withinValue> allowed|)
+        return false
+      else
+        !limitError = |Value of $!<inputValue> is less than the minimum allowed. Setting value to the minimum of $!<withinValue>.|
+        !valueToBeSet = !minValue
+      endif
+
+    elseif (!valueToBeSet.gt(!maxValue)) then
+      !inputValue = !valueToBeSet.string(!format)
+      !withinValue = !maxValue.string(!format)
+
+      if (!setClosest.not()) then
+        -- Standard way of handling errors - value not changed
+        !!alert.error(|Value of $!<inputValue> is more than maximum $!<withinValue> allowed|)
+        return false
+      else
+        !limitError = |Value of $!<inputValue> is more than the maximum allowed. Setting value to the maximum of $!<withinValue>.|
+        !valueToBeSet = !maxValue
+      endif
+
+    endif
+
+    if (!limitError.empty().not()) then
+      if (!stype.matchwild('GT*') or !stype inset ('ST47', 'ST48')) then
+        !dimName = 'the'
+        !collection = object COLLECTION()
+        !collection.scope(!supp.dtRef)
+        !collection.type(|DATA|)
+        !collection.filter(object EXPRESSION(|purp eq 'DESP' and number eq $!<number>|))
+        !dataRef = !collection.results().first()
+        !dKey = !dataRef.dKey.upCase()
+        if (!dKey.match('WID').gt(0)) then
+          !dimName = 'width'
+        elseif (!dKey.eq('THK')) then
+          !dimName = 'thickness'
+        elseif (!dKey.match('HEI').gt(0) or !dKey.eq('STLH') or !dKey.eq('BPTH')) then
+          !dimName = 'height'
+        else
+          !dimName = !dKey
+        endif
+
+        if(!stype inset ('GT09','GT10')) then
+          if(!dKey inset ('WID','HEI','TPLW')) then
+            !dimName = 'clearance'
+          else
+            !dimName =  'top member overlap'
+          endif
+          !!alert.warning(|Cannot match $!dimName dimension of the ancillary. | & !limitError)
+
+        elseif(!!mdsSupportEditor.ancillaryMode.eq('CREATE') or !stype inset ('ST47', 'ST48')) then
+          -- remove the part of the message with setting value to max/min
+          !limitError = !limitError.after(|Value|).before(| allowed|)
+          !!alert.error(|Cannot create guide $!stype on this ancillary.  Ancillary "$!dimName" value| & !limitError & | $!<withinValue> allowed for this guide.|)
+
+        else
+          !!alert.warning(|Cannot match $!dimName dimension of the ancillary. | & !limitError)
+        endif
+        return false
+      else
+        !!alert.warning(!limitError)
+      endif
+    endif
+    --<WO_Alex> 14th Nov 2013
+
+  endif
+
+  -- Get DESPARS for this BORE size and MDS Standard type
+  !desPars = !mds$!<stype>defs.desPars
+  handle any
+    -- Ignore Warning if !supp.stype is a TRUNNION SREF SUPPORT
+    -- '.desPars' object member DOES NOT exist in the MDSTRUN object
+    if (!stype.matchwild('TT*').not()) then
+      !!alert.warning('Design parameters have not been defined for this type of support with N.b. $!nomBore')
+      !!ce = !startRef
+      !!kRestoreUnits(!currentunits)
+      return false
+    endif
+  endhandle
+
+  -- move to SUPPORT and set passed DP
+  $!supp
+
+
+  DESPAR N $!number $!valueToBeSet
+  handle ANY
+    if (!number.neq(0)) then
+      !!alert.error('Invalid Design parameters number or value: $!!error.text')
+      $!startRef
+      !!kRestoreUnits(!currentunits)
+      return FALSE
+    endif
+  endhandle
+
+
+  -- cycle through default design parameter values and re-execute any DP expressions
+  do !index index !desPars
+    if (!desPars[!index].match('(') neq 0) then
+      -- this DP is an expression, re-execute in case DP set above is contained in the expression
+      DESPAR N $!index $!desPars[$!index]
+      handle any
+        $!startRef
+        !!kRestoreUnits(!currentunits)
+        return false
+      endhandle
+    endif
+  enddo
+
+  -- move back to start element
+  $!startRef
+
+  !!kRestoreUnits(!currentunits)
+
+  return true
+
+endfunction

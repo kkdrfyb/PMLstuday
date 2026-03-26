@@ -1,0 +1,309 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            aslostairconfig.pmlobj
+--    Type:          Object Definition
+--    Group:         Structural Application
+--      Keyword:     SLH
+--    Module:        Design
+--  Author:          Joe Wyatt
+--  Created:         Mon Nov 15 15:39:21 2010
+--
+--  Description:     Stores the current stair configuration to be used by the model object for
+--                   creating/modifying stair element
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  addValue(STRING,REAL,ASLOCONSTRAINT) -
+--  addValue(STRING,STRING)          -
+--  addValue(STRING,STRING,STRING)   -
+--  aslostairconfig()                -
+--  calculateGoing(REAL)             REAL
+--  calculateNumberOfRises(REAL)     REAL
+--  calculateOverallGoing(REAL,REAL) REAL
+--  calculatePitch(REAL)             REAL
+--  calculatePitch(REAL,REAL)        REAL
+--  calculateRise(REAL)              REAL
+--  clearBodyArrays()                -
+--  findIndex(STRING)                REAL
+--  getNumOfTreads()                 REAL
+--
+define object ASLOSTAIRCONFIG
+  using namespace 'Aveva.Pdms.ASLList'
+
+  -- ASLlist members
+  member .key is STRING
+  member .valid is REAL
+  member .header is STRING
+  member .infotext is STRING
+  member .infotexts is ARRAY $* of STRINGs
+  member .headerIcon is STRING
+  member .mainIcon is STRING
+  member .bodyKeys is ARRAY $* of STRINGs
+  member .bodyValues is ARRAY $* of STRINGs
+  member .bodyIcons is ARRAY $* of STRINGs
+  member .bodyTooltips is ARRAY $* of STRINGs
+  member .bodyCounter is REAL
+
+  -- Calculated values
+  member .toPlane is BOOLEAN
+
+  member .landing is BOOLEAN
+  member .landingStateLocked is BOOLEAN
+  member .landingThk is REAL
+  member .landingSize is REAL
+  member .landingSizeMin is REAL
+  member .landingSizeMax is REAL
+  member .landingPosition is REAL $* After # of rises going up the stair
+  member .landingPositionMin is REAL
+  member .landingPositionMax is REAL
+  member .landingFlush is BOOLEAN
+
+  member .upperExt is BOOLEAN
+  member .lowerExt is BOOLEAN
+  member .initialRise is BOOLEAN
+  member .crankedStr is BOOLEAN
+  member .mExtendStringer is BOOLEAN
+  member .upperExtSize is REAL
+  member .lowerExtSize is REAL
+  member .extSizeMin is REAL
+  member .extSizeMax is REAL
+
+  member .pitch is REAL
+  member .totGoing is REAL $* Excluding landings and extensions
+  member .totHorizontal is REAL $* Including landings and extensions
+  member .totVertical is REAL
+  member .rises is REAL
+  member .rise is REAL
+  member .going is REAL
+  member .pitchVal is REAL
+  member .selectedRiseGoing is REAL
+  member .nosingLine is REAL
+  member .overlap is REAL
+  member .headroom is REAL
+  member .clearance is REAL
+
+  member .validRiseNumArray is ARRAY
+  member .validRiseArray is ARRAY
+  member .validGoingArray is ARRAY
+  member .validPitchArray is ARRAY
+  member .validTopExtArray is ARRAY
+  member .validBottomExtArray is ARRAY
+  member .validLandingArray is ARRAY
+  member .pitchValArray is ARRAY
+
+  -- Max/min values calculated
+  member .desiredPitch is REAL
+
+  member .rpathPositions is ARRAY
+endobject
+-----------------------------------------------------------------
+define method .aslostairconfig()
+  !this.bodyCounter = 0
+
+  -- Set config as valid initially
+  !this.valid = 1
+
+  -- Initially, all bools are false
+  !this.crankedStr = false
+  !this.mExtendStringer = false
+  !this.landing = false
+  !this.landingStateLocked = false
+  !this.upperExt = false
+  !this.lowerExt = false
+  !this.toPlane = false
+  !this.initialRise = false
+endmethod
+-----------------------------------------------------------------
+define method .clearBodyArrays()
+  !this.bodyKeys.clear()
+  !this.bodyValues.clear()
+  !this.bodyIcons.clear()
+  !this.bodyTooltips.clear()
+  !this.bodyCounter = 0
+endmethod
+-----------------------------------------------------------------
+define method .findIndex(!key is STRING) is REAL
+  !index = !this.bodyKeys.findFirst(!key)
+  if (!index.set()) then
+    return !index
+  else
+    !this.bodyCounter = !this.bodyCounter + 1
+    return !this.bodyCounter
+  endif
+endmethod
+-----------------------------------------------------------------
+define method .addValue(!key is STRING, !value is STRING)
+-- This will add a key-value pair that will be shown to the user in the list of
+-- configurations.
+  !index = !this.findIndex(!key)
+
+  !this.bodyKeys[!index] = !key
+  !this.bodyValues[!index] = !value
+endmethod
+-----------------------------------------------------------------
+define method .addValue(!key is STRING, !value is STRING, !tooltip is STRING)
+-- This will add a key-value pair with tooltip that will be shown to the user in
+-- the list of configurations.
+    !index = !this.findIndex(!key)
+
+  !this.bodyKeys[!index] = !key
+  !this.bodyValues[!index] = !value
+  !this.bodyTooltips[!index] = !tooltip
+endmethod
+-----------------------------------------------------------------
+define method .addValue(!key is STRING, !value is REAL, !constr is ASLOCONSTRAINT)
+-- This will add a key-value pair that will be shown to the user in the list of
+-- configurations. Has automatic tooltip generation based on the constraint
+-- !constr.
+    !index = !this.findIndex(!key)
+
+  !this.bodyKeys[!index] = !key
+  if (!constr.mPtype eq 'SQDI') then
+    !format = !!areaFmt
+  elseif (!constr.mPtype eq 'DIST') then
+    !format = !!distanceFmt
+  else
+    !format = !!realFmt
+  endif
+
+ !this.bodyValues[!index] = !value.string(!format)
+
+  if (!constr.mOptimum.set() and !value ne !constr.mOptimum) then
+    --!this.bodyIcons[!index] = !!pml.getpathname('warning10.png')
+    !this.bodyIcons[!index] = 'true'
+    !format.dp = 0
+    !opt = !constr.mOptimum.string(!format)
+
+    if (!constr.mMinimum.set() and !constr.mMaximum.set()) then
+      !max = !constr.mMaximum.string(!format)
+      !min = !constr.mMinimum.string(!format)
+      !this.bodyTooltips[!index] = 'Optimum: ' & !opt & '\nMinimum: ' & !min & '\nMaximum: ' & !max
+    elseif (!constr.mMinimum.set() and !constr.mMaximum.unset()) then
+      !min = !constr.mMinimum.string(!format)
+      !this.bodyTooltips[!index] = 'Optimum: ' & !opt & '\nMinimum: ' & !min
+    elseif (!constr.mMinimum.unset() and !constr.mMaximum.set()) then
+      !max = !constr.mMaximum.string(!format)
+      !this.bodyTooltips[!index] = 'Optimum: ' & !opt & '\nMaximum: ' & !max
+    elseif (!constr.mMinimum.unset() and !constr.mMaximum.unset()) then
+      !this.bodyTooltips[!index] = 'Optimum: ' & !opt
+    endif
+  endif
+endmethod
+-----------------------------------------------------------------
+define method .getNumOfTreads() is REAL
+  !numOfTreads = !this.rises
+
+$( jww - this code often leaves stair with one tread less than it should.
+         code rewritten below to be far simpler
+  !caseA = !this.lowerExt       and !this.landing       and !this.lowerExt
+  !caseB = !this.lowerExt       and !this.landing       and !this.lowerExt.not()
+  !caseC = !this.lowerExt.not() and !this.landing       and !this.lowerExt
+  !caseD = !this.lowerExt       and !this.landing.not() and !this.lowerExt
+  !caseE = !this.lowerExt.not() and !this.landing.not() and !this.lowerExt.not()
+  !caseF = !this.lowerExt.not() and !this.landing       and !this.lowerExt.not()
+
+  if (!caseA) then
+    !numOfTreads = !numOfTreads - 2
+  elseif (!caseB or !caseC or !caseD or !caseF) then
+    !numOfTreads = !numOfTreads - 1
+  elseif (!caseE) then
+    !numOfTreads = !numOfTreads + 1
+  endif
+
+  if (!this.crankedStr or !this.toPlane) then
+    !numOfTreads = !numOfTreads - 2
+  endif
+$)
+
+  -- Remove bottom tread if required
+  if !this.lowerExt or !this.crankedStr or !this.toPlane or !this.initialRise then
+    !numOfTreads = !numOfTreads - 1
+  endif
+
+  -- Remove landing tread if required
+  if !this.landing then
+    !numOfTreads = !numOfTreads - 1
+  endif
+
+  return !numOfTreads
+
+endmethod
+-----------------------------------------------------------------
+define method .calculateNumberOfRises(!optimumRise is REAL) is REAL
+-- Calculate rise from total vertical
+if (!this.rises.set() ) then
+    !result = !this.rises
+else
+    !numberOfRises = !this.totVertical / !optimumRise
+    !result = !numberOfRises.nint()
+endif
+
+return !result
+
+endmethod
+-----------------------------------------------------------------
+define method .calculateRise(!numberOfRises is REAL) is REAL
+-- Calculate rise from total vertical
+if (!this.rise.set() ) then
+    !result = !this.rise
+else
+    !result = !this.totVertical / !numberOfRises
+endif
+
+return !result
+
+endmethod
+-----------------------------------------------------------------
+define method .calculateGoing(!numberOfRises is REAL) is REAL
+-- Calculate rise from total vertical
+if (!this.initialRise ) then
+    !result = !this.totGoing / ( !numberOfRises - 1 )
+else
+    !result = !this.totGoing / !numberOfRises
+endif
+
+return !result
+
+endmethod
+-----------------------------------------------------------------
+define method .calculatePitch(!optimumRise is REAL) is REAL
+-- Calculate pitch from total vertical and total going
+!numberOfRises = !this.calculateNumberOfRises(!optimumRise)
+!rise = !this.calculateRise(!numberOfRises)
+!going = !this.calculateGoing(!numberOfRises)
+
+!result = !this.calculatePitch(!rise, !going)
+
+return !result
+
+endmethod
+-----------------------------------------------------------------
+define method .calculatePitch(!rise is REAL, !going is REAL) is REAL
+-- Calculate pitch from total vertical and total going
+!ratio = !rise / !going
+!result = !ratio.atan()
+
+return !result
+
+endmethod
+-----------------------------------------------------------------
+define method .calculateOverallGoing(!optimumRise is REAL, !pitch is REAL) is REAL
+-- Calculate pitch from total vertical and total going
+!numberOfRises = !this.calculateNumberOfRises(!optimumRise)
+!rise = !this.calculateRise(!numberOfRises)
+!going = !rise / !pitch.tangent()
+if (!this.initialRise ) then
+    !result = !going * ( !numberOfRises - 1 )
+else
+    !result = !going * !numberOfRises
+endif
+
+return !result
+
+endmethod

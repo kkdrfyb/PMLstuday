@@ -1,0 +1,531 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+------------------------------------------------------------------------
+--
+-- File: MdsAbaLocPlanGridSY.pmlfnc
+--   Type: Function
+--
+-- Author: Neale Morris
+-- Created: 4 July 2003
+--
+--
+-- Description:
+-- Basic task function called by abatasks for showing support location in project.
+-- this is an updated version of the original mdsabalocplan that works with GRIDSY grid systems
+------------------------------------------------------------------------
+
+define function !!mdsabalocplangridsy(!params is ARRAY)
+
+  -- This function is passed one parameter of reference position (WRT)
+  !units = object COMUNITS(TRUE)
+  !name = name
+
+  -- Turn Frame off
+  LFRAME FALSE
+
+  -- Set units to metric
+
+  UNITS MM Bore
+  UNITS MM Distance
+
+  -- Create laye to add symbol
+  new laye $!name/Location_Plan
+  handle any
+    delete laye
+    $!name/Location_Plan
+    delete laye mem
+  endhandle
+
+  !layer = !!ce
+
+  -- Now go get the position that the support is to be referenced to.
+  -- Navigate to SHEE
+  SHEE
+  GOTO DARREF
+  var !supname NAME
+
+  -- Check to see if support name is a hanger element.
+  !atta = !supname.substring(1,!supname.match(|-AREA|) - 1)
+  $!atta
+  handle (2,109)
+    -- Check if MDS Support is the MASTER STRUCTURE, number [1], of a MDS GROUP, if UNDEFINED NAME error(2,109) occurs
+    !atta= !atta + '[1]'
+    !!ce = !atta.dbref()
+  endhandle
+
+  -- Hold what with respect to as reference for later use.
+  var !wrtref REF OF $!params[1]
+
+  if (!!ce.type NE 'STRU') then
+    -- Is Hanger
+    var !attapos split p0 pos of $!atta WRT $!wrtref
+  else
+
+    -- Is Support
+    !supname = !atta
+    -- Check to see if Location UDA is set on DATUM atta
+    var !check :MDSAdpLoc of $!supname
+    if (!check EQ |unset|) then
+      -- if group hanger and STYP of datum is REST and owner of datum atta same as hanger atta
+      -- use the hanger datum atta
+      if (:mdsSupptype of $!supname eq '$!!mdslsuppdefs.type') then
+        -- is lighting support
+        !suppobj = object MDSLSUPPORT($!supname )
+        !pos = !suppobj.origin.wrt($!wrtref )
+        var !attapos split( $!pos )
+      else
+        -- is actual frame
+        !datum = !supname & '/DATUM'
+        !datum1 = !datum.dbref()
+        handle ANY
+          var !attapos split p9 pos of $!supname/DATUM WRT $!wrtref
+        elsehandle NONE
+          if !supname.matchwild('*[1]') and !datum1.stype.eq('PIPE-REST') then
+            !ownerdatum1 = !datum1.owner
+            !datum2 = !datum1.name.replace('[1]', '[2]').replace('/DATUM', '').dbref()
+            handle ANY
+            elsehandle NONE
+              !ownerdatum2 = !datum2.owner
+              if !ownerdatum1.eq(!ownerdatum1) then
+                var !attapos split p0 pos of $!datum2 WRT $!wrtref
+              endif
+            endhandle
+          else
+            var !attapos split p9 pos of $!supname/DATUM WRT $!wrtref
+          endif
+        endhandle
+      endif
+
+    else
+      var !attapos split :MDSAdpLoc of $!supname WRT $!wrtref
+    endif
+  endif
+
+  --get the grid positions - grids are stored in a GRIDWLD container called /GRID_SYSTEMS
+  !attaDbref = !atta.dbref()
+
+  /GRID_SYSTEMS
+  !grids = !!ce.members
+  !candidateGrids = object ARRAY()
+  do !i from 1 to !grids.size()
+
+    if !grids[!i].purp.eq('RADI') then
+
+      --get the axial grid data (!grids[!i].members[1])
+      !angleGridLines = !grids[!i].members[1].members
+
+      --get the radial grid data (!grids[!i].members[2])
+      !radialGridLines = !grids[!i].members[2].members
+      --get the elevation grid data (!grids[!i].members[3])
+      !zGridLines = !grids[!i].members[3].members
+
+      --get the x,y and z offsets for the selected component from the grid system origin
+      !attaXoffset = !attaDbref.position.wrt( /* ).east
+      !attaYoffset = !attaDbref.position.wrt( /* ).north
+      !attaZoffset = !attaDbref.position.wrt( /* ).up
+
+      !angles = object ARRAY()
+      do !j from 1 to !angleGridLines.size()
+        !angles.append(!angleGridLines[!j].grdoff.value())
+      enddo
+
+      !offsets = object ARRAY()
+      do !j from 1 to !radialGridLines.size()
+        !offsets.append(!radialGridLines[!j].grdoff)
+      enddo
+
+      !initialPosition = !grids[!i].position.wrt( /* )
+      !orientation = !grids[!i].orientation.wrt( /* )
+
+      !closestGrid = object ARRAY()
+      !closestDistance = object REAL()
+
+      do !j from 1 to !zGridLines.size()
+        !zOffset = !zGridLines[!j].grdoff
+        !position = !initialPosition
+        !position.up = !initialPosition.up + !zOffset
+        --skip any grids that are higher than the atta
+
+        if !position.up.gt(!attaZoffset) then
+          skip
+        endif
+
+        !radialGrid = object RADIALGRID(!position, !orientation, !offsets, !angles)
+        !radiiSize = !radialGrid.radii.size() - 1
+        !angleSize = !radialGrid.angles.size() - 1
+        !!f = !radialGrid
+        do !k from 0 to !angleSize
+          do !l from 0 to !radiiSize
+            !gridPoint = !radialGrid.gridPoint(!k,!l)
+            !gridXoff = !attaXoffset - !gridPoint.east
+            !gridYoff = !attaYoffset - !gridPoint.north
+            !gridZoff = !attaZoffset - !gridPoint.up
+
+            if !gridXoff.lt(0) or !gridYoff.lt(0) or !gridZoff.lt(0) then
+              skip
+            else
+              if !closestDistance.unset() then
+                !closestDistance = !attaDbref.position.distance(!gridPoint)
+                --resolve the current point back to a set of gridlines
+                !kk = !k + 1
+                !closestAngleLine = !angleGridLines[!kk]
+                !ll = !l + 1
+                !closestRadialLine = !radialGridLines[!ll]
+                !closestZgridline = !zGridLines[!j]
+                !tempArray = object ARRAY()
+                !tempArray.append(!closestAngleLine)
+                !tempArray.append(!closestRadialLine)
+                !tempArray.append(!closestZgridline)
+                !closestGrid[1] = !tempArray
+              else
+                !currentDistance = !attaDbref.position.distance(!gridPoint)
+                if !currentDistance.lt(!closestDistance) then
+                  !closestDistance = !currentDistance
+                  --resolve the current point back to a set of gridlines
+                  !kk = !k + 1
+                  !closestAngleLine = !angleGridLines[!kk]
+                  !ll = !l + 1
+                  !closestRadialLine = !radialGridLines[!ll]
+                  !closestZgridline = !zGridLines[!j]
+                  !tempArray = object ARRAY()
+                  !tempArray.append(!closestAngleLine)
+                  !tempArray.append(!closestRadialLine)
+                  !tempArray.append(!closestZgridline)
+                  !closestGrid[1] = !tempArray
+                endif
+              endif
+            endif
+          enddo
+        enddo
+      enddo
+
+      if !closestGrid.set() then
+        !candidateGrids.append(!closestGrid[1])
+      endif
+    else
+      --it's a rectangular grid system, get the x grid data (!grids[!i].members[1])
+      !xGridLines = !grids[!i].members[1].members
+      --get the y grid data (!grids[!i].members[2])
+      !yGridLines = !grids[!i].members[2].members
+      --get the elevation grid data (!grids[!i].members[3])
+      !zGridLines = !grids[!i].members[3].members
+
+      --get the x,y and z offsets for the selected component from the grid system origin
+      !attaXoffset = !attaDbref.position.wrt(!grids[!i]).east
+      !attaYoffset = !attaDbref.position.wrt(!grids[!i]).north
+      !attaZoffset = !attaDbref.position.wrt(!grids[!i]).up
+
+      --remove any gridlines that exceed the x position of the atta
+      !xLines = object ARRAY()
+      do !j from 1 to !xGridLines.size()
+        if !xGridLines[!j].grdoff.leq(!attaXoffset) then
+          !xLines.append(!xGridLines[!j])
+        endif
+      enddo
+
+      --remove any gridlines that exceed the y position of the atta
+      !yLines = object ARRAY()
+      do !j from 1 to !yGridLines.size()
+        if !yGridLines[!j].grdoff.leq(!attaYoffset) then
+          !yLines.append(!yGridLines[!j])
+        endif
+      enddo
+
+      --remove any gridlines that exceed the z position of the atta
+      !zLines = object ARRAY()
+      do !j from 1 to !zGridLines.size()
+        if !zGridLines[!j].grdoff.leq(!attaZoffset) then
+          !zLines.append(!zGridLines[!j])
+        endif
+      enddo
+
+      --get the closest xline to the atta x-position
+      !closestXline = object DBREF()
+      !closestDistance = object REAL()
+      do !j from 1 to !xLines.size()
+        if !closestDistance.set() then
+          !currentDistance = !attaXoffset - !xLines[!j].grdoff
+          if !currentDistance.lt(!closestDistance) then
+            !closestDistance = !currentDistance
+            !closestXline = !xLines[!j]
+          endif
+        else
+          !closestDistance = !attaXoffset - !xLines[!j].grdoff
+          !closestXline = !xLines[!j]
+        endif
+      enddo
+
+      --get the closest yline to the atta y-position
+      !closestYline = object DBREF()
+      !closestDistance = object REAL()
+      do !j from 1 to !yLines.size()
+        if !closestDistance.set() then
+          !currentDistance = !attaYoffset - !yLines[!j].grdoff
+          if !currentDistance.lt(!closestDistance) then
+            !closestDistance = !currentDistance
+            !closestYline = !yLines[!j]
+          endif
+        else
+          !closestDistance = !attaYoffset - !yLines[!j].grdoff
+          !closestYline = !yLines[!j]
+        endif
+      enddo
+
+      --get the closest yline to the atta y-position
+      !closestZline = object DBREF()
+      !closestDistance = object REAL()
+      do !j from 1 to !zLines.size()
+        if !closestDistance.set() then
+          !currentDistance = !attaZoffset - !zLines[!j].grdoff
+          if !currentDistance.lt(!closestDistance) then
+            !closestDistance = !currentDistance
+            !closestZline = !zLines[!j]
+          endif
+        else
+          !closestDistance = !attaZoffset - !zLines[!j].grdoff
+          !closestZline = !zLines[!j]
+        endif
+      enddo
+
+      --if all of the grid line data elements are set then add it as a candidate
+      if !closestXline.set() and !closestYline.set() and !closestZline.set() then
+        !tempArray = object ARRAY()
+        !tempArray.append(!closestXline)
+        !tempArray.append(!closestYline)
+        !tempArray.append(!closestZline)
+        !candidateGrids.append(!tempArray)
+      endif
+    endif
+
+  enddo
+
+  --finally select which of the grid systems is the closest to the atta and hence use the x and y gridlines stored against it
+  --initial code just compares line distances from the xyz gridline intersection to the atta position.
+  !distToAtta = object REAL()
+  !closestGridLines = object ARRAY()
+  do !i from 1 to !candidateGrids.size()
+
+    !grid = !candidateGrids[!i][1].owner.owner
+    !gridOffsetX = !candidateGrids[!i][1].grdoff
+    !gridOffsetY = !candidateGrids[!i][2].grdoff
+    !gridOffsetZ = !candidateGrids[!i][3].grdoff
+
+    --create a position at which the 3 gridlines intersect
+    if !grid.purp.eq('RADI') then
+      --it's a radial grid so get the radial grid intersection point
+      !angle = object ARRAY()
+      !angle.append(!candidateGrids[!i][1].grdoff)
+      !offset = object ARRAY()
+      !offset.append(!candidateGrids[!i][2].grdoff)
+      !position = !grid.position.wrt( /* )
+      !position.up = !position.up + !candidateGrids[!i][3].grdoff
+      !orientation = !grid.orientation.wrt( /* )
+      !positionGrid = object RADIALGRID(!position, !orientation, !offset, !angle)
+      !gridPosition = !positionGrid.gridPoint(0,0).wrt( /* )
+      !gridPv = object POINTVECTOR(!gridPosition, !grid.orientation.xdir().wrt( /* ))
+    else
+      --it's a rectangular grid system
+      !gridPv = object POINTVECTOR(!grid.position, !grid.orientation.xdir().wrt( /* ))
+      !gridPv = !gridPv.offset(!gridOffsetX)
+      !gridPv.direction = !grid.orientation.ydir().wrt( /* )
+      !gridPv = !gridPv.offset(!gridOffsetY)
+      !gridPv.direction = !grid.orientation.zdir().wrt( /* )
+      !gridPv = !gridPv.offset(!gridOffsetZ)
+    endif
+
+    if !distToAtta.set() then
+      !tempDist = !gridPv.position.distance(!attaDbref.position)
+      if !tempDist.lt(!distToAtta) then
+        !distToAtta = !tempDist
+        !closestGridLines = !candidateGrids[!i]
+      endif
+    else
+      !distToAtta = !gridPv.position.distance(!attaDbref.position)
+      !closestGridLines = !candidateGrids[!i]
+    endif
+
+  enddo
+
+  --now format the closest grid line data for draw
+  if !closestGridLines[1].owner.owner.purp.eq('RADI') then
+
+    --now format the closest xy and z grids so that we can create drawing elements
+    !attaXoffset = !attaDbref.position.wrt( /* ).east
+    !attaYoffset = !attaDbref.position.wrt( /* ).north
+    !attaZoffset = !attaDbref.position.wrt( /* ).up
+
+    --get the radial grid intersection point
+    !angle = object ARRAY()
+    !angle.append(!closestGridLines[1].grdoff)
+    !offset = object ARRAY()
+    !offset.append(!closestGridLines[2].grdoff)
+    !position = !closestGridLines[1].owner.owner.position.wrt( /* )
+    !position.up = !position.up + !closestGridLines[3].grdoff
+    !orientation = !closestGridLines[1].owner.owner.orientation.wrt( /* )
+
+    !positionGrid = object RADIALGRID(!position, !orientation, !offset, !angle)
+
+    !gridPosition = !positionGrid.gridPoint(0,0).wrt( /* )
+
+    --create the pre-requisite data that draft needs
+    --[1] is an offset from the x and y gridlines to the atta.
+    --[2] is a description of the gridline
+    --[3] is the easting or northing of the gridline wrt world
+    !closee = object ARRAY()
+    !closee[1] = !attaXoffset - !gridPosition.east
+    !closee[2] = !closestGridLines[1].grdid
+    !closee[3] = !gridPosition.east
+
+    !closen = object ARRAY()
+    !closen[1] = !attaYoffset - !gridPosition.north
+    !closen[2] = !closestGridLines[2].grdid
+    !closen[3] = !gridPosition.north
+
+  else
+
+    --now format the closest xy and z grids so that we can create drawing elements
+    !attaXoffset = !attaDbref.position.wrt(!closestGridLines[1].owner.owner).east
+    !attaYoffset = !attaDbref.position.wrt(!closestGridLines[1].owner.owner).north
+    !attaZoffset = !attaDbref.position.wrt(!closestGridLines[1].owner.owner).up
+
+    --create a pointvector and offset it through the x and y grid offsets so we can get a world position
+    !gridPv = object POINTVECTOR(!closestGridLines[1].owner.owner.position, !closestGridLines[1].owner.owner.orientation.xdir().wrt( /* ))
+    !gridPv = !gridPv.offset(!closestGridLines[1].grdoff)
+    !gridPv.direction = !closestGridLines[1].owner.owner.orientation.ydir().wrt( /* )
+    !gridPv = !gridPv.offset(!closestGridLines[2].grdoff)
+
+    --create the pre-requisite data that draft needs
+    --[1] is an offset from the x and y gridlines to the atta.
+    --[2] is a description of the gridline
+    --[3] is the easting or northing of the gridline wrt world
+    !closee = object ARRAY()
+    !closee[1] = !attaXoffset - !closestGridLines[1].grdoff
+    !closee[2] = !closestGridLines[1].grdid
+    !closee[3] = !gridPv.position.wrt( /* ).east
+
+    !closen = object ARRAY()
+    !closen[1] = !attaYoffset - !closestGridLines[2].grdoff
+    !closen[2] = !closestGridLines[2].grdid
+    !closen[3] = !gridPv.position.wrt( /* ).north
+
+  endif
+
+  -- We now know all the information so access the layer
+  -- If the units are imperial convert text
+  if (!!isImperialLength('DIST').not()) then
+    !units.restoreSavedBoreDist()
+
+    -- The current units are now TEMPORARILY set to the current DISTANCE and BORE FORMAT for IMPERIAL UNITS
+    -- When using IMPERIAL UNITS the output needs to be CONVERTED into the current DISTANCE FORMAT for IMPERIAL UNITS
+    pml load FORM !!kformattext
+
+    !!kformattext.text.val = !attapos[2].real()
+    !tmpattapos[2] = !!kformattext.text.val.string(!!distancefmt)
+
+    !!kformattext.text.val = !attapos[4].real()
+    !tmpattapos[4] = !!kformattext.text.val.string(!!distancefmt)
+
+    !!kformattext.text.val = !attapos[6].real()
+    !tmpattapos[6] = !!kformattext.text.val.string(!!distancefmt)
+
+    !!kformattext.text.val = !closen[1].real()
+    !tmpclosen[1]  = !!kformattext.text.val.string(!!distancefmt)
+
+    !!kformattext.text.val = !closee[1].real()
+    !tmpclosee[1]  = !!kformattext.text.val.string(!!distancefmt)
+
+    mm dist
+    mm bore
+  else
+    !tmpattapos[2] = !attapos[2].real().nint().string('D0')
+    !tmpattapos[4] = !attapos[4].real().nint().string('D0')
+    !tmpattapos[6] = !attapos[6].real().nint().string('D0')
+    !tmpclosen[1]  = !closen[1].real().nint().string('D0')
+    !tmpclosee[1]  = !closee[1].real().nint().string('D0')
+  endif
+
+  !!ce = !layer
+
+  new slab
+  var !coord coord
+  if (!coord.upcase().trim().eq('ENU')) then
+    -- COORD ENU
+    !arrowatext = 'N'
+  else
+    -- COORD XYZ
+    !arrowatext = 'Y'
+  endif
+
+  atext |$!attapos[1] $!tmpattapos[2],$!attapos[3] $!tmpattapos[4],$!attapos[5] $!tmpattapos[6],$!closen[2],$!closee[2],$!tmpclosen[1],$!tmpclosee[1],$!arrowatext|
+
+  -- There are eight symbols associated with this task for the different configurations of positions
+  -- Bottom Right (BR)
+  -- Bottom Left (BL)
+  -- Top Right (TR)
+  -- Top Left (TL)
+  -- Equal Right (=R)
+  -- Equal Left (=L)
+  -- Top Equal (T=)
+  -- Bottom Equal (B=)
+
+  -- Determine first character
+  !datumposition = !atta.dbref().position.wrt(/* )
+
+  !todist = !attapos[1] & ' ' & !attapos[2] & ' wrt /*'
+  !todistvar = !todist.position()
+
+  !datumeast  = !datumposition.east
+  !columneast = !closee[3]
+
+  !todist = !attapos[3] & ' ' & !attapos[4] & ' wrt /*'
+  !todistvar = !todist.position()
+
+  !datumnorth = !datumposition.north
+  !columnnorth = !closen[3]
+
+  if !columnnorth.gt(!datumnorth) then
+    !firstchar = 'T'
+  elseif !columnnorth.lt(!datumnorth) then
+    !firstchar = 'B'
+  else
+    !firstchar = '='
+  endif
+
+  if !columneast.gt(!datumeast) then
+    !secondchar = 'R'
+  elseif !columneast.lt(!datumeast) then
+    !secondchar = 'L'
+  else
+    !secondchar = '='
+  endif
+
+  tmrf /MDS-Location-Plan-$!firstchar$!secondchar
+
+  font template
+  chei template
+  lfstyle template
+  txcolour template
+  justification template
+  alignment template
+  ddnm $!atta
+  position $!attapos[1]$!attapos[2] $!attapos[3]$!attapos[4] $!attapos[5]$!attapos[6]
+  llead false
+  xypo 0 0
+
+  -- Set the view thro position
+  view
+  thpos $!attapos[1]$!attapos[2] $!attapos[3]$!attapos[4] $!attapos[5]$!attapos[6]
+
+  -- Back to view and reset Function avoiding scale use.
+  VIEW
+  FUNCTION 'NotUsed'
+
+  -- Return units back to original
+  !units.restoreSavedBoreDist()
+
+endfunction

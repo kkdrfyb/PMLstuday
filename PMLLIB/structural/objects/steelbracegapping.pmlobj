@@ -1,0 +1,2865 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            steelbracegapping.pmlobj
+--    Type:          Object Definition
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          Undefined
+--  Created:         Tue May 13 14:12:00 2014
+
+--
+--  Description:     --   Set bracing gap for common bracing configurations.
+--   Each bracing configuration is reduced to 2D geometry in the bracing plane.
+--   The main components are the bracing elements, the elements that the bracing is connected to,
+--   and the reference elements from which the brace gap is calculated.--
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  adjustKGap(POINTVECTOR,POSITION,POSITION) ARRAY               Adjust working point gap at K brace connection up to nearest 1mm
+--  adjustWorkingPointGap(POINTVECTOR,POSITION) POSITION            Adjust working point gap up to nearest 1mm
+--  brace()                          BOOLEAN             Calculate new bracing positions
+--  configuration(STRING)            BOOLEAN             Data for different bracing types
+--  configurations()                 ARRAY               List of bracing types
+--  cross()                          BOOLEAN             Define new gaps
+--  defineMissingRef()               -                   Define missing ref as unset DBREF
+--  detectBracingType(ANY)           STRING              Detect Bracing Type from passed DBREFs
+--  diagonal(ARRAY,ARRAY)            BOOLEAN             Calculate brace geometry for diagonal brace
+--  diagonalLBrace(LINE,ARRAY,POINTVECTOR,REAL,POINTVECTOR,REAL) ARRAY               L pattern brace calculation. Argument order is important.
+--  diamond()                        BOOLEAN             Define new gaps
+--  extractData()                    -                   Extract Data for tubing
+--  findGaps()                       BOOLEAN             Define new gaps
+--  getConnectionOffsets(DBREF,STRING,PLANE) ARRAY
+--  getCorner(LINE,ARRAY,ARRAY)      POSITION
+--  getMidPoints()                   -                   Get Middle Points
+--  getOffsets(DBREF,LINE,PLANE)     ARRAY
+--  getOffsets(DBREF,PLANE)          ARRAY
+--  getOffsets(LINE,PLANE)           ARRAY
+--  getOtherRefLine(POSITION,DBREF,DBREF,LINE,PLANE) LINE                get reference line if no actual dbref
+--  getUseConnectionLine()           BOOLEAN             get option to use Connection Line
+--  hBraceCL(POINTVECTOR,POINTVECTOR,LINE,LINE,LINE) POINTVECTOR         Calculate brace working point for H pattern
+--  knee(ARRAY,ARRAY)                BOOLEAN             Define new gaps
+--  lBraceCL(POINTVECTOR,LINE,ARRAY,POINTVECTOR) POSITION            Calculate brace working point for L pattern
+--  modifyCross(ARRAY,ARRAY,ARRAY)   -                   Modify a Cross Brace
+--  modifyDiagonal(DBREF,ARRAY,ARRAY) -                   Modify a Diagonal Brace
+--  modifyDiamond(ARRAY,ARRAY)       -                   Modify a Diamond Brace
+--  modifyKay(ARRAY,DBREF,ARRAY)     -                   Modify a Kay Brace
+--  modifyKnee(DBREF,ARRAY,ARRAY)    -                   Modify a Knee Brace
+--  orthogonalK()                    BOOLEAN             Define new gaps
+--  owningType(DBREF,STRING)         DBREF               Get owner of passed type of element
+--  panelSurface(DBREF,STRING)       PLANE               Get plane of panel surface
+--  setBracingConnectionReferences(DBREF,REAL) BOOLEAN
+--  setDimensions()                  -                   Store Dimension Points in member .dimension
+--  setGaps(ARRAY)                   BOOLEAN             Define new gaps
+--  setUseConnectionLine(BOOLEAN)    -                   set option to use Connection Line
+--  setWorkingPoints()               -                   Set the start and end positions of the brace elements
+--  steelBraceGapping()              -                   Constructor
+--
+-- Description:
+--   Set bracing gap for common bracing configurations.
+--   Each bracing configuration is reduced to 2D geometry in the bracing plane.
+--   The main components are the bracing elements, the elements that the bracing is connected to,
+--   and the reference elements from which the brace gap is calculated.
+--
+------------------------------------------------------------------------
+--
+------------------------------------------------------------------------
+
+define object STEELBRACEGAPPING
+
+  -- Reference sections (Array of DBREF)
+  member .refSections       is ARRAY
+
+  -- Bracing sections (Array of DBREFs)
+  member .bracing           is ARRAY
+
+  -- Reference section lines (Array of LINE)
+  member .refLines          is ARRAY
+
+  -- Bracing section lines (Array if LINE)
+  member .bracingLines      is ARRAY
+
+  -- Reference limits in bracing plane (Array of LINE)
+  member .referenceLimits   is ARRAY
+
+  -- Bracing limits in bracing plane (Array of LINE)
+  member .bracingLimits  is ARRAY
+
+  -- Gaps (Array of REALs)
+  member .gaps              is ARRAY
+
+  -- Working points (Array of positions)
+  member .workingPoints     is ARRAY
+
+  -- Flag set to TRUE if new gaps to be calculate.  FALSE if finding current configuration gaps
+  member .recalculateWorkPoints is BOOLEAN
+
+  -- Paired reference information to working point
+  member .refPoints         is ARRAY
+  member .workPoints        is ARRAY
+  member .refDirection      is ARRAY
+  member .midRefPoints      is ARRAY
+  member .midWorkPoints     is ARRAY
+  member .midRefDirection   is ARRAY
+  member .dimension         is ARRAY
+
+  -- Envelope is and array of 4 positions (BL, TL, BR, TR)
+  member .bottomLeft        is POSITION
+  member .topLeft           is POSITION
+  member .bottomRight       is POSITION
+  member .topRight          is POSITION
+  member .middleTop         is LINE
+  member .middleBottom      is LINE
+  member .middleLeft        is LINE
+  member .middleRight       is LINE
+
+  -- Current configuration
+  member .configuration     is STEELBRACINGDATA
+
+  -- Configurations supported by object (ARRAY of STEELBRACINGDATA)
+  member .configurations    is ARRAY
+
+  -- Plane for current brace configuration
+  member .bracePlane              is PLANE
+
+  -- Option to use connection line or get nearest using .getOffsets
+  member .useConnectionLine       is BOOLEAN
+
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      modifyDiagonal
+--
+-- Description: Modify a Diagonal Brace
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Bracing DBREF
+--    2    R     ARRAY       Array of Limiting DBREF
+--    3    R     ARRAY       Array of Gaps REAL
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .modifyDiagonal(!bracingElement is DBREF, !reference2Elements is ARRAY, !gapValues is ARRAY)
+
+  -- initialise brace plane
+  !this.bracePlane  = object PLANE()
+
+  !this.configuration('DIAGONAL')
+
+  -- We need 2 reference sections
+  !this.refSections = ARRAY()
+  if (!reference2Elements[1].objectType() eq 'DBREF') then
+    !this.refSections[1] = !reference2Elements[1]
+  else
+    !this.refSections[1] = object DBREF(!reference2Elements[1])
+  endif
+  if (!reference2Elements[2].objectType() eq 'DBREF') then
+    !this.refSections[2] = !reference2Elements[2]
+  else
+    !this.refSections[2] = object DBREF(!reference2Elements[2])
+  endif
+
+  !this.bracing    = ARRAY()
+  !this.bracing[1] = ARRAY()
+  !this.bracing[1][1] = !bracingElement
+
+  -- We will determine the connected (This sets like below example)
+  --!this.bracing[1][2] = object DBREF('=2013286656/8630')
+  --!this.bracing[1][3] = object DBREF('=2013286656/8639')
+  !set = !this.setBracingConnectionReferences(!bracingElement, 1)
+
+  -- This positions the bracing with the required gaps at both ends
+  if (!set) then
+    !this.setGaps(!gapValues)
+    !this.setWorkingPoints()
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      modifyKnee
+--
+-- Description: Modify a Knee Brace
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       Bracing DBREF
+--    2    R     ARRAY       Array of Limiting DBREF
+--    3    R     ARRAY       Array of Gaps REAL
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .modifyKnee(!bracingElement is DBREF, !reference2Elements is ARRAY, !gapValues is ARRAY)
+
+  -- initialise brace plane
+  !this.bracePlane  = object PLANE()
+
+  !this.configuration('KNEE')
+
+  -- We need 2 reference sections
+  !this.refSections = ARRAY()
+  if (!reference2Elements[1].objectType() eq 'DBREF') then
+    !this.refSections[1] = !reference2Elements[1]
+  else
+    !this.refSections[1] = object DBREF(!reference2Elements[1])
+  endif
+  if (!reference2Elements[2].objectType() eq 'DBREF') then
+    !this.refSections[2] = !reference2Elements[2]
+  else
+    !this.refSections[2] = object DBREF(!reference2Elements[2])
+  endif
+
+  !this.bracing    = ARRAY()
+  !this.bracing[1] = ARRAY()
+  !this.bracing[1][1] = !bracingElement
+
+  -- We will determine the connected (This sets like below example)
+  --!this.bracing[1][2] = object DBREF('=2013286656/8630')
+  --!this.bracing[1][3] = object DBREF('=2013286656/8639')
+  !set = !this.setBracingConnectionReferences(!bracingElement, 1)
+
+  -- This positions the bracing with the required gaps at both ends
+  if (!set) then
+    !this.setGaps(!gapValues)
+    !this.setWorkingPoints()
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      modifyCross
+--
+-- Description: Modify a Cross Brace
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       ARRAY of Bracing DBREF
+--    2    R     ARRAY       Array of Limiting DBREF
+--    3    R     ARRAY       Array of Gaps REAL
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .modifyCross(!bracing2Elements is ARRAY, !reference2Elements is ARRAY, !gapValues is ARRAY)
+
+  -- initialise brace plane
+  !this.bracePlane  = object PLANE()
+
+  !this.configuration('CROSS')
+
+  -- We need 2 reference sections
+  !this.refSections = ARRAY()
+  if (!reference2Elements[1].objectType() eq 'DBREF') then
+    !this.refSections[1] = !reference2Elements[1]
+  else
+    !this.refSections[1] = object DBREF(!reference2Elements[1])
+  endif
+  if (!reference2Elements[2].objectType() eq 'DBREF') then
+    !this.refSections[2] = !reference2Elements[2]
+  else
+    !this.refSections[2] = object DBREF(!reference2Elements[2])
+  endif
+
+  !this.bracing    = ARRAY()
+  !this.bracing[1] = ARRAY()
+  !this.bracing[2] = ARRAY()
+  if (!bracing2Elements[1].objectType() eq 'DBREF') then
+     !this.bracing[1][1] = !bracing2Elements[1]
+  else
+     !this.bracing[1][1] = object DBREF(!bracing2Elements[1])
+  endif
+  if (!bracing2Elements[2].objectType() eq 'DBREF') then
+     !this.bracing[2][1] = !bracing2Elements[2]
+  else
+     !this.bracing[2][1] = object DBREF(!bracing2Elements[2])
+  endif
+
+  -- We will determine the connected (This sets like below example)
+  --!this.bracing[1][2] = object DBREF('=2013286656/8630')
+  --!this.bracing[1][3] = object DBREF('=2013286656/8639')
+  !set1 = !this.setBracingConnectionReferences(!this.bracing[1][1], 1)
+  !set2 = !this.setBracingConnectionReferences(!this.bracing[2][1], 2)
+
+  -- This positions the bracing with the required gaps at both ends
+  if (!set1 and !set2) then
+    !this.setGaps(!gapValues)
+    !this.setWorkingPoints()
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      modifyKay
+--
+-- Description: Modify a Kay Brace
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       ARRAY of Bracing DBREF
+--    2    R     DBREF       Limiting DBREF
+--    3    R     ARRAY       Array of Gaps REAL
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .modifyKay(!bracing2Elements is ARRAY, !referenceElement is DBREF, !gapValues is ARRAY)
+
+  -- initialise brace plane
+  !this.bracePlane  = object PLANE()
+
+  !this.configuration('K1')
+
+  -- We need 1 reference sections
+  !this.refSections = ARRAY()
+  !this.refSections[1] = !referenceElement
+
+  !this.bracing    = ARRAY()
+  !this.bracing[1] = ARRAY()
+  !this.bracing[2] = ARRAY()
+  if (!bracing2Elements[1].objectType() eq 'DBREF') then
+     !this.bracing[1][1] = !bracing2Elements[1]
+  else
+     !this.bracing[1][1] = object DBREF(!bracing2Elements[1])
+  endif
+  if (!bracing2Elements[2].objectType() eq 'DBREF') then
+     !this.bracing[2][1] = !bracing2Elements[2]
+  else
+     !this.bracing[2][1] = object DBREF(!bracing2Elements[2])
+  endif
+
+  -- We will determine the connected (This sets like below example)
+  --!this.bracing[1][2] = object DBREF('=2013286656/8630')
+  --!this.bracing[1][3] = object DBREF('=2013286656/8639')
+  !set1 = !this.setBracingConnectionReferences(!this.bracing[1][1], 1)
+  !set2 = !this.setBracingConnectionReferences(!this.bracing[2][1], 2)
+
+  -- This positions the bracing with the required gaps at both ends
+  if (!set1 and !set2) then
+    !this.setGaps(!gapValues)
+    !this.setWorkingPoints()
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      modifyDiamond
+--
+-- Description: Modify a Diamond Brace
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ARRAY       ARRAY of Bracing DBREF
+--    2    R     ARRAY       Array of Gaps REAL
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .modifyDiamond(!bracing4Elements is ARRAY, !gapValues is ARRAY)
+
+  -- initialise brace plane
+  !this.bracePlane  = object PLANE()
+
+  !this.configuration('DIAMOND')
+
+  !this.bracing    = ARRAY()
+  !this.bracing[1] = ARRAY()
+  !this.bracing[2] = ARRAY()
+  !this.bracing[3] = ARRAY()
+  !this.bracing[4] = ARRAY()
+
+  if (!bracing4Elements[1].objectType() eq 'DBREF') then
+     !this.bracing[1][1] = !bracing4Elements[1]
+  else
+     !this.bracing[1][1] = object DBREF(!bracing4Elements[1])
+  endif
+  if (!bracing4Elements[2].objectType() eq 'DBREF') then
+     !this.bracing[2][1] = !bracing4Elements[2]
+  else
+     !this.bracing[2][1] = object DBREF(!bracing4Elements[2])
+  endif
+  if (!bracing4Elements[3].objectType() eq 'DBREF') then
+     !this.bracing[3][1] = !bracing4Elements[3]
+  else
+     !this.bracing[3][1] = object DBREF(!bracing4Elements[3])
+  endif
+  if (!bracing4Elements[4].objectType() eq 'DBREF') then
+     !this.bracing[4][1] = !bracing4Elements[4]
+  else
+     !this.bracing[4][1] = object DBREF(!bracing4Elements[4])
+  endif
+
+  -- We will determine the connected (This sets like below example)
+  --!this.bracing[1][2] = object DBREF('=2013286656/8630')
+  --!this.bracing[1][3] = object DBREF('=2013286656/8639')
+  !set1 = !this.setBracingConnectionReferences(!this.bracing[1][1], 1)
+  !set2 = !this.setBracingConnectionReferences(!this.bracing[2][1], 2)
+  !set3 = !this.setBracingConnectionReferences(!this.bracing[3][1], 3)
+  !set4 = !this.setBracingConnectionReferences(!this.bracing[4][1], 4)
+
+  -- This positions the bracing with the required gaps at both ends
+  if (!set1 and !set2 and !set3 and !set4) then
+    !this.setGaps(!gapValues)
+    !this.setWorkingPoints()
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      steelBraceGapping
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .steelBraceGapping()
+
+  -- Initialise Variables
+
+  -- Bracing configurations definitions
+  !this.configurations          = ARRAY()
+  !this.recalculateWorkPoints   = true
+  !this.useConnectionLine       = true
+
+  -- Diagonal Bracing
+  !configuration                = object STEELBRACINGDATA()
+  !configuration.description    = 'Diagonal Bracing'
+  !configuration.key            = 'DIAGONAL'
+  !configuration.sections[1]    = 'Gap 1 Reference'
+  !configuration.sections[2]    = 'Gap 2 Reference'
+  !configuration.bracing[1]     = 'Bracing'
+  !configuration.gaps[1]        = 'Gap 1'
+  !configuration.gaps[2]        = 'Gap 2'
+  !configuration.gapDefaults[1] = 50
+  !configuration.gapDefaults[2] = 50
+  !this.configurations.append(!configuration)
+
+  -- Knee Bracing
+  !configuration                = object STEELBRACINGDATA()
+  !configuration.description    = 'Knee Bracing'
+  !configuration.key            = 'KNEE'
+  !configuration.sections[1]    = 'Gap 1 Reference'
+  !configuration.sections[2]    = 'Gap 2 Reference'
+  !configuration.bracing[1]     = 'Bracing'
+  !configuration.gaps[1]        = 'Gap 1'
+  !configuration.gaps[2]        = 'Gap 2'
+  !configuration.gapDefaults[1] = 50
+  !configuration.gapDefaults[2] = 50
+  !this.configurations.append(!configuration)
+
+  -- Cross Bracing
+  !configuration                = object STEELBRACINGDATA()
+  !configuration.description    = 'Cross Bracing'
+  !configuration.key            = 'CROSS'
+  !configuration.sections[1]    = 'Gap 1 Reference'
+  !configuration.sections[2]    = 'Gap 2 Reference'
+  !configuration.bracing[1]     = 'Bracing 1'
+  !configuration.bracing[2]     = 'Bracing 2'
+  !configuration.gaps[1]        = 'Gap 1'
+  !configuration.gaps[2]        = 'Gap 2'
+  !configuration.gapDefaults[1] = 50
+  !configuration.gapDefaults[2] = 50
+  !this.configurations.append(!configuration)
+
+  -- K Bracing
+  !configuration                = object STEELBRACINGDATA()
+  !configuration.description    = 'K Bracing'
+  !configuration.key            = 'K1'
+  !configuration.sections[1]    = 'Gap 2 Reference'
+  !configuration.bracing[1]     = 'Bracing 1'
+  !configuration.bracing[2]     = 'Bracing 2'
+  !configuration.gaps[1]        = 'Centre Gap'
+  !configuration.gaps[2]        = 'Gap 2'
+  !configuration.gapDefaults[1] = 50
+  !configuration.gapDefaults[2] = 50
+  !this.configurations.append(!configuration)
+
+  -- K Bracing
+--  !configuration                = object STEELBRACINGDATA()
+--  !configuration.description    = 'K Bracing Type 2'
+--  !configuration.key            = 'K2'
+--  !configuration.sections[1]    = 'First Gap 2 Reference'
+--  !configuration.sections[2]    = 'Second Gap 2 Reference'
+--  !configuration.bracing[1]     = 'Bracing 1'
+--  !configuration.bracing[2]     = 'Bracing 2'
+--  !configuration.gaps[1]        = 'Centre Gap'
+--  !configuration.gaps[2]        = 'Gap 2'
+--  !configuration.gapDefaults[1] = 50
+--  !configuration.gapDefaults[2] = 50
+--  !this.configurations.append(!configuration)
+
+  !configuration                = object STEELBRACINGDATA()
+  !configuration.description    = 'Diamond Bracing'
+  !configuration.key            = 'DIAMOND'
+  !configuration.sections       = object ARRAY()
+  !configuration.bracing[1]     = 'Bracing 1'
+  !configuration.bracing[2]     = 'Bracing 2'
+  !configuration.bracing[3]     = 'Bracing 3'
+  !configuration.bracing[4]     = 'Bracing 4'
+  !configuration.gaps[1]        = 'Gap 1'
+  !configuration.gaps[2]        = 'Gap 2'
+  !configuration.gapDefaults[1] = 50
+  !configuration.gapDefaults[2] = 50
+  !this.configurations.append(!configuration)
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      configurations
+--
+-- Description: List of bracing types
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY      Two dimensional array of bracing configurations supported
+--               [1]  Array of brace descriptions
+--               [2]  Array of brace type identifiers
+--
+------------------------------------------------------------------------
+
+define method .configurations() is ARRAY
+
+  -- Initialise Variables
+  !displayText      = ARRAY()
+  !replacementText  = ARRAY()
+
+  -- Loop through configurations
+  do !i indices !this.configurations
+    !displayText[!i]      = !this.configurations[!i].description
+    !replacementText[!i]  = !this.configurations[!i].key
+  enddo
+
+  !return[1]  = !displayText
+  !return[2]  = !replacementText
+
+  -- Return
+  return !return
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      configuration
+--
+-- Description: Data for different bracing types
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Bracing configuration
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     True if valid configuration is passed
+--
+------------------------------------------------------------------------
+
+define method .configuration(!passedType is STRING) is BOOLEAN
+
+  -- Initialise Variables
+  !type = !passedType.upcase()
+  !flag = false
+
+  -- Set current configuration to passed type
+  do !i indices !this.configurations
+
+    -- Configuration exists
+    if(!this.configurations[!i].key.upcase() eq !type) then
+
+      -- Make current config selected
+      !this.configuration = !this.configurations[!i]
+
+      -- Copy current config gaps
+      !this.gaps          = !this.configuration.gapDefaults
+
+      !flag = true
+      break
+    endif
+  enddo
+
+  -- Return
+  return !flag
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      extractData
+--
+-- Description: Extract Data for tubing
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .extractData()
+
+  -- Initialise Variables
+  !this.refLines.clear()
+  !this.bracingLines.clear()
+  !this.referenceLimits.clear()
+  !this.bracingLimits.clear()
+
+  -- get Z axis of SCTN for x-axis of bracing plane
+  !bracingPlaneX = !this.bracing[1][1].zDir.wrt(/* )
+  -- Z axis of bracing plane is cross product of brace direction with first connected SCTN direction
+  !bracingPlaneZ = !bracingPlaneX.cross(!this.bracing[1][2].zDir.wrt(/* ))
+  !planeOri      = object ORIENTATION('Z IS ' & !bracingPlaneZ & ' AND X IS ' & !bracingPlaneX)
+  !bracingPlane  = object PLANE( !this.bracing[1][1].poss.wrt(/* ), !planeOri)
+
+  -- Allowance for missing ref
+  !this.defineMissingRef()
+  !line1 = object LINE(!this.bracing[1][1].poss.wrt(/* ), !this.bracing[1][1].pose.wrt(/* ))
+  !midPosA = !line1.proportion(0.5)
+
+  -- Loop through reference elements that represent the boundary for the gaps
+  do !i indices !this.refSections
+    -- project reference line to bracing plane and find offsets
+    if (!this.refSections[!i].unset() and !this.configuration.key inset('DIAGONAL','CROSS')) then
+      -- This is the case when there is no bottom Section to reference so Need a line
+      !newBottomLine = !this.getOtherRefLine(!midPosA, !this.bracing[1][2], !this.bracing[1][3], !this.refLines[1], !bracingPlane)
+      !this.refLines[!i] = !newBottomLine
+      !offsets                   = !this.getOffsets(!this.refLines[!i], !bracingPlane)
+      !this.referenceLimits[!i]  = !offsets
+    elseif (!this.refSections[!i].unset() and !this.configuration.key inset('KNEE')) then
+      -- This is the case when there is no bottom Section to reference so Need a line
+      -- Get the bottom line from known sections
+      if (!this.refSections[1].posStart.wrt(/* ).up.lt(!this.refSections[1].posEnd.wrt(/* ).up)) then
+        !usePosition1 = !this.refSections[1].posStart.wrt(/* )
+      else
+        !usePosition1 = !this.refSections[1].posEnd.wrt(/* )
+      endif
+      if (!this.bracing[1][2].posStart.wrt(/* ).up.lt(!this.bracing[1][2].posEnd.wrt(/* ).up)) then
+        !usePosition2 = !this.bracing[1][2].posStart.wrt(/* )
+      else
+        !usePosition2 = !this.bracing[1][2].posEnd.wrt(/* )
+      endif
+      !bottomLine = object LINE(!usePosition1, !usePosition2)
+      !this.refLines[!i] = !bottomLine
+      !offsets                   = !this.getOffsets(!this.refLines[!i], !bracingPlane)
+      !this.referenceLimits[!i]  = !offsets
+    elseif (!this.refSections[!i].unset() and !this.configuration.key inset('K1')) then
+      -- This is the case when there is no bottom Section to reference so Need a line
+      if (!this.bracing[2].findFirst(!this.bracing[1][2]).unset()) then
+        !useThisRefA = !this.bracing[1][2]
+      else
+        !useThisRefA = !this.bracing[1][3]
+      endif
+      if (!useThisRefA.posStart.wrt(/* ).up.lt(!useThisRefA.posEnd.wrt(/* ).up)) then
+        !usePosition1 = !useThisRefA.posStart.wrt(/* )
+      else
+        !usePosition1 = !useThisRefA.posEnd.wrt(/* )
+      endif
+      -- Could be [2][3] or [2][2] depending of start or end of second brace.
+      if (!this.bracing[1].findFirst(!this.bracing[2][2]).unset()) then
+        !useThisRef = !this.bracing[2][2]
+      else
+        !useThisRef = !this.bracing[2][3]
+      endif
+      -- Which to use (Use the one that is not in
+      if (!useThisRef.posStart.wrt(/* ).up.lt(!useThisRef.posEnd.wrt(/* ).up)) then
+        !usePosition2 = !useThisRef.posStart.wrt(/* )
+      else
+        !usePosition2 = !useThisRef.posEnd.wrt(/* )
+      endif
+      !bottomLine = object LINE(!usePosition1, !usePosition2)
+      !this.refLines[!i] = !bottomLine
+      !offsets                   = !this.getOffsets(!this.refLines[!i], !bracingPlane)
+      !this.referenceLimits[!i]  = !offsets
+    elseif (!this.refSections[!i].type inset(|SCTN|,|GENSEC|)) then
+      -- This is the usual case
+      !this.refLines[!i]         = !bracingPlane.near(!this.refSections[!i].posStart.wrt(/* )).line(!bracingPlane.near(!this.refSections[!i].posEnd.wrt(/* )))
+      !offsets                   = !this.getOffsets(!this.refSections[!i], !bracingPlane)
+      !this.referenceLimits[!i]  = !offsets
+    elseif (!this.refSections[!i].hardType inset(|PANE|)) then
+      -- This is the panel case
+      -- Project the lines for the connected sections onto the plane of the panel and make a line
+      !panelPlane = object PLANE(!this.refSections[!i].position.wrt(/* ), !this.refSections[!i].orientation.wrt(/* ))
+
+      if (!this.configuration.key inset('K1')) then
+        if (!this.bracing[2].findFirst(!this.bracing[1][2]).unset()) then
+          !useThisRefA = !this.bracing[1][2]
+        else
+          !useThisRefA = !this.bracing[1][3]
+        endif
+        if (!this.bracing[1].findFirst(!this.bracing[2][2]).unset()) then
+          !useThisRef = !this.bracing[2][2]
+        else
+          !useThisRef = !this.bracing[2][3]
+        endif
+        !line1 = object LINE(!useThisRefA.posStart.wrt(/* ), !useThisRefA.posEnd.wrt(/* ))
+        !line2 = object LINE(!useThisRef.posStart.wrt(/* ), !useThisRef.posEnd.wrt(/* ))
+        !point1 = !panelPlane.intersection(!line1)
+        !point2 = !panelPlane.intersection(!line2)
+      elseif (!this.configuration.key inset('KNEE')) then
+        !line1 = object LINE(!this.refSections[1].posStart.wrt(/* ), !this.refSections[1].posEnd.wrt(/* ))
+        !line2 = object LINE(!this.bracing[1][2].posStart.wrt(/* ), !this.bracing[1][2].posEnd.wrt(/* ))
+        !point1 = !panelPlane.intersection(!line1)
+        !point2 = !panelPlane.intersection(!line2)
+        handle ANY
+          !line2 = object LINE(!this.bracing[1][3].posStart.wrt(/* ), !this.bracing[1][3].posEnd.wrt(/* ))
+          !point2 = !panelPlane.intersection(!line2)
+        endhandle
+      elseif (!this.configuration.key inset('DIAGONAL','CROSS')) then
+        !line1 = object LINE(!this.bracing[1][2].posStart.wrt(/* ), !this.bracing[1][2].posEnd.wrt(/* ))
+        !line2 = object LINE(!this.bracing[1][3].posStart.wrt(/* ), !this.bracing[1][3].posEnd.wrt(/* ))
+        !point1 = !panelPlane.intersection(!line1)
+        !point2 = !panelPlane.intersection(!line2)
+      endif
+      !useLine = object LINE(!point1, !point2)
+      !usePosition1 = !useLine.startPosition
+      !usePosition2 = !useLine.endPosition
+      !this.refLines[!i]         = !bracingPlane.near(!usePosition1).line(!bracingPlane.near(!usePosition2))
+      !offsets                   = !this.getOffsets(!this.refSections[!i], !this.refLines[!i], !bracingPlane)
+      !this.referenceLimits[!i]  = !offsets
+    endif
+  enddo
+
+  -- Loop through bracing sections
+  do !i indices !this.bracing
+
+    -- find limits (offsets) of bracing in the bracing plane
+    !this.bracingLines[!i][1]  = !bracingPlane.near(!this.bracing[!i][1].posStart.wrt(/* )).line(!bracingPlane.near(!this.bracing[!i][1].posEnd.wrt(/* )))
+    !this.bracingLimits[!i][1] = !this.getOffsets(!this.bracing[!i][1], !bracingPlane)
+    if (!this.bracing[!i][1].type.eq('GENSEC')) then
+      !this.bracingLimits[!i][2] = !this.getConnectionOffsets(!this.bracing[!i][2], !this.bracing[!i][1].jois.owner.posline, !bracingPlane)
+      !this.bracingLimits[!i][3] = !this.getConnectionOffsets(!this.bracing[!i][3], !this.bracing[!i][1].joie.owner.posline, !bracingPlane)
+    else
+      !this.bracingLimits[!i][2] = !this.getConnectionOffsets(!this.bracing[!i][2], !this.bracing[!i][1].jois.posline, !bracingPlane)
+      !this.bracingLimits[!i][3] = !this.getConnectionOffsets(!this.bracing[!i][3], !this.bracing[!i][1].joie.posline, !bracingPlane)
+    endif
+  enddo
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getConnectionOffsets
+--
+-- Description: Find maximum offset either side of the connection justification line to find boundary of bracing area
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Brace connection element
+--    2   R      STRING      Connection PLINE
+--    2   R      PLANE       Bracing plane
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY       1 or 2 elements - min and max of offset from section line
+--
+------------------------------------------------------------------------
+define method .getConnectionOffsets(!element is DBREF, !connectionPosLine is STRING, !bracingPlane is PLANE ) is ARRAY
+
+  -- special case for tubular
+  !gType   = !element.catref.gType
+  handle any
+    !gType = ''
+  endhandle
+  if( !gType inset('TUBE', 'CTUB') ) then
+    if( !connectionPosLine.subString(1,2) neq 'NA' ) then
+      !gType        = ''
+    endif
+    !diameter = !element.rprop.attribute('DIAM')
+    handle ANY
+      !diameter = !element.rprop.attribute('ODIA')
+      handle any
+        !diameter    = !element.rprop.attribute('DPTH')
+        handle any
+          !gType     = ''
+        endhandle
+      endhandle
+    endhandle
+    if( !gType inset('TUBE', 'CTUB') ) then
+      -- get limits for TUBE
+      return !this.getOffsets(!element, !bracingPlane)
+    endif
+  endif
+
+  -- Option to use connection POSLINE or use another PLINE such as nearest (similar to above for Tube)
+  if (!this.getUseConnectionLine()) then
+    -- get connection P-line for all other cases
+    !connectionLine[1] = object LINE(!element.plStart.attribute(!connectionPosLine), !element.plEnd.attribute(!connectionPosLine))
+    !connectionLine[1] = !connectionLine[1].projected(!bracingPlane)
+    return  !connectionLine
+  else
+    return !this.getOffsets(!element, !bracingPlane)
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getOffsets
+--
+-- Description: Find maximum offset either side of the justification line to find boundary of bracing area
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Brace configuration element
+--    2   R      PLANE       Bracing plane
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY     2 elements - min and max of offset from section line
+--
+------------------------------------------------------------------------
+define method .getOffsets(!element is DBREF, !bracingPlane is PLANE ) is ARRAY
+
+  -- project element line onto the bracing plane
+  !line            = !bracingPlane.near(!element.posStart).line(!bracingPlane.near(!element.posEnd))
+  !planeOri        = object ORIENTATION('Z IS ' & !bracingPlane.orientation.zDir() & ' AND X IS ' & !line.direction())
+  !referencePlane  = object PLANE( !line.startPosition, !planeOri)
+  -- [1] in minimum    [2] is maximum
+  !minMax          = ARRAY()
+  !minMax[1]       = !line
+  !minMax[2]       = !line
+
+  -- special case for tubular
+  !gType   = !element.catref.gType
+  handle any
+    !gType = ''
+  endhandle
+  if( !gType inset('TUBE', 'CTUB') ) then
+    if( !element.jusline.subString(1,2) neq 'NA' ) then
+      !gType     = ''
+    endif
+    !diameter    = !element.rprop.attribute('DIAM')
+    handle ANY
+      !diameter = !element.rprop.attribute('ODIA')
+      handle any
+        !diameter    = !element.rprop.attribute('DPTH')
+        handle any
+          !gType     = ''
+        endhandle
+      endhandle
+    endhandle
+
+    if( !gType inset('TUBE', 'CTUB') ) then
+      !xyPos     = object XYPOSITION()
+      !xyPos.x   = 0mm
+      !xyPos.y   = !diameter * -0.5
+      !position  = !referencePlane.threeDPosition(!xyPos)
+      !minMax[1] = !line.parallel(!position)
+      !xyPos.y   = !diameter * 0.5
+      !position  = !referencePlane.threeDPosition(!xyPos)
+      !minMax[2] = !line.parallel(!position)
+      -- return bounding lines for tube
+      return !minMax
+    endif
+  endif
+
+  -- non-tubular sections (or not on NA)
+  !min             = 0mm
+  !max             = 0mm
+
+  -- X axis is aligned with bracing so that XYPOSITION Y value gives offset values for each P-line
+  -- for each pLine
+  do !pLine values !element.plna
+    !first = !pLine.subString(1, 1)
+    skip if (!first.eq('H'))
+    --skip if (!first.eq('H') or !first.eq('I'))
+    -- map start onto bracing plane
+    !startPos    = !referencePlane.near(!element.plStart.attribute(!pLine))
+    -- find XY position with respect to bracing plane axes
+    !xyPos       = !referencePlane.xyOffset(!startPos)
+    -- find maximum offset values either side of the bracing plane X axis
+    if( !xyPos.y lt !min ) then
+      !min       = !xyPos.y
+      !minMax[1] = !line.parallel(!startPos)
+    elseif( !xyPos.y gt !max ) then
+      !max       = !xyPos.y
+      !minMax[2] = !line.parallel(!startPos)
+    endif
+  enddo
+
+  return !minMax
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getOffsets
+--
+-- Description: Find maximum offset either side line to find boundary of bracing area
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      LINE        Pass a line instead of Brace configuration element
+--    2   R      PLANE       Bracing plane
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY     2 elements - min and max of offset from line
+--
+------------------------------------------------------------------------
+define method .getOffsets(!passedLine is LINE, !bracingPlane is PLANE ) is ARRAY
+
+  -- project element line onto the bracing plane
+  !line            = !bracingPlane.near(!passedLine.startPosition).line(!bracingPlane.near(!passedLine.endPosition))
+  !planeOri        = object ORIENTATION('Z IS ' & !bracingPlane.orientation.zDir() & ' AND X IS ' & !line.direction())
+  !referencePlane  = object PLANE( !line.startPosition, !planeOri)
+  -- [1] in minimum    [2] is maximum
+  !minMax          = ARRAY()
+  !minMax[1]       = !line
+  !minMax[2]       = !line
+
+  -- non-tubular sections (or not on NA)
+  !min             = 0mm
+  !max             = 0mm
+
+  -- X axis is aligned with bracing so that XYPOSITION Y value gives offset values for line
+  -- map start onto bracing plane
+  !startPos    = !referencePlane.near(!passedLine.startPosition)
+  -- find XY position with respect to bracing plane axes
+  !xyPos       = !referencePlane.xyOffset(!startPos)
+  -- find maximum offset values either side of the bracing plane X axis
+  if( !xyPos.y lt !min ) then
+    !min       = !xyPos.y
+    !minMax[1] = !line.parallel(!startPos)
+  elseif( !xyPos.y gt !max ) then
+    !max       = !xyPos.y
+    !minMax[2] = !line.parallel(!startPos)
+  endif
+
+  return !minMax
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getOffsets
+--
+-- Description: Find maximum offset either side of the panel to find boundary of bracing area
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Panel element
+--    1   R      LINE        Pass a line instead of Brace configuration element
+--    2   R      PLANE       Bracing plane
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY     2 elements - min and max of offset from panel
+--
+------------------------------------------------------------------------
+define method .getOffsets(!panel is DBREF, !passedLine is LINE, !bracingPlane is PLANE ) is ARRAY
+
+  -- project element line onto the bracing plane
+  !line            = !bracingPlane.near(!passedLine.startPosition).line(!bracingPlane.near(!passedLine.endPosition))
+  !planeOri        = object ORIENTATION('Z IS ' & !bracingPlane.orientation.zDir() & ' AND X IS ' & !line.direction())
+  !referencePlane  = object PLANE( !line.startPosition, !planeOri)
+  -- [1] in minimum    [2] is maximum
+  !minMax          = ARRAY()
+  !minMax[1]       = !line
+  !minMax[2]       = !line
+
+  -- non-tubular sections (or not on NA)
+  !min             = 0mm
+  !max             = 0mm
+
+  !plane1 = !this.panelSurface(!panel, 'TOP')
+  !plane2 = !this.panelSurface(!panel, 'BOT')
+  !lines = ARRAY()
+  !lines[1] = !plane1.near(!passedLine.startPosition).line(!bracingPlane.near(!passedLine.endPosition))
+  !lines[2] = !plane2.near(!passedLine.startPosition).line(!bracingPlane.near(!passedLine.endPosition))
+
+  -- X axis is aligned with bracing so that XYPOSITION Y value gives offset values for each Surface line
+  -- for each pLine
+  do !i indices !lines
+    -- map start onto bracing plane
+    !startPos    = !referencePlane.near(!lines[!i].startPosition)
+    -- find XY position with respect to bracing plane axes
+    !xyPos       = !referencePlane.xyOffset(!startPos)
+    -- find maximum offset values either side of the bracing plane X axis
+    if( !xyPos.y lt !min ) then
+      !min       = !xyPos.y
+      !minMax[1] = !line.parallel(!startPos)
+    elseif( !xyPos.y gt !max ) then
+      !max       = !xyPos.y
+      !minMax[2] = !line.parallel(!startPos)
+    endif
+  enddo
+
+  return !minMax
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getCorner
+--
+-- Description: Find brace gap corner
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      LINE        Brace line
+--    2   R      ARRAY       Reference object extent lines
+--    3   R      ARRAY       Connection object extent lines
+-- Return:
+--   [Data Type] [Description]
+--    ARRAY     2 elements - min and max of offset from section line
+--
+------------------------------------------------------------------------
+define method .getCorner(!braceLine is LINE, !referenceLines is ARRAY, !connectionLines is ARRAY ) is POSITION
+
+  !midPoint      = !braceLine.startPosition.midPoint(!braceLine.endPosition)
+
+  -- find inner reference line
+  if( !referenceLines.size() eq 1 ) then
+    !referenceLine = !referenceLines[1]
+  else
+    !intersection1 = !referenceLines[1].intersection(!braceLine)
+    !intersection2 = !referenceLines[2].intersection(!braceLine)
+    if( !intersection1.distance(!midPoint) lt !intersection2.distance(!midPoint) ) then
+      !referenceLine = !referenceLines[1]
+    else
+      !referenceLine = !referenceLines[2]
+    endif
+  endif
+
+  -- find inner connection line
+  if( !connectionLines.size() eq 1 ) then
+    !connectionLine = !connectionLines[1]
+  else
+    !intersection1 = !connectionLines[1].intersection(!braceLine)
+    !intersection2 = !connectionLines[2].intersection(!braceLine)
+    if( !intersection1.distance(!midPoint) lt !intersection2.distance(!midPoint) ) then
+      !connectionLine = !connectionLines[1]
+    else
+      !connectionLine = !connectionLines[2]
+    endif
+  endif
+
+  !corner = !referenceLine.intersection(!connectionLine)
+
+  return !corner
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setGaps
+--
+-- Description: Define new gaps
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       List of gaps
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     TRUE if gapping calculations successful.   False otherwise
+--
+------------------------------------------------------------------------
+
+define method .setGaps(!gaps is ARRAY) is BOOLEAN
+
+  -- Set gaps
+  !this.gaps = !gaps
+
+  -- enable gapping calculations
+  !this.recalculateWorkPoints = true
+
+  -- calculate brace gaps and return data
+  return !this.brace()
+  handle any
+     return false
+  endhandle
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      findGaps
+--
+-- Description: Define new gaps
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       List of gaps
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     TRUE if gapping calculations successful.   False otherwise
+--
+------------------------------------------------------------------------
+
+define method .findGaps() is BOOLEAN
+
+  -- Disable gapping calculations
+  !this.recalculateWorkPoints = false
+
+  -- find existing brace gaps and return data
+  return !this.brace()
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      brace
+--
+-- Description: Calculate new bracing positions
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     TRUE if gapping calculations successful.   False otherwise
+--
+------------------------------------------------------------------------
+
+define method .brace() is BOOLEAN
+
+  -- Initialise Variables
+  !this.workingPoints.clear()
+  !this.refPoints.clear()
+  !this.workPoints.clear()
+  !this.refDirection.clear()
+  !this.midRefPoints.clear()
+  !this.midWorkPoints.clear()
+  !this.midRefDirection.clear()
+  !this.dimension.clear()
+
+  -- Extract bracing Data
+  !this.extractData()
+
+  -- Diagonal bracing
+  if(!this.configuration.key eq 'DIAGONAL') then
+    !success = !this.diagonal(!this.bracingLines[1], !this.bracingLimits[1])
+
+  -- Diagonal bracing
+  elseif(!this.configuration.key eq 'KNEE') then
+    !success = !this.knee(!this.bracingLines[1], !this.bracingLimits[1])
+
+  -- Cross bracing
+  elseif (!this.configuration.key eq 'CROSS') then
+    !success = !this.cross()
+
+  -- K bracing (connected to legs)
+  elseif (!this.configuration.key eq 'K1') then
+    !success = !this.orthogonalK()
+
+  -- K bracing (connected to beams)
+--  elseif (!this.configuration.key eq 'K2') then
+--    !success = !this.parallelK()
+
+  -- Diamond bracing
+  elseif (!this.configuration.key eq 'DIAMOND') then
+    !success = !this.diamond()
+
+  endif
+
+  -- Store Dimension Points in member .dimension
+  !this.setDimensions()
+  handle ANY
+  endhandle
+
+  return !success
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      diagonal
+--
+-- Description: Calculate brace geometry for diagonal brace
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       Array containing one brace line
+--    2   R      ARRAY       Array containing limits for the brace configuration
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     TRUE if gapping calculations successful.   False otherwise
+--
+------------------------------------------------------------------------
+
+define method .diagonal(!braceLine is ARRAY, !braceLimits is ARRAY) is BOOLEAN
+
+  -- find which end of the brace corresponds to which gap by finding closest reference line
+  !posIntersectStartConWithRef1 = !this.refLines[1].intersection(!braceLine[1])
+  !distBraceStartToRef1         = !posIntersectStartConWithRef1.distance(!braceLine[1].startPosition)
+  !distBraceEndToRef1           = !posIntersectStartConWithRef1.distance(!braceLine[1].endPosition)
+  !braceStartAtGap1             = ( !distBraceStartToRef1 lt !distBraceEndToRef1 )
+
+  if( !braceStartAtGap1 ) then
+    -- gap 1 applies to start of brace
+    !dCon1    = !braceLimits[2]
+    !dCon2    = !braceLimits[3]
+    !tempWorkPoints[1] = !braceLine[1].startPosition
+    !tempWorkPoints[2] = !braceLine[1].endPosition
+  else
+    -- gap 1 applies to end of brace
+    !dCon1    = !braceLimits[3]
+    !dCon2    = !braceLimits[2]
+    !tempWorkPoints[1] = !braceLine[1].endPosition
+    !tempWorkPoints[2] = !braceLine[1].startPosition
+  endif
+
+  -- Derive positions and directions from intersection of connection and reference elements
+  -- Gap 1 corner
+  !bottomLeft  = !this.getCorner(!braceLine[1], !this.referenceLimits[1], !dCon1)
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+  !topLeft     = !this.getCorner(!braceLine[1], !this.referenceLimits[2], !dCon1)
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+  !bottomRight = !this.getCorner(!braceLine[1], !this.referenceLimits[1], !dCon2)
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+  !topRight    = !this.getCorner(!braceLine[1], !this.referenceLimits[2], !dCon2)
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+
+  !this.bottomLeft  = !bottomLeft
+  !this.topLeft     = !topLeft
+  !this.bottomRight = !bottomRight
+  !this.topRight    = !topRight
+  !this.getMidPoints()
+
+  -- Use H brace calculation to get new working points
+  !pvCon1 = object POINTVECTOR(!bottomLeft, !bottomLeft.direction(!topLeft))
+  !pvCon2 = object POINTVECTOR(!topRight, !topRight.direction(!bottomRight))
+  !pvRef1 = object POINTVECTOR(!bottomLeft, !bottomLeft.direction(!bottomRight))
+  !pvRef2 = object POINTVECTOR(!topRight, !topRight.direction(!topLeft))
+
+  if( !this.recalculateWorkPoints ) then
+
+    -- point vector at required intersection point on each connected element for each gap
+    !pvGap1    = !pvCon1.offset(!this.gaps[1])
+    !pvGap2    = !pvCon2.offset(!this.gaps[2])
+
+    -- calculate a POINTVECTOR for the brace centre-line
+    !pvBraceCL = !this.hBraceCL(!pvGap1, !pvGap2, !braceLine[1], !braceLimits[1][1], !braceLimits[1][2])
+
+    -- calculate working points
+    !pvCon1ThroughWorkingPoint = object POINTVECTOR(!tempWorkPoints[1], !pvCon1.direction)
+    !pvCon2ThroughWorkingPoint = object POINTVECTOR(!tempWorkPoints[2], !pvCon2.direction)
+    !tempWorkPoints[1] = !pvBraceCL.intersection(!pvCon1ThroughWorkingPoint)
+    !tempWorkPoints[2] = !pvBraceCL.intersection(!pvCon2ThroughWorkingPoint)
+
+    -- Reference information
+    !this.refPoints[1]     = !bottomLeft
+    !this.workPoints[1]    = !pvGap1.position
+    !this.refDirection[1]  = !pvCon1.direction.orthogonal(!pvRef1.direction.orthogonal(!pvCon1.direction))
+    !this.refPoints[2]     = !topRight
+    !this.workPoints[2]    = !pvGap2.position
+    !this.refDirection[2]  = !pvCon2.direction.orthogonal(!pvRef2.direction.orthogonal(!pvCon2.direction))
+
+    -- set working points to new positions
+    !this.workingPoints    = !tempWorkPoints
+    -- reverse working points to match brace direction
+    if( !braceStartAtGap1.not() ) then
+     !this.workingPoints.invert()
+    endif
+  endif
+
+  return true
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      knee
+--
+-- Description: Define new gaps
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ARRAY       Array containing one brace line
+--    2   R      ARRAY       Array containing limits for the brace configuration
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     TRUE if gapping calculations successful.   False otherwise
+--
+------------------------------------------------------------------------
+
+define method .knee(!braceLine is ARRAY, !braceLimits is ARRAY) is BOOLEAN
+
+  -- find which end of the brace corresponds to which gap by finding closest reference line
+  !posIntersectStartConWithRef1 = !this.refLines[1].intersection(!braceLine[1])
+  !distBraceStartToRef1         = !posIntersectStartConWithRef1.distance(!braceLine[1].startPosition)
+  !distBraceEndToRef1           = !posIntersectStartConWithRef1.distance(!braceLine[1].endPosition)
+  !braceStartAtGap1             = !distBraceStartToRef1 lt !distBraceEndToRef1
+  if( !braceStartAtGap1 ) then
+    -- gap 1 applies to start of brace
+    !dCon1    = !braceLimits[2]
+    !dCon2    = !braceLimits[3]
+    !tempWorkPoints[1] = !braceLine[1].startPosition
+    !tempWorkPoints[2] = !braceLine[1].endPosition
+  else
+    -- gap 1 applies to end of brace
+    !dCon1    = !braceLimits[3]
+    !dCon2    = !braceLimits[2]
+    !tempWorkPoints[1] = !braceLine[1].endPosition
+    !tempWorkPoints[2] = !braceLine[1].startPosition
+  endif
+
+  -- Derive positions and directions from intersection of connection and reference elements
+  -- Gap 1 corner
+  !bottomLeft  = !this.getCorner(!this.bracingLines[1][1], !this.referenceLimits[1], !dCon1)
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+  !topLeft     = !dCon1[1].intersection(!dCon2[1])
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+  !bottomRight = !this.refLines[1].intersection(!this.refLines[2])
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+  !topRight    = !this.getCorner(!this.bracingLines[1][1], !this.referenceLimits[2], !dCon2)
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+
+  !this.bottomLeft  = !bottomLeft
+  !this.topLeft     = !topLeft
+  !this.bottomRight = !bottomRight
+  !this.topRight    = !topRight
+  !this.getMidPoints()
+
+  -- Use L brace calculation to get new working points
+  !pvCon1 = object POINTVECTOR(!bottomLeft, !bottomLeft.direction(!topLeft))
+  !pvCon2 = object POINTVECTOR(!topRight, !topRight.direction(!topLeft))
+  !pvRef1 = object POINTVECTOR(!bottomLeft, !bottomLeft.direction(!bottomRight))
+  !pvRef2 = object POINTVECTOR(!topRight, !topRight.direction(!bottomRight))
+
+  if( !this.recalculateWorkPoints ) then
+
+    -- point vector at required intersection point on each connected element for each gap
+    !pvGap1    = !pvCon1.offset(!this.gaps[1])
+    !pvGap2    = !pvCon2.offset(!this.gaps[2])
+
+    -- calculate new work Points for the given gaps
+    !tempWorkPoints = !this.diagonalLBrace( !this.bracingLines[1][1], !this.bracingLimits[1][1], !pvCon1, !this.gaps[1], !pvCon2, !this.gaps[2])
+    if( !tempWorkPoints.size() lt 2 ) then
+      write |Invalid brace configuration|
+      return false
+    endif
+
+    -- round up gaps between working points to the nearest 1mm
+    !tempWorkPoints[1] = !this.adjustWorkingPointGap(!pvCon1, !tempWorkPoints[1])
+    !tempWorkPoints[2] = !this.adjustWorkingPointGap(!pvCon2, !tempWorkPoints[2])
+
+    -- Reference information
+    !this.refPoints[1]    = !bottomLeft
+    !this.workPoints[1]   = !pvGap1.position
+    !this.refDirection[1] = !pvCon1.direction.orthogonal(!pvRef1.direction.orthogonal(!pvCon1.direction))
+    !this.refPoints[2]    = !topRight
+    !this.workPoints[2]   = !pvGap2.position
+    !this.refDirection[2] = !pvCon2.direction.orthogonal(!pvRef2.direction.orthogonal(!pvCon2.direction))
+
+  -- set working points to new positions
+    !this.workingPoints = !tempWorkPoints
+    -- reverse working points to match brace direction
+   if( !braceStartAtGap1 ) then
+      !this.workingPoints.invert()
+    endif
+  endif
+
+  return true
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      cross
+--
+-- Description: Define new gaps
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     TRUE if gapping calculations successful.   False otherwise
+--
+------------------------------------------------------------------------
+
+define method .cross() is BOOLEAN
+
+  -- solve for second brace
+  !success = !this.diagonal(!this.bracingLines[2], !this.bracingLimits[2])
+  if( !success.not() ) then
+    return false
+  endif
+  !tempWorkingPoints = !this.workingPoints
+  !tempRefPoints     = !this.refPoints
+  !tempWorkPoints    = !this.workPoints
+  !tempRefDirection  = !this.refDirection
+
+  -- solve for first brace
+  !success = !this.diagonal(!this.bracingLines[1], !this.bracingLimits[1])
+  !this.workingPoints.appendArray(!tempWorkingPoints)
+  !this.refPoints.appendArray(!tempRefPoints)
+  !this.workPoints.appendArray(!tempWorkPoints)
+  !this.refDirection.appendArray(!tempRefDirection)
+
+  return !success
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      orthogonalK
+--
+-- Description: Define new gaps
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     TRUE if gapping calculations successful.   False otherwise
+--
+------------------------------------------------------------------------
+
+define method .orthogonalK() is BOOLEAN
+
+  !brace1Connection1 = !this.bracing[1][2]
+  !brace1Connection2 = !this.bracing[1][3]
+  !brace2Connection1 = !this.bracing[2][2]
+  !brace2Connection2 = !this.bracing[2][3]
+
+  -- find the K by looking for brace ends connected to common section
+  if     ( !brace1Connection1 eq !brace2Connection1 ) then
+
+    -- brace 1 start - brace 2 start
+    !dCon1    = !this.bracingLimits[1][2]
+    !dCon2    = !this.bracingLimits[1][3]
+    !dCon3    = !this.bracingLimits[2][3]
+    !brace1StartAtG1 = true
+    !brace2StartAtG1 = true
+
+  elseif ( !brace1Connection1 eq !brace2Connection2 ) then
+
+    -- brace 1 start - brace 2 end
+    !dCon1    = !this.bracingLimits[1][2]
+    !dCon2    = !this.bracingLimits[1][3]
+    !dCon3    = !this.bracingLimits[2][2]
+    !brace1StartAtG1 = true
+    !brace2StartAtG1 = false
+
+  elseif ( !brace1Connection2 eq !brace2Connection1 ) then
+
+    -- brace 1 end - brace 2 start
+    !dCon1    = !this.bracingLimits[1][3]
+    !dCon2    = !this.bracingLimits[1][2]
+    !dCon3    = !this.bracingLimits[2][3]
+    !brace1StartAtG1 = false
+    !brace2StartAtG1 = true
+
+  elseif ( !brace1Connection2 eq !brace2Connection2 ) then
+
+    -- brace 1 end - brace 2 end
+    !dCon1    = !this.bracingLimits[1][3]
+    !dCon2    = !this.bracingLimits[1][2]
+    !dCon3    = !this.bracingLimits[2][2]
+    !brace1StartAtG1 = false
+    !brace2StartAtG1 = false
+
+  else
+
+    -- something wrong with brace. No two ends connected to the same section.
+    write |Invalid K Brace configuration. No two braces connected to the same section|
+    return false
+
+  endif
+
+  -- set up the current working points
+  if( !brace1StartAtG1 ) then
+    !brace1WorkPoints[1] = !this.bracingLines[1][1].endPosition
+    !brace1WorkPoints[2] = !this.bracingLines[1][1].startPosition
+  else
+    !brace1WorkPoints[1] = !this.bracingLines[1][1].startPosition
+    !brace1WorkPoints[2] = !this.bracingLines[1][1].endPosition
+  endif
+  if( !brace2StartAtG1 ) then
+    !brace2WorkPoints[1] = !this.bracingLines[2][1].endPosition
+    !brace2WorkPoints[2] = !this.bracingLines[2][1].startPosition
+  else
+    !brace2WorkPoints[1] = !this.bracingLines[2][1].startPosition
+    !brace2WorkPoints[2] = !this.bracingLines[2][1].endPosition
+  endif
+
+  -- Derive positions and directions from intersection of connection and reference elements
+  !bottomLeft  = !this.getCorner(!this.bracingLines[1][1], !this.referenceLimits[1], !dCon2)
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+  !topLeft  = !this.getCorner(!this.bracingLines[1][1], !dCon1, !dCon2)
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+  !bottomRight = !this.getCorner(!this.bracingLines[2][1], !this.referenceLimits[1], !dCon3)
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+  !topRight = !this.getCorner(!this.bracingLines[2][1], !dCon1, !dCon3)
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+
+  !this.bottomLeft  = !bottomLeft
+  !this.topLeft     = !topLeft
+  !this.bottomRight = !bottomRight
+  !this.topRight    = !topRight
+  !this.getMidPoints()
+
+  -- Use L brace calculation to get new working points
+  -- Method:  Bisect the section with the two connections (at the K)
+  -- Treat the bisector as a reference section with no thickness
+  -- Split the K brace into two knee brace problems
+  !pvCon1     = object POINTVECTOR(!topLeft, !topLeft.direction(!topRight))
+  !pvCon2     = object POINTVECTOR(!bottomLeft, !bottomLeft.direction(!topLeft))
+  !pvCon3     = object POINTVECTOR(!bottomRight, !bottomRight.direction(!topRight))
+  !pvRef1     = object POINTVECTOR(!bottomLeft, !bottomLeft.direction(!bottomRight))
+--  !pvCon1Rev  = object POINTVECTOR(!topRight, !topRight.direction(!topLeft))
+
+  --  calculate the brace boundary
+  -- find the point half way along the K section
+  !pvMidUp = object POINTVECTOR(!dCon1[1].proportion(0.5), !pvCon1.direction.orthogonal(!pvCon1.direction.orthogonal(!pvCon2.direction)))
+  -- put connection point vector in the middle of the K
+  !pvCon1Mid  = object POINTVECTOR(!pvCon1.line(1000mm).near(!pvMidUp.position), !pvCon1.direction.opposite())
+
+  if( !this.recalculateWorkPoints ) then
+
+    -- Gap 1
+    !g1 = !this.gaps[1]
+    -- Gaps 2
+    !g2 = !this.gaps[2]
+
+    !brace1Line       = !this.bracingLines[1][1]
+    !brace1Limits     = !this.bracingLimits[1][1]
+    !brace1WorkPoints = !this.diagonalLBrace( !brace1Line, !brace1Limits, !pvCon2, !g2, !pvCon1Mid, !g1 / 2)
+
+    -- round up gaps between working points to the nearest 1mm
+--    !brace1WorkPoints[1] = !this.adjustWorkingPointGap(!pvCon2, !brace1WorkPoints[1])
+
+   -- Second L brace calculation for the other side
+    !pvCon1Mid        = object POINTVECTOR(!pvCon1Mid.position, !pvCon1.direction)
+    !brace2Line       = !this.bracingLines[2][1]
+    !brace2Limits     = !this.bracingLimits[2][1]
+    !brace2WorkPoints = !this.diagonalLBrace(  !brace2Line, !brace2Limits, !pvCon3, !g2, !pvCon1Mid, !g1 / 2)
+
+    if( !brace2WorkPoints.size() lt 2 ) then
+      write |Invalid brace configuration|
+      return false
+    endif
+
+    -- round up gaps between working points to the nearest 1mm
+    !brace2WorkPoints[1]   = !this.adjustWorkingPointGap(!pvCon3, !brace2WorkPoints[1])
+    !adjustedWorkingPoints = !this.adjustKGap(!pvCon1Mid, !brace1WorkPoints[1], !brace2WorkPoints[1])
+    !brace1WorkPoints[1]   = !adjustedWorkingPoints[1]
+    !brace2WorkPoints[1]   = !adjustedWorkingPoints[2]
+
+    -- Reference information
+    !this.refPoints[1]    = !bottomLeft
+    !this.workPoints[1]   = !pvCon2.offset(!this.gaps[2]).position
+    !this.refDirection[1] = !pvCon2.direction.orthogonal(!pvRef1.direction.orthogonal(!pvCon2.direction))
+    !this.refPoints[2]    = !bottomRight
+    !this.workPoints[2]   = !pvCon3.offset(!this.gaps[2]).position
+    !this.refDirection[2] = !pvCon3.direction.orthogonal(!pvRef1.direction.orthogonal(!pvCon3.direction)).opposite()
+    !this.midRefPoints[1]    = !brace1WorkPoints[1]
+    !this.midWorkPoints[1]   = !brace2WorkPoints[1]
+    !this.midRefDirection[1] = !pvMidUp.direction
+
+  -- reset work points
+     if(!brace1StartAtG1.not()) then
+      -- reverse order of data work Points to align with SCTN direction
+      !brace1WorkPoints.invert()
+    endif
+    !this.workingPoints = !brace1WorkPoints
+    if(!brace2StartAtG1.not()) then
+      -- reverse order of data work Points to align with SCTN direction
+      !brace2WorkPoints.invert()
+    endif
+
+    !this.workingPoints.appendArray(!brace2WorkPoints)
+  endif
+
+  return true
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      diamond
+--
+-- Description: Define new gaps
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     TRUE if gapping calculations successful.   False otherwise
+--
+------------------------------------------------------------------------
+
+define method .diamond() is BOOLEAN
+
+  -- brace element limits
+  !limitsBrace1  = !this.bracingLimits[1][1]
+  !limitsBrace2  = !this.bracingLimits[2][1]
+  !limitsBrace3  = !this.bracingLimits[3][1]
+  !limitsBrace4  = !this.bracingLimits[4][1]
+
+  -- brace connections
+  !brace1Connection1 = !this.bracing[1][2]
+  !brace1Connection2 = !this.bracing[1][3]
+  !brace2Connection1 = !this.bracing[2][2]
+  !brace2Connection2 = !this.bracing[2][3]
+  !brace3Connection1 = !this.bracing[3][2]
+  !brace3Connection2 = !this.bracing[3][3]
+  !brace4Connection1 = !this.bracing[4][2]
+  !brace4Connection2 = !this.bracing[4][3]
+
+  -- find the first K
+  if ( !brace1Connection1 eq !brace2Connection1 ) then
+
+    -- brace 1 start - brace 2 start
+    !gap1Con  = !brace1Connection2
+    !gap2Con  = !brace1Connection1
+    !gap3Con  = !brace2Connection2
+    !dCon1    = !this.bracingLimits[1][3]
+    !dCon2    = !this.bracingLimits[1][2]
+    !dCon3    = !this.bracingLimits[2][3]
+    !reverse1 = true
+    !reverse2 = false
+
+  elseif ( !brace1Connection1 eq !brace2Connection2 ) then
+
+    -- brace 1 start - brace 2 end
+    !gap1Con  = !brace1Connection2
+    !gap2Con  = !brace1Connection1
+    !gap3Con  = !brace2Connection1
+    !dCon1    = !this.bracingLimits[1][3]
+    !dCon2    = !this.bracingLimits[1][2]
+    !dCon3    = !this.bracingLimits[2][2]
+    !reverse1 = true
+    !reverse2 = true
+
+  elseif (!brace1Connection2 eq !brace2Connection1 ) then
+
+    -- brace 1 end - brace 2 start
+    !gap1Con  = !brace1Connection1
+    !gap2Con  = !brace1Connection2
+    !gap3Con  = !brace2Connection2
+    !dCon1    = !this.bracingLimits[1][2]
+    !dCon2    = !this.bracingLimits[1][3]
+    !dCon3    = !this.bracingLimits[2][3]
+    !reverse1 = false
+    !reverse2 = false
+
+  elseif ( !brace1Connection2 eq !brace2Connection2 ) then
+
+    -- brace 1 end - brace 2 end
+    !gap1Con  = !brace1Connection1
+    !gap2Con  = !brace1Connection2
+    !gap3Con  = !brace2Connection1
+    !dCon1    = !this.bracingLimits[1][2]
+    !dCon2    = !this.bracingLimits[1][3]
+    !dCon3    = !this.bracingLimits[2][2]
+    !reverse1 = false
+    !reverse2 = true
+
+  else
+
+    -- something wrong with brace. No two ends connected to the same section.
+    write |Invalid Diamond Brace configuration. Brace 1 and 2 not connected to the same section|
+    return false
+
+  endif
+
+  if ( !brace3Connection1 eq !gap3Con ) then
+
+    -- brace 3 start - brace 2
+    !gap4Con  = !brace3Connection2
+    !dCon4    = !this.bracingLimits[3][3]
+    !reverse3 = false
+
+  elseif ( !brace3Connection2 eq !gap3Con ) then
+
+    -- brace 3 end - brace 2
+    !gap4Con  = !brace3Connection1
+    !dCon4    = !this.bracingLimits[3][2]
+    !reverse3 = true
+
+  else
+
+    -- something wrong with brace. No two ends connected to the same section.
+    write |Invalid Diamond Brace configuration. Brace 2 and 3 not connected to the same section|
+    return false
+
+  endif
+
+  !reverse4 = ( !brace4Connection1 ne !gap4Con )
+  if ( !brace4Connection1 ne !gap4Con and !brace4Connection2 ne !gap4Con ) then
+
+    -- something wrong with brace. No two ends connected to the same section.
+    write |Invalid Diamond Brace configuration. Brace 3 and 4 not connected to the same section|
+    return false
+
+  endif
+
+  if ( !brace4Connection1 ne !gap1Con and !brace4Connection2 ne !gap1Con ) then
+
+    -- something wrong with brace. No two ends connected to the same section.
+    write |Invalid Diamond Brace configuration. Brace 1 and 4 not connected to the same section|
+    return false
+
+  endif
+
+  -- set up the current working points
+  if( !reverse1 ) then
+    !brace1WorkPoints[1] = !this.bracingLines[1][1].endPosition
+    !brace1WorkPoints[2] = !this.bracingLines[1][1].startPosition
+  else
+    !brace1WorkPoints[1] = !this.bracingLines[1][1].startPosition
+    !brace1WorkPoints[2] = !this.bracingLines[1][1].endPosition
+  endif
+  if( !reverse2 ) then
+    !brace2WorkPoints[1] = !this.bracingLines[2][1].endPosition
+    !brace2WorkPoints[2] = !this.bracingLines[2][1].startPosition
+  else
+    !brace2WorkPoints[1] = !this.bracingLines[2][1].startPosition
+    !brace2WorkPoints[2] = !this.bracingLines[2][1].endPosition
+  endif
+  if( !reverse3 ) then
+    !brace3WorkPoints[1] = !this.bracingLines[3][1].endPosition
+    !brace3WorkPoints[2] = !this.bracingLines[3][1].startPosition
+  else
+    !brace3WorkPoints[1] = !this.bracingLines[3][1].startPosition
+    !brace3WorkPoints[2] = !this.bracingLines[3][1].endPosition
+  endif
+  if( !reverse4 ) then
+    !brace4WorkPoints[1] = !this.bracingLines[4][1].endPosition
+    !brace4WorkPoints[2] = !this.bracingLines[4][1].startPosition
+  else
+    !brace4WorkPoints[1] = !this.bracingLines[4][1].startPosition
+    !brace4WorkPoints[2] = !this.bracingLines[4][1].endPosition
+  endif
+
+  -- Derive positions and directions from intersection of connection and reference elements
+  !bottomLeft  = !this.getCorner(!this.bracingLines[4][1], !dCon4, !dCon1)
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+  !topLeft  = !this.getCorner(!this.bracingLines[1][1], !dCon1, !dCon2)
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+  !topRight = !this.getCorner(!this.bracingLines[2][1], !dCon2, !dCon3)
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+  !bottomRight = !this.getCorner(!this.bracingLines[3][1], !dCon3, !dCon4)
+  handle any
+    write |Invalid brace configuration|
+    return false
+  endhandle
+
+  !this.bottomLeft  = !bottomLeft
+  !this.topLeft     = !topLeft
+  !this.bottomRight = !bottomRight
+  !this.topRight    = !topRight
+  !this.getMidPoints()
+
+  -- Method:  Bisect each section to find reference lines for brace
+  -- Treat each brace item as a knee brace.   Solve as 4 knee braces
+  !pvCon1 = object POINTVECTOR(!bottomLeft, !bottomLeft.direction(!topLeft))
+  !pvCon2 = object POINTVECTOR(!topLeft, !topLeft.direction(!topRight))
+  !pvCon3 = object POINTVECTOR(!topRight, !topRight.direction(!bottomRight))
+  !pvCon4 = object POINTVECTOR(!bottomRight, !bottomRight.direction(!bottomLeft))
+
+  -- check for incorrect brace configuration
+  if( !pvCon1.direction.isParallel(!pvCon2.direction) or !pvCon3.direction.isParallel(!pvCon4.direction) ) then
+    write |Invalid brace configuration: Brace items may have been selected in the wrong order|
+    return false
+  endif
+
+  --  calculate the brace boundary
+  -- find the point half way along each section
+  !midPoint  =  !bottomLeft.midPoint(!topLeft)
+  !pvMidCon1 = object POINTVECTOR(!midPoint, !pvCon1.direction)
+  !midPoint  =  !topRight.midPoint(!topLeft)
+  !pvMidCon2 = object POINTVECTOR(!midPoint, !pvCon2.direction)
+  !midPoint  =  !topRight.midPoint(!bottomRight)
+  !pvMidCon3 = object POINTVECTOR(!midPoint, !pvCon3.direction)
+  !midPoint  =  !bottomLeft.midPoint(!bottomRight)
+  !pvMidCon4 = object POINTVECTOR(!midPoint, !pvCon4.direction)
+
+  -- calculate new work points using L brace calculation
+  if( !this.recalculateWorkPoints ) then
+
+    -- Gap 1
+    !g1 = !this.gaps[1]
+    -- Gaps 2
+    !g2 = !this.gaps[2]
+
+    -- top left brace
+    !pvTemp2 = object POINTVECTOR( !pvMidCon2.position, !pvMidCon2.direction.opposite() )
+    !brace1WorkPoints = !this.diagonalLBrace( !this.bracingLines[1][1], !limitsBrace1, !pvMidCon1, !g1 / 2, !pvTemp2, !g2 / 2 )
+    if( !brace1WorkPoints.size() lt 2 ) then
+      write |Invalid brace configuration|
+      return false
+    endif
+
+    -- top right brace
+    !pvTemp3 = object POINTVECTOR( !pvMidCon3.position, !pvMidCon3.direction.opposite() )
+    !brace2WorkPoints = !this.diagonalLBrace( !this.bracingLines[2][1], !limitsBrace2,  !pvMidCon2, !g2 / 2, !pvTemp3, !g1 / 2 )
+    if( !brace2WorkPoints.size() lt 2 ) then
+      write |Invalid brace configuration|
+      return false
+    endif
+
+    -- Bottom right brace
+    !pvTemp4 = object POINTVECTOR( !pvMidCon4.position, !pvMidCon4.direction.opposite() )
+    !brace3WorkPoints = !this.diagonalLBrace( !this.bracingLines[3][1], !limitsBrace3,  !pvMidCon3, !g1 / 2, !pvTemp4, !g2 / 2)
+    if( !brace3WorkPoints.size() lt 2 ) then
+      write |Invalid brace configuration|
+      return false
+    endif
+
+    -- Bottom left brace
+    !pvTemp1 = object POINTVECTOR( !pvMidCon1.position, !pvMidCon1.direction.opposite() )
+    !brace4WorkPoints = !this.diagonalLBrace( !this.bracingLines[4][1], !limitsBrace4,  !pvMidCon4, !g2 / 2, !pvTemp1, !g1 / 2)
+    if( !brace4WorkPoints.size() lt 2 ) then
+      write |Invalid brace configuration|
+      return false
+    endif
+
+    -- adjust gap between working points to nearest whole 1mm
+    -- Left gap
+    !adjustedWorkingPoints = !this.adjustKGap(!pvMidCon1, !brace4WorkPoints[2], !brace1WorkPoints[1])
+    !brace4WorkPoints[2] = !adjustedWorkingPoints[1]
+    !brace1WorkPoints[1] = !adjustedWorkingPoints[2]
+    -- Top gap
+    !adjustedWorkingPoints = !this.adjustKGap(!pvMidCon2, !brace1WorkPoints[2], !brace2WorkPoints[1])
+    !brace1WorkPoints[2] = !adjustedWorkingPoints[1]
+    !brace2WorkPoints[1] = !adjustedWorkingPoints[2]
+    -- Right gap
+    !adjustedWorkingPoints = !this.adjustKGap(!pvMidCon3, !brace2WorkPoints[2], !brace3WorkPoints[1])
+    !brace2WorkPoints[2] = !adjustedWorkingPoints[1]
+    !brace3WorkPoints[1] = !adjustedWorkingPoints[2]
+    -- Bottom gap
+    !adjustedWorkingPoints = !this.adjustKGap(!pvMidCon4, !brace3WorkPoints[2], !brace4WorkPoints[1])
+    !brace3WorkPoints[2] = !adjustedWorkingPoints[1]
+    !brace4WorkPoints[1] = !adjustedWorkingPoints[2]
+
+    -- Reference information
+    -- Left gap
+    !this.midRefPoints[1]        = !brace2WorkPoints[2]
+    !this.midWorkPoints[1]       = !brace1WorkPoints[1]
+    !this.midRefDirection[1]     = !pvCon1.direction.opposite()
+    -- Top gap
+    !this.midRefPoints[2]        = !brace3WorkPoints[2]
+    !this.midWorkPoints[2]       = !brace2WorkPoints[1]
+    !this.midRefDirection[2]     = !pvCon2.direction.opposite()
+    -- Right gap
+    !this.midRefPoints[3]        = !brace4WorkPoints[2]
+    !this.midWorkPoints[3]       = !brace3WorkPoints[1]
+    !this.midRefDirection[3]     = !pvCon3.direction.opposite()
+    -- Bottom gap
+    !this.midRefPoints[4]        = !brace1WorkPoints[2]
+    !this.midWorkPoints[4]       = !brace4WorkPoints[1]
+    !this.midRefDirection[4]     = !pvCon4.direction.opposite()
+
+-- pin1 at $!this.midRefPoints[1]
+-- pin2 at $!this.midWorkPoints[1]
+-- pin3 at $!this.midRefPoints[2]
+-- pin4 at $!this.midWorkPoints[2]
+-- pin5 at $!this.midRefPoints[3]
+-- pin6 at $!this.midWorkPoints[3]
+-- pin7 at $!this.midRefPoints[4]
+-- pin8 at $!this.midWorkPoints[4]
+
+    -- reverse working points to align with SCTN start - end
+    -- top left brace
+    if( !reverse1.not()) then
+      !brace1WorkPoints.invert()
+    endif
+    !this.workingPoints = !brace1WorkPoints
+    -- top right brace
+    -- reverse working points to align with SCTN start - end
+    if( !reverse2.not()) then
+      !brace2WorkPoints.invert()
+    endif
+    !this.workingPoints.appendArray(!brace2WorkPoints)
+    -- Bottom right brace
+    if( !reverse3.not()) then
+      !brace3WorkPoints.invert()
+    endif
+    !this.workingPoints.appendArray(!brace3WorkPoints)
+    -- Bottom left brace
+    if( !reverse4.not()) then
+      !brace4WorkPoints.invert()
+    endif
+    !this.workingPoints.appendArray(!brace4WorkPoints)
+
+  endif
+
+  return true
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      diagonalLBrace
+--
+-- Description: L pattern brace calculation. Argument order is important.
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R     !pvUp1       First connected element - must be directed in gap direction from arg 3
+--    2   R     REAL         First connected element tube diameter
+--    3   R     !pvH1        First gap reference element - either direction OK
+--    4   R     REAL         First connected element tube diameter
+--    5   R     REAL         Gap from arg 3 to brace along arg 1
+--    6   R     !pvH2        Second connected element - must be directed in gap direction from arg 8
+--    7   R     REAL         Second connected element tube diameter
+--    8   R     !pvUp2       Second reference element - either direction OK
+--    9   R     REAL         Second reference element tube diameter
+--   10   R     REAL         Gap from arg 8 to brace along arg 6
+--   11   R     REAL         Brace tube diameter
+-- return:
+--   [Data Type] [Description]
+--   ARRAY       Two positions of brace work points
+--
+------------------------------------------------------------------------
+
+define method .diagonalLBrace(!braceLine is LINE, !braceLimits is ARRAY, !pvCon2 is POINTVECTOR, !gap2 is REAL, !pvMid is POINTVECTOR, !gapMid is REAL) is ARRAY
+
+  -- position at limit of brace
+  !pvGapMidOffset   = !pvMid.offset(!gapMid)
+  !pvGap2Offset     = !pvCon2.offset(!gap2)
+  -- point vector joining brace ends
+  !newBraceLine     = !pvGapMidOffset.position.line(!pvGap2Offset.position)
+  !pvBraceLineMid   = !newBraceLine.pointVector()
+  !pvBraceLine2     = !newBraceLine.reverseSense().pointVector()
+  -- find working points
+  !workingPoints[1] = !this.lBraceCL(!pvBraceLineMid, !braceLine, !braceLimits, !pvGapMidOffset)
+  !workingPoints[2] = !this.lBraceCL(!pvBraceLine2,   !braceLine, !braceLimits, !pvGap2Offset)
+
+  -- return intersection point for brace calculations
+  return !workingPoints
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      hBraceCL
+--
+-- Description: Calculate brace working point for H pattern
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      POINTVECTOR    Upper bracing position
+--    2   R      POINTVECTOR    Lower bracing position
+--    3   R      LINE           Bracing line (between poss and pose)
+--    4   R      LINE           Bracing limit line
+--    5   R      LINE           Other bracing limit line
+-- return:
+--   [Data Type] [Description]
+--   POINTVECTOR  Brace CL and CL direction
+--
+------------------------------------------------------------------------
+
+define method .hBraceCL(!pvBraceRef1 is POINTVECTOR, !pvBraceRef2 is POINTVECTOR, !braceLine is LINE, !braceLimit1 is LINE, !braceLimit2 is LINE) is POINTVECTOR
+
+  -- midPoint between gap reference points must lie on the brace CL
+  !posBraceRef1  = !pvBraceRef1.position
+  !posBraceRef2  = !pvBraceRef2.position
+
+  -- check for coincident brace reference positions
+  if ( !posBraceRef1.distance(!posBraceRef2) eq 0 ) then
+    -- error condition - just return first point
+    return !pvBraceRef1
+  endif
+
+  !braceWidth    =  !braceLimit1.distance(!braceLimit2)
+
+  -- if brace width is zero, return direction from start to end of brace
+  !dirCL = !posBraceRef1.direction(!posBraceRef2)
+  if ( !braceWidth eq 0mm ) then
+    return object POINTVECTOR(!posBraceRef1, !dirCL)
+  endif
+
+  -- angle subtended by brace diagonal and brace width
+  !rSinAngle     = !braceWidth / !posBraceRef1.distance(!posBraceRef2)
+  !rAngle        = !rSinAngle.asin()
+
+  -- construct direction of line between gap reference points
+  !dirRefPoints   = !posBraceRef1.direction(!posBraceRef2)
+  -- angle between line joining reference points and connection line
+  !aAngle         = !pvBraceRef1.direction.angle(!dirRefPoints)
+  -- calculate distance along first connection line to other edge of brace
+  !oAngle         = 90 - !rAngle - !aAngle
+  !offsetOnCon1   = !braceWidth / !oAngle.cosine()
+  -- get point vector at other edge of brace along connection line 1
+  !pvAltRef1      = !pvBraceRef1.offset(!offsetOnCon1)
+  -- get direction along the other edge towards reference point 2
+  !pvResult1      = object POINTVECTOR(!posBraceRef1, !pvAltRef1.position.direction(!posBraceRef2))
+  -- find working point at connection 1
+  -- find closest limit line to first connection
+  !intersection1  = !pvBraceRef1.intersection(!braceLimit1)
+  !intersection2  = !pvBraceRef1.intersection(!braceLimit2)
+  !dir1to2        = !intersection1.direction(!intersection2)
+  if( !pvBraceRef1.direction.angle(!dir1to2) lt 1 ) then
+    !braceOffset1 = !braceLimit1.distance(!braceLine)
+  else
+    !braceOffset1 = !braceLimit2.distance(!braceLine)
+  endif
+  !offsetOnCon1   = !braceOffset1 / !oAngle.cosine()
+  !pvWorkingPoint = !pvBraceRef1.offset(!offsetOnCon1)
+  !pvResult       = object POINTVECTOR(!pvWorkingPoint.position, !pvResult1.direction)
+
+  -- Return solution
+  return !pvResult
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      lBraceCL
+--
+-- Description: Calculate brace working point for L pattern
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R     POINTVECTOR  New brace point vector
+--    2   R     ARRAY        Brace line
+--    3   R     ARRAY        Brace limits
+--    4   R     POINTVECTOR  Connection point vector
+-- return:
+--   [Data Type] [Description]
+--   POSITION   Brace working point
+--
+------------------------------------------------------------------------
+
+define method .lBraceCL(!pvNewBraceLine is POINTVECTOR, !braceLine is LINE, !braceLimits is ARRAY, !pvCon is POINTVECTOR) is POSITION
+
+  -- find closest limit line to first connection
+  !intersection1  = !pvCon.intersection(!braceLimits[1])
+  !intersection2  = !pvCon.intersection(!braceLimits[2])
+  !dir1to2        = !intersection1.direction(!intersection2)
+  if( !pvCon.direction.angle(!dir1to2) lt 1 ) then
+    !braceOffset  = !intersection1.distance(!braceLine)
+  else
+    !braceOffset  = !intersection2.distance(!braceLine)
+  endif
+
+  -- Angle of brace to connected
+  if( !braceOffset lt 0.1mm ) then
+    !braceWorkPoint = !pvCon.position
+  else
+    !braceAngle = !pvCon.direction.angle(!pvNewBraceLine.direction)
+    !offset     = !braceOffset / !braceAngle.sine()
+    !braceWorkPoint = !pvCon.offset(!offset).position
+  endif
+
+  return !braceWorkPoint
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      adjustWorkingPointGap
+--
+-- Description: Adjust working point gap up to nearest 1mm
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      POINTVECTOR reference working point and direction
+--    2   R      POSITION    new working point
+-- return:
+--   [Data Type] [Description]
+--   POSITION     Adjusted working point
+--
+------------------------------------------------------------------------
+
+define method .adjustWorkingPointGap(!pvCon is POINTVECTOR, !newWorkingPoint is POSITION) is POSITION
+  -- round up gap between working points to the nearest 1mm
+  !distBetweenWorkingPoints = !pvCon.position.distance(!newWorkingPoint)
+
+  if( !distBetweenWorkingPoints lt 0.1mm ) then
+    -- coincident points
+    return !pvCon.position
+  else
+return !newWorkingPoint
+--    -- Need to check direction of adjustment in case there is a cross-over
+--    if( !pvCon.direction.angle( !pvCon.position.direction(!newWorkingPoint) ).abs() lt 1 ) then
+--      !adjustment = int( !distBetweenWorkingPoints - 0.01mm ) + 1mm - !distBetweenWorkingPoints
+--    else
+--      -- cross-over. Need to move working point towards reference point
+--      !adjustment = !distBetweenWorkingPoints - !distBetweenWorkingPoints.int()
+--    endif
+--    return !newWorkingPoint.offset( !pvCon.direction, !adjustment)
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      adjustKGap
+--
+-- Description: Adjust working point gap at K brace connection up to nearest 1mm
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      POINTVECTOR reference working point and direction
+--    2   R      POSITION    new working point
+-- return:
+--   [Data Type] [Description]
+--   ARRAY of two POSITIONS     Adjusted working points corresponding to input arguments
+--
+------------------------------------------------------------------------
+
+define method .adjustKGap(!pvCon is POINTVECTOR, !workingPoint1 is POSITION, !workingPoint2 is POSITION) is ARRAY
+
+  -- round up gap between working points to the nearest 1mm
+  !distBetweenWorkingPoints = !workingPoint1.distance(!workingPoint2)
+
+  if( !distBetweenWorkingPoints lt 0.1mm ) then
+
+    -- coincident points
+    !array[1] = !workingPoint1
+    !array[2] = !workingPoint1
+
+  else
+--    !array[1] = !workingPoint1
+--    !array[2] = !workingPoint2
+
+    -- Need to check direction of adjustment in case there is a cross-over
+    if( !pvCon.direction.angle( !workingPoint1.direction(!workingPoint2) ).abs() lt 1 ) then
+      !adjustment = ( int(!distBetweenWorkingPoints - 0.01mm) + 1mm - !distBetweenWorkingPoints ) / 2
+      !array[1]   = !workingPoint1.offset( !pvCon.direction.opposite(), !adjustment)
+      !array[2]   = !workingPoint2.offset( !pvCon.direction, !adjustment)
+
+    else
+      -- cross-over. Need to move working point towards reference point
+      !adjustment = ( !distBetweenWorkingPoints - !distBetweenWorkingPoints.int() ) / 2
+      !array[1]   = !workingPoint1.offset( !pvCon.direction.opposite(), !adjustment)
+      !array[2]   = !workingPoint2.offset( !pvCon.direction, !adjustment)
+
+    endif
+
+  endif
+
+  return !array
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setWorkingPoints
+--
+-- Description: Set the start and end positions of the brace elements
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+
+define method .setWorkingPoints()
+
+  -- Set the start and end positions of the brace elements
+  -- this relies on JFREE to be false so joints automatically move when sctn end repositioned
+  !saveCE = !!ce
+  !this.bracing[1][1].posStart   = !this.workingPoints[1]
+  !this.bracing[1][1].posEnd     = !this.workingPoints[2]
+  !!ce = !this.bracing[1][1]
+  RECONNECT
+  handle ANY
+  endhandle
+  if ( defined(!this.workingPoints[3]) ) then
+    !this.bracing[2][1].posStart = !this.workingPoints[3]
+    !this.bracing[2][1].posEnd   = !this.workingPoints[4]
+    !!ce = !this.bracing[2][1]
+    RECONNECT
+    handle ANY
+    endhandle
+  endif
+  if ( defined(!this.workingPoints[5]) ) then
+    !this.bracing[3][1].posStart = !this.workingPoints[5]
+    !this.bracing[3][1].posEnd   = !this.workingPoints[6]
+    !!ce = !this.bracing[3][1]
+    RECONNECT
+    handle ANY
+    endhandle
+  endif
+  if ( defined(!this.workingPoints[7]) ) then
+    !this.bracing[4][1].posStart = !this.workingPoints[7]
+    !this.bracing[4][1].posEnd   = !this.workingPoints[8]
+    !!ce = !this.bracing[4][1]
+    RECONNECT
+    handle ANY
+    endhandle
+  endif
+  !!ce = !saveCE
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkBracing
+--
+-- Description: Check picked bracing
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      ANY         Pick data from EDG system
+-- Return:
+--   [Data Type] [Description]
+--    BOOLEAN     TRUE if successful.   FALSE if error found
+--
+------------------------------------------------------------------------
+define method .setBracingConnectionReferences(!bracingElement is DBREF, !index is REAL) is BOOLEAN
+
+  -- Initialise Variables
+  !section    = !bracingElement
+
+  -- Check section picked is updatable
+  if(!!dbrefUpdatable(!section).not()) then
+    write |Unable to modify picked bracing - $!!error.text |
+    return false
+  endif
+
+  -- Check if end is connected
+  -- If section is not connected, then give a warning and stop
+  !refTemp = !section.attribute('joiStart')
+  if(badref(!refTemp) or !refTemp.set().not()) then
+    write |Bracing section start is not connected. Bracing must be connected at both ends|
+    return false
+  endif
+  !refTemp = !section.attribute('joiEnd')
+  if(badref(!refTemp) or !refTemp.set().not()) then
+    write |Bracing section end is not connected. Bracing must be connected at both ends|
+    return false
+  endif
+
+  -- Joint information
+  !jointStartConnection = !this.owningType(!section.attribute('joiStart'), !section.type)
+  if(!jointStartConnection.set().not()) then
+    write |Bracing section start is not connected. Bracing must be connected at both ends|
+    return false
+  endif
+
+  !jointEndConnection   = !this.owningType(!section.attribute('joiEnd'), !section.type)
+  if(!jointEndConnection.set().not()) then
+    write |Bracing section start is not connected. Bracing must be connected at both ends|
+    return false
+  endif
+
+  -- check that brace and its connections lie in the same plane
+  if( !this.bracePlane.unset() ) then
+
+    -- establish brace plane from brace and one of its connections
+    !braceDirection           = !section.zDirection
+    !startConnectionDirection = !jointStartConnection.zDirection
+    if( !braceDirection.isParallel(!startConnectionDirection) ) then
+      -- invalid bracing if brace is parallel to connection
+      write |Invalid brace configuration: Brace is parallel to one of its connections|
+      return false
+    endif
+    !pvPlane          = object POINTVECTOR(!section.posStart, !braceDirection.orthogonal(!startConnectionDirection))
+    !this.bracePlane  = !pvPlane.plane()
+    !bracePlaneNormal = !pvPlane.direction
+
+  else
+
+    -- check that all bracing and connection elements lie in the brace plane (within tolerance about 0.5degree)
+    -- check that the other connection lies in the same plane
+    !bracePlaneNormal = !this.bracePlane.orientation.zDir()
+    if( !bracePlaneNormal.dot(!section.zDir).abs() gt 0.001 ) then
+      write |Invalid brace configuration: Brace does not lie in the same plane as the rest of the bracing configuration|
+      return false
+    endif
+    -- Start Connection
+     if( !bracePlaneNormal.dot(!jointStartConnection.zDir).abs() gt 0.001 ) then
+      write |Invalid brace configuration: Brace start connection does not lie in the same plane as the rest of the bracing configuration|
+      return false
+    endif
+    !pvPlane = object POINTVECTOR(!section.posStart,!bracePlaneNormal)
+
+  endif
+
+  -- check that the end connected section is parallel to the bracing plane (within tolerance about 0.5degree)
+  if( !pvPlane.direction.dot(!jointEndConnection.zDir).abs() gt 0.001 ) then
+    write |Invalid brace configuration: Brace and one of its connections do not lie in the same plane|
+    return false
+  endif
+
+  -- Define section information
+  --  !this.braces[!index][1] = !section is already set
+  !this.bracing[!index][2] = !jointStartConnection
+  !this.bracing[!index][3] = !jointEndConnection
+
+  return true
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      owningType
+--
+-- Description: Get owner of passed type of element
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Element reference
+--    2   R      STRING      Type of owner
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       Owner of specified type
+--
+------------------------------------------------------------------------
+
+define method .owningType(!element is DBREF, !passedType is STRING) is DBREF
+
+  -- Initialise Variables
+  !return = object DBREF()
+
+  var !nounData NOUNDEF $!<passedType> NAME
+  !type   = !nounData[1]
+
+  -- Owner list
+  !owners = !element.ownLst
+  !owners.invert()
+
+  do !owner values !owners
+    !oType    = !owner.hardType
+    if(!type.match(!oType).boolean()) then
+      !return = !owner
+      break
+    endif
+  enddo
+
+  -- Return
+  return !return
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      panelSurface
+--
+-- Description: Get plane of panel surface
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Panel Element reference
+--    2   R      STRING      'TOP', 'BOT' or 'CEN'
+-- Return:
+--   [Data Type] [Description]
+--    DBREF       Owner of specified type
+--
+------------------------------------------------------------------------
+
+define method .panelSurface(!panel is DBREF, !surface is STRING) is PLANE
+
+  -- !panel is DBREF of PANEL elements
+  -- !surface is 'TOP', 'BOT' or 'CEN'
+  -- Returns a PML plane with position at top/bottom/centre vertex 1 of the Panel
+  -- and Z direction normal to the surface for top and bottom
+
+-- Initialise default plane which is the plane of the PANEL element
+  !plane = object PLANE(!panel.position, !panel.orientation)
+
+  -- Get Ploop - return PANEL element plane if no PLOOP
+  !loop = PLOOP 1 of $!panel
+  handle any
+    return !plane
+  endhandle
+  -- get first vertex of loop - return PANEL element plane if no first vertex
+  !vertex = !loop.members[1]
+  handle any
+    return !plane
+  endhandle
+
+  if( !surface.upcase().trim() eq  'TOP' ) then
+    -- return top plane
+    !pv = object POINTVECTOR(!vertex.pPosition[3], !vertex.pDirection[3])
+    !plane = !pv.plane()
+  elseif( !surface.upcase().trim() eq  'BOT' ) then
+    -- return bottom plane
+    !pv = object POINTVECTOR(!vertex.pPosition[1], !vertex.pDirection[1])
+    !plane = !pv.plane()
+  elseif( !surface.upcase().trim() eq  'CEN' ) then
+    -- return centre plane
+    !pv = object POINTVECTOR(!vertex.pPosition[2], !vertex.pDirection[2])
+    !plane = !pv.plane()
+  endif
+  -- if !surface argument is incorrect then default PANEL plane is returned
+
+  return !plane
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      defineMissingRef
+--
+-- Description: Define missing ref as unset DBREF
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .defineMissingRef()
+
+  if (!this.configuration.key inset('DIAGONAL','CROSS','KNEE') and !this.refSections.size() eq 1) then
+    !this.refSections[2] = object DBREF()
+  elseif (!this.configuration.key eq 'K1' and !this.refSections.size() eq 0) then
+    !this.refSections[1] = object DBREF()
+  endif
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      getMidPoints
+--
+-- Description: Get Middle Points
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getMidPoints()
+
+  !this.middleTop = object LINE(!this.topLeft, !this.topRight)
+  !this.middleBottom = object LINE(!this.bottomLeft, !this.bottomRight)
+  !this.middleLeft = object LINE(!this.topLeft, !this.bottomLeft)
+  !this.middleRight = object LINE(!this.topRight, !this.bottomRight)
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setDimensions
+--
+-- Description: Store Dimension Points in member .dimension
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setDimensions()
+
+  -- Set up dimension Array
+  !refPoints = ARRAY()
+  !workPoints = ARRAY()
+  !refDirection = ARRAY()
+  do !i indices !this.refPoints
+    !refPoints[!i]     = !this.refPoints[!i]
+    !workPoints[!i]    = !this.workPoints[!i]
+    !refDirection[!i]  = !this.refDirection[!i]
+  enddo
+  do !i indices !this.midRefPoints
+    !refPoints.append(!this.midRefPoints[!i])
+    !workPoints.append(!this.midWorkPoints[!i])
+    !refDirection.append(!this.midRefDirection[!i])
+  enddo
+
+  -- Diagonal bracing
+  if(!this.configuration.key eq 'DIAGONAL') then
+
+  -- Knee bracing
+  elseif(!this.configuration.key eq 'KNEE') then
+
+  -- Cross bracing
+  elseif (!this.configuration.key eq 'CROSS') then
+
+  -- K bracing (connected to legs)
+  elseif (!this.configuration.key eq 'K1') then
+
+    -- Need to adjust mid point
+    !line = object LINE(!refPoints[3], !workPoints[3])
+    !adjustLength = (!this.gaps[1] - !line.length()) / 2
+    !line = !line.extendStart(!adjustLength)
+    !line = !line.setLengthEnd(!this.gaps[1])
+    !refPoints[3]   = !line.startPosition
+    !workPoints[3]  = !line.endPosition
+
+  -- Diamond bracing
+  elseif (!this.configuration.key eq 'DIAMOND') then
+
+    -- Need to adjust mid point
+    !line = !this.middleTop
+    !adjustLength = (!this.gaps[2] - !line.length()) / 2
+    !line = !line.extendStart(!adjustLength)
+    !line = !line.setLengthEnd(!this.gaps[2])
+    !refPoints[1]   = !line.startPosition
+    !workPoints[1]  = !line.endPosition
+
+    -- Need to adjust mid point
+    !line = !this.middleRight
+    !adjustLength = (!this.gaps[1] - !line.length()) / 2
+    !line = !line.extendStart(!adjustLength)
+    !line = !line.setLengthEnd(!this.gaps[1])
+    !refPoints[2]   = !line.startPosition
+    !workPoints[2]  = !line.endPosition
+
+    -- Need to adjust mid point
+    !line = !this.middleBottom
+    !adjustLength = (!this.gaps[2] - !line.length()) / 2
+    !line = !line.extendStart(!adjustLength)
+    !line = !line.setLengthEnd(!this.gaps[2])
+    !refPoints[3]   = !line.startPosition
+    !workPoints[3]  = !line.endPosition
+
+    -- Need to adjust mid point
+    !line = !this.middleLeft
+    !adjustLength = (!this.gaps[1] - !line.length()) / 2
+    !line = !line.extendStart(!adjustLength)
+    !line = !line.setLengthEnd(!this.gaps[1])
+    !refPoints[4]   = !line.startPosition
+    !workPoints[4]  = !line.endPosition
+
+  endif
+
+  -- Set up dimension Array
+  !this.dimension = ARRAY()
+  do !i indices !refPoints
+    !this.dimension[!i][1] = !refPoints[!i]
+    !this.dimension[!i][2] = !workPoints[!i]
+    !this.dimension[!i][3] = !refDirection[!i]
+  enddo
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      detectBracingType
+--
+-- Description: Detect Bracing Type from passed DBREFs
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     ANY         Expect Array of DBREFS or single DBREF
+-- Return:
+--   [Data Type] [Description]
+--     STRING     DIAGONAL, KNEE, CROSS, K1, DIAMOND or UNKNOWN
+--
+------------------------------------------------------------------------
+define method .detectBracingType(!bracing is ANY) is STRING
+
+  -- Target:
+  -- To return a string of 'DIAGONAL', 'KNEE' , 'CROSS', 'K1', 'DIAMOND' or 'UNKNOWN' or 'ERROR'
+
+  -- Logic:
+  -- Pass an array of GENSECs that are 'the Bracing Elements'
+  -- If the array size equals 1 then result is either DIAGONAL or KNEE
+  -- If the array size equals 2 then result is either CROSS or K1
+  -- If the array size equals 4 then result is either DIAMOND
+  -- If the array size is none of the above then result is UNKNOWN
+
+  -- DIAGONAL or KNEE will be a GENSEC connected at both ends
+  -- If the smallest angle between the 2 connected elements is ge 60 degrees then 'KNEE'
+  -- If the smallest angle between the 2 connected elements is lt 60 degrees, or are parallel (0 deg) then 'DIAGONAL'
+
+  -- CROSS or K1 will be 2 GENSECs each connected at both ends
+  -- If there are only 2 connected elements then 'CROSS'
+  -- If there are 3 then 'K1'
+
+  -- DIAMOND will be 4 GENSECs each connected at both ends
+
+  -- UNKNOWN is that none of the above are matched
+
+  -- ERROR is an invalid configuration
+
+  !result = 'UNKNOWN'
+  !intersectionAngle = 0degrees
+
+  if (!bracing.objectType() eq 'DBREF') then
+    -- Single Brace (DIAGONAL or KNEE)
+    !connected1 = !!dtbGetOwnerType(!bracing.jois, 'GENSEC SCTN')
+    !connected2 = !!dtbGetOwnerType(!bracing.joie, 'GENSEC SCTN')
+    if (!connected1.badref().not() and !connected2.badref().not()) then
+      !line1 = object LINE(!connected1.pose, !connected1.poss)
+      !line2 = object LINE(!connected2.pose, !connected2.poss)
+    else
+      return 'ERROR'
+    endif
+    !direction1 = !line1.direction()
+    !direction2 = !line2.direction()
+    !intersectionAngle = !direction1.angle(!direction2)
+    !intersectionAngle = !intersectionAngle.abs()
+    if (!intersectionAngle lt 60degrees or !intersectionAngle gt 120degrees) then
+      !result = 'DIAGONAL'
+    else
+      !result = 'KNEE'
+    endif
+    !test = !this.setBracingConnectionReferences(!bracing, 1)
+    if (!test.not()) then
+      return 'ERROR'
+    endif
+  elseif (!bracing.objectType() eq 'ARRAY') then
+
+    !connected = ARRAY()
+    !connectedIndex = 1
+    !bracingObj = object DBREF()
+    do !i from 1 to !bracing.size()
+
+      if (!bracing[!i].objectType() eq 'DBREF') then
+         !bracingObj = !bracing[!i]
+      else
+         !bracingObj = object DBREF(!bracing[!i])
+         handle any
+           skip
+         endhandle
+      endif
+      !connected[!connectedIndex] = !!dtbGetOwnerType(!bracingObj.jois, 'GENSEC SCTN')
+      !connectedIndex = !connectedIndex + 1
+      !connected[!connectedIndex] = !!dtbGetOwnerType(!bracingObj.joie, 'GENSEC SCTN')
+      !connectedIndex = !connectedIndex + 1
+
+      !test = !this.setBracingConnectionReferences(!bracingObj, !i)
+      if (!test.not()) then
+        return 'ERROR'
+      endif
+    enddo
+    !numberConnected = !connected.unique().size()
+
+    if (!bracing.size().eq(4) and !numberConnected.eq(4)) then
+      !result = 'DIAMOND'
+    elseif (!bracing.size().eq(2) and !numberConnected.eq(2)) then
+      !result = 'CROSS'
+    elseif (!bracing.size().eq(2) and !numberConnected eq(3)) then
+      !result = 'K1'
+    endif
+
+  endif
+
+  return !result
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      setUseConnectionLine
+--
+-- Description: set option to use Connection Line
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     BOOLEAN    True or False
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setUseConnectionLine(!option is BOOLEAN)
+
+  !this.useConnectionLine = !option
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      getUseConnectionLine
+--
+-- Description: get option to use Connection Line
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--     BOOLEAN    True or False
+--
+------------------------------------------------------------------------
+define method .getUseConnectionLine() is BOOLEAN
+
+  return !this.useConnectionLine
+
+endmethod
+-- End of method
+------------------------------------------------------------------------
+--
+-- Method:      getOtherRefLine
+--
+-- Description: get reference line if no actual dbref
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     POSITION    First Bracing Mid-point Position
+--    2    R     DBREF       First connected GENSEC we want to know start or end
+--    3    R     DBREF       Second connected GENSEC we want to know start or end
+--    4    R     LINE        Deciding Line (If line from Position to Start or end intersects this, return other end)
+--    5    R     PLANE       Bracing Plane to map to
+-- Return:
+--   [Data Type] [Description]
+--     LINE       Derived line
+--
+------------------------------------------------------------------------
+define method .getOtherRefLine(!bracingMiddle is POSITION, !firstConnected is DBREF, !secondConnected is DBREF, !passedFirstRefLine is LINE, !bracingPlane is PLANE) is LINE
+
+  !returnLine = object LINE()
+  !position = ARRAY()
+  !position[1] = object POSITION()
+  !position[2] = object POSITION()
+
+  --Extend the passed first Ref Line in case we have a corner connection
+  !firstRefLine = !passedFirstRefLine.extendStart(500mm).extendEnd(500mm)
+
+  -- This is the case when there is no bottom Section to reference so Need a line
+  !posStart1 = !firstConnected.poss.wrt(/* )
+  !posEnd1   = !firstConnected.pose.wrt(/* )
+  !posStart2 = !secondConnected.poss.wrt(/* )
+  !posEnd2   = !secondConnected.pose.wrt(/* )
+  -- Map everything onto the bracing Plane
+  !testLine1 = object LINE(!bracingPlane.near(!bracingMiddle), !bracingPlane.near(!posStart1))
+  -- !testLine1.draw(1,1,1)
+  !testLine2 = object LINE(!bracingPlane.near(!bracingMiddle), !bracingPlane.near(!posStart2))
+  -- !testLine2.draw(1,1,1)
+
+  !testIntersection = !testLine1.onProjected(!testLine1.intersection(!firstRefLine))
+  handle ANY
+    !position[1] = !posStart1
+  elsehandle NONE
+    if (!testIntersection) then
+      !position[1] = !posEnd1
+    else
+      !position[1] = !posStart1
+    endif
+  endhandle
+  !testIntersection = !testLine2.onProjected(!testLine2.intersection(!firstRefLine))
+  handle ANY
+    !position[2] = !posStart2
+  elsehandle NONE
+    if (!testIntersection) then
+      !position[2] = !posEnd2
+    else
+      !position[2] = !posStart2
+    endif
+  endhandle
+
+  !returnLine = object LINE(!position[1], !position[2])
+
+  return !returnLine
+
+endmethod
+-- End of method

@@ -1,0 +1,457 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           mdscreatefttwentytwo.pmlobj
+--  Type:           Object Definition
+--  Group:          MDS
+--  Keyword:        MDS
+--  Module:
+--  Replaces:
+--  Author:         I.osborne
+--  Last Modify:    Jaehun.Choi(Daniel)
+--  Created:        09/01/2014
+--
+--  Description:    Object to create FT22 support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createFT22(STRING)               BOOLEAN             Call method for creating FT22 framework support
+--  createSupport(EDGPOSITIONDATA)   -                   Create FT22 framework support
+--  getSourcePosition()              -                   get source position
+--  setOptions(STRING,STRING)        -
+--  updateSupportPos()               -
+--
+define object MDSCREATEFTTWENTYTWO
+  member .creationMethod   is STRING
+endobject
+
+------------------------------------------------------------------------
+--
+-- Method:      createFT22
+--
+-- Description: Call method for creating FT22 framework support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createFT22(!method is STRING) is BOOLEAN
+  !this.creationMethod = !method
+
+  if (!method inset ('CREATE','DIMENSION')) then
+    !!mdsCreateFT22.getSourcePosition()
+    handle any
+      !!alert.error(!!error.message)
+      !!mdsSupportEditor.restoreDims()
+      return false
+    endhandle
+  else
+    !!mdsCreateFT22.createSupport(object EDGPOSITIONDATA())
+  endif
+
+  return true
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createSupport
+--
+-- Description: Create FT22 framework support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createSupport(!pickedData is EDGPOSITIONDATA)
+  !sourcePos = !pickedData.position
+  handle any
+    !sourcePos = object POSITION()
+  endhandle
+
+  if (!this.creationMethod eq 'CREATE') then
+    !!edgCntrl.escape()
+
+    !!mdsMoveToZone()
+    !supportName = !!mdsAutoName.getnextname(TRUE)
+    NEW SUPPORT $!<supportName>
+
+    !!mdsSupportEditor.initialise('CREATE','FT22',!!ce)
+    !!ce = !!mdsSupportEditor.support.stru
+    pos $!<sourcePos>
+    handle any
+    endhandle
+  elseif (!this.creationMethod eq 'MODIFY') then
+    !this.updateSupportPos()
+  endif
+
+  -- Initialise variables
+  !support = !!mdsSupportEditor.support
+
+  !name    = !support.stru.name
+  !softType   = !support.softType
+
+  !templateName = !!mdsOptions.templates.val
+  !scopeName = |$!<templateName>/$!<softType>|
+
+  !height = object REAL()
+  !saveSizes = object ARRAY()
+
+  if (!this.creationMethod inset ('CREATE') or !this.creationMethod.occurs('PROP') gt 0) then
+    !type     = !!mdsSupportEditor.selectA.selection('Rtext').trim()
+    if (!type.empty()) then
+      !type   = 'A'
+      !size   = '1'
+    else
+      !size   = !!mdsSupportEditor.selectB.selection()
+      !height = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension4')
+      handle ANY
+        --revisit - we have not yet implemented a type G as far as im aware, needs more investigation, but we need to handle the case that the dimension does not exist
+      endhandle
+    endif
+
+    !this.setOptions(!scopeName, !type)
+
+  else
+    -- Navigate to SUBS to get bedplate type
+    !!ce = $!support.stru.name/MAIN
+    !type = !!ce.prfl
+
+    !!mdsSupportEditor.selectA.callback     = ''
+    !!mdsSupportEditor.selectB.callback     = ''
+    !this.setOptions(!scopeName, !type)
+    !!mdsSupportEditor.selectA.callback = |!!mdssizeft22('FT22', !this.selectA.rText[!this.selectA.val], 'PROP')|
+    !!mdsSupportEditor.selectB.callback =  |!!mdssizeft22('FT22','', 'PROP')|
+
+    !func = func of stru
+
+    BOX 1
+
+    -- get format
+    !xLen = XLEN
+    !xFormat = !xLen.string(!!distanceFMT).replace('.00','')
+
+    !yLen = YLEN
+    !yFormat = !yLen.string(!!distanceFMT).replace('.00','')
+
+    !zLen = ZLEN
+    !zFormat = !zLen.string(!!distanceFMT).replace('.00','')
+
+    !size = !xFormat & ' x ' & !yFormat & ' x ' &  !zFormat & ' thk.'
+
+    if (!func.neq('')) then
+      !size = !size + ' ($!func)'
+    endif
+
+
+    !saveSizes.append(!xLen)
+    !saveSizes.append(!yLen)
+    !saveSizes.append(!zLen)
+
+    !!mdsSupportEditor.selectA.select('RTEXT', !type)
+    handle any
+    endhandle
+
+    !!mdsSupportEditor.selectB.select('DTEXT', !size)
+    handle any
+    endhandle
+
+    !size = !!mdsSupportEditor.selectB.val.string()
+  endif
+
+  !!mdsSupportEditor.dimCont1.show(!softType & !type)
+
+
+  if (!this.creationMethod.occurs('CREATE') gt 0) then
+    !!mdsSupportEditor.ok.callback     = |call !!mdsEndFt22(!!mdsSupportEditor.support)|
+  endif
+
+  -- Navigate to structure
+  !!ce = !support.stru
+
+  DELETE STRU MEM
+  handle (41,66) (2,113) (2,113)
+  endhandle
+
+  !mdsTemp   = |$!<templateName>/$!<softType>/$!<size>$!<type>|
+
+  !desc    =  desc of $!<mdsTemp>
+
+  if (!this.creationMethod.occurs('CREATE') gt 0) then
+    !!ce.desc = !desc
+    !!ce.func = func of $!<mdsTemp>
+    !!ce.purp = purp of $!<mdsTemp>
+  endif
+
+  -- Create Bed Plate
+  if (!desc eq 'Initec Industrial Templates') then
+    handle ANY
+    elsehandle NONE
+      COPY mem OF $!<mdsTemp>
+      subs 1
+      PRFL '$!type'
+      RENAME $!<name>/MAIN
+      !memNum = !!ce.mcount('subs')
+      do !i from 2 to !memNum by 1
+        subs $!i
+        !j = !i - 1
+        RENAME $!<name>/SUBS$!<j>
+      enddo
+      stru
+    endhandle
+    -- else we create the bedplate normally
+  else
+    NEW SUBS $!name/MAIN
+    PRFL '$!type'
+
+    COPY MEM OF $!<mdsTemp>-SUBS1
+    box 2
+    handle ANY
+    elsehandle NONE
+      !isValidHeight = !height.set() and !height gt 0
+      if (!isValidHeight) then
+        !dist = !height
+        RULE SET POS DYNAMIC (D ( $!dist - ( 0.5 * ATTRIB ZLEN ) ) FROM PP 3 OF BOX 1 OF SUBSTRUCTURE )
+        rule execute all
+        SUBS
+        LENGTH  $!height
+        stru
+      endif
+      --rule execute all
+    endhandle
+  endif
+
+  !!ce = !support.stru
+  SKEY 'BEDP'
+  :MdsComment 'Type $!type'
+
+  --expanded this with catch all cases for the type G case
+  --this was obviously designed to allow a user to include a framework alongside the
+  --bedplate but i cannot find any specific records. I have therefore updated the code to
+  --work for all cases.
+  if (!desc neq 'Initec Industrial Templates') then
+    if (!type EQ 'G' ) then
+      !current = !!ce
+      $!<mdsTemp>-FRMW
+      handle ANY
+        -- do nothing
+        !!ce = !current
+      elsehandle NONE
+        !!ce = !current
+        NEW FRMW $!name-FRMW
+        COPY MEM OF $!<mdsTemp>-FRMW
+        STRU
+        RULE EXECUTE ALL
+      endhandle
+    endif
+  else
+    if (!type EQ 'G' ) then
+      !current = !!ce
+      $!<mdsTemp>-FRMW
+      handle ANY
+        -- do nothing
+        !!ce = !current
+      elsehandle NONE
+        !!ce = !current
+        NEW FRMW $!name-FRMW
+        COPY MEM OF $!<mdsTemp>-FRMW
+        STRU
+        RULE EXECUTE ALL
+      endhandle
+    endif
+  endif
+
+  if (!this.creationMethod.occurs('CREATE') gt 0) then
+    !!mdsSupportEditor.dimCont1.setDimensionActive('length', false)
+    !!mdsSupportEditor.dimCont1.setDimensionActive('width', false)
+    !!mdsSupportEditor.dimCont1.setDimensionActive('thk', false)
+  else
+    -- If the purp of the stru is set to EDIT open up the dim gadgets
+    !editFlag = !support.stru.purp.eq('EDIT')
+    !!mdsSupportEditor.dimCont1.setDimensionActive('length', !editFlag)
+
+    !!mdsSupportEditor.dimCont1.setDimensionActive('width', !editFlag)
+    !!mdsSupportEditor.dimCont1.setDimensionActive('thk', !editFlag)
+  endif
+
+  !activateHeightFlag = !type eq 'G' and !desc eq 'Initec Industrial Templates'
+  !!mdsSupportEditor.dimCont1.setDimensionActive('dimension4', !activateHeightFlag)
+  handle ANY
+    --revisit - we have not yet implemented a type G as far as im aware, needs more investigation, but we need to handle the case that the dimension does not exist
+  endhandle
+
+  if (!support.stru.purp.eq('EDIT') and !desc eq 'Initec Industrial Templates' and !type inset ('A','B','G')) then
+    !!mdsSupportEditor.dimCont1.setDimensionActive('thk', FALSE)
+  endif
+
+  if (!this.creationMethod.occurs('MODIFY') gt 0 and !saveSizes.set()) then
+    -- Navigate to SUBS to get bedplate type
+    !boxRef = box 1 of $!support.stru.name/MAIN
+
+    !boxRef.xLen = !saveSizes[1]
+    !boxRef.yLen = !saveSizes[2]
+  endif
+
+  !xLen = xlen of box 1 of subs 1 of $!name
+  handle any
+    !xLen = 0
+  endhandle
+
+  !yLen = ylen of box 1 of subs 1 of $!name
+  handle any
+    !yLen = 0
+  endhandle
+
+  !zLen = zlen of box 1 of subs 1 of $!name
+  handle any
+    !zLen = 0
+  endhandle
+
+  !!mdsSupportEditor.dimCont1.setDimensionValueById('length',!xLen)
+  !!mdsSupportEditor.dimCont1.setDimensionValueById('width', !yLen)
+  !!mdsSupportEditor.dimCont1.setDimensionValueById('thk',   !zLen)
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      getSourcePosition
+--
+-- Description: get source position
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .getSourcePosition()
+  !packet = object EDGPACKET()
+
+  !packet.definePosition('Position Support Origin')
+  !packet.description = 'Position Support Origin'
+  !packet.action      = '!!mdsCreateFT22.createSupport(!this.return[1])'
+  !packet.remove = TRUE
+
+  !!edgCntrl.add(!packet)
+endmethod
+
+define method .setOptions(!scopeName is STRING, !type is STRING)
+  -- evaluate types and sizes
+  var !structureList coll all STRU for $!<scopeName>
+
+  !dText = object ARRAY()
+  !rText = object ARRAY()
+  do !structureName values !structureList
+    !structureRef = !structureName.dbRef()
+    !desc = !structureRef.desc
+
+    !suffix = !structureRef.name.after(!scopeName & '/').substring(2,1)
+
+    if (!desc.empty() or !desc.upcase() eq 'UNSET') then
+      skip if (!dText.findFirst(!suffix).set())
+      !displayText = !suffix
+      !replaceText = !suffix
+    else
+      skip if (!dText.findFirst(!desc).set())
+      !displayText = !desc
+      !replaceText = !suffix
+    endif
+
+    !dText.append(!displayText)
+    !rText.append(!replaceText)
+  enddo
+
+  !!mdsSupportEditor.selectA.dText = !dText
+  !!mdsSupportEditor.selectA.rText = !rText
+
+  !dText = object ARRAY()
+  !rText = object ARRAY()
+
+  do !count indices !structureList
+    !checkRef = object DBREF(|$!<scopeName>/$!<count>$!<type>-SUBS1|)
+    handle any
+      skip
+    endhandle
+
+    !func = !structureList[!count].dbRef().func
+
+    !boxRef = box 1 of $!<checkRef>
+
+    !xLen    = !boxRef.xLen
+    !xFormat = !xLen.string(!!distanceFMT).replace('.00','')
+
+    !yLen   = !boxRef.xLen
+    !yFormat = !yLen.string(!!distanceFMT).replace('.00','')
+
+    !zLen   = !boxRef.zLen
+    !zFormat = !zLen.string(!!distanceFMT).replace('.00','')
+
+    if (!func.empty()) then
+      !displayText = !xFormat & ' x ' & !yFormat & ' x ' &  !zFormat & ' thk.'
+    else
+      !displayText = !xFormat & ' x ' & !yFormat & ' x ' &  !zFormat & ' thk.' + ' ($!<func>)'
+    endif
+
+    !replaceText = !count.string()
+
+    !dText.append(!displayText)
+    !rText.append(!replaceText)
+  enddo
+
+  !!mdsSupportEditor.selectB.dText = !dText
+  !!mdsSupportEditor.selectB.rText = !rText
+
+
+  !!mdsSupportEditor.selectA.visible = TRUE
+  !!mdsSupportEditor.selectB.visible = TRUE
+  !!mdsSupportEditor.hiddenOptions.expanded = TRUE
+
+endmethod
+
+define method .updateSupportPos()
+  -- A support position will be moved to it's subframework if a support moved using by model editor
+  !structureRef = !!mdsSupportEditor.support.stru
+
+  if (!structureRef.badRef()) then
+    return
+  endif
+
+  !subStructureRef = !!collectAllFor('SUBS','', !structureRef)[1]
+  handle any
+    return
+  endhandle
+
+  !structurePos    = !structureRef.pos.wrt(world)
+  !subStructurePos = !subStructureRef.pos.wrt(world)
+
+  if (!structurePos.distance(!subStructurePos) lt 0.5mm) then
+    return
+  endif
+
+  !offsetDist  = abs(!structurePos.distance(!subStructurePos))
+  !offsetDir   = !structurePos.direction(!subStructurePos)
+
+  !!ce = !structureRef
+  MOVE $!<offsetDir> dist $!<offsetDist>
+
+  !subStructureRef.pos = E 0 N 0 U 0
+  !!mdsSupportEditor.support.stru.pos = !structureRef.pos.wrt(world)
+
+  !structureRefOri    = !structureRef.ori.wrt(world)
+  !subStructureRefOri = !subStructureRef.ori.wrt(world)
+  if (!structureRefOri ne !subStructureRefOri) then
+    !structureRef.ori = !subStructureRefOri
+  endif
+endmethod

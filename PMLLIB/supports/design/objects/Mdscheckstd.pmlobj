@@ -1,0 +1,1002 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdscheckstd.pmlobj
+-- Type:  Object Definition
+-- Group:  Multi Discipline Supports Application
+-- Keyword:  MDS
+-- Module:  design
+-- Replaces:
+--
+-- Author:  Wayne Dodwell
+-- Created:  Tuesday - November 6th 2001
+--
+--
+-- Description:
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  bores(STRING)                    BOOLEAN
+--  criteria()                       STRING              Checks current element on passing user defined criteria
+--  elevation(STRING)                BOOLEAN
+--  insu(STRING,STRING,STRING)       BOOLEAN
+--  material(STRING)                 BOOLEAN
+--  mdscheckstd(MDSREADPARSDATA)     -
+--  modmaterial()                    BOOLEAN
+--  pipeDirection(STRING)            BOOLEAN
+--  shoeheight(DBREF,DBREF,STRING)   BOOLEAN
+--  shoeheight(FORM,DBREF,DBREF,STRING) BOOLEAN
+--  stopheight(FORM,DBREF,DBREF)     BOOLEAN
+--  temp(STRING,STRING,STRING)       BOOLEAN
+--
+
+-----------------------------------------------------------------------------------------------------------
+--
+-- Define Object
+define object MDSCHECKSTD
+
+  ---------------------------------------------------------------------------------------------------
+  --
+  -- .description NOT USED or REQUIRED
+  --  member .description is STRING
+  --
+  -- Store the passed PML Object type "mdsreadparsdata" in the new member .mdsdefaults
+  member .mdsdefaults is MDSREADPARSDATA
+  --
+  ---------------------------------------------------------------------------------------------------
+  -- End of Object
+endobject
+
+---------------------------------------------------------------------------------------------------
+
+--
+-- NEW Constructor Method
+define method .mdscheckstd(!mdsattaobj is MDSREADPARSDATA)
+  -- Set the Object member .mdsdefaults
+  !this.mdsdefaults = !mdsattaobj
+endmethod
+--
+-----------------------------------------------------------------------------------------------------------
+--
+-- Method            insu
+--
+-- Description:      Method to check the INSULATION thickness of the Identified Pipe
+--                   on which the selected ATTA is to be located, is within the MINIMUM
+--                   and MAXIMUM limits defined for the passed MDS Standard Type.
+--
+-- Arguments:
+--    [#]   [R/RW]    [Data Type]   [Description]
+--     1     R        STRING       The MDS Support 'SoftType' name
+--     2     R        STRING       The MDS Support Minimum Insulation Variable
+--     3     R        STRING       The MDS Support Maximum Insulation Variable
+--
+-- Return:
+--    [Data Type]    [Description]
+--     BOOLEAN       Returns 'TRUE'  if Pipe Insulation Thickness is within the Support STANDARD limits
+--              or   Returns 'FALSE' if otherwise
+--
+--     STRING        MINIMUM Allowed Insulation Value for the MDS Support (Set by Association with the calling function)
+--     STRING        MAXIMUM Allowed Insulation Value for the MDS Support (Set by Association with the calling function)
+--
+--
+-----------------------------------------------------------------------------------------------------------
+define method .insu(!dummySoftType is STRING, !min is STRING, !max is STRING ) is BOOLEAN
+
+  var !mode mode
+  forwards
+
+  -- Initialise variables
+  -- !comp represents the MDS Standard ATTA currently being processed
+  !comp = !!ce
+
+  -- Check if the Data Property 'MNIN' (Minimum Insulation) Exists in the Dataset
+  !unusedPropxs = prop MNIN
+  handle (2,207)
+    -- Data Property 'MNIN' does not exist, so IGNORE and return TRUE
+    return TRUE
+  endhandle
+
+  -- Set insulation of prev comp or branch
+  ispe ispe of compref
+
+  -- Get the Insulation Thickness of the Selected Pipe/Component
+  !!ce = !!ce.compref
+  var !insl insu
+  !!ce = !comp
+  !insu = !insl.real()
+
+  -- Get the Insulation Despar Numbers and the Min/Max Insulation Values for the MDS Standard
+  !mdsattaobj = !this.mdsdefaults
+
+  -- Determine the MINIMUM Insulation Thickness
+  !dpmin = !!mdsgetdesp('MNIN')
+  if (!dpmin.neq(0)) then
+    !min = !mdsattaobj.despars[$!dpmin]
+    handle ANY
+      $!mode
+      !!ce = !comp
+      return FALSE
+    endhandle
+  else
+    $!mode
+    !!ce = !comp
+
+
+    !min = '0'
+  endif
+
+  -- Determine the MAXIMUM Insulation Thickness
+  !dpmax = !!mdsgetdesp('MXIN')
+  if (!dpmax.neq(0)) then
+    !max = !mdsattaobj.despars[$!dpmax]
+  else
+    $!mode
+    !!ce = !comp
+    !max = '0'
+  endif
+
+  -- Check if the Min/Max Values of the MDS Standard Dataset are BOTH set to the real -1
+  -- These settings ALLOW the MDS Standard Ancillary to be used on ALL Pipes.
+  if (!min.real().eq(-1) and !max.real().eq(-1)) then
+    $!mode
+    !!ce = !comp
+    return TRUE
+    -- Check if Selected Pipe Insulation Thickness is within the Min/Max limits of the MDS Standard
+    -- Now Checks Branch Insulation Thickness of 0 <zero>, against !min = 0 and !max = 0 -- SEE ABOVE
+  elseif (!insu.real().geq(!min.real()) and !insu.real().leq(!max.real())) then
+    $!mode
+    !!ce = !comp
+    return TRUE
+  else
+    $!mode
+    !!ce = !comp
+    return FALSE
+  endif
+
+endmethod
+
+-----------------------------------------------------------------------------------------------------------
+--
+-- Method            material
+--
+-- Description:      Method to check the material of the MDS standard is equal to the pipe material
+--                   This is identified by the uda :MDSPipeMat at pipespec level and the '.pipeMaterial'
+--                   member of the MDS Standard !!mdsPar$<!styp>[<bore>] object.
+--
+-- Arguments:
+--    [#]   [R/RW]    [Data Type]   [Description]
+--     1       R        STRING        String where the returning error message is stored by association from
+--                                    within the calling routine
+-- Return:
+--    [Data Type]    [Description]
+--     BOOLEAN       Returns 'true'  if materials match
+--              or   Returns 'false' if material do not match
+--
+-----------------------------------------------------------------------------------------------------------
+define method .material(!matError is STRING) is BOOLEAN
+
+  -- Initialise variables
+  !comp    = !!ce
+
+  -- Get pipe material code
+  if (!!ce.type.eq('TRANCI')) then
+    !spec = spec of $!!<ce.lstu>
+    !pipeMat = !spec.:mdspipemat
+  elseif (!!ce.compref.type.eq('CTRAY')) then
+    return TRUE
+  elseif (!!ce.compref.type.eq('BRAN')) then
+    !pipeMat = !!ce.compref.pspe.:mdspipemat
+  else
+    !pipeMat = !!ce.compref.owner.pspe.:mdspipemat
+  endif
+
+  -- Get styp and bore
+  !styp    = !!ce.styp
+  !mdsattaobj = !this.mdsdefaults
+
+  -- Return true if there is no material to test
+  if (!styp.eq('PIPE-REST') or !styp.eq('SPECIAL') or !styp.eq('RACK-REST') or !styp.eq('PIPE-REST-INLINE') or !styp.eq('HVAC-REST') or !styp.match('CA').neq(0)) then
+    return TRUE
+  endif
+
+  !stanMat = !mdsattaobj.pipeMaterial.trim()
+  !matList = !stanMat.split(',')
+  !findIt  =  !matList.findfirst(!pipeMat)
+
+  if (!findIt.string().eq('')) then
+    !findIt = 0
+  endif
+
+  if ((!stanMat.upcase().eq('UNSET')) or (!stanMat.upcase().eq('')) or (!stanMat.unset())) then
+    !matError = 'The MDS material code of the MDS standard is unset. Aborting creation!'
+    return FALSE
+  endif
+
+  if (!pipeMat.upcase().eq('UNSET')) then
+    !matError = 'The MDS material code of the pipe specification is unset. Aborting creation!'
+    return FALSE
+  endif
+
+  if (!stanMat.upcase().eq('ALL') or !stanMat.eq('')) then
+    return TRUE
+  endif
+
+  !!ce = !comp
+
+  if (!findIt.eq(0)) then
+    !matError = 'The identified pipe specification has a MDS material code of $!pipeMat and does not match the MDS standards material code/s of $!stanMat'
+    return FALSE
+  else
+    return TRUE
+  endif
+
+endmethod
+-----------------------------------------------------------------------------------------------------------
+--
+-- Method            modmaterial
+--
+-- Description:      Method to check the material of the MDS standard is equal to the pipe material
+--                   This is identified by the uda :MDSPipeMat at pipespec level and the '.pipeMaterial'
+--                   member of the MDS Standard "!mdsattaobj = !this.mdsdefaults" object
+--
+-- Arguments:
+--    [#]   [R/RW]    [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]    [Description]
+--     BOOLEAN       Returns 'false' if materials match
+--              or   Returns 'true'  if .pipeMaterial of the MDS Standard object is set to 'ALL' or is an empty string i.e.''
+--
+-----------------------------------------------------------------------------------------------------------
+define method .modmaterial() is BOOLEAN
+
+  -- Initialise variables
+  !pipeMat = !!ce.owner.pspe.:MDSPipeMat
+  !styp    = !!ce.styp
+
+  -- Initialise Object Variable
+  !mdsattaobj = !this.mdsdefaults
+
+  if (!styp.eq('MAKEUP')) then
+    return FALSE
+  endif
+
+  -- Find current units and set the distance unit to metric
+  !currentUnits = !!kGetSetUnits()
+
+  -- Return Boolean as Appropriate
+  if (!styp.eq('PIPE-REST') or !styp.eq('SPECIAL') or !styp.eq('RACK-REST') or !styp.eq('HVAC-REST') or !styp.eq('PIPE-REST-INLINE')) then
+    !!kRestoreUnits(!currentUnits)
+    return  FALSE
+  endif
+
+  -- The BORE SIZE CHECK for the PIPE MATERIAL is NOT Required any longer, because the CORRECT PIPE
+  -- MATERIAL is DETERMINED "live" during the creation of the DATA in the "mdsreadparsdata" PML object,
+  -- which is stored in the current Object member !this.mdsdefaults (!mdsattaobj)
+  !stanMat = !mdsattaobj.pipeMaterial.trim()
+
+  !!kRestoreUnits(!currentUnits)
+  !matList = !stanMat.split(',')
+  !findIt  = !matList.findfirst(!pipeMat)
+
+  if (!findIt.string().eq('')) then
+    !findIt = 0
+  endif
+
+  if ((!stanMat.upcase().eq('UNSET')) or (!stanMat.upcase().eq('')) or (!stanMat.unset())) then
+    return FALSE
+  endif
+
+  if (!pipeMat.upcase().eq('UNSET')) then
+    return FALSE
+  endif
+
+  if (!stanMat.upcase().eq('ALL') or !stanMat.eq('')) then
+    return TRUE
+  endif
+
+  if (!findIt.eq(0)) then
+    return FALSE
+  else
+    return TRUE
+  endif
+
+  if (!stanMat.upcase().eq(!pipeMat.upcase())) then
+    return FALSE
+  endif
+
+endmethod
+
+-----------------------------------------------------------------------------------------------------------
+--
+-- Method            bores
+--
+-- Description:      Method to check the bore of the selected pipe
+--
+-- Arguments:
+--    [#]   [R/RW]    [Data Type]   [Description]
+--     1     R        STRING       The MDS template name
+--
+-- Return:
+--    [Data Type]    [Description]
+--     BOOLEAN       Returns 'True'  if bore is OK
+--              or   Returns 'False' if bore is out of range
+--
+--
+-----------------------------------------------------------------------------------------------------------
+define method .bores(!template is STRING) is BOOLEAN
+
+  -- !this.description = 'MDS Object Method (Mdscheckstd.bore()) for Checking bores'
+  forwards
+
+  !return = TRUE
+
+  -- Get current bore
+  var !bore lbore
+  handle ANY
+    var !bore hbore
+  endhandle
+
+  -- get template maximum bore
+  !maxBore = :MDSMaxBore of $!template
+  !minBore = :MDSMinBore of $!template
+
+  if (!bore.real().gt(!maxBore)) then
+    !return = FALSE
+  endif
+
+  if (!bore.real().lt(!minBore)) then
+    !return = FALSE
+  endif
+
+  return $!return
+
+endmethod
+
+---------------------------------------------------------------------------------------------------------------
+--
+-- Method            shoeheight
+--
+-- Description:      Method to check the HEIGHT of selected SHOE is within the Permissible Height Range for the MDS Standard
+--
+-- Arguments:
+--    [#]   [R/RW]  [Data Type]   [Description]
+--     1     RW      FORM          The Form this method is being called from
+--     2     R       DBREF         The selected/associated MDS SHOE Atta
+--     3     R       DBREF         The MDS Cradle Pad Atta
+--     4     RW      STRING        The Warning to Return by association from the calling function
+--
+-- Return:
+--    [Data Type]   [Description]
+--     BOOLEAN       Returns 'true'  if the SHOE Height is within the MDS Standards Permissible MIN/MAX Height Range
+--              or   Returns 'false' if the SHOE Height is out of the MDS Standards Permissible MIN/MAX Height Range
+--
+--     STRING        Returns the variable !shoewarning by association from the calling function
+--
+-- This method is called when **ADDING** an Associated Cradle/Reinforcing Pad to a SHOE
+--
+-----------------------------------------------------------------------------------------------------------
+define method .shoeheight(!form is FORM, !atta is DBREF, !rpad is DBREF, !shoewarning is STRING) is BOOLEAN
+
+  -- Shoe Details
+  -- Get the Design Parameter Number for the Property Code 'HEI'<Shoe Height> on the Selected SHOE Atta
+  !existce  = !!ce
+  !!ce      = !atta
+
+  -- The Pipe SHOE <!atta> MUST be represented here by the MDSREADPARSDATA PML OBJECT,
+  -- and NOT the RPAD<!rpad> to determine the Pipe SHOE Height, Reference etc...
+  --set up that atta object defaults
+  !bore = !atta.lbor
+  !lbor = !bore.real()
+  !attastype   = !atta.stype
+  !mdsattaobj = object MDSREADPARSDATA()
+  !mdsattaobj.mdsdefsdata(!attastype, !lbor)
+
+  !dpnum = !!mdsgetdesp('HEI')
+  -- For AN10
+  if (!dpnum.eq(0)) then
+    !dpnum = !!mdsgetdesp('FHEI')
+  endif
+
+  --Convert to metric for reference to mds defaults
+  units mm bore
+  !min = !mdsattaobj.userdps[!dpnum].min
+  !max = !mdsattaobj.userdps[!dpnum].max
+
+  -- Set the Form Members Shoe Reference and Existing Height of the Shoe
+  !form.shoeref = !atta
+  handle (2,759)  $* Form object does not have a member SHOEREF, MUST be on FRAMEWORK so Use the form !!mdsancill
+    !!mdsancill.shoeref = !atta
+  endhandle
+  !form.shoehei = !atta.desp[$!dpnum]
+  handle (2,759)  $* Form object does not have a member SHOEHEI, MUST be on FRAMEWORK so Use the form !!mdsancill
+    !!mdsancill.shoehei = !atta.desp[$!dpnum]
+  endhandle
+
+  if (!rpad.stype inset ('AT40A','AT40B','AT40C','AT40D','AT40E','AT40F','AT41A','AT41B','AT41C','AT41D','AT41E','AT41F','AT42','AT100A','AT100B','AT101A','AT101B')) then
+
+    !!ce = !atta
+    !padThkNum = !!mdsgetdesp('PTHK')
+    if (!padThkNum.neq(0)) then
+      !padThk = !atta.desp[!padThkNum]
+    else
+      !padThk = 0
+    endif
+
+    -- Isolation Pad Details
+    -- Get the Design Parameter Number for the Property Code 'XHEI'<Isolation Pad SHOE Height> on the ISOLATION PAD Atta
+    !!ce       = !rpad
+
+    !pxdpnum   = !!mdsgetdesp('XHEI')
+
+    -- Set the Appropriate DESPAR value of the Isolation Pad referencing the Associated SHOE Height
+    !shoehei   = !atta.desp[$!dpnum] + !padThk
+    !rpad.desp[$!pxdpnum] = !shoehei
+
+    !return = TRUE
+
+  else
+
+    -- Pipe Cradle/Reinforcing Pad Details
+    -- Get the Design Parameter Number for the Property Code 'THK'<Cradle Pad Thickness> on the CRADLE PAD Atta
+    !!ce      = !rpad
+    !xbor     = !rpad.lbor
+    !xsupptyp = !rpad.stype
+
+    !rpadattaobj  = object MDSREADPARSDATA()
+    !unusedrpadattadefs = !rpadattaobj.mdsdefsdata(!xsupptyp,!xbor.real())
+    -- Temporary GLobal Variable
+    !!robj = !rpadattaobj
+
+    !xdpnum = !!mdsgetdesp('THK')
+    !xthk   = !rpad.desp[$!xdpnum]
+
+    -- Get the Design Parameter Number for the Property Code 'PTHK'<Cradle Pad Thickness> on the SHOE Atta
+    !!ce    = !atta
+    !pdpnum = !!mdsgetdesp('PTHK')
+    -- Set the SHOE Pad Thickness Design Parameter
+    !atta.desp[$!pdpnum] = $!xthk
+
+    -- Get the Design Parameter Number and Value for the Property Code 'LEN' Shoe length on the SHOE Atta
+    !!ce      = !atta
+    !sldpnum  = !!mdsgetdesp('LEN')
+    !shoelen  = !atta.desp[$!sldpnum]
+
+    -- Get the Design Parameter Number and Get the Value for the Property Codes 'LEN' Pad length and 'OLAP' Shoe Overlap on the Cradle PAD Atta
+    !!ce      = !rpad
+    !pldpnum  = !!mdsgetdesp('LEN')
+    !oldpnum  = !!mdsgetdesp('OLAP')
+    !olap     = !rpadattaobj.despars[!oldpnum].real()
+    !rpad.desp[$!oldpnum] = !olap
+
+    --  Get the Cradle Pad Min/Max Lengths and Set Variable !padlen and the PAD Length Design Parameter to The Existing SHOE Length + Twice the Overlap Despar of the Cradle Pad
+    !plmin    = !rpadattaobj.userdps[!pldpnum].min
+    !plmax    = !rpadattaobj.userdps[!pldpnum].max
+    !padlen   = !shoelen + (2 * !olap)
+    !rpad.desp[$!pldpnum] = $!padlen
+
+    -- Check if the New SHOE Height is within the Permissible Height Range
+    -- when the Thickness of the  Associated Cradle Pad is SUBTRACTED
+    !oldshoeh = !atta.desp[$!dpnum]
+    !newshoeh = (!oldshoeh - !xthk)
+
+    -- Check New SHOE Height Against the Permissible MINIMUM Height
+    if (!newshoeh.nint().lt(!min.nint())) then
+      !!kformattext.text.val = !min
+      !minval = TRUE
+      !frmhei = !newshoeh.string(!!distancefmt)
+      !minhei = !min.string(!!distancefmt)
+      !shoewarning = | - The NEW SHOE Height $!frmhei is less than the minimum allowed. Setting SHOE height to the minimum of $!minhei|
+      !!mdssetdespar(!atta,!dpnum,!min.real(),false)
+      !!ce = !existce
+      !return = FALSE
+    else
+      !minval = FALSE
+    endif
+
+    -- Check New SHOE Height Against the Permissible MAXIMUM Height
+    if (!newshoeh.nint().gt(!max.nint())) then
+      !!kformattext.text.val = !max
+      !maxval = TRUE
+      !frmhei = !newshoeh.string(!!distancefmt)
+      !maxhei = !max.string(!!distancefmt)
+      !shoewarning = | - The NEW SHOE Height $!frmhei is greater than the maximum allowed. Setting SHOE height to the maximum of $!maxhei|
+      !!mdssetdespar(!atta,!dpnum,!max.real(),false)
+      !!ce = !existce
+      !return = FALSE
+    else
+      !maxval = FALSE
+    endif
+
+    -- SHOE Height is within the Permissible Range, so silently
+    -- Set The Despars here if value is within the Permissible Min/Max SHOE Height limits
+    if (!minval.not() and !maxval.not()) then
+      !!mdssetdespar(!atta,!dpnum,!newshoeh,false)
+      !!ce = !existce
+      !return = TRUE
+    endif
+
+    -- PAD LENGTH can be EXCEEDED if SHOE LENGTH is the same or near the SHOE's Min/Max Length
+
+    -- Set the Cradle Pad Length Design Parameter to The Existing SHOE Length + Twice the Overlap Despar of the Cradle Pad
+    -- Check New PAD LENGTH Against the Permissible MINIMUM LENGTH
+    if (!padlen.nint().lt(!plmin.nint())) then
+      !!kformattext.text.val = !plmin
+      !plminval = TRUE
+      !frmplen  = !padlen.string(!!distancefmt)
+      !plminlen = !plmin.string(!!distancefmt)
+      if (!shoewarning.unset()) then
+        !shoewarning = ''
+      endif
+      !shoewarning = !shoewarning & | - The NEW PAD Length $!frmplen is less than the minimum allowed. Setting PAD Length to the minimum of $!plminlen |
+      !!mdssetdespar(!rpad,!pldpnum,!plmin.real(),false)
+      !!ce = !existce
+      !return = FALSE
+    else
+      !plminval = FALSE
+    endif
+
+    -- Check New PAD LENGTH Against the Permissible MAXIMUM LENGTH
+    if (!padlen.nint().gt(!plmax.nint())) then
+      !!kformattext.text.val = !plmax
+      !plmaxval = TRUE
+      !frmplen  = !padlen.string(!!distancefmt)
+      !plmaxlen = !plmax.string(!!distancefmt)
+      if (!shoewarning.unset()) then
+        !shoewarning = ''
+      endif
+      !shoewarning = !shoewarning & | - The NEW PAD Length $!frmplen is greater than the maximum allowed. Setting PAD Length to the maximum of $!plmaxlen |
+      !!mdssetdespar(!rpad,!pldpnum,!plmax.real(),false)
+      !!ce = !existce
+      !return = FALSE
+    else
+      !plmaxval = FALSE
+    endif
+
+    -- PAD LENGTH is within the Permissible Range, so silently
+    -- Set The Despars here if value is within the Permissible Min/Max PAD Length limits
+    if (!plminval.not() and !plmaxval.not()) then
+      !!mdssetdespar(!rpad,!pldpnum,!padlen,false)
+      !!ce = !existce
+      !return = TRUE
+    endif
+
+  endif
+
+  --Convert back to original units.
+  if(!!kgetBoreUnits()) then
+    units in bore
+  endif
+
+  return !return
+
+endmethod
+
+-----------------------------------------------------------------------------------------------------------
+-- method to allow line stops to be associated with reinforcing pads - P16049
+--
+-- Method            stopheight
+--
+-- Description:      Method to check the LENGTH of selected PAD is within the Permissible Length Range for the MDS Standard
+--
+-- Arguments:
+--    [#]   [R/RW]  [Data Type]   [Description]
+--     1     RW      FORM          The Form this method is being called from
+--     2     R       DBREF         The selected/associated MDS Line Stop Atta
+--     3     R       DBREF         The MDS Reinforcing Pad Atta
+--
+-- Return:
+--    [Data Type]   [Description]
+--     BOOLEAN       Returns 'TRUE'  if the Pad length is within the MDS Standards Permissible MIN/MAX Height Range
+--              or   Returns 'FALSE' if the Pad length is out of the MDS Standards Permissible MIN/MAX Height Range
+--
+-- This method is called when **ADDING** an Associated Reinforcing Pad to a Line Stop
+--
+-----------------------------------------------------------------------------------------------------------
+
+define method .stopheight(!dummyform is FORM, !atta is DBREF, !rpad is DBREF) is BOOLEAN
+
+  --revisit, this method does not return a value
+
+  -- Get the Design Parameter Number for the Property Code 'HEI'<Shoe Height> on the Selected SHOE Atta
+  !!ce      = !atta
+
+  -- The Pipe STOP <!atta> MUST be represented here by the MDSREADPARSDATA PML OBJECT,
+  -- and NOT the RPAD<!rpad> to determine the Pipe STOP Height, Reference etc...
+  !bore = !atta.lbor
+  !lbor = !bore.real()
+  !attastype   = !atta.stype
+  !mdsattaobj = object MDSREADPARSDATA()
+  !mdsattaobj.mdsdefsdata(!attastype, !lbor)
+
+  -- Stop Details
+  -- Get the Design Parameter Number for the Property Code 'STLH'<Guide Steel height> on the Selected STOP Atta
+  !sdpnum  = !!mdsgetdesp('STLH')
+  !orighei = !mdsattaobj.despars[!sdpnum]
+
+  -- Reinforcing Pad Details
+  -- Get the Design Parameter Number for the Property Code 'THK'<Pad Thickness> on the REINFORCING PAD Atta
+  !!ce     = !rpad
+  !rbor    = !rpad.lbor.real()
+  !rsuptyp = !rpad.stype
+
+  !mdsrpadobj = object MDSREADPARSDATA()
+  !unusedmdsrpaddefs  = !mdsrpadobj.mdsdefsdata(!rsuptyp, !rbor)
+  !rdpnum  = !!mdsgetdesp('THK')
+  !rthk    = !mdsrpadobj.despars[!rdpnum]
+
+  -- Get the Design Parameter Number for the Property Code 'PTHK'<Pad Thickness> on the STOP Atta
+  !!ce     = !atta
+  !pdpnum  = !!mdsgetdesp('PTHK')
+  -- Set the STOP Pad Thickness Design Parameter
+  !atta.desp[$!pdpnum] = !rthk.real() * 2
+  -- Increase the height of the stop and the cut back volume
+  !newstoph = (!orighei.real() + !rthk.real())
+  !!mdssetdespar(!atta,!sdpnum,!newstoph,false)
+
+  -- Get the Design Parameter Number and Value for the Stop length on the STOP Atta
+  !!ce      = !atta
+  !sldpnum  = !!mdsgetdesp('LEN')
+  !stopstl  = !atta.desp[$!sldpnum]
+  if (!atta.stype inset ('ST57','ST58')) then
+    !swdpnum  = !!mdsgetdesp('WID')
+    !stopwid  = !atta.desp[$!swdpnum]
+    !scdpnum  = !!mdsgetdesp('CLR')
+    !stopclr  = !atta.desp[$!scdpnum]
+    !stoplen  = (!stopwid + (2 * !stopstl) + (2 * !stopclr))
+  else
+    !stoplen  = !stopstl
+  endif
+
+  -- Get the Design Parameter Number and Get the Value for the Property Codes 'LEN' Pad length and 'OLAP' Stop Overlap on the REINFORCING PAD Atta
+  !!ce      = !rpad
+  !pldpnum  = !!mdsgetdesp('LEN')
+  !oldpnum  = !!mdsgetdesp('OLAP')
+  !olap     = !rpad.desp[$!oldpnum]
+
+  --Set Variable !padlen and the PAD Length Design Parameter to The Existing STOP Length + Twice the Overlap Despar of the Pad
+  --Convert to metric for reference to mds defaults
+  units mm bore
+  !plmax    = !mdsrpadobj.userdps[!pldpnum].max
+  !padlen   = !stoplen + (2 * !olap)
+  !rpad.desp[$!pldpnum] = $!padlen
+
+  -- Check New PAD LENGTH Against the Permissible MAXIMUM LENGTH
+  if (!padlen.nint().gt(!plmax.nint())) then
+    !!kformattext.text.val = !plmax
+    !plmaxval = TRUE
+    !frmplen  = !padlen.string(!!distancefmt)
+    !plmaxlen = !plmax.string(!!distancefmt)
+    !!alert.error(|The NEW PAD Length $!frmplen is greater than the maximum allowed. setting PAD Length to the maximum of $!plmaxlen |)
+    !!mdssetdespar(!rpad,!pldpnum,!plmax.real(),false)
+    !!ce = !atta
+  else
+    !plmaxval = FALSE
+  endif
+
+  --Convert back to original units.
+  if(!!kgetBoreUnits()) then
+    units in bore
+  endif
+
+endmethod
+
+-------------------------------------------------------------------------------------------------------------
+--
+-- Method            shoeheight
+--
+-- Description:      Method to check the HEIGHT of the associated SHOE is within the Permissible Height Range for the MDS Standard
+--
+-- Arguments:
+--    [#]   [R/RW]  [Data Type]   [Description]
+--     1     R       DBREF         The selected/associated MDS SHOE Atta
+--     2     R       DBREF         The MDS Cradle Pad Atta
+--     3     RW      STRING        The Warning to Return by association from the calling function
+--
+-- Return:
+--    [Data Type]   [Description]
+--     BOOLEAN       Returns 'TRUE'  if the SHOE Height is within the MDS Standards Permissible MIN/MAX Height Range
+--              or   Returns 'FALSE' if the SHOE Height is out of the MDS Standards Permissible MIN/MAX Height Range
+--
+--     STRING        Returns the variable !shoewarning by association from the calling function
+--
+-- This method is called when **DELETING** an Associated Cradle/Reinforcing Pad to a SHOE
+--
+-----------------------------------------------------------------------------------------------------------
+define method .shoeheight(!atta is DBREF, !dummypad is DBREF, !shoewarning is STRING) is BOOLEAN
+
+  -- Get the Design Parameter Number for the Property Code 'HEI'<Shoe Height> on the Selected SHOE Atta
+  !existce  = !!ce
+  !!ce      = !atta
+
+  -- The Pipe SHOE <!atta> MUST be represented here by the MDSREADPARSDATA PML OBJECT,
+  -- and NOT the RPAD<!pad> to determine the Pipe SHOE Height, Reference etc...
+  !bore     = !atta.lbor
+  !lbor = !bore.real()
+  !attastype   = !atta.stype
+  !mdsattaobj = object MDSREADPARSDATA()
+  !mdsattaobj.mdsdefsdata(!attastype, !lbor)
+
+  !dpnum = !!mdsgetdesp('HEI')
+  !min = $!mdsattaobj.userdps[$!dpnum].min
+  !max = $!mdsattaobj.userdps[$!dpnum].max
+
+  -- Get the Design Parameter Number for the Property Code 'PTHK'<Cradle Pad Thickness> on the SHOE Atta
+  !!ce      = !atta
+  !pdpnum   = !!mdsgetdesp('PTHK')
+  !xpthk    = !atta.desp[$!pdpnum]
+  -- Set the SHOE Atta Pad Thickness Design Parameter to ZERO
+  !atta.desp[$!pdpnum] = 0
+  -- Reset the SHOE Atta uda :mdssref to unset
+  :mdssref unset
+
+  -- Check if the New SHOE Height is within the Permissible Height Range
+  -- when the Thickness of the  Associated Cradle Pad is SUBTRACTED
+  !oldshoeh = !atta.desp[$!dpnum]
+  !newshoeh = (!oldshoeh + !xpthk)
+
+  -- Check New SHOE Height Against the Permissible MINIMUM Height
+  if (!newshoeh.nint().lt(!min.nint())) then
+    !!kformattext.text.val = !min
+    !minval = TRUE
+    !frmhei = !newshoeh.string(!!distancefmt)
+    !minhei = !min.string(!!distancefmt)
+    !shoewarning = |The NEW SHOE Height $!frmhei is less than the minimum allowed. Setting SHOE height to the minimum of $!minhei|
+    !!mdssetdespar(!atta,!dpnum,!min.real(),false)
+    !!ce = !existce
+    return FALSE
+  else
+    !minval = FALSE
+  endif
+
+  -- Check New SHOE Height Against the Permissible MAXIMUM Height
+  if (!newshoeh.nint().gt(!max.nint())) then
+    !!kformattext.text.val = !max
+    !maxval = TRUE
+    !frmhei = !newshoeh.string(!!distancefmt)
+    !maxhei = !max.string(!!distancefmt)
+    !shoewarning = |THe NEW SHOE Height $!frmhei is greater than the maximum allowed. Setting SHOE height to the maximum of $!maxhei|
+    !!mdssetdespar(!atta,!dpnum,!max.real(),false)
+    !!ce = !existce
+    return FALSE
+  else
+    !maxval = FALSE
+  endif
+
+  -- SHOE Height is within the Permissible Range, so SILENTLY Set The Despars
+  -- here if value is within the Permissible Min/Max SHOE Height limits
+  if (!minval.not() and !maxval.not()) then
+    !!mdssetdespar(!atta,!dpnum,!newshoeh,false)
+    !!ce = !existce
+    return TRUE
+  endif
+
+endmethod
+
+
+-----------------------------------------------------------------------------------------------------------
+--
+-- Method            temp
+--
+-- Description:      Method to check the temperature of the Identified Pipe
+--                   on which the selected ATTA is to be located, is within the MINIMUM
+--                   and MAXIMUM limits defined for the passed MDS Standard Type.
+--                   Use custom selection criteria if defined by user.
+--
+-- Arguments:
+--    [#]   [R/RW]    [Data Type]   [Description]
+--     1     R        STRING       The MDS Support 'SoftType' name
+--     2     R        STRING       The MDS Support Minimum Temperature Variable
+--     3     R        STRING       The MDS Support Maximum Temperature Variable
+--
+-- Return:
+--    [Data Type]    [Description]
+--     BOOLEAN       Returns 'TRUE'  if Pipe temperature is within the Support STANDARD limits
+--              or   Returns 'FALSE' if otherwise
+--
+--     STRING        Minimum Allowed temperature value for the MDS Support (Set by Association with the calling function)
+--     STRING        Maximum Allowed temperature value for the MDS Support (Set by Association with the calling function)
+--
+--
+-----------------------------------------------------------------------------------------------------------
+define method .temp(!dummySoftType is STRING, !tmin is STRING , !tmax is STRING) is BOOLEAN
+
+  var !mode mode
+  forwards
+
+  -- Initialise variables
+  !comp = !!ce
+
+  -- Check if the Data Property 'MINT' (Minimum Temperature) Exists in the Dataset
+  !unusedTemp = prop MINT
+  handle (2,207) $* Data Property 'MINT' does not exist
+    return TRUE
+  endhandle
+
+  -- Get the temperature of the Selected Pipe/Component
+  if (!!ce.compref.type.eq('BRAN')) then
+    !bran = !!ce.compref
+  else
+    !bran = !!ce.compref.owner
+  endif
+
+  if (undefined(!!mdsSelectionCriteria)) then
+    !!mdsSelectionCriteria = object MDSSELECTIONCRITERIA()
+  endif
+
+  !temp = !!mdsSelectionCriteria.temperature(!bran)
+  if (!temp.unset()) then
+    return true
+  endif
+
+  --Get the Temperature Despar Numbers and the Min/Max Temperature Values for the MDS Standard
+  !mdsattaobj = !this.mdsdefaults
+
+  !dpmin = !!mdsgetdesp('MINT')
+
+  if (!dpmin.neq(0)) then
+    !tmin = !mdsattaobj.despars[$!dpmin].string()
+    handle ANY
+      -- Default property of MINT attribute
+      !tmin = (prde MINT)
+    endhandle
+  else
+    $!mode
+    !!ce = !comp
+    !tmin = '0'
+  endif
+
+  !dpmax = !!mdsgetdesp('MAXT')
+  if (!dpmax.neq(0)) then
+    !tmax = !mdsattaobj.despars[$!dpmax].string()
+    handle ANY
+      !tmax = (prde MAXT)
+    endhandle
+  else
+    $!mode
+    !!ce = !comp
+    !tmax = '0'
+  endif
+
+  --If current temperature unit is Fahrenheit, then change to celsius unit.
+  !temperatureUnit = !!comformats.getCurrentunit('TEMPERATURE')
+
+  if (!temperatureUnit.neq('celsius')) then
+    !tmin = !!comConvertUnknownValue(!tmin.real(), 'celsius').string()
+    !tmax = !!comConvertUnknownValue(!tmax.real(), 'celsius').string()
+  endif
+
+  -- Check if the Min/Max Values of the MDS Standard Dataset are BOTH set to the real -1
+  -- These settings ALLOW the MDS Standard Ancillary to be used on ALL Pipes.
+  if (!tmin.real().eq(-1) and !tmax.real().eq(-1)) then
+    $!mode
+    !!ce = !comp
+    return TRUE
+    --Check if Selected Pipe Insulation Thickness is within the Min/Max limits of the MDS Standard
+    --Now Checks Branch Insulation Thickness of 0 <zero>, against !min = 0 and !max = 0 -- SEE ABOVE
+
+  elseif (!temp.real().geq(!tmin.real()) and !temp.real().leq(!tmax.real())) then
+    $!mode
+    !!ce = !comp
+    return TRUE
+  else
+    $!mode
+    !!ce = !comp
+    return FALSE
+  endif
+
+endmethod
+
+define method .elevation(!dummySoftType is STRING) is BOOLEAN
+
+  -- The ELEVATION data is DETERMINED during the creation of the DATA in the "mdsreadparsdata" PML object,
+  -- which is stored in the current Object member !this.mdsdefaults (!mdsattaobj)
+
+  -- Initialise Object Variable etc...
+  !mdsattaobj = !this.mdsdefaults
+  !elevation   = !mdsattaobj.elevation
+
+  if (!elevation.eq('*')) then
+    return TRUE
+  endif
+
+  -- The component may not be positioned, check the position flag attribute to see if it has
+  -- if not then position at the pl of prev or head
+  if (!!ce.posf.not()) then
+    pos at pl of prev
+    handle ANY
+      pos at ph
+    endhandle
+  endif
+
+  -- Get Elevation values from atta
+  !pos = !!ce.position.wrt(/* )
+  !z = !pos.up
+
+  -- Check if the selected elevation is less than the elevation in DES-SUPP-PARS file
+  if (!z.lt(!elevation.real())) then
+    return FALSE
+  else
+    return TRUE
+  endif
+
+endmethod
+
+define method .pipeDirection(!errorString is STRING) is BOOLEAN
+
+  -- The pipe direction data is DETERMINED during the creation of the DATA in the "mdsreadparsdata" PML object,
+  -- which is stored in the current Object member !this.mdsdefaults (!mdsattaobj)
+
+  -- Initialise Object Variable etc...
+  !mdsattaobj = !this.mdsdefaults
+  !directionChecks   = !mdsattaobj.pipeDirection.split(',')
+
+  if (!!ce.compref.type.eq('BRAN')) then
+    !pipeDir = !!ce.compref.hdir.wrt( /* )
+  elseif (!!ce.compref.type.eq('CTRAY')) then
+    !pipeDir = !!ce.compref.pdir[2].wrt( /* )
+  else
+    !pipeDir = !!ce.compref.ldir.wrt( /* )
+  endif
+
+  !up = object DIRECTION('U WRT /*')
+
+  if (!directionChecks[1].boolean().not() AND (!pipeDir eq !up OR !pipeDir eq !up.opposite())) then
+    !errorString = 'Ancillary is not allowed on a vertical line'
+    return false
+  elseif (!directionChecks[1].boolean() AND (!pipeDir eq !up OR !pipeDir eq !up.opposite())) then
+    return true
+  endif
+
+  if (!directionChecks[2].boolean()) then
+    if (!!mdsgradient(!!ce.compref)) then
+      !errorString = 'The pipe identified is not within the maximum slope for horizontal lines as defined in the application defaults ($!!mdsOptions.slope.val)'
+      return false
+    endif
+  else
+    !errorString = 'Ancillary is not allowed on a horizontal line'
+    return false
+  endif
+
+  return true
+
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      criteria
+--
+-- Description: Checks current element on passing user defined criteria
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--    STRING      Empty on pass, else contains number of failing criteria
+------------------------------------------------------------------------
+
+define method .criteria() is STRING
+
+  if (undefined(!!mdsSelectionCriteria)) then
+    !!mdsSelectionCriteria = object MDSSELECTIONCRITERIA()
+  endif
+
+  -- Do not pass current element directly because method changes !!ce while working
+  !testRef = !!ce
+  !result = !!mdsSelectionCriteria.passed(!testRef, !testRef.owner)
+  if (!result.empty()) then
+    return ''
+  else
+    return !result[1]
+  endif
+
+endmethod

@@ -1,0 +1,159 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--    Type:          Object Definition
+--  File:            aslodefault.pmlobj
+--    Group:         Undefined
+--      Keyword:     Undefined
+--    Module:        Undefined
+--  Author:          jenni.hennings
+--  Created:         Tue Jul 13 12:12:31 2010
+
+--
+--  Description:     Undefined
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  aslodefault(DBREF,STRING,ARRAY)  -
+--  getAssemblies()                  ARRAY
+--  getConstraint(STRING)            ASLOCONSTRAINT
+--  getConstraintDescription(STRING) STRING
+--  getDefaultRef()                  DBREF
+--  getStandard()                    STRING
+--  getStandardRef()                 DBREF
+--  getWorlds()                      ARRAY
+--  load()                           -
+--
+
+define object ASLODEFAULT
+  member .mStandard is DBREF
+  member .mAssemblies is ARRAY $* of ASLOASSEMBLYs
+  member .mConstraints is ARRAY $* of ASLOCONSTRAINTs
+  member .mConstrKeys is ARRAY $* of STRINGSs
+  member .mConstraintDescriptions is ARRAY $* of STRINGSs
+  member .mType is STRING
+  member .mDbref is DBREF
+  member .mAslWorlds is ARRAY $* of DBREFs
+  member .mDefaults is ARRAY $* of DBREFs
+endobject
+
+define method .aslodefault(!aDbref is DBREF, !aType is STRING, !constraintKeys is ARRAY)
+  -- Constructor that loads a specific default
+
+  -- The !constraintKeys is the list of constraints belonging to the !aType
+      !this.mConstrKeys = !constraintKeys
+
+      !this.mType = !aType
+      !this.mDbref = !aDbref
+
+-- Load the constraints
+      !this.load()
+
+endmethod
+----------------------------------------------------
+define method .getWorlds() is ARRAY
+
+  -- Assuming that the set of worlds don't change during an ASL session
+  if (!this.mAslWorlds.size() lt 1) then
+    -- Looks like this is the first time Worlds are searched for
+    !this.mAslWorlds.appendArray(!!collectAllFor('APPLDW', 'Purpose eq |SLH|', object DBREF('/*')))
+  endif
+
+  return !this.mAslWorlds
+endmethod
+----------------------------------------------------------
+define method .getConstraint(!key is STRING) is ASLOCONSTRAINT
+  -- Finding the key in the keys array
+  !constrNum = !this.mConstrKeys.findFirst(!key)
+  if (!constrNum.set()) then
+    return !this.mConstraints[!constrNum]
+  else
+    return error 1 'A constraint with the key $!key was not found'
+  endif
+
+endmethod
+----------------------------------------------------------
+define method .getConstraintDescription(!aKey is STRING) is STRING
+  -- Finding the key in the keys array
+  !rDescription = object STRING()
+  !vIndex = !this.mConstrKeys.findFirst(!aKey)
+  if (!vIndex.set()) then
+      !rDescription = !this.mConstraintDescriptions[!vIndex]
+  endif
+
+  return !rDescription
+
+endmethod
+----------------------------------------------------------
+define method .getAssemblies() is ARRAY
+  return !this.mAssemblies
+endmethod
+----------------------------------------------------------------
+define method .load()
+
+  -- Load the constraints
+  !this.mConstraints = object ARRAY()
+  !vConstraints = object ASLUCONSTRAINTS()
+  !this.mConstraintDescriptions = object ARRAY()
+  do !key values !this.mConstrKeys
+  -- Load Constraint Descriptions
+    !this.mConstraintDescriptions.append( !vConstraints.findDescription(!this.mType, !key) )
+    !vPtype = !vConstraints.findPtype(!this.mType, !key)
+    !const = object ASLOCONSTRAINT(!this.mType, '', 'DDSE', !key, !vPtype)
+    !const.loadDefaults(!this.mDbref)
+    !this.mConstraints.append(!const)
+    if (!this.mStandard.badref()) then
+      -- Assuming the standard will always be the same for all constraints (crazy way of loading standard)
+      !this.mStandard = !const.mStandard
+    endif
+  enddo
+
+  -- Load the assemblies
+  !aslworlds = !this.getWorlds()
+  !this.mAssemblies = object ARRAY()
+  !vAssemblies = object ARRAY()
+  !vDDSE = object ASLODDSEFILTER(!this.mDbref, !this.mType )
+  do !aslworld values !aslworlds
+    !vCollection = object COLLECTION()
+    !vCollection.scope(!aslworld)
+    !vCollection.type(!this.mType)
+    !vCollection.filter( object EXPRESSION( 'True' ) )
+    !vAssemblies.appendArray(!vCollection.results() )
+  enddo
+
+  do !assem values !vAssemblies
+    skip if (not !vDDSE.isIncluded(!assem) )
+    !this.mAssemblies.append(!assem)
+  enddo
+
+endmethod
+----------------------------------------------------------------
+define method .getStandard() is STRING
+-- return name of standard
+    if (!this.mStandard.badref() ) then
+        !rName = ''
+    elseif(!this.mStandard.description.unset() or !this.mStandard.description.empty() ) then
+        !rName = !this.mStandard.flnn
+    else
+        !rName = !this.mStandard.description
+    endif
+  return !rName
+
+endmethod
+
+-- Gets the db reference of the current standard
+define method .getStandardRef() is DBREF
+  !ref = !this.mStandard
+  return !ref
+endmethod
+
+-- Gets the db reference of the current default
+define method .getDefaultRef() is DBREF
+  !ref = !this.mDbref
+  return !ref
+endmethod

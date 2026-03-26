@@ -1,0 +1,503 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkValveStemObject.pmlobj
+--    Type:          Object Definition
+--    Group:         PSM
+--      Keyword:     PSM
+--    Module:        design
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:     object for check valve stem orientation
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  chkValveStemObject(DBREF,ARRAY,CHKGETRULE) -                   constructor
+--  convertAngleToDirType(REAL)      STRING              convert angle to dir type
+--  convertAngleToDirType(REAL,REAL) STRING              convert angle to dir type
+--  evaluatePdir(DBREF,REAL)         DIRECTION           evaluate pdir
+--  evaluatePdirAsNumber(STRING)     REAL                evaluate pdir as number
+--  evaluateProperRuleDir(DBREF,STRING) STRING              evaluate proper rule dir
+--  evaluateStemRotateAngle(DBREF,DIRECTION) REAL                evaluate stem rotate angle
+--  evaluateValidTolerance(STRING)   REAL                evaluate valid tolerance
+--  inputErrorMessage(DBREF,DIRECTION,REAL,STRING,STRING,STRING) -                   input error message
+--  inputErrorMessage(STRING,STRING) -                   input error message
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKVALVESTEMOBJECT
+    member .checkResult   is CHKRETURN
+    member .getRuleObject is CHKGETRULE
+    member .aidNumber     is REAL
+
+    member .orientation   is ORIENTATION
+    member .fromAngle     is REAL
+    member .toAngle       is REAL
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkValveStemObject
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     ARRAY       check param
+--    3    R     CHKGETRULE  get rule object
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkValveStemObject(!element is DBREF, !checkParam is ARRAY, !getRuleObject is CHKGETRULE)
+ -- initialise check result
+  !this.checkResult.passed = true
+  !this.checkResult.messages.clear()
+
+  !this.aidNumber = !!comGetAidNumber('ValveStemOri')
+  !this.getRuleObject = !getRuleObject
+
+--  !attributeList = split('Name,Stype', ',')
+--  !operatorList  = split('eq,eq', ',')
+
+  -- check whether element is connected with given equipment
+  do !param values !checkParam
+    !fluidCode       = !param[1]
+    !pipeName        = !param[2]
+    !checkPdirVal    = !param[3]
+--    !checkValue      = !param[4]
+    !minToleranceVal = !param[4]
+    !maxToleranceVal = !param[5]
+    !horToleranceVal = !param[6]
+    !useFlowDir      = !param[7]
+
+    -- check fluid code
+    !isValidFluidRef = !this.getRuleObject.elementHasProperFluid(!element, !fluidCode)
+    if (!isValidFluidRef.not()) then
+      if (!this.getRuleObject.result.messages.set()) then
+        !this.inputErrorMessage('Invalid Fluid Reference On Rule : ' & !fluidCode ,'Check Fluid Reference on Rule')
+      endif
+      skip
+    endif
+
+    !useFlowDirFlag = object BOOLEAN(!useFlowDir)
+    handle (2,775)
+      !this.inputErrorMessage('Invalid Flow Dir Value On Rule : ' & !useFlowDir ,'Check Flow Direction on Rule')
+      skip
+    endhandle
+
+    !horTolerance = !this.getRuleObject.parseToRealValue(!horToleranceVal)
+    if (!horTolerance.unset()) then
+      !tipMessage = 'Check Horizontal Tolerance'
+      !this.inputErrorMessage(!this.getRuleObject.result.messages.last(),!tipMessage)
+      skip
+    endif
+
+    -- check pipe name
+    !isValidPipeName  = !this.getRuleObject.elementHasProperPipeName(!element, !pipeName)
+    skip if (!isValidPipeName.not())
+
+    -- check pDir number
+    !pDirNumber = !this.evaluatePdirAsNumber(!checkPdirVal)
+    skip if (!pDirNumber lt 0)
+
+    -- evaluate stem dir
+    !stemDir = !this.evaluatePdir(!element, !pDirNumber)
+    skip if (!stemDir.unset())
+
+--    -- check valid direction
+--    !checkValue = !this.evaluateProperRuleDir(!element, !checkValue)
+--    skip if (!checkValue.empty())
+
+    !isValidTolerance = !this.getRuleObject.isValidToleranceRange(!minToleranceVal, !maxToleranceVal)
+    if (!isValidTolerance.not()) then
+      !tipMessage = 'Check Tolerance Value On Rule'
+      !this.inputErrorMessage(!this.getRuleObject.result.messages.last(),!tipMessage)
+      skip
+    endif
+
+    !minTolerance = !this.evaluateValidTolerance(!minToleranceVal)
+    !maxTolerance = !this.evaluateValidTolerance(!maxToleranceVal)
+
+    if (!minTolerance lt 0 and !maxTolerance lt 0) then
+      !tipMessage = 'Check Tolerance Value On Rule'
+      !this.inputErrorMessage('Min or Max Tolerance should be positive in Rule', 'Check Rule')
+      skip
+    endif
+
+    !stemRotateAngle = !this.evaluateStemRotateAngle(!element, !stemDir)
+    if (!useFlowDirFlag.not()) then
+      !componentFlowAngle = !element.aDir.wrt( /* ).up.asin().abs()
+      !fromRange = 0
+      !toRange   = !horTolerance
+
+      !isValidOri = !componentFlowAngle.between(!fromRange, !toRange)
+      skip if (!isValidOri.not())
+  -- check valve stem direction
+      !isValidCondition = !stemDir.up.asin().between( 0, 180 )
+    else
+      if (!minTolerance lt 0 and !maxTolerance ge 0) then
+        if (abs(!minTolerance) le 90) then
+          !this.fromAngle = 360deg + !minTolerance
+          !this.toAngle   = 360deg
+        elseif (abs(!minTolerance) gt 90 and abs(!minTolerance) le 180) then
+          !this.fromAngle = 180deg
+          !this.toAngle   = !this.fromAngle + 180deg + !minTolerance
+        endif
+
+        !isValidMin = !stemRotateAngle.between(!this.fromAngle, !this.toAngle)
+        !isValidMax = !stemRotateAngle.between(0, !maxTolerance)
+        !isValidCondition = !isValidMin or !isValidMax
+      else
+        !this.fromAngle = !minTolerance
+        !this.toAngle   = !maxTolerance
+        !isValidCondition = !stemRotateAngle.between(!minTolerance, !maxTolerance)
+      endif
+    endif
+
+    skip if (!isValidCondition)
+
+    !ruleDirType = !this.convertAngleToDirType(!minTolerance.real(), !maxTolerance.real())
+    !this.inputErrorMessage(!element,!stemDir,!stemRotateAngle, !ruleDirType, !minToleranceVal,!maxToleranceVal)
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluatePdirAsNumber
+-- Description: evaluate pdir as number
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      check pdir
+-- Return:
+--   [Data Type] [Description]
+--    REAL       return to pDir as number format
+--
+------------------------------------------------------------------------
+define method .evaluatePdirAsNumber(!checkPdir is STRING) is REAL
+  !result = -1
+  if (!this.getRuleObject.isValidInputVariables(!checkPdir).not()) then
+    return !result
+  endif
+
+  !stemDir = !checkPdir.upcase().trim().replace('P','').real()
+  handle any
+    -- failed to convert
+--    !this.inputErrorMessage('Invalid Pdir : ' & !checkPdir, 'Input Pdir correctly')
+    return -1
+  endhandle
+
+  return !stemDir
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateProperRuleDir
+-- Description: evaluate proper rule dir
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     STRING      check value
+-- Return:
+--   [Data Type] [Description]
+--    STRING     return to proper rule dir
+--
+------------------------------------------------------------------------
+define method .evaluateProperRuleDir(!element is DBREF, !checkValue is STRING) is STRING
+  !result = ''
+  if (!this.getRuleObject.isValidInputVariables(!checkValue).not()) then
+    return !result
+  endif
+
+  if (!checkValue.trim().upcase() inset ('U','UP')) then
+    !result = 'UP'
+  elseif (!checkValue.trim().upcase() inset ('D','DOWN')) then
+    !result = 'DOWN'
+  else
+    !result = ''
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluatePdir
+-- Description: evaluate pdir
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       component
+--    2    R     REAL        p dir number
+-- Return:
+--   [Data Type] [Description]
+--    DIRECTION  return to pDirection
+--
+------------------------------------------------------------------------
+define method .evaluatePdir(!component is DBREF, !pDirNumber is REAL) is DIRECTION
+  !stemDir = object DIRECTION()
+
+  if (!pDirNumber eq -1) then
+    return !stemDir
+  endif
+
+  !stemDir = !component.pDir[!pDirNumber].wrt( /* )
+  handle any
+   -- does have not pDir on component
+   --!this.inputErrorMessage('Invalid Pdir : P' & !pDirNumber, 'Input Pdir correctly')
+  endhandle
+
+  return !stemDir
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateValidTolerance
+-- Description: evaluate valid tolerance
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      tolerance
+-- Return:
+--   [Data Type] [Description]
+--    REAL       return to valid tolerance
+--
+------------------------------------------------------------------------
+define method .evaluateValidTolerance(!tolerance is STRING) is REAL
+  if (!tolerance.upcase().occurs('DEG') eq 0) then
+    !tolerance = !tolerance & 'deg'
+  endif
+
+  !result = !tolerance.real()
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      evaluateStemRotateAngle
+-- Description: evaluate stem rotate angle
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     DIRECTION   stem dir
+-- Return:
+--   [Data Type] [Description]
+--    REAL       return to stem rotate angle
+--
+------------------------------------------------------------------------
+define method .evaluateStemRotateAngle(!element is DBREF, !stemDir is DIRECTION) is REAL
+  -- evaluate orientation
+  !arriveDir = !element.aDir
+  !tempDir   = !arriveDir.cross(U)
+  handle any
+    !tempDir = !arriveDir.cross(E)
+  endhandle
+
+  -- calculation stem angle
+  !crossDir = !arriveDir.cross(!tempDir)
+  !this.orientation = object ORIENTATION('X IS ' & !crossDir.string().before('WRT') & ' AND Z IS ' & !arriveDir.string().before('WRT'))
+
+  !arc = object ARC(!element.pos, !this.orientation, 0, 360, 200, false)
+  !stemPointVector = object POINTVECTOR(!element.pos, !stemDir)
+  !intersections = !arc.intersections(!stemPointVector)
+
+  if (!intersections.unset()) then
+    return object REAL()
+  else
+    !tempVal = int(!intersections[1]) & 'deg'
+    !result  = !tempVal.real()
+
+    return !result
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      error message
+--    2    R     STRING      tip message
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!errorMessage is STRING, !tipMessage is STRING)
+  !this.checkResult.passed = false
+
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('')
+  endif
+
+  !this.checkResult.messages.append(!errorMessage)
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('-.Tip : ' & !tipMessage)
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      convertAngleToDirType
+-- Description: convert angle to dir type
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     REAL        min tolerance
+--    2    R     REAL        max tolerance
+-- Return:
+--   [Data Type] [Description]
+--    STRING     return to angle to direction
+--
+------------------------------------------------------------------------
+define method .convertAngleToDirType(!minTolerance is REAL, !maxTolerance is REAL) is STRING
+  !result = ''
+
+  if (!minTolerance ge 0 and !maxTolerance le 90 or !minTolerance ge 270 and !minTolerance lt 360) then
+    !result = 'Upward'
+  elseif (!minTolerance ge 90 and !maxTolerance le 270) then
+    !result = 'Downward'
+  else
+    !result = 'Side'
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      convertAngleToDirType
+-- Description: convert angle to dir type
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     REAL        angle
+-- Return:
+--   [Data Type] [Description]
+--    STRING     return to angle to dir type
+--
+------------------------------------------------------------------------
+define method .convertAngleToDirType(!angle is REAL) is STRING
+  !result = ''
+  if (!angle ge 0 and !angle le 90 or !angle ge 270 and !angle lt 360) then
+    !result = 'Upward'
+  elseif (!angle ge 90 and !angle le 270) then
+    !result = 'Downward'
+  else
+    !result = 'Side'
+  endif
+
+  return !result
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     DIRECTION   stem dir
+--    3    R     STRING      stem rotate angle
+--    4    R     STRING      rule dir type
+--    5    R     STRING      min tolerance
+--    6    R     STRING      max tolerance
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!element is DBREF, !stemDir is DIRECTION, !stemRotateAngle is REAL,!ruleDirType is STRING, !minTolerance is STRING, !maxTolerance is STRING)
+--  !modelDirType = !this.convertAngleToDirType(!stemRotateAngle)
+
+  !this.checkResult.passed = false
+  !this.checkResult.messages.append('')
+  !this.checkResult.messages.append('Valve Stem Direction is NOT satisfied with rule')
+  !this.checkResult.messages.append('-. Tip : Needs to Rotate Valve Stem')
+  --!this.checkResult.messages.append('-.Valve Stem is pointing ' & !modelDirType & ', Angle : ' & !stemRotateAngle.string(!!angleFMT) & ' Deg')
+  !this.checkResult.messages.append('-. Angle of Valve Stem : ' & !stemRotateAngle.string(!!angleFMT) & ' Deg')
+  !this.checkResult.messages.append('-. Current Dir : ' & !stemDir.string())
+  --!this.checkResult.messages.append('-.Stem Dir in Rule: : ' & !ruleDirType & ', Min Angle : ' & !minTolerance.string(!!angleFMT) & ', Max Angle : ' & !maxTolerance.string(!!angleFMT))
+  !this.checkResult.messages.append('-. Min Angle : ' & !minTolerance.string(!!angleFMT) & ', Max Angle in Rule: ' & !maxTolerance.string(!!angleFMT))
+  !this.checkResult.messages.append('-. Valve element : ' & !element.flnm )
+
+  !localVolume = object LOCALVOLUME(!element, !element)
+  !box = !localVolume.box()
+  !max = max(!box.xlength, !box.ylength)
+  !max = max(!max, !box.zlength)
+
+  !minAngle = !minTolerance.real()
+  !maxAngle = !maxTolerance.real()
+
+  if (!minAngle lt 0 and !maxAngle ge 0) then
+    !minAngle = !maxTolerance.real() - 180
+    !maxAngle = 180 - abs(!minTolerance.real())
+    !ruleMinAng = !minTolerance
+    !ruleMaxAng = !maxTolerance
+  else
+    !minAngle = 180 + !minAngle
+    !maxAngle = 180 + !maxAngle
+    !ruleMinAng = !maxTolerance
+    !ruleMaxAng = !minTolerance
+  endif
+
+  !arc = object ARC(!element.pos, !this.orientation, 0, 360, !max, true)
+  !oriPos  = !element.pos.wrt( /* )
+  !fromPos = !arc.anglePosition(!minAngle)
+  !toPos   = !arc.anglePosition(!maxAngle)
+
+  !fromDir = !oriPos.direction(!fromPos)
+  !toDir   = !oriPos.direction(!toPos)
+
+  !ruleTextFromPos = !fromPos.offset(!fromDir, 10mm)
+  !ruleTextToPos   = !toPos.offset(!toDir, 10mm)
+
+  AID LINE num $!this.aidNumber $!oriPos to $!fromPos LINESTYLE dotted
+  AID LINE num $!this.aidNumber $!oriPos to $!toPos   LINESTYLE dotted
+  AID TEXT num $!this.aidNumber '[$!ruleMinAng]' at $!ruleTextToPos
+  AID TEXT num $!this.aidNumber '[$!ruleMaxAng]' at $!ruleTextFromPos
+
+  !angle = 180 + !stemRotateAngle
+
+  !stemPos = !arc.anglePosition(!angle)
+  !stemDir = !oriPos.direction(!stemPos)
+  !aidTextPos = !stemPos.offset(!stemDir, -30mm)
+  !modelAidNumber = !this.aidNumber + 1
+
+  !stemAng = !stemRotateAngle.string(!!angleFMT) & ' Deg'
+
+  AID LINE num $!modelAidNumber $!oriPos to $!stemPos LINESTYLE solid
+  AID TEXT num $!this.aidNumber '$!stemAng' at $!aidTextPos
+endmethod
+-- End of method

@@ -1,0 +1,386 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:            chkPipeSpacingObject.pmlobj
+--    Type:          Object Definition
+--    Group:         DC
+--      Keyword:     DC
+--    Module:        design
+--  Author:          Jaehun.Choi (Daniel)
+--  Created:         23 July 2010
+--
+--  Description:     object for checking pipe spacing
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  checkFlanges(REAL,CHKPIPEROUTESEGMENT,CHKPIPEROUTESEGMENT) -                   check flanges
+--  checkTubeAndFlangeDistance(REAL,CHKPIPEROUTESEGMENT,CHKPIPEROUTESEGMENT) -                   check tube and flange distance
+--  checkTubeDistance(REAL,CHKPIPEROUTESEGMENT,CHKPIPEROUTESEGMENT) -                   check tube distance
+--  chkPipeSpacingObject(DBREF,ARRAY,CHKGETRULE) -                   constructor
+--  inputErrorMessage(STRING,STRING) -                   input error message
+--  insertErrorMessage(REAL,REAL,STRING,STRING) -                   insert error message
+--
+------------------------------------------------------------------------
+-- Define object
+define object CHKPIPESPACINGOBJECT
+  member .checkResult   is CHKRETURN
+  member .getRuleObject is CHKGETRULE
+  member .aidNumber     is REAL
+
+  member .validDistanceTubes          is REAL
+  member .validDistanceTubeAndFlange  is REAL
+  member .validDistanceFlanges        is REAL
+endobject
+-- End of object definition
+
+------------------------------------------------------------------------
+--
+-- Method:      chkPipeSpacingObject
+-- Description: constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     DBREF       element
+--    2    R     ARRAY       check param
+--    3    R     CHKGETRULE  get rule object
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .chkPipeSpacingObject(!element is DBREF, !checkParam is ARRAY, !getRuleObject is CHKGETRULE)
+  -- initialise check result
+  !this.checkResult.passed = true
+  !this.checkResult.messages.clear()
+
+  !this.aidNumber = !!comGetAidNumber('PipeSpacing')
+  !this.getRuleObject = !getRuleObject
+
+  !checkBranches = !!collectAllFor('BRAN','',!element)
+  !evalRouteInfo = object CHKEVALUATEPIPEROUTEINFO()
+  !routeInfo     = !evalRouteInfo.evaluate(!checkBranches, true)
+
+  -- check whether element is connected with given equipment
+  do !param values !checkParam
+    !minBoreSize     = !param[1]
+    !maxBoreSize     = !param[2]
+    !gapForTubesVal  = !param[3]
+    !gapForMixVal    = !param[4]
+    !gapForFlangeVal = !param[5]
+
+    -- check bore size
+    !this.validDistanceTubes = !gapForTubesVal.real()
+    !this.validDistanceTubeAndFlange = !gapForMixVal.real()
+    !this.validDistanceFlanges = !gapForFlangeVal.real()
+
+    -- check pipe spacing
+    do !groupData values !routeInfo
+      do !i from 1 to !groupData.size() - 1
+        !sourceData           = !groupData[!i]
+        !sourceIsFlowTypeTube = !sourceData.isFlowTypeTube
+
+        !isValidBoreRange = !this.getRuleObject.elementHasProperBoreRange(!sourceData.fromElement.owner, !minBoreSize, !maxBoreSize)
+        if (!isValidBoreRange.not()) then
+          if (!this.getRuleObject.result.messages.set()) then
+            !tipMessage = trim(substring(!!error.text, 8), 'LTRM')
+            !this.inputErrorMessage(!this.getRuleObject.result.messages.last(),!tipMessage)
+          endif
+          skip
+        endif
+
+        do !j from !i + 1 to !groupData.size()
+          !compareData           = !groupData[!j]
+          !compareIsFlowTypeTube = !compareData.isFlowTypeTube
+
+          !isValidBoreRange = !this.getRuleObject.elementHasProperBoreRange(!compareData.fromElement.owner, !minBoreSize, !maxBoreSize)
+          if (!isValidBoreRange.not()) then
+            if (!this.getRuleObject.result.messages.set()) then
+              !tipMessage = trim(substring(!!error.text, 8), 'LTRM')
+              !this.inputErrorMessage(!this.getRuleObject.result.messages.last(),!tipMessage)
+            endif
+            skip
+          endif
+
+          !combinationTypeIndex = !sourceIsFlowTypeTube + !compareIsFlowTypeTube
+
+          if (!combinationTypeIndex gt 1) then
+            -- tube and tube
+            !this.checkTubeDistance(!combinationTypeIndex, !sourceData,!compareData)
+          elseif (!combinationTypeIndex eq 1) then
+            -- tube and flange
+            !this.checkTubeAndFlangeDistance(!combinationTypeIndex, !sourceData,!compareData)
+          elseif (!combinationTypeIndex lt 1) then
+            -- flanges
+            !this.checkFlanges(!combinationTypeIndex, !sourceData,!compareData)
+          endif
+        enddo
+      enddo
+    enddo
+  enddo
+
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkTubeDistance
+-- Description: check tube distance
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]          [Description]
+--    1    R     REAL                 combination type
+--    2    R     CHKPIPEROUTESEGMENT  source route data
+--    3    R     CHKPIPEROUTESEGMENT  compare route data
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkTubeDistance(!combinationType is REAL, !sourceRouteData is CHKPIPEROUTESEGMENT, !compareRouteData is CHKPIPEROUTESEGMENT)
+  !sourceMidPoint       = !sourceRouteData.midPoint
+  !sourceFlowOutDia     = !sourceRouteData.flowOutDia
+  !sourceElementName    = !sourceRouteData.fromElement.flnm
+
+  !compareLine           = !compareRouteData.flowLine
+  !compareFlowOutDia     = !compareRouteData.flowOutDia
+  !compareElementName    = !compareRouteData.fromElement.flnm
+
+  -- evaluate distance between segments
+  !comparePos      = !compareLine.near(!sourceMidPoint)
+  !orthogonalDir    = !sourceMidPoint.direction(!comparePos)
+  !sourceCheckPos  = !sourceMidPoint.offset(!orthogonalDir, !sourceFlowOutDia * 0.5)
+  !compareCheckPos = !comparePos.offset(!orthogonalDir.opposite(), !compareFlowOutDia * 0.5)
+
+  if (!compareLine.on(!comparePos, true).not()) then
+    return
+  endif
+
+  !distance         = !sourceCheckPos.distance(!compareCheckPos)
+
+  if (!distance ge !this.validDistanceTubes) then
+    return
+  endif
+
+  !this.insertErrorMessage(!combinationType, !distance, !sourceElementName, !compareElementName)
+
+  !projectionLineLength = 20mm
+  !projectionDirection  = !sourceRouteData.flowDirection
+  !!comDrawPartDimension(!sourceCheckPos, !compareCheckPos, !projectionDirection, !projectionLineLength, true, !this.aidNumber)
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkTubeAndFlangeDistance
+-- Description: check tube and flange distance
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]          [Description]
+--    1    R     REAL                 combination type index
+--    2    R     CHKPIPEROUTESEGMENT  source route data
+--    3    R     CHKPIPEROUTESEGMENT  compare route data
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkTubeAndFlangeDistance(!combinationTypeIndex is REAL, !sourceRouteData is CHKPIPEROUTESEGMENT, !compareRouteData is CHKPIPEROUTESEGMENT)
+  if (!sourceRouteData.flangeList.set()) then
+    !checkFlangeList = !sourceRouteData.flangeList
+    !checkPathLine   = !compareRouteData.flowLine
+    !checkOutDia     = !compareRouteData.flowOutDia
+  else
+    !checkFlangeList = !compareRouteData.flangeList
+    !checkPathLine   = !sourceRouteData.flowLine
+    !checkOutDia     = !sourceRouteData.flowOutDia
+  endif
+
+  -- combination of tube and flange
+  !standardDistance = !this.validDistanceTubeAndFlange
+  !combinationType  = 'Tube and Flange'
+
+  !comparePos      = !compareRouteData.flowLine.near(!sourceRouteData.midPoint)
+  !orthogonalDir    = !sourceRouteData.midPoint.direction(!comparePos)
+
+  do !sourceFlangeRef values !checkFlangeList
+    !projectionLineLength = 20mm
+    !projectionDirection  = !sourceRouteData.flowDirection
+
+    !sourceLocalVolume = object LOCALVOLUME(!sourceFlangeRef, !sourceFlangeRef)
+    !sourceFlangeOutDia = !sourceLocalVolume.box().zLength
+
+    !dimFromPos = !sourceFlangeRef.pos.wrt( /* ).offset(!orthogonalDir.opposite(), !sourceFlangeOutDia * 0.5)
+    !dimToPos   = !checkPathLine.near(!dimFromPos).offset(!orthogonalDir, !checkOutDia * 0.5)
+    !distance   = !dimFromPos.distance(!dimToPos)
+
+    -- check valid position
+    !isValidPos = !checkPathLine.on(!checkPathLine.near(!dimFromPos), true)
+    skip if (!isValidPos.not())
+
+    skip if (!distance ge !this.validDistanceTubeAndFlange)
+
+    !this.insertErrorMessage(!combinationTypeIndex, !distance, !sourceRouteData.fromElement.flnm, !compareRouteData.fromElement.flnm)
+    !!comDrawPartDimension(!dimFromPos, !dimToPos, !projectionDirection, !projectionLineLength, true, !this.aidNumber)
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      checkFlanges
+-- Description: check flanges
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type]          [Description]
+--    1    R     REAL                 combination type index
+--    2    R     CHKPIPEROUTESEGMENT  source route data
+--    3    R     CHKPIPEROUTESEGMENT  compare route data
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .checkFlanges(!combinationTypeIndex is REAL, !sourceRouteData is CHKPIPEROUTESEGMENT, !compareRouteData is CHKPIPEROUTESEGMENT)
+ -- combination of flanges
+  if (!sourceRouteData.flangeList.size() ge !compareRouteData.flangeList.size()) then
+    !sourceFlangeList  = !sourceRouteData.flangeList
+    !compareFlangeList = !compareRouteData.flangeList
+  else
+    !sourceFlangeList  = !compareRouteData.flangeList
+    !compareFlangeList = !sourceRouteData.flangeList
+  endif
+
+  do !sourceFlangeRef values !sourceFlangeList
+    !p0Pos = p0 pos of $!sourceFlangeRef wrt /*
+    !p2Pos = p2 pos of $!sourceFlangeRef wrt /*
+
+    --!sourceFlangeLine = object LINE(!SOURCEFLANGEREF.APOS.WRT( /* ), !SOURCEFLANGEREF.LPOS.WRT( /* ))
+    !sourceFlangeLine = object LINE(!p0Pos, !p2Pos)
+    !sourceFlangePos  = !sourceFlangeRef.pos.wrt( /* )
+    !sourceLocalVolume = object LOCALVOLUME(!sourceFlangeRef, !sourceFlangeRef)
+    !sourceFlangeOutDia = !sourceLocalVolume.box().zLength
+
+    do !compareFlangeRef values !compareFlangeList
+      !p0Pos = p0 pos of $!compareFlangeRef wrt /*
+      !p2Pos = p2 pos of $!compareFlangeRef wrt /*
+
+--    !compareFlangeLine = object LINE(!COMPAREFLANGEREF.APOS.WRT( /* ), !COMPAREFLANGEREF.LPOS.WRT( /* ))
+      !compareFlangeLine = object LINE(!p0Pos, !p2Pos)
+      !compareFlangePos  = !compareFlangeRef.pos.wrt( /* )
+      !compareLocalVolume = object LOCALVOLUME(!compareFlangeRef, !compareFlangeRef)
+      !compareFlangeOutDia = !compareLocalVolume.box().zLength
+
+--      skip if (!sourceFlangeLine.direction() ne !compareFlangeLine.direction())
+      !orthDir = !sourceFlangePos.direction(!compareFlangePos).wrt( /* )
+      skip if (!orthDir.isParallel(!sourceFlangeRef.aDir.wrt( /* )))
+
+
+      !isOverlapFlanges = !sourceFlangeLine.overlap(!compareFlangeLine).set()
+
+      if (!isOverlapFlanges) then
+        !combinationType  = 'Flanges'
+        !standardDistance = !this.validDistanceFlanges
+      else
+        !combinationType  = 'Tube and Flange'
+        !standardDistance = !this.validDistanceTubeAndFlange
+        !compareFlangePos = !compareFlangeLine.near(!sourceFlangePos)
+        !compareFlangeOutDia = !compareFlangeRef.aOd + !compareFlangeRef.iPar[1]
+      endif
+
+      !flangeOrthogonalDir   = !sourceFlangePos.direction(!compareFlangePos)
+
+      !sourceFlangeCheckPos  = !sourceFlangePos.offset(!flangeOrthogonalDir, !sourceFlangeOutDia * 0.5)
+      !compareFlangeCheckPos = !compareFlangePos.offset(!flangeOrthogonalDir.opposite(), !compareFlangeOutDia * 0.5)
+
+      !flangeDistance = !sourceFlangeCheckPos.distance(!compareFlangeCheckPos)
+
+      skip if (!flangeDistance ge !standardDistance)
+
+      !projectionLineLength = 20mm
+      !projectionDirection  = !sourceRouteData.flowDirection
+
+      !dimFromPos = !sourceFlangePos.offset(!flangeOrthogonalDir, !sourceFlangeOutDia * 0.5)
+      !dimToPos   = !compareFlangePos.offset(!flangeOrthogonalDir.opposite(), !compareFlangeOutDia * 0.5)
+
+      !this.insertErrorMessage(!combinationTypeIndex, !flangeDistance, !sourceRouteData.fromElement.flnm, !compareRouteData.fromElement.flnm)
+      !!comDrawPartDimension(!dimFromPos, !dimToPos, !projectionDirection, !projectionLineLength, true, !this.aidNumber)
+    enddo
+  enddo
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      inputErrorMessage
+-- Description: input error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     STRING      error message
+--    2    R     STRING      tip message
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .inputErrorMessage(!errorMessage is STRING, !tipMessage is STRING)
+  !this.checkResult.passed = false
+
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('')
+  endif
+
+  !this.checkResult.messages.append(!errorMessage)
+  if (!tipMessage.empty().not()) then
+    !this.checkResult.messages.append('-.Tip : ' & !tipMessage)
+  endif
+endmethod
+-- End of method
+
+------------------------------------------------------------------------
+--
+-- Method:      insertErrorMessage
+-- Description: insert error message
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1    R     REAL        combination type index
+--    2    R     REAL        current distance
+--    3    R     STRING      source name
+--    4    R     STRING      compare name
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .insertErrorMessage(!combinationTypeIndex is REAL, !currentDistance is REAL, !sourceName is STRING, !compareName is STRING)
+  if (!combinationTypeIndex gt 1) then
+    !combinationType  = 'Tube and Tube'
+    !standardDistance = !this.validDistanceTubes
+  elseif (!combinationTypeIndex eq 1) then
+    !combinationType  = 'Tube and Flange'
+    !standardDistance = !this.validDistanceTubeAndFlange
+  elseif (!combinationTypeIndex lt 1) then
+    !combinationType  = 'Flanges'
+    !standardDistance = !this.validDistanceFlanges
+  endif
+
+  !gap = abs(!currentDistance - !standardDistance)
+
+  !this.checkResult.passed = false
+  !this.checkResult.messages.append('')
+  !this.checkResult.messages.append(|Minimum pipe space is not satisfied with rule|)
+  !this.checkResult.messages.append('-.Tip : Needs to modify branch line')
+  !this.checkResult.messages.append('-.Pipe Space Type : ' & !combinationType)
+  !this.checkResult.messages.append('-.Current Pipe Space : ' & !currentDistance.string(!!distanceFMT))
+  !this.checkResult.messages.append('-.Minimum Pipe Space : ' & !standardDistance.string(!!distanceFMT))
+  !this.checkResult.messages.append('-.Difference : ' & !gap.string(!!distanceFMT))
+  !this.checkResult.messages.append('-.Source Element Name : ' & !sourceName)
+  !this.checkResult.messages.append('-.Compare Element  Name : ' & !compareName)
+endmethod
+-- End of method

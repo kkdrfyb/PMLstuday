@@ -1,0 +1,244 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    mdsextraxbar.pmlfnc
+--   Type:    Function Definition
+--   Group:   Multi Discipline Supports Application
+--     Keyword:   MDS
+--   Module:    design
+--   Replaces:
+--
+-- Author:    Wayne Dodwell
+-- Created:   Friday 20th May 2005
+--
+--
+-- Description:
+-- ******************************************************************************************
+-- *** IMPORTANT NOTE: *** This FUNCTION is SPECIFIC and for use ONLY with FRAMATOME Projects
+-- ******************************************************************************************
+-- Function to create EXTRA CROSS BAR(S) on "FT09 or FT08" MDS STD FRAMEWOPRKS,
+-- but ONLY for the FRAMATOME MDS ANCILLARIY types "V6*" and "49*G2P"
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--     1      R        FORM         MDS
+--     2      R        MDSSUPPORT
+--     3      R        ARRAY
+--
+-- Return:
+--     [Data Type]     [Description]
+--
+------------------------------------------------------------------------------------
+
+
+define function !!mdsextraxbar(!form is FORM, !supportobject is MDSSUPPORT)
+
+  -- Initialise Variables
+  !suppobj    = !supportobject
+  !suppancis  = !suppobj.atta
+  !suppbars   = !suppobj.bars
+  !stru       = !suppobj.stru
+  !strudirs   = !suppobj.datumorthdirs
+  !strup9dir  = !strudirs[3]
+  !strup9dopp = !strudirs[4]
+  !extraxbar  = FALSE
+  !v6ancis    = ARRAY()
+  !g2pancis   = ARRAY()
+
+  -- RETURN without doing anything if NOT Framework type "FT08" or "FT09"
+  if (not !suppobj.stru.:MDSSuppType inset ('FT08', 'FT09')) then
+    return
+  endif
+
+  -- Check if FANP ANCILLARIES Types "V6*" or "49*G2P" exist on the Support
+  do !check indices !suppancis
+    if (!suppancis[!check].prop.code.matchwild('V6*')) then
+      !extraxbar = TRUE
+      !v6ancis.append(!suppancis[!check])
+    elseif (!suppancis[!check].prop.code.matchwild('49*G2P')) then
+      !extraxbar = TRUE
+      !g2pancis.append(!suppancis[!check])
+    else
+      skip
+    endif
+  enddo
+
+  -- RETURN without doing anything if NO FANP ANCILLARIES Types "V6*" or "49*G2P" exist on the Support
+  if (!extraxbar.not()) then
+    return
+  endif
+
+  -- Always DELETE ALL EXISTING "TOP-GUIDE" Cross bars in the Current Support
+  -- NEW "TOP GUIDE" Cross Bars are GENERATED for ALL ANCIS requiring them on the Current Support.
+  !xtopg = !!kcollectallfor('GENSEC', '((match(name, |-TOP-GUIDE-|) gt 0) and type of owner eq |FRMW|)', !stru)
+  do !dgensec values !xtopg
+    !!ce = !dgensec
+    delete gensec
+  enddo
+
+  -- Determine on which GENSEC Cross Bar the "FOUND" FANP ANCILLARIES Types "V6*" or "49*G2P" reference
+  !vanci = ARRAY()
+  !vsbar = ARRAY()
+
+
+  -- ***************************************************************************************************************
+  if (!v6ancis.empty().not()) then
+    do !vbar indices !suppbars
+      -- Set the !vbore variable to ZERO to START each Cross Bar
+      !vbore = 0
+      do !vindx indices !suppbars[!vbar]
+        if (!suppbars[!vbar][!vindx].prop.code.matchwild('V6*')) then
+          -- Get the Largest Nominal Bore Pipe for type "V6*" Ancillaries on this Cross Bar
+          !bore = !suppbars[!vbar][!vindx].abor.real()
+          if (!bore.gt(!vbore)) then
+            -- Set the LARGEST Nominal Bore ANCI<DBREF> and the GENSEC Cross Bar Number<REAL>
+            --!vanci[!vbar] = !suppbars[!vbar][!vindx]
+            !vanci[1] = !suppbars[!vbar][!vindx]
+            !vsbar[!vbar]  = !vbar
+            -- Set the !vbore variable for the Maximum Bore Size on the Cross Bar
+            !vbore         = !bore
+          endif
+        else
+          -- Ignore ANY OTHER ANCI Types on the Current Cross Bar
+          skip
+        endif
+      enddo
+
+      -- Now that the Largest Bore ANCI has been found for this Cross Bar
+      -- Determine Data for the new EXTRA "TOP-GUIDE" Cross Bar
+      !vheig = !vanci[1].prop.shei.real() * 2
+      handle ANY
+        !vheig = !vanci[1].prop.thei.real() * 2
+      endhandle
+      !vbnam = !stru.name & '-BAR-' & !vsbar[!vbar]
+      !vgensec = !vbnam.dbref()
+
+      !steelworkUtils = object MDSSTEELWORKUTILS(!vgensec)
+      !vdept = !steelworkUtils.depth()
+      !vmove = !vheig + !vdept.real()
+
+      -- Create/Copy and Position the Extra "TOP-GUIDE" GENSEC Cross Bar required on the LARGEST ANCI found
+      !xce   = !!ce
+      !!ce   = !vgensec
+      !xbnam = !stru.name & '-TOP-GUIDE-' & !vsbar[!vbar]
+      new gensec $!xbnam copy $!vgensec
+      move $!strup9dopp dist $!vmove
+      !xgensec = !!ce
+      -- Reset the uda :MdsAttaRef to default so that PML function !!mdschecklen does NOT Check the EXTRA "TOP-GUIDE" Cross Bars
+      :MdsAttaRef default
+
+      -- Check and Modify new EXTRA "TOP-GUIDE" Cross Bar if 45deg. Reinforcing Plates Exist on Original Cross Bar
+      if (!suppobj.stru.description.upcase().matchwild('*REIN*PLAT*')) then
+        !v1name = !stru.name & '-V1'
+        !v1dbrf = !v1name.dbref()
+        !v2name = !stru.name & '-V2'
+        !v2dbrf = !v2name.dbref()
+        --!v1v2na = !!kstreal('cons dist ppline NA start of $!v1dbref to ppline NA start of $!v2dbref ')
+        -- $P=================
+        -- q var !strudirs
+        -- $P+++++++++++++++++
+        !hvdept = (!vdept.real() / 2)
+        !xgensec.drns = !strudirs[5]
+        !xgensec.drne = !strudirs[6]
+
+        !gensecObj = object MDSGENSEC(!!ce)
+        !gensecObj.extend('START', !v2dbrf)
+        !gensecObj.extend('END', !v1dbrf)
+        !gensecObj.extend('START', -$!hvdept)
+        !gensecObj.extend('END', -$!hvdept)
+      endif
+
+      -- Create weld data for the NEW "TOP-GUIDE" Cross Bar
+      !createwelds = object MDSWELDLIST(!!ce,!form)
+
+      -- Navigate back to the Original Element
+      !!ce = !xce
+    enddo
+
+  endif
+  ---***************************************************************************************************************
+
+  !!va = !vanci
+  !!vs = !vsbar
+
+  if (!g2pancis.empty().not()) then
+    do !gbar indices !suppbars
+      -- Set the !vbore variable to ZERO to START each Cross Bar
+      !vbore = 0
+
+      do !vindx indices !suppbars[!gbar]
+        if (!suppbars[!gbar][!vindx].prop.code.matchwild('49*G2P')) then
+          -- Get the Largest Nominal Bore Pipe for type "V6*" Ancillaries on this Cross Bar
+          !bore = !suppbars[!gbar][!vindx].abor.real()
+          if (!bore.gt(!vbore)) then
+            -- Set the LARGEST Nominal Bore ANCI<DBREF> and the GENSEC Cross Bar Number<REAL>
+            --!vanci[!vbar] = !suppbars[!vbar][!vindx]
+            !vanci[1] = !suppbars[!gbar][!vindx]
+            !vsbar[!gbar]  = !gbar
+            -- Set the !vbore variable for the Maximum Bore Size on the Cross Bar
+            !vbore         = !bore
+          endif
+        else
+          -- Ignore ANY OTHER ANCI Types on the Current Cross Bar
+          skip
+        endif
+      enddo
+
+      -- Now that the Largest Bore ANCI has been found for this Cross Bar
+      -- Determine Data for the new EXTRA "TOP-GUIDE" Cross Bar
+      !vheig = !vanci[1].prop.thei.real() * 2
+      handle ANY
+        !vheig = !vanci[1].prop.sclh.real() * 2
+      endhandle
+      !vbnam = !stru.name & '-BAR-' & !vsbar[!gbar]
+      !vgensec = !vbnam.dbref()
+
+      !steelworkUtils = object MDSSTEELWORKUTILS(!vgensec)
+      !vdept = !steelworkUtils.depth()
+      !vmove = !vheig + !vdept.real()
+
+      -- Create/Copy and Position the Extra "TOP-GUIDE" GENSEC Cross Bar required on the LARGEST ANCI found
+      !xce   = !!ce
+      !!ce   = !vgensec
+      !xbnam = !stru.name & '-TOP-GUIDE-' & !vsbar[!gbar]
+      new gensec $!xbnam copy $!vgensec
+      move $!strup9dir dist -$!vmove
+      !xgensec = !!ce
+      -- Reset the uda :MdsAttaRef to default so that PML function !!mdschecklen does NOT Check the EXTRA "TOP-GUIDE" Cross Bars
+      :MdsAttaRef default
+
+      -- Check and Modify new EXTRA "TOP-GUIDE" Cross Bar if 45deg. Reinforcing Plates Exist on Original Cross Bar
+      if (!suppobj.stru.description.upcase().matchwild('*REIN*PLAT*')) then
+        !v1name = !stru.name & '-V1'
+        !v1dbrf = !v1name.dbref()
+        !v2name = !stru.name & '-V2'
+        !v2dbrf = !v2name.dbref()
+        --!v1v2na = !!kstreal('cons dist ppline NA start of $!v1dbref to ppline NA start of $!v2dbref ')
+        --$P=================
+        --q var !strudirs
+        --$P+++++++++++++++++
+        !hvdept = (!vdept.real() / 2)
+        !xgensec.drns = !strudirs[5]
+        !xgensec.drne = !strudirs[6]
+
+        !gensecObj = object MDSGENSEC(!!ce)
+        !gensecObj.extend('START', !v2dbrf)
+        !gensecObj.extend('END', !v1dbrf)
+        !gensecObj.extend('START', -$!hvdept)
+        !gensecObj.extend('END', -$!hvdept)
+      endif
+
+      -- Create weld data for the NEW "TOP-GUIDE" Cross Bar
+      !createwelds = object MDSWELDLIST(!!ce,!form)
+
+      -- Navigate back to the Original Element
+      !!ce = !xce
+    enddo
+  endif
+
+endfunction

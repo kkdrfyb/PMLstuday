@@ -1,0 +1,682 @@
+----------------------------------------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--  File:           mdscreateftsixtyone.pmlobj
+--  Type:           Object Definition
+--  Group:
+--  Keyword:
+--  Module:
+--  Replaces:
+--  Author:         Joe Wyatt
+--  Created:        19/06/2014
+--
+--  Description:    Object to create FT69 support
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  createft61(STRING)               BOOLEAN
+--  mdsCreateFtSixtyOne()            -
+--
+----------------------------------------------------------------------------------------------------
+define object MDSCREATEFTSIXTYONE
+
+  member .softType            is STRING
+  member .currentUnits        is COMUNITS
+
+endobject
+
+----------------------------------------------------------------------------------------------------
+--
+-- Method:      mdsCreateFtSixtyNine
+--
+-- Description: Constructor
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--
+-- Return:
+--   [Data Type] [Description]
+--
+----------------------------------------------------------------------------------------------------
+define method .mdsCreateFtSixtyOne()
+
+  --constructor
+  !this.currentUnits = object COMUNITS()
+endmethod
+
+------------------------------------------------------------------------
+--
+-- Method:      createft69
+--
+-- Description: Create FT69 framework support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .createft61(!method is STRING) is BOOLEAN
+
+  -- Find current units and set the distance unit to metric
+  !currentUnits = !!kgetsetunits()
+
+  -- Initialise variables
+  call !!mdsResetPins(1,9)
+  --<dw>Aug2008 Dun979 IDType expanded
+  !idtype    = 11
+  !support   = !!mdsSupportEditor.support
+  !datum     = !support.datum
+  !stru      = !support.stru
+  !name      = !stru.name
+  !supportName= !stru.name.before('/STRU')
+  !this.softType  = !support.softType
+
+  -- Check that Datum atta has been created
+  if (!datum.set().not())then
+    !!alert.message('Datum support atta has not been created')
+    !!kRestoreUnits(!currentUnits)
+    return FALSE
+  endif
+
+  -- Update support object for P9dir/p10dir/p11dir in case it has been rotated
+  !!ce = !datum
+  !support.p9dir  = P9 Dir wrt world
+  !support.p10dir = P10 Dir wrt world
+  !support.p11dir = P11 Dir wrt world
+  same
+
+  !form      = !!mdsSupportEditor
+
+  -- Can we write to the spref attribute of the SREF atta and the stru
+  if (!support.datum.badref().not()) then
+    !srefname = !support.datum.name.before('.1') + '/SREF.1'
+
+    -- EDF request that olet should be named LUG1. Note atta also added.
+    !oletname = !supportName + '/LUG1'
+
+  endif
+
+  -- Always read the P9direction for the TRUE !ddir of the DATUM ATTA
+  -- HORIZONTAL and VERTICAL PIPES + SLOPING PIPES need the TRUE ORTHOGONAL DIRECTIONS
+  !ddir = !support.p9dir
+  var !p3p9dir const dir p3 of $!datum to p9 of $!datum
+  !udir = !p3p9dir.direction()
+  -------------------------------------------------
+  !directions = !!mdsremovegrad(!datum)
+  !support.datumorthdirs = !directions
+  !udir = !directions[4]
+  !ddir = !directions[3]
+
+  -- Orientate Structure of MDS Support
+  if (!support.rotatecur)then
+    !orix = !directions[5]
+  else
+    !orix = !directions[6]
+  endif
+  !oriz = !directions[3]
+
+  -- Store section name and matref for each member for resetting later
+  !storeMat = ARRAY()
+  !storeMat = !!mdsstoremat(!name)
+
+  -- Check the MDS Template Structure according to the ALLOWABLE Min/Max bore sizes
+  !bore = !datum.abore
+  var !unusedstrucoll collect all stru for /MDS/FRAMES/FT61
+  handle any
+    !!alert.message('The MDS Framework Templates for the MDS support standard ''FT61'' do not exist - Aborting Creation')
+    !!kRestoreUnits(!currentUnits)
+    return FALSE
+  endhandle
+
+  -- Generate pin positions for each creation type
+  !selection = !!mdssetsteel.size.selection('Rtext')
+
+  -------------------------------------------------------------------------------------------------------
+  --Find an appropriate template which is valid for the dimensions of the support and bore of the pipe
+  !continue = !!mdsSelectTemplate(!selection, !currentUnits)
+  if (!continue[3] eq FALSE) then
+    --If a template could not be found, display the error message and return
+    !!alert.error(!continue[2])
+    return FALSE
+  endif
+  --Set the same template if it is valid, or set the new template if a new valid template was found.
+  !selection = !continue[1]
+  -------------------------------------------------------------------------------------------------------
+
+  -- Set up arrays for holding gensecs to connect, and elements to connect to
+  !connectionGensecs = ARRAY()
+  !connect = ARRAY()
+
+  -- <RM> 06/07/07 added this method so that we can use the cancel function to reset the original support
+  if (!method.eq('DIMENSION')) then
+
+    !connect.append(object DBREF())
+    var !dir dir pl of $!datum
+    !!ce = !stru
+    move $!dir wrt world through $!datum
+
+    --<dw>May2008 Dun935 EDF request olet now named LUG1
+    /TEMP/LUG1
+    handle ANY
+      $!<supportName>/LUG1
+      handle any
+        --TEE/OLET must be already built in piping with different name so go to it using COMPREF
+        !!ce = !datum.compref
+      endhandle
+    elsehandle NONE
+      name $!<supportName>/LUG1
+    endhandle
+    !oletname = name
+    move $!dir wrt world through $!datum
+    handle any
+    endhandle
+
+    !!ce = !datum
+
+    --Set loffline so it passes the health check even though it's not on the tube
+    loffline TRUE
+
+    --added by MJB to ori ANCI - was only done in cursor previously
+    ori and p3 is p3 of same
+
+    !!ce = !datum.compref
+    var !insulations insu
+    !insulation = !insulations.real()
+
+    !cutplaneref = true
+    !!ce = !stru
+    gensec2 of frmw1
+    handle(2,113)
+      !cutplaneref = false
+    endhandle
+    if (!cutplaneref) then
+      !drns = 'drns'
+    else
+      !drns = 'perp'
+    endif
+    stru
+    --   Pins now in position create framework
+    delete STRU MEM
+    handle (41,66) (2,113) (2,113)
+    endhandle
+
+    !templatesName = !!mdsOptions.templates.val
+    !mdstemp = $!templatesName/$!this.softType/$!selection
+    handle any
+      !!mdsResetPins(1,9)
+      !!alert.error('Could not find MDS GENSEC template $!templatesName/$!this.softType/$!selection . This should be located under APPLDW $!templatesName . Please update your Aveva Plant Sample (APS) and Aveva Catalogue (ACP) projects.')
+      !!mdsSupportEditor.restoreDims()
+      return FALSE
+    elsehandle none
+      var !sctn coll all sctn for $!mdstemp
+      if (!sctn.set()) then
+        !!mdsResetPins(1,9)
+        !!alert.error('Template $!templatesName/$!this.softType/$!selection contains SCTN elements, it should contain GENSEC based templates only. Please update your Aveva Plant Sample (APS) and Aveva Catalogue (ACP) projects.')
+        !!mdsSupportEditor.restoreDims()
+        return FALSE
+      endif
+    endhandle
+
+    :mdscheck $!mdstemp.:mdscheck
+    :mdsframirror $!mdstemp.:mdsframirror
+
+    --   Position the olet p3 position
+    at p3 of $!oletname
+    !!ce.ori = !oletname.dbref().ori
+
+    NEW FRMW $!name/MAIN
+    !frmwsupport = !!ce
+
+    --   Copy required template/s Framework
+    !!ce = $!templatesName/$!this.softType/$!selection
+    !frmw = !!kcollectallfor('FRMW', '', !!ce)
+    !frameformat = before(!frmw[1].name, '-FRMW')
+    !desc = desc
+
+    --   Navigate back to support and create template elements
+    !!ce = !frmwsupport
+    COPY ATTRIB OF $!frmw[1]
+    COPY MEM OF $!frmw[1] RENAME $!frameformat $!name
+
+    !frmw = !!kcollectallfor('FRMW', '', !!ce)
+    !frameformat = before(!frmw[1].name, '-FRMW')
+
+    --   Navigate back to support
+    !!ce = !stru
+
+    -- Move the STRU to the Offset Position relative to the setting in the UDA
+    -- :MdsNudgeDist of the DATUM ATTA only.
+    !nudgeDist = !datum.:MDSNudgeDist
+    if (!nudgeDist.neq(0)) then
+      if (!nudgeDist.string().match('-').eq(1)) then
+        !nudgeDist = !nudgeDist.abs()
+      else
+        !nudgeDist = -!nudgeDist
+      endif
+      move $!support.pldir dist $!nudgeDist
+    endif
+
+    --   Set stru description for template recognition
+    desc '$!desc'
+
+    --   Extend section to plate
+    --   There are a set of rules to adhere to.
+    --   Up to 40mm bore and cl of pipe to civil less than a distance
+    --   This will be stored on desp[4] of the V1 section
+
+    --   In addition the support has a min and max value for the overall height from the square plate to the supporting plate this these are stored in:-
+    --   min - desp[5] of the template v1 section
+    --   max - desp[6] of the template v1 section
+
+    --   In addition the support has a min and max value for the overall height from the pipe centreline to the supporting plate this these are stored in:-
+    --   min - desp[7] of the template v1 section
+    --   max - desp[8] of the template v1 section
+
+    --   the constructed heights will be checked against the template values as part of the integrity check during the apply method of the mdsft61 form
+    gensec 1 of frmw 1 of $!stru
+
+    if (!bore.lt(50)) then
+
+      !desp = desp
+      if (defined(!desp[4])) then
+        !maxlengthv1 = !!ce.length
+      endif
+
+      pin 8 at $!datum
+      pin 9 copy p3 of $!datum
+      !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+      pin 9 dist $!dim1
+      var !dist const dist pin 9 to pin 8
+
+      if (!dist.real().leq(!maxlengthv1)) then
+        $!name-V2
+        delete gensec
+        $!name-V1
+        !washere = !!ce.poss
+        !gensec = object MDSGENSEC(!!ce)
+        !gensec.extend('START','PIN',9)
+      else
+
+        if (!insulation.gt(0)) then
+          $!name-V2
+          !gensec = object MDSGENSEC(!!ce)
+          !gensec.extend('START','PIN',9)
+          drns $!drns
+        else
+          $!name-V1
+          delete gensec
+          $!name-V2
+          name $!name-V1
+          !gensec = object MDSGENSEC(!!ce)
+          !p3Pos = !oletname.dbref().ppos[3]
+          !gensec.extend('END',!p3Pos)
+          !gensec.extend('START','PIN',9)
+        endif
+      endif
+    elseif (!bore.lt(800)) then
+      pin 8 at $!datum
+      pin 9 copy p3 of $!datum
+      !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+      pin 9 dist $!dim1
+      var !dist const dist pin 9 to pin 8
+      $!name-V1
+      delete gensec
+      $!name-V2
+      name $!name-V1
+
+      !gensec = object MDSGENSEC(!!ce)
+      !p3Pos = !oletname.dbref().ppos[3]
+      !gensec.extend('END',!p3Pos)
+      !gensec.extend('START','PIN',9)
+    endif
+
+    var !dim1String const dist pin 9 to p3 of $!datum
+    !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension1',!dim1String.real())
+    !!mdsResetPins(1,9)
+
+    --set attaref here
+
+    !!ce = $!<name>-V1
+    -- Set atta references
+    !datumName = !datum.name
+    :MDSAttaRef $!<datumName>
+    !support.barLen[1] = deri length of CE
+
+    !!ce = !srefname.dbref()
+    !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+    DESPAR $!dim1
+    return TRUE
+  else
+
+    !!mdsIdPick = object MDSIDPICK()
+    !picked = !!mdsIdPick.pick(!idtype, 'Identify plate to support from')
+    if (unset(!picked)) then
+      !!ce = !stru
+      !!kRestoreUnits(!currentUnits)
+      return FALSE
+    endif
+
+    !pick = !!ce
+    !type = !pick.type
+
+    !connect.append(!pick)
+
+    --<dw>Aug2008 Dun979 - Start check Zdir from expanded list of types
+    if (!type inset('PANE','FLOOR','GENSEC','GWALL','STWALL','SCREED')) then
+      !typori = ORIENTATION
+      !zopp   = !typori.zdir()
+      !zdir   = !zopp.opposite()
+    else
+      !zdir = !pick.zdir.wrt(/* )
+      handle ANY
+        !!alert.error('Identified element is unsuitable to support from.')
+        return FALSE
+      endhandle
+    endif
+    --<dw>Aug2008 Dun979 - End check Zdir
+
+    -- <dw>Aug2008 Dun979 - Start suppress RelToDatum 'EQUAL' + 'ABOVE' test to allow support to be attached at any angle
+    !supatbase = true
+    !testce = !!mdsreltodatum(!datum, !pick, !ddir, 0)
+    if (!testce[1].upcase() eq 'UNSET') then
+      !!alert.error('Identified element is unsuitable to support from.')
+      return FALSE
+    elseif (!testce[1].upcase() eq '') then
+      !!alert.error('Identified element is unsuitable to support from.')
+      return FALSE
+    elseif (!testce[1].upcase() eq 'EQUAL') then
+      !supatbase = false
+    elseif (!testce[1].upcase() eq 'ABOVE')then
+      !supatbase = false
+    endif
+    --<dw>Aug2008 Dun979 End of suppress RelToDatum test
+
+
+    -- Reposition datum thro identified plate
+    -- The zdir of the plate should give the surface direction
+
+    !!ce = !datum.compref
+    var !insulations insu
+    !insulation = !insulations.real()
+
+    !!ce = !datum
+    !incline = pl dir wrt world
+    handle any
+      !incline = ph dir wrt world
+    endhandle
+
+    --<dw>Aug2008 Dun979 - Align inclined support with sbfi where gradient > 6deg for base attachment
+    -- or at any angle if not a base attachment.
+
+    !inclpt = !incline.string().before('WRT').split()
+    if (!inclpt.size() eq 3 and !incline.string().match('D') eq 0 or !inclpt.size() eq 3 and !incline.string().match('-Z') eq 0) then
+      !supatbase = false
+    elseif (!inclpt.size() gt 3) then
+      !supatbase = false
+    endif
+
+    if (!!mdsgradient(!!ce) and !type eq 'SBFI' or !supatbase eq false and !type eq 'SBFI') then
+      plane pl thro $!pick
+    endif
+    --<dw>Aug2008 Dun979 - End align inclined support.
+
+    -- Create the olet/tee - not needed, always created
+
+    !!ce = !oletname.dbref()
+    handle ANY
+      !oletname = !datum.compref.name
+    elsehandle NONE
+      --MJB commented out this so doesn't move TEE
+      --pos p0 at prev
+      --<dw>Aug2008 Dun979 Start account for expanded list of types
+
+      if (!type inset('PANE','FLOOR','GENSEC','GWALL','STWALL','SCREED')) then
+        ori and p3 is $!zdir
+      else
+        ori and p3 is tow $!pick
+      endif
+      --<dw>Aug2008 Dun979 End account for expanded list of types
+
+    endhandle
+
+    -- Orientate all in same direction
+    !!ce = !datum
+
+    ori and p3 is p3 of same
+
+    !!ce = !stru
+  endif
+  -- Orientate the stru
+
+  -- Always read the P9direction for the TRUE !ddir of the DATUM ATTA
+  -- HORIZONTAL and VERTICAL PIPES + SLOPING PIPES need the TRUE ORTHOGONAL DIRECTIONS
+  !ddir = !support.p9dir
+  var !p3p9dir const dir p3 of $!datum to p9 of $!datum
+  !udir = !p3p9dir.direction()
+  -------------------------------------------------
+  !directions = !!mdsremovegrad(!datum)
+  !support.datumorthdirs = !directions
+  !udir = !directions[4]
+  !ddir = !directions[3]
+
+  -- Orientate Structure of MDS Support
+  if (!support.rotatecur)then
+    !orix = !directions[5]
+  else
+    !orix = !directions[6]
+  endif
+  !oriz = !directions[4]
+
+  ori x is $!orix and z is $!oriz
+
+  -- Pins now in position create framework
+  delete STRU MEM
+  handle (41,66) (2,113) (2,113)
+  endhandle
+
+  !templatesName = !!mdsOptions.templates.val
+  !mdstemp = $!templatesName/$!this.softType/$!selection
+
+  --!mdstemp = /MDS/FT61/$!selection
+  :mdscheck $!mdstemp.:mdscheck
+  :mdsframirror $!mdstemp.:mdsframirror
+
+  -- Position the olet p3 position
+  at p3 of $!oletname
+
+  NEW FRMW $!name/MAIN
+  !frmwsupport = !!ce
+
+  -- Copy required template/s Framework
+  !!ce = $!templatesName/$!this.softType/$!selection
+  --!!ce = /MDS/FT61/$!selection
+  !frmw = !!kcollectallfor('FRMW', '', !!ce)
+  !frameformat = before(!frmw[1].name, '-FRMW')
+  !desc = desc
+  !unusedmdsBars = :MdsBars
+
+  -- Navigate back to support and create template elements
+  !!ce = !frmwsupport
+  COPY ATTRIB OF $!frmw[1]
+  COPY MEM OF $!frmw[1] RENAME $!frameformat $!name
+
+  !frmw = !!kcollectallfor('FRMW', '', !!ce)
+  !frameformat = before(!frmw[1].name, '-FRMW')
+
+  -- Navigate back to support
+  !!ce = !stru
+
+  -- Move the STRU to the Offset Position relative to the setting in the UDA
+  -- :MdsNudgeDist of the DATUM ATTA only.
+  !nudgeDist = !datum.:MDSNudgeDist
+  if (!nudgeDist.neq(0)) then
+    if (!nudgeDist.string().match('-').eq(1)) then
+      !nudgeDist = !nudgeDist.abs()
+    else
+      !nudgeDist = -!nudgeDist
+    endif
+    move $!support.pldir dist $!nudgeDist
+  endif
+
+  -- Set stru description for template recognition
+  desc '$!desc'
+
+  -- Extend section to plate
+  -- There are a set of rules to adhere to.
+  -- Up to 40mm bore and cl of pipe to civil less than a distance
+  -- This will be stored on desp[4] of the V1 section
+
+  -- In addition the support has a min and max value for the overall height from the square plate to the supporting plate this these are stored in:-
+  -- min - desp[5] of the template v1 section
+  -- max - desp[6] of the template v1 section
+
+  -- In addition the support has a min and max value for the overall height from the pipe centreline to the supporting plate this these are stored in:-
+  -- min - desp[7] of the template v1 section
+  -- max - desp[8] of the template v1 section
+
+  -- the constructed heights will be checked against the template values as part of the integrity check during the apply method of the mdsft61 form
+  gensec 1 of frmw 1 of $!stru
+
+  if (!bore.lt(50)) then
+
+    !desp = desp
+    if (defined(!desp[4])) then
+      !maxlengthv1 = !!ce.length
+    endif
+
+    pin 9 at $!oletname
+
+    --To improve interface positioning (+ extend start thr pin 9)
+    pin 9 direction $!ddir
+
+    pin 8 copy pin 9
+    pin 9 plane pin 9 clear 0 inf $!pick
+    pin 9 direction $!zdir
+    pin 9 plane $!zdir clear 0 inf $!pick
+    var !dist const dist pin 9 to pin 8
+    if (!dist.real().leq(!maxlengthv1)) then
+      $!name-V2
+      delete gensec
+      $!name-V1
+      !washere = !!ce.poss
+      !gensec = object MDSGENSEC(!!ce)
+      !gensec.extend('START','PIN',9)
+      !gensec.gensec.:MDSDimNum[1] = 1
+      !connectionGensecs.append(!gensec.gensec)
+    else
+      if (!insulation.gt(0)) then
+        $!name-V2
+        !gensec = object MDSGENSEC(!!ce)
+        !gensec.extend('START','PIN',9)
+        drns $!zdir
+        !gensec.gensec.:MDSDimNum[1] = 1
+        !connectionGensecs.append(!gensec.gensec)
+      else
+        $!name-V1
+        delete gensec
+        $!name-V2
+        name $!name-V1
+
+        !gensec = object MDSGENSEC(!!ce)
+        !p3Pos = !oletname.dbref().ppos[3]
+        !gensec.extend('END',!p3Pos)
+        !gensec.extend('START','PIN',9)
+        drns $!zdir
+        !gensec.gensec.:MDSDimNum[1] = 1
+        !connectionGensecs.append(!gensec.gensec)
+      endif
+    endif
+  elseif (!bore.lt(800)) then
+    pin 9 at $!oletname
+
+    -- To improve interface positioning (+ extend start thr pin 9)
+    pin 9 direction $!ddir
+
+    pin 8 copy pin 9
+    pin 9 plane pin 9 clear 0 inf $!pick
+    pin 9 direction $!zdir
+    pin 9 plane $!zdir clear 0 inf $!pick
+
+    var !dist const dist pin 9 to pin 8
+    $!name-V1
+    delete gensec
+    $!name-V2
+    name $!name-V1
+    !gensec = object MDSGENSEC(!!ce)
+    !p3Pos = !oletname.dbref().ppos[3]
+    !gensec.extend('END',!p3Pos)
+    !gensec.extend('START','PIN',9)
+    !gensec.gensec.:MDSDimNum[1] = 1
+    !connectionGensecs.append(!gensec.gensec)
+  endif
+
+  -- save dim 1 which is the height from the supporting plate to p3 of the datum atta
+  var !dim1String const dist pin 9 to p3 of $!datum
+  !!mdsSupportEditor.dimCont1.setDimensionValueById('dimension1',!dim1String.real())
+
+  !!mdsResetPins(1,9)
+
+  ---------------------------------------------------------------------------------------------------
+  ---------------------------------------------------------------------------------------------------
+
+  !!ce = $!<name>-V1
+  -- Set atta references
+  !datumName = !datum.name
+  :MDSAttaRef $!<datumName>
+  !support.barLen[1] = deri length of CE
+
+  !!ce = !stru
+  -- Store dimensions in design parameters
+  !!ce = !srefname.dbref()
+  !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+  DESPAR $!dim1
+
+  -- Reset materials of sections
+  !!mdsResetMat(!storeMat)
+
+  ----------------------***** Connections *****--------------------------
+  -- Create the connections
+  do !i indices !connectionGensecs
+    !support = !!mdsCreateFrameworkConnection(!support, !connectionGensecs[!i], !connect[!i])
+  enddo
+  --------------------*******************--------------------------
+  !form.support = !support
+
+  !!ce = !stru
+
+  -- Enhance elements using colour set for highlight
+  !colourList = ARRAY()
+  !colourList.append(!!ce)
+  !colourList.appendarray(!support.atta)
+  !colourList.appendarray(!support.joints)
+
+  -- Colour Support
+  call !!kenhanceList(!colourList)
+
+  -- Reset all pins associated with this support
+  call !!mdsResetPins(1,9)
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !support
+
+
+  -- Store dimensions in design parameters
+  !!ce = !srefname.dbref()
+  !dim1 = !!mdsSupportEditor.dimCont1.getDimensionValueById('dimension1')
+  DESPAR $!dim1
+
+  !!ce = !support.stru
+  -- Reset Units
+  !!kRestoreUnits(!currentUnits)
+
+  return TRUE
+
+endmethod

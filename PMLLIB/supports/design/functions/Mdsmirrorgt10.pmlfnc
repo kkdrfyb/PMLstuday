@@ -1,0 +1,153 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdsmirrorgt10.pmlfnc
+--   Type:    Function Definition
+--   Group:    Multi Discipline Supports Application
+--     Keyword:    MDS
+--   Module:    design
+--   Replaces:          MMIRPS131
+--
+-- Author:    I.Osborne
+-- Created:    Wed Jul 02
+--
+--
+-- Description:
+-- function to reverse steelwork in support frame
+--
+--------------------------------------------------------------------------------
+--
+-- Arguments:
+--    [#]   [R/RW]   [Data Type]   [Description]
+--
+-- Return:
+--    [Data Type]   [Description]
+--
+--------------------------------------------------------------------------------
+
+-- Define Function
+define function !!mdsMirrorGt10()
+
+  -- Initialise variables
+  !support  = !!mdsSupportEditor.support
+  !stru     = !support.stru
+  !name     = !stru.name
+  !frame    = !name & '/MAIN'
+  !origin   = !!ce
+  !bars     = !!kCollectAllFor('GENSEC', '((match(name, |-BAR-|) gt 0) and type of owner eq |FRMW|)', !support.stru)
+  !vertical = !!kCollectAllFor('GENSEC', '((match(name, |-V|) gt 0) and type of owner eq |FRMW|)', !support.stru)
+  VAR !supportFrame EXISTS $!frame
+
+  -- Check that support structure has been created
+  if (!supportFrame eq 'FALSE')then
+    !!alert.message('Support structure has not been created')
+    return
+  endif
+
+  !!ce = $!<name>-V1
+  VAR !drns DRNS WRT WORLD
+  -- PMLCOP : var not used
+  -- VAR !drne DRNE WRT WORLD
+  !udir = !drns
+
+  -- Cross-Bars
+
+  do !v values !bars
+
+    !!ce = !v
+    PIN 9 AT STRU
+    PIN 9 DIR $!support.p11Dir
+    VAR !midp DERI MIDP
+    PIN 8 AT $!midp
+    PIN 9 PLANE PIN 9 THRO PIN 8
+    PIN 9 DIR $!udir WRT WORLD
+    ROTATE THRO PIN 9 ABOUT $!udir WRT WORLD BY 180
+
+  enddo
+
+  -- Vertical members
+
+  do !v values !vertical
+
+    !joie = !v.joie
+    !jois = !v.jois
+    -- temporarily remove joint ref
+    !!ce = !v
+    JOIS NULREF
+    JOIE NULREF
+    PIN 9 AT STRU
+    PIN 9 DIR $!support.p11Dir
+    VAR !midp DERI MIDP
+    PIN 8 AT $!midp
+    PIN 9 PLANE PIN 9 THRO PIN 8
+    PIN 9 DIR $!udir WRT WORLD
+
+    --------------------------------------***** connexions ***** ------------------------------
+    $(
+    -- for some reason the rotate command rotates the joints as well as the attached,
+    -- and I'm not sure it should do that. To get around this :-
+    -- temporarily remove joint ref
+    -------------------------------------------------------------------------------------------
+    $)
+    ROTATE THRO PIN 9 ABOUT $!udir WRT WORLD BY 180
+    --$(
+    --------------------------------------***** connexions ***** ------------------------------
+    JOIS $!jois
+    JOIE $!joie
+    -------------------------------------------------------------------------------------------
+    --$)
+
+    !gensecObj = object MDSGENSEC(!!ce)
+    !gensecObj.flip()
+    --FLIP
+
+  enddo
+
+  !!ce = !support.stru
+
+  -------------------------------------------------------------
+  -------------------------------------------------------------
+  -- Mirror Packing Pieces if any Associated with the Framework
+  call !!mdsmirrorft25(!!mdsSupportEditor, 'FRAME')
+
+  -- If the support is mirrored and contains joints because the joints remain on the same side then
+  -- the cross bars will require and extra flip
+
+  do !flip values !bars
+    !!ce = !flip
+    if (!!ce.jois.badref().not() or !!ce.joie.badref().not()) then
+      flip
+    endif
+    reconn recalc
+  enddo
+
+
+  -- Reset pins
+  Call !!mdsResetPins(7,9)
+
+  !!ce = !origin
+
+  -- Reset Form Gadget
+  if (!support.mirror)then
+    !support.mirror = false
+  else
+    !support.mirror = true
+  endif
+
+  -- If a joint is being used and it is handed then their will be a alternative spref of the
+  -- opposite hand joint and the bang to set separated by a ,
+
+  !!mdsSwapIntJoi(!support.stru,!support.mirror,!support.softType)
+
+  -- Reconnect all connections for the support
+  do !conn values !support.connections
+    !conn.reconnect()
+  enddo
+
+  -- Update support data held in form
+  !!mdsSupportEditor.support = !support
+
+endfunction

@@ -1,0 +1,253 @@
+----------------------------------------------------------------------
+--
+-- Copyright 1974 to current year. AVEVA Solutions Limited and its subsidiaries. All rights reserved in original code only.
+--
+--------------------------------------------------------------------------------
+--
+-- File:    Mdsaddsupp.pmlfrm
+--   Type:    Form Definition
+--   Group:    Multi Discipline Supports Application
+--     Keyword:    MDS
+--   Module:    Design
+--   Replaces:
+--
+-- Author:    N.Morris
+-- Created:    Thur Aug 14
+--
+--
+-- Description:
+-- Form Definition for adding a support to the drawlist
+--
+------------------------------------------------------------------------
+--
+-- Methods defined:
+--
+--  Method call                      Return              Description
+--  ===========                      ======              ===========
+--  apply(GADGET)                    -                   Apply changes. Add support element to draw list
+--  edgCallback()                    -                   The method to call from EDG
+--  name(STRING)                     -                   Validate the name given by user and set it to the current support if it is a valid support
+--  setSupport(DBREF)                -                   Set support name in form
+--  setSupportByCE()                 -                   Set support from CE
+--
+
+-- Kill existing form definition
+Kill !!mdsAddSupp
+
+-- Define Form
+setup form  !!mdsAddSupp
+
+  !!mdsAddSupp.formtitle    = |Add Support to Drawlist|
+  !!mdsAddSupp.icontitle    = |Add Support|
+  !!mdsAddSupp.formrevision = | $Revision: 1.1.19.1 $ |
+
+  -- Body of Form
+  frame .option |Support| at x0 ymax
+    button .ce  |CE|      at xmin     ymin   Call |!this.setSupportbyCE()|
+    text .name            at xmax+.25 ymin Call |!this.name(!this.Name.val)| width 20 name
+  exit
+
+  -- Bottom Line
+  button .ok     |Apply|  at xmax form-10-size ymax+.25 width 8 Call |!this.apply(!this.Name)|
+  button .cancel |Cancel| at xmax+1 ymin width 8 cancel
+
+  -- End form definition
+exit
+
+
+------------------------------------------------------------------------
+--
+-- Method:  setSupportByCE
+--
+-- Description: Set support from CE
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Current element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setSupportByCE()
+
+  !!findSupports = object MDSFINDSUPPORTS()
+  !edgCallbackObject = ARRAY()
+  !edgCallbackObject[1] = !this
+  !!findSupports.find(true, 'QUERY', !edgCallbackObject, true, false, true, '')
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:  setSupport
+--
+-- Description: Set support name in form
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      DBREF       Current element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .setSupport(!element is DBREF)
+
+  !supportMembers = object MDSSUPPORTMEMBERS(!element)
+  !suppRef = !supportMembers.supp.first()
+  handle (2,752)
+    unenhance all
+    !!alert.error(|Invalid support is selected|)
+    !this.name.val = 'unset'
+    return
+  endhandle
+
+  !this.name.val = after(!suppRef.name, '/')
+
+endmethod
+
+----------------------------------------------------------------------
+--
+-- Method:      edgCallback
+--
+-- Description: The method to call from EDG
+--
+----------------------------------------------------------------------
+define method .edgCallback()
+
+  if (!!mdsAddSupp.shown() neq TRUE) then
+    !!mdsAddSupp.show('FREE')
+  endif
+
+  if (!!findSupports.selectedSupports.size().eq(0)) then
+    !this.name.val = 'unset'
+    return
+  endif
+
+  unenhance $!!findSupports.selectedSupports[1]
+
+  !this.setSupport(!!findSupports.selectedSupports[1])
+
+endmethod
+
+
+------------------------------------------------------------------------
+--
+-- Method:      name
+--
+-- Description: Validate the name given by user and set it to the current support if it is a valid support
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      STRING      Name of element
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .name(!name is STRING)
+
+  !!findSupports = object MDSFINDSUPPORTS()
+  !suppRef = !!findSupports.findByName(!this.name.val, 'QUERY', false)
+  if !suppRef.badref() then
+    !this.name.val = 'unset'
+    return
+  endif
+
+  !this.name.val = after(!suppRef.name, '/')
+
+endmethod
+
+
+
+------------------------------------------------------------------------
+--
+-- Method:      apply
+--
+-- Description:  Apply changes. Add support element to draw list
+--
+-- Method Type: Function/Procedure
+-- Arguments:
+--   [#] [R/RW] [Data Type] [Description]
+--    1   R      GADGET     Name text gadget
+-- Return:
+--   [Data Type] [Description]
+--
+------------------------------------------------------------------------
+define method .apply(!name is GADGET)
+
+  -- Define variable for name
+
+  -- Is the name gadget a valid name
+  if (!name.val.upcase() eq |UNSET|)then
+    !name.setfocus()
+    !!alert.error ('Support has not been selected to add to the drawlist')
+    return
+  endif
+
+  -- Obtain the current colour
+  !visible = !!gphColOpt.visible().code
+
+  -- Add initial member
+  !ref = '/' & !name.val
+  !!mdsRemAdd(|$!ref|,!visible)
+
+
+  !lightType = !!mdslsuppDefs.type
+  -- collect all STRU from SUPPO and check if need to add a lightning element
+  !lightSupports = !!collectAllFor('STRU', '(:MdsSuppType EQ |$!lightType|) AND (NOT BADREF(ATTRIB :MDSSREF))', !ref.dbref())
+  do !ls values !lightSupports
+    !!mdsRemAdd(|$!ls.:MDSSREF|,!visible)
+  enddo
+
+
+  -- <sk>25 September 2014
+  --revisit Check if this code is still needed after supporting GENSEC connections in new SUPPORT hierarchy
+
+  !structures = !!collectAllFor('STRU', '', !ref.dbref())
+  do !structure values !structures
+
+    -- structure name will be <supportName>\STRU
+    !cenam = !structure.name
+    --Skip if STRUCTURE with a BedPlate Type - FT22
+    skip if (!structure.:MDSSuppType.eq('FT22'))
+    !vertDbref    = array()
+    !vert1        = !cenam & '-V1'
+    !vertDbref[1] = !vert1.dbref()
+    handle any
+      -- in case  no Verticals (bed plate) (may be (-BAR-1 ft07))
+      !vert1        = !cenam & '-BAR-1'
+      !vertDbref[1] = !vert1.dbref()
+      handle any
+      endhandle
+    elsehandle none
+      !vert2        = !cenam & '-V2'
+      !vertDbref[2] = !vert2.dbref()
+      handle any
+        -- Supports where ONE Cross Bar may also be connected (FT10,FT11,FT13,FT15,DT02,FT38)
+        !vert2        = !cenam & '-BAR-1'
+        !vertDbref[2] = !vert2.dbref()
+        handle any
+          -- in case only one SCTN exists
+        endhandle
+      endhandle
+    endhandle
+    -- Add the External Connected Joints, if any EXIST, to the Graphical Display
+    !joints = !!mdsgetnodes(!vertDbref)
+    handle none
+      do !conn values !joints
+        !!mdsremadd('$!conn',!visible)
+      enddo
+    elsehandle any
+      -- no EXTERNAL joints
+    endhandle
+
+  enddo
+  -----------------------------------------------------------------------------------------
+
+  -- Leave user at support structure or attachment
+  !!ce = !ref.dbref()
+
+endmethod
